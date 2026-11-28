@@ -48,7 +48,12 @@ type Error struct {
 	// Status is snowplow's HTTP status, 0 when no response arrived.
 	Status int
 	Detail string
-	err    error
+	// Partial is what a 422 from snowplow >= 1.12.81 carried: the rows of the stages that WERE
+	// enumerated and the stages that were not. It is nil for every other answer, including the
+	// prose 422 of an older snowplow, whose body does not decode as that shape. It is NOT a read-set:
+	// a caller that grants from it must treat the grant as add-only (see Partial).
+	Partial *Partial
+	err     error
 }
 
 func (e *Error) Error() string {
@@ -92,6 +97,7 @@ func fromResponse(status int, body []byte) error {
 		e.Cause = CauseRESTActionForbidden
 	case status == http.StatusUnprocessableEntity:
 		e.Cause, e.err = CauseStageUnresolvable, ErrIncomplete
+		e.Partial = decodePartial(body)
 	case status == http.StatusRequestHeaderFieldsTooLarge:
 		e.Cause = CauseExtrasTooLarge
 	case status == http.StatusBadRequest:

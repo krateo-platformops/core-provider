@@ -109,11 +109,15 @@ func (r *apiRefRolesReconciler) Reconcile(ctx context.Context, req reconcile.Req
 		return reconcile.Result{}, err
 	}
 	composed := restactionrbac.Compose(nil, plan.Compositions, group, name)
-	if err := deploy.ApplyApiRefRoles(ctx, r.dyn, gvr, key, composed, len(plan.Unresolved) > 0); err != nil {
+	if err := deploy.ApplyApiRefRoles(ctx, r.dyn, gvr, key, composed, plan.additive()); err != nil {
 		return reconcile.Result{}, err
 	}
 	r.planner.markApplied(key, plan.digest)
 	r.log.Debug("apiRef Roles applied", "definition", key.String(), "namespaces", composed.Namespaces(), "compositions", len(plan.Compositions))
+	if plan.RetryPending {
+		// A stage could not be read for a reason that is not its own (discovery): ask again.
+		return reconcile.Result{RequeueAfter: notDeployedRequeue}, nil
+	}
 	return reconcile.Result{}, nil
 }
 

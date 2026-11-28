@@ -68,7 +68,7 @@ written by the managed reconciler on the same objects. The set is CLOSED.
 | ApiRefRBACComplete | `RolesNotDetermined` | Unknown | core-provider | — | snowplow could not be asked, or failed, while resolving a composition's reads, so which namespaces need a Role is not known; the Roles that exist are left exactly as they are (not knowing is not the same as needing none) and the pass is retried |
 | ApiRefRBACComplete | `RESTActionNotFound` | False | core-provider | — | snowplow says the RESTAction does not exist |
 | ApiRefRBACComplete | `RESTActionForbidden` | False | core-provider | — | the caller may not read the RESTAction; it MAY ALSO NOT EXIST, so this never means missing |
-| ApiRefRBACComplete | `StageUnresolvable` | False | core-provider | — | a stage cannot be enumerated without dispatching it |
+| ApiRefRBACComplete | `StageUnresolvable` | False | core-provider | — | a stage cannot be enumerated without dispatching it; from snowplow 1.12.81 the rows of the stages that could be enumerated are granted, add-only (nothing is narrowed or pruned), and the message and status.apiRefRBAC.unresolvedStages name each stage that could not by its reason token |
 | ApiRefRBACComplete | `InvalidApiRef` | False | core-provider | — | snowplow refused the request itself, such as extras naming a reserved key |
 | ApiRefRBACComplete | `Unauthorized` | False | core-provider | — | no usable identity reached snowplow |
 | ApiRefRBACComplete | `SnowplowUnavailable` | False | core-provider | — | snowplow could not be reached, or ran out of time |

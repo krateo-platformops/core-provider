@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"sort"
+	"strings"
 	"sync"
 
 	compositiondefinitionsv1alpha1 "github.com/krateo-platformops/core-provider/apis/compositiondefinitions/v1alpha1"
@@ -80,7 +81,22 @@ type apiRefPlan struct {
 	// Unresolved are the compositions whose request snowplow refused. Their rows are absent from
 	// Compositions, so while any exist the Roles are only ever added to, never narrowed or pruned.
 	Unresolved []compositiondefinitionsv1alpha1.ApiRefUnresolvedComposition
-	digest     string
+	// UnresolvedStages are the RESTAction stages snowplow answered 422 for with a reason that is the
+	// stage's own (every reason but discoveryFailed), over all compositions, de-duplicated and sorted.
+	// The rows of the stages that were enumerated ARE in Compositions; these stages' rows are not, so
+	// while any exist the Roles and the ClusterRole are only ever added to.
+	UnresolvedStages []compositiondefinitionsv1alpha1.ApiRefUnresolvedStage
+	// RetryPending is true when some composition's 422 also held a retryable reason (discoveryFailed):
+	// that stage's rows are missing too, for a reason that says nothing about it, so the pass is asked
+	// again soon.
+	RetryPending bool
+	digest       string
+}
+
+// additive says the plan is missing rows it has no way to know, so what exists must be kept: a
+// composition's request was refused, or a stage could not be enumerated.
+func (p *apiRefPlan) additive() bool {
+	return len(p.Unresolved) > 0 || len(p.UnresolvedStages) > 0
 }
 
 func (p *apiRefPlan) clusterWide() []restactionrbac.ClusterWide {
@@ -150,6 +166,7 @@ func (p *apiRefPlanner) plan(ctx context.Context, cd *compositiondefinitionsv1al
 	n := len(comps.Items)
 	sets := make([][]restactionrbac.Resource, n)
 	errs := make([]error, n)
+	partials := make([]*restactionrbac.Partial, n)
 	used := make([]planKey, n)
 	sem := make(chan struct{}, maxParallelRBACCalls)
 	var wg sync.WaitGroup
@@ -179,6 +196,18 @@ func (p *apiRefPlanner) plan(ctx context.Context, cd *compositiondefinitionsv1al
 			defer func() { <-sem }()
 			rows, err := cli.Inspect(ctx, restactionrbac.Params{APIRefName: ref.Name, APIRefNamespace: ref.Namespace, Extras: extras})
 			if err != nil {
+				if pt, ok := restactionrbac.PartialOf(err); ok {
+					// snowplow >= 1.12.81: a 422 with the rows of the stages it could enumerate. Not
+					// cached: the cache holds only complete answers.
+					if _, fatal := pt.Retryable(); len(fatal) == 0 {
+						// Only discoveryFailed, which says nothing about the stage: the answer is not
+						// known, exactly as if snowplow had not been reachable.
+						errs[i] = &notDetermined{err: fmt.Errorf("composition %s: snowplow could not read discovery for stage(s) %s (retryable)", name, stageList(pt.Unresolved))}
+						return
+					}
+					sets[i], partials[i] = pt.Rows, pt
+					return
+				}
 				errs[i] = classifyResolveError(name, err)
 				return
 			}
@@ -227,8 +256,44 @@ func (p *apiRefPlanner) plan(ctx context.Context, cd *compositiondefinitionsv1al
 	p.mu.Unlock()
 
 	out := &apiRefPlan{Compositions: sets, Unresolved: unresolved}
+	seen := map[compositiondefinitionsv1alpha1.ApiRefUnresolvedStage]bool{}
+	for _, pt := range partials {
+		if pt == nil {
+			continue
+		}
+		retry, fatal := pt.Retryable()
+		out.RetryPending = out.RetryPending || len(retry) > 0
+		for _, u := range fatal {
+			st := compositiondefinitionsv1alpha1.ApiRefUnresolvedStage{Stage: u.Stage, Reason: u.Reason}
+			if !seen[st] {
+				seen[st] = true
+				out.UnresolvedStages = append(out.UnresolvedStages, st)
+			}
+		}
+	}
+	sort.Slice(out.UnresolvedStages, func(i, j int) bool {
+		a, b := out.UnresolvedStages[i], out.UnresolvedStages[j]
+		if a.Stage != b.Stage {
+			return a.Stage < b.Stage
+		}
+		return a.Reason < b.Reason
+	})
 	out.digest = planDigest(sets)
+	if out.additive() {
+		// Same rows, but Roles written add-only may hold what a complete plan would prune: the pass that
+		// comes back complete must not read as "nothing changed".
+		out.digest += "+additive"
+	}
 	return out, nil
+}
+
+// stageList names stages by name and token, for a message.
+func stageList(us []restactionrbac.UnresolvedStage) string {
+	out := make([]string, len(us))
+	for i, u := range us {
+		out[i] = u.Stage + " (" + u.Reason + ")"
+	}
+	return strings.Join(out, ", ")
 }
 
 // firstError returns the most telling failure: a refusal with its own reason before a transient one,
