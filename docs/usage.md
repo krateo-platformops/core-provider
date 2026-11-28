@@ -28,17 +28,22 @@ timestamp: 2026-08-07T00:00:00Z
   - Any other annotation value is not an opt-in: the definition stays
     `ValuesSchemaMissing`, and the message names the value.
   - Rules, CLI vs opt-in, and limitations: [values-schema inference](./values-schema-inference.md).
-- **Defaults come from `values.yaml`, not from the schema** (#686). The generated CRD
-  defaults each field from the chart's root `values.yaml`, because that is what
+- **A schema default is replaced by `values.yaml`'s value, never added** (#686). Where
+  the chart's `values.schema.json` declares a `default`, the generated CRD defaults the
+  field to the chart's root `values.yaml` value instead, because that is what
   `helm install` uses: helm never applies a `values.schema.json` `default`. So a
   Composition and a plain `helm install` of the chart agree by construction.
-  - A property whose path has a scalar, list or map in `values.yaml` defaults to that
-    value, whatever the schema's `default` says.
+  - A property the schema gives a `default` and whose path has a scalar, list or map in
+    `values.yaml` defaults to that value, whatever the schema's `default` says.
+  - A property the schema gives **no** `default` gets none, whatever `values.yaml`
+    holds: the spec omits it and helm fills it from `values.yaml` at render, as
+    `helm install` does. (2.13.137 to 2.13.140 added a default there, which broke
+    `!has(self.x)` CEL rules by defaulting the field before validation.)
   - A schema `default` with no `values.yaml` key at its path gets **no** CRD default
     (helm would not apply it either). The same holds for defaults inside `items` and
     `additionalProperties`.
   - An object keeps crdgen's `default: {}` only where a descendant has a
-    `values.yaml`-sourced default; an object with none gets no `default`.
+    (replaced) default; an object with none gets no `default`.
   - A `values.yaml` value the schema refuses (type, enum, bound) is not made a
     default, since the apiserver would refuse the whole CRD.
   - `SchemaDefaultsMatchValues` says where the two disagree: `True/Aligned`, or
