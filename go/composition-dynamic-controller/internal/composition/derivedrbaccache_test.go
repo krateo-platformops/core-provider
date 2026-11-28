@@ -203,7 +203,6 @@ func TestDerivedRBACCache_EachKeyInputChangedAloneAsksAgain(t *testing.T) {
 		{"chart url", func(p *rbacPass) { p.pkg.URL = "oci://example/other" }},
 		{"chart repo", func(p *rbacPass) { p.pkg.Repo = "other" }},
 		{"TLS verification", func(p *rbacPass) { p.pkg.InsecureSkipTLSverify = true }},
-		{"registry password", func(p *rbacPass) { p.pkg.Auth.Password = "rotated" }},
 		{"values (a spec field)", func(p *rbacPass) { _ = unstructured.SetNestedField(p.mg.Object, int64(2), "spec", "replicas") }},
 		{"values (a new spec field)", func(p *rbacPass) { _ = unstructured.SetNestedField(p.mg.Object, "x", "spec", "extra") }},
 		{"values (the paused annotation, which InjectGlobalValues renders)", func(p *rbacPass) {
@@ -710,4 +709,20 @@ func chartArchive(t *testing.T, name string, files map[string]string, subcharts 
 		t.Fatal(err)
 	}
 	return buf.Bytes()
+}
+
+// Registry credentials grant access to the chart; they do not decide what it renders. Rotating them
+// must cost no call, and no function of them is held.
+func TestDerivedRBACCache_ACredentialChangeAloneCostsNoCall(t *testing.T) {
+	d := newInspectorDouble(t)
+	p := newRBACPass(t, d)
+	p.mustObserve()
+	p.pkg.Auth.Password = "rotated"
+	p.pkg.Auth.Username = "someone-else"
+	p.mustObserve()
+	p.pkg.Auth = nil
+	p.mustObserve()
+	if got := d.calls.Load(); got != 1 {
+		t.Fatalf("%d calls after the credentials changed alone, want 1", got)
+	}
 }

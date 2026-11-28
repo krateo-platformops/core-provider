@@ -77,7 +77,10 @@ type derivedRBACKey struct {
 	ChartRepo         string
 	DefinitionVersion string
 	InsecureSkipTLS   bool
-	AuthDigest        string // sha256 of username+password; the secret itself is never kept
+	// Registry credentials are NOT here, on purpose: they grant access to a chart, they do not decide
+	// what it renders. The chart's identity and the values pin the content; a rotated or broken
+	// credential surfaces on the controller's own chart fetch, not in derived RBAC. Holding any function
+	// of a password would be a cost with no benefit.
 
 	// The definition chart-inspector fetches: identity, and its generation, which moves with every
 	// spec change (chart url, repo, version, credentials reference, TLS setting).
@@ -195,8 +198,8 @@ func (c *derivedRBACCache) size() int {
 //   - release revision: not read by chart-inspector, but cluster state its DryRunServer render sees
 //     (lookup, and the GET of each rendered object).
 //   - chart-inspector's build version (X-Chart-Inspector-Version), learned from /healthz and from every render.
-//   - chart URL / version / repo / TLS / credentials: compositionDefinition.Spec.Chart.* and the
-//     password Secret it reads. The cdc keys what it resolved for its own version AND the definition's
+//   - chart URL / version / repo / TLS: compositionDefinition.Spec.Chart.*. (Its credentials are read to
+//     FETCH the chart and are not an input: see the note on the key.) The cdc keys what it resolved for its own version AND the definition's
 //     current version.
 //   - definition identity and generation: the object it GETs.
 //   - values: helmutils.ValuesFromSpec(composition) then InjectGlobalValues, which also puts the
@@ -225,11 +228,6 @@ func (h *handler) derivedRBACKeyFor(ctx context.Context, mg *unstructured.Unstru
 	}
 	valuesSum := sha256.Sum256(raw)
 
-	var authSum string
-	if pkg.Auth != nil {
-		s := sha256.Sum256([]byte(pkg.Auth.Username + "\x00" + pkg.Auth.Password))
-		authSum = hex.EncodeToString(s[:])
-	}
 	cd := pkg.CompositionDefinitionInfo
 	return derivedRBACKey{
 		GVK:                  mg.GroupVersionKind().String(),
@@ -243,7 +241,6 @@ func (h *handler) derivedRBACKeyFor(ctx context.Context, mg *unstructured.Unstru
 		ChartRepo:            pkg.Repo,
 		DefinitionVersion:    pkg.DefinitionVersion,
 		InsecureSkipTLS:      pkg.InsecureSkipTLSverify,
-		AuthDigest:           authSum,
 		DefinitionName:       cd.Name,
 		DefinitionNamespace:  cd.Namespace,
 		DefinitionGVR:        cd.GVR.String(),
