@@ -28,6 +28,9 @@ import (
 // error, so Ready follows from that error exactly as it did before this condition had more reasons.
 const conditionTypeApiRefRBACComplete = cdreason.TypeApiRefRBACComplete
 
+// maxNamedStages caps the stages a condition message and status list name.
+const maxNamedStages = 20
+
 // planApiRef resolves the apiRef read-set of every composition of cd (#691) and hands it to Deploy,
 // which turns it into the ClusterRole: the cluster-scoped reads and the rows no composition can place.
 // The namespaced reads become Roles, applied by the Roles reconciler from the same plan.
@@ -49,7 +52,7 @@ func (e *external) planApiRef(ctx context.Context, cr *compositiondefinitionsv1a
 	}
 	opts.ApiRefPerNamespace = true
 	opts.ApiRefCompositions = plan.Compositions
-	opts.ApiRefKeepClusterRules = len(plan.Unresolved) > 0
+	opts.ApiRefKeepClusterRules = plan.additive()
 	cr.Status.ApiRefRBAC = apiRefRBACStatus(plan)
 	e.planner.noteObserved(client.ObjectKeyFromObject(cr), plan)
 	return nil
@@ -62,6 +65,11 @@ func apiRefRBACStatus(plan *apiRefPlan) *compositiondefinitionsv1alpha1.ApiRefRB
 	if len(st.UnresolvedCompositions) > maxNamedCompositions {
 		st.UnresolvedCompositions = st.UnresolvedCompositions[:maxNamedCompositions]
 		st.UnresolvedDropped = len(plan.Unresolved) - maxNamedCompositions
+	}
+	st.UnresolvedStages = plan.UnresolvedStages
+	if len(st.UnresolvedStages) > maxNamedStages {
+		st.UnresolvedStages = st.UnresolvedStages[:maxNamedStages]
+		st.UnresolvedStagesDropped = len(plan.UnresolvedStages) - maxNamedStages
 	}
 	for _, cw := range plan.clusterWide() {
 		st.ClusterWide = append(st.ClusterWide, compositiondefinitionsv1alpha1.ApiRefClusterWideRow{Group: cw.Group, Resource: cw.Resource, Verb: cw.Verb})
@@ -98,6 +106,27 @@ func recordApiRefRBAC(cr *compositiondefinitionsv1alpha1.CompositionDefinition, 
 		return
 	}
 	if err == nil {
+		if st := cr.Status.ApiRefRBAC; st != nil && len(st.UnresolvedStages) > 0 {
+			// Some stages could not be enumerated: the rows of the others are granted, and nothing is
+			// narrowed. The message names stages by their token, never snowplow's prose.
+			names := ""
+			for i, u := range st.UnresolvedStages {
+				if i > 0 {
+					names += ", "
+				}
+				names += u.Stage + " (" + u.Reason + ")"
+			}
+			if st.UnresolvedStagesDropped > 0 {
+				names += fmt.Sprintf(" +%d more", st.UnresolvedStagesDropped)
+			}
+			msg := "snowplow could not enumerate these stages, so what they read is not granted by this pass; the rows of the other stages are granted and the Roles and ClusterRole are only added to, never narrowed: " + names
+			if len(st.UnresolvedCompositions) > 0 {
+				msg += fmt.Sprintf("; the requests of %d composition(s) were also refused", len(st.UnresolvedCompositions)+st.UnresolvedDropped)
+			}
+			r, _ := cdreason.ApiRefRBACFailure(restactionrbac.CauseStageUnresolvable)
+			cr.SetConditions(r.WithMessage(msg))
+			return
+		}
 		if st := cr.Status.ApiRefRBAC; st != nil && len(st.UnresolvedCompositions) > 0 {
 			// One or more compositions' requests were refused: named, and the definition goes on.
 			first := st.UnresolvedCompositions[0]

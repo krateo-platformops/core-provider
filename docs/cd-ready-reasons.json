@@ -1230,11 +1230,14 @@
       "actors": [
         "maintainers"
       ],
-      "detailFields": [],
+      "detailFields": [
+        "status.apiRefRBAC.unresolvedStages",
+        "status.apiRefRBAC.unresolvedStagesDropped"
+      ],
       "cases": [
         {
           "writer": "core-provider",
-          "meaning": "a stage cannot be enumerated without dispatching it",
+          "meaning": "a stage cannot be enumerated without dispatching it; from snowplow 1.12.81 the rows of the stages that could be enumerated are granted, add-only (nothing is narrowed or pruned), and the message and status.apiRefRBAC.unresolvedStages name each stage that could not by its reason token",
           "clearance": {
             "kind": "indefinite",
             "detail": "until the RESTAction changes; retried on every pass"
@@ -1244,7 +1247,10 @@
           "actors": [
             "maintainers"
           ],
-          "detailFields": []
+          "detailFields": [
+            "status.apiRefRBAC.unresolvedStages",
+            "status.apiRefRBAC.unresolvedStagesDropped"
+          ]
         }
       ]
     },

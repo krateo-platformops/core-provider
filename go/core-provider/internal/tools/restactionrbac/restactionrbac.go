@@ -6,8 +6,10 @@
 //
 // It mirrors internal/chartinspector's shape (stdlib net/http + encoding/json):
 // the inspection runs under snowplow's own identity, the composition context is
-// passed as data, and a partial read-set is never returned — an unresolvable
-// RESTAction fails loud as 422, surfaced here as ErrIncomplete.
+// passed as data, and Inspect never returns a partial read-set as a result — an unresolvable
+// RESTAction fails loud as 422, surfaced here as ErrIncomplete. A 422 from snowplow >= 1.12.81 also
+// carries the rows of the stages that were enumerated, reachable only through PartialOf, so a caller
+// has to ask for them and is told they are not a whole read-set.
 //
 // Design: docs/design/apiref-rbac-generation.md.
 package restactionrbac
@@ -28,6 +30,9 @@ import (
 	contexttools "github.com/krateo-platformops/core-provider/internal/tools/context"
 	"github.com/krateo-platformops/provider-runtime/pkg/logging"
 )
+
+// maxErrorBody bounds how much of a non-200 answer is read.
+const maxErrorBody = 4 << 20
 
 // ErrIncomplete is returned when snowplow answers 422 — at least one api[] stage
 // could not be enumerated without dispatching (residual ${…}, dependsOn, or a
@@ -234,7 +239,9 @@ func (c *Client) Inspect(ctx context.Context, params Params) ([]Resource, error)
 		}
 		return body.ReadSet, nil
 	default:
-		detail, _ := io.ReadAll(io.LimitReader(resp.Body, 64*1024))
+		// A 422's body carries the resolved rows, which can be as large as a 200's: a cut body would
+		// not decode and would read as an older snowplow's prose answer.
+		detail, _ := io.ReadAll(io.LimitReader(resp.Body, maxErrorBody))
 		return nil, fromResponse(resp.StatusCode, detail)
 	}
 }

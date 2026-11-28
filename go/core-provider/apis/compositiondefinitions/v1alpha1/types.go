@@ -843,6 +843,27 @@ type ApiRefRBACStatus struct {
 	// UnresolvedCompositions; 0 when all are listed. Always present with apiRefRBAC, so a list that is
 	// complete reads differently from one that was cut: the list and this count add up to the total.
 	UnresolvedDropped int `json:"unresolvedDropped"`
+
+	// UnresolvedStages are the RESTAction's stages snowplow could not enumerate (a 422 from snowplow
+	// 1.12.81 or later), each with snowplow's stable reason token (never its prose message), sorted by
+	// stage and capped at 20 (UnresolvedStagesDropped counts the rest). The rows of the stages that
+	// WERE enumerated are granted, but the Roles and ClusterRole are only added to while any stage is
+	// listed: what the missing stage reads may already be granted. A stage whose only reason is
+	// retryable (discoveryFailed) is not listed: it says nothing about the stage and is retried.
+	// +optional
+	UnresolvedStages []ApiRefUnresolvedStage `json:"unresolvedStages,omitempty"`
+
+	// UnresolvedStagesDropped is how many more unresolved stages exist beyond those listed in
+	// UnresolvedStages; 0 when all are listed. Always present with apiRefRBAC, as UnresolvedDropped is.
+	UnresolvedStagesDropped int `json:"unresolvedStagesDropped"`
+}
+
+// ApiRefUnresolvedStage is one RESTAction stage whose reads could not be enumerated.
+type ApiRefUnresolvedStage struct {
+	// Stage is the api[] stage's name.
+	Stage string `json:"stage"`
+	// Reason is snowplow's stable token for why it could not be enumerated, such as unrenderedTemplate.
+	Reason string `json:"reason"`
 }
 
 // ApiRefUnresolvedComposition is one composition whose reads could not be resolved.

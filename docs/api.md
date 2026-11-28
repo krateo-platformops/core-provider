@@ -69,6 +69,15 @@ exist beyond the listed ones, 0 when the list is complete, so the list and the c
 total). The `ExtrasTooLarge` condition message names the same compositions in the same order and ends
 with `+N more` when `unresolvedDropped` is N.
 
+A RESTAction stage snowplow (1.12.81 or later) could not enumerate answers `422` with the rows of the other
+stages: those rows are granted, but the Roles and the ClusterRole are only added to, never narrowed or pruned,
+while any stage is unresolved. `status.apiRefRBAC.unresolvedStages [{stage, reason}]` (sorted, at most 20) and
+`unresolvedStagesDropped` (always present with `apiRefRBAC`, as `unresolvedDropped` is) name each one by
+snowplow's stable `reason` token, and the condition is `False/StageUnresolvable` naming the same stages by token,
+never snowplow's prose. The next pass that gets a `200` converges and prunes. A `422` whose only reason is
+`discoveryFailed` (the one retryable token) says nothing about the stage: it is `Unknown/RolesNotDetermined`, nothing
+is written or deleted, and the pass is retried. An older snowplow answers a prose `422`: nothing is written.
+
 **`status.controller` names the Deployment that runs this definition's controller (#580). Read it;
 do not derive `<resource>-<version>-controller`.** A Kind in a pool (`spec.controller.pool`) has no
 such Deployment: its controller runs in `cdc-pool-<pool>`.
@@ -199,7 +208,7 @@ window. The window is 4x the slowest Installer reconcile pass measured on krateo
 |---|---|
 | `RESTActionNotFound` | snowplow says the RESTAction does not exist |
 | `RESTActionForbidden` | The caller may not read it. It may also not exist, so this never means missing |
-| `StageUnresolvable` | A stage cannot be enumerated without dispatching it (snowplow 422) |
+| `StageUnresolvable` | A stage cannot be enumerated without dispatching it (snowplow 422); the rows of the other stages are granted add-only |
 | `InvalidApiRef` | snowplow refused the request, such as extras naming a reserved key |
 | `Unauthorized` | No usable identity reached snowplow |
 | `SnowplowUnavailable` | snowplow could not be reached or ran out of time |
