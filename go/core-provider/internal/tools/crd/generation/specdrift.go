@@ -34,6 +34,10 @@ type SpecDrift struct {
 	// DefaultsOnly: the two differ ONLY in `default` keys (#686); NotLooser is then empty and the
 	// refresh is safe. See onlyDefaultsDiffer.
 	DefaultsOnly bool
+	// DefaultsAndLooser: the two differ in `default` keys AND in provable loosenings, nothing else;
+	// NotLooser is then empty and the refresh is safe (#686, krateo-057's rds-chart). See
+	// notLooserWithoutDefaults.
+	DefaultsAndLooser bool
 }
 
 // Looser reports whether the generated spec schema differs from the served one only by loosenings.
@@ -72,11 +76,33 @@ func CompareSpec(live, generated *apiextensionsv1.CustomResourceDefinition) (Spe
 	notLooser("spec", o, n, &out)
 	sort.Strings(out)
 	d.NotLooser = out
-	if len(out) > 0 && onlyDefaultsDiffer(o, n) {
+	if len(out) == 0 {
+		return d, nil // loosenings alone
+	}
+	if onlyDefaultsDiffer(o, n) {
 		d.NotLooser = nil
 		d.DefaultsOnly = true
+		return d, nil
+	}
+	if rest := notLooserWithoutDefaults(o, n); len(rest) == 0 {
+		d.NotLooser = nil
+		d.DefaultsAndLooser = true
+	} else {
+		// Report what actually blocks the write, not the default noise around it.
+		d.NotLooser = rest
 	}
 	return d, nil
+}
+
+// notLooserWithoutDefaults runs the not-looser analysis on the two schemas with every `default`
+// stripped, so only differences that are NOT defaults are judged. Empty means: once defaults are set
+// aside, the remainder is provably looser, the combination #686 accepts (Diego, 2026-11-28).
+// Anything it returns keeps the version frozen.
+func notLooserWithoutDefaults(served, generated map[string]any) []string {
+	var out []string
+	notLooser("spec", asMap(withoutDefaults(served)), asMap(withoutDefaults(generated)), &out)
+	sort.Strings(out)
+	return out
 }
 
 // onlyDefaultsDiffer reports whether two spec schemas are identical once every schema-level `default`
@@ -91,7 +117,9 @@ func CompareSpec(live, generated *apiextensionsv1.CustomResourceDefinition) (Spe
 // stored (under the old defaults) stay as stored; defaulting never overwrites a present field. A
 // defaults-only rewrite therefore cannot change any existing composition's render. Nothing else is
 // covered: a type, enum, required or shape change alongside is not defaults-only and keeps the
-// allowlist's verdict.
+// allowlist's verdict. That limit applies to THIS predicate; CompareSpec also accepts defaults
+// TOGETHER with provable loosenings (notLooserWithoutDefaults), because the argument above concerns
+// only the defaults and the loosenings are judged by the allowlist on the defaults-stripped pair.
 func onlyDefaultsDiffer(served, generated map[string]any) bool {
 	return reflect.DeepEqual(withoutDefaults(served), withoutDefaults(generated))
 }
