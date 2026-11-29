@@ -12,6 +12,7 @@ import (
 	"github.com/krateo-platformops/composition-dynamic-controller/internal/tools/archive"
 	"github.com/krateo-platformops/composition-dynamic-controller/internal/tools/rbac"
 	helmutils "github.com/krateo-platformops/plumbing/helm/utils"
+	xcontext "github.com/krateo-platformops/unstructured-runtime/pkg/context"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/types"
 )
@@ -34,8 +35,10 @@ import (
 // TWO INPUTS ARE NOT IN THE KEY BECAUSE THEY ARE EXACT ELSEWHERE:
 //
 //   - A chart's `lookup`. The render is a server-side dry run, so a template that calls `lookup` reads
-//     cluster state nothing in the key covers. A composition whose chart (or any subchart, helper or
-//     default values file) mentions `lookup` is NEVER cached: every pass asks. See chartLookupScanner.
+//     cluster state nothing in the key covers. A composition whose chart (or any subchart or helper; and,
+//     when a chart calls `tpl`, any default or composition value holding template text) CALLS `lookup`,
+//     or cannot be parsed, is NEVER cached: every pass asks. A comment or a plain word is not a call
+//     (lookupcall.go). See chartLookupScanner.
 //   - chart-inspector's own version, which is in the key (inspectorVersions).
 //
 // COMPOSITION_CONTROLLER_DERIVED_RBAC_CACHE=false turns the cache off.
@@ -221,9 +224,14 @@ func (h *handler) derivedRBACKeyFor(ctx context.Context, mg *unstructured.Unstru
 	if err != nil {
 		return derivedRBACKey{}, rbacDecisionUnscanned
 	}
-	// A template that runs `tpl` over a value renders what the value holds, so a `lookup` written
-	// into the composition's own spec reads cluster state just as one in the chart does.
-	if lookupWord.Match(raw) {
+	// One scan per chart identity (memoised), and Unknown is "asks", never "no lookup". A chart that
+	// calls `tpl` renders what a value holds, so a `lookup` written into the composition's own spec
+	// reads cluster state just as one in the chart does; a value that only says the word is data.
+	switch uses, err := h.derivedRBAC.lookups.usesLookup(ctx, pkg, raw); {
+	case err != nil:
+		xcontext.Logger(ctx).Debug("Could not scan the chart for `lookup`; asking chart-inspector", "error", err.Error())
+		return derivedRBACKey{}, rbacDecisionUnscanned
+	case uses:
 		return derivedRBACKey{}, rbacDecisionLookup
 	}
 	valuesSum := sha256.Sum256(raw)

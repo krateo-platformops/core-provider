@@ -89,7 +89,9 @@ type rbacPass struct {
 	release  string
 	// lookupVersions: chart versions whose templates call `lookup`, as the scanner reports them.
 	lookupVersions map[string]bool
-	scans          atomic.Int32
+	// tplVersions: chart versions whose templates call `tpl`.
+	tplVersions map[string]bool
+	scans       atomic.Int32
 }
 
 func newRBACPass(t *testing.T, d *inspectorDouble) *rbacPass {
@@ -119,6 +121,7 @@ func newRBACPass(t *testing.T, d *inspectorDouble) *rbacPass {
 		revision:       1,
 		release:        "fw-abcdefgh",
 		lookupVersions: map[string]bool{},
+		tplVersions:    map[string]bool{},
 	}
 	p.h.derivedRBAC = p.newCache(true)
 	return p
@@ -129,9 +132,9 @@ func newRBACPass(t *testing.T, d *inspectorDouble) *rbacPass {
 func (p *rbacPass) newCache(enabled bool) *derivedRBACCache {
 	c := newDerivedRBACCache(enabled)
 	c.versions = &inspectorVersions{every: 0}
-	c.lookups = &chartLookupScanner{memo: map[chartIdent]bool{}, scan: func(_ context.Context, id chartIdent, _ *archive.Auth, _ bool) (bool, error) {
+	c.lookups = &chartLookupScanner{memo: map[chartIdent]chartFacts{}, scan: func(_ context.Context, id chartIdent, _ *archive.Auth, _ bool) (chartFacts, error) {
 		p.scans.Add(1)
-		return p.lookupVersions[id.Version], nil
+		return chartFacts{Lookup: p.lookupVersions[id.Version], Tpl: p.tplVersions[id.Version]}, nil
 	}}
 	return c
 }
@@ -512,8 +515,8 @@ func TestDerivedRBACCache_TheChartIsScannedOncePerIdentity(t *testing.T) {
 func TestDerivedRBACCache_AnUnscannableChartIsAsked(t *testing.T) {
 	d := newInspectorDouble(t)
 	p := newRBACPass(t, d)
-	p.h.derivedRBAC.lookups.scan = func(context.Context, chartIdent, *archive.Auth, bool) (bool, error) {
-		return false, errors.New("registry unreachable")
+	p.h.derivedRBAC.lookups.scan = func(context.Context, chartIdent, *archive.Auth, bool) (chartFacts, error) {
+		return chartFacts{}, errors.New("registry unreachable")
 	}
 	p.mustObserve()
 	p.mustObserve()
@@ -527,15 +530,73 @@ func TestDerivedRBACCache_AnUnscannableChartIsAsked(t *testing.T) {
 	}
 }
 
-// A `lookup` written into the composition's own spec reaches a template through tpl.
+// A `lookup` written into the composition's own spec reaches a template through tpl: it is a call only
+// for a chart that calls `tpl`, and only when the value holds template text.
 func TestDerivedRBACCache_LookupInTheCompositionsValuesIsNeverCached(t *testing.T) {
 	d := newInspectorDouble(t)
 	p := newRBACPass(t, d)
+	p.tplVersions["1.0.0"] = true
 	_ = unstructured.SetNestedField(p.mg.Object, `{{ lookup "v1" "Secret" "ns" "n" }}`, "spec", "tpl")
 	p.mustObserve()
 	p.mustObserve()
 	if got := d.calls.Load(); got != 2 {
 		t.Fatalf("%d calls, want 2", got)
+	}
+	if _, reason := p.h.derivedRBACKeyFor(context.Background(), p.mg, p.pkg, p.release, p.revision); reason != rbacDecisionLookup {
+		t.Fatalf("reason %q, want %q", reason, rbacDecisionLookup)
+	}
+}
+
+// The plain word in a value is data, and template text in a value is inert for a chart that never calls tpl.
+func TestDerivedRBACCache_TheWordInAValueIsNotACall(t *testing.T) {
+	for name, tc := range map[string]struct {
+		tpl   bool
+		value string
+	}{
+		"tpl chart, the word":              {true, "lookup table for the lookup page"},
+		"tpl chart, a comment in template": {true, `{{/* lookup */}}x`},
+		"no tpl, template text":            {false, `{{ lookup "v1" "Secret" "ns" "n" }}`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			d := newInspectorDouble(t)
+			p := newRBACPass(t, d)
+			p.tplVersions["1.0.0"] = tc.tpl
+			_ = unstructured.SetNestedField(p.mg.Object, tc.value, "spec", "note")
+			p.mustObserve()
+			p.mustObserve()
+			if got := d.calls.Load(); got != 1 {
+				t.Fatalf("%d calls, want 1 (second pass cached)", got)
+			}
+		})
+	}
+}
+
+// A chart that mentions lookup only in comments is cached through the real scan: the second pass is a
+// hit and chart-inspector is not asked again.
+func TestDerivedRBACCache_ACommentOnlyChartIsCachedThroughTheRealScan(t *testing.T) {
+	d := newInspectorDouble(t)
+	p := newRBACPass(t, d)
+	chartTgz := chartArchive(t, "c", map[string]string{
+		"Chart.yaml":        chartYAML("c"),
+		"templates/cm.yaml": "{{/* lookup the live Secret */}}\n{{- /* and lookup again */ -}}\n# lookup\nkind: ConfigMap\n",
+		"templates/_h.tpl":  `{{ define "h" }}{{ tpl .Values.x . }}{{ end }}`,
+		"values.yaml":       "x: 'the lookup word'\n# lookup\n",
+	}, nil)
+	p.h.derivedRBAC.lookups.scan = func(context.Context, chartIdent, *archive.Auth, bool) (chartFacts, error) {
+		p.scans.Add(1)
+		return archiveFacts(bytes.NewReader(chartTgz))
+	}
+	p.mustObserve()
+	p.mustObserve()
+	p.mustObserve()
+	if got := d.calls.Load(); got != 1 {
+		t.Fatalf("%d chart-inspector calls over three passes of a comment-only chart, want 1", got)
+	}
+	if _, reason := p.h.derivedRBACKeyFor(context.Background(), p.mg, p.pkg, p.release, p.revision); reason != "" {
+		t.Fatalf("reason %q, want a cacheable key", reason)
+	}
+	if got := p.scans.Load(); got != 1 {
+		t.Fatalf("%d scans, want 1", got)
 	}
 }
 
@@ -598,27 +659,45 @@ func TestDerivedRBACCache_ARenderResponseTeachesTheVersion(t *testing.T) {
 }
 
 func TestChartUsesLookup(t *testing.T) {
+	cy := chartYAML("c")
+	setX := "x: '{{ lookup \"v1\" \"Secret\" \"\" \"\" }}'\n"
 	cases := []struct {
 		name  string
 		files map[string]string
 		want  bool
 	}{
-		{"none", map[string]string{"Chart.yaml": chartYAML("c"), "templates/cm.yaml": "kind: ConfigMap\n"}, false},
-		{"in a template", map[string]string{"Chart.yaml": chartYAML("c"), "templates/cm.yaml": `{{ $x := lookup "v1" "ConfigMap" "ns" "n" }}`}, true},
-		{"in a helper of the chart", map[string]string{"Chart.yaml": chartYAML("c"), "templates/_helpers.tpl": `{{- define "h" }}{{ lookup "v1" "Secret" "" "" }}{{ end }}`}, true},
-		{"in a comment: wide on purpose", map[string]string{"Chart.yaml": chartYAML("c"), "templates/cm.yaml": "{{/* never call lookup here */}}"}, true},
-		{"in default values", map[string]string{"Chart.yaml": chartYAML("c"), "values.yaml": "x: '{{ lookup \"v1\" \"Secret\" \"\" \"\" }}'\n"}, true},
-		{"a word that only contains it", map[string]string{"Chart.yaml": chartYAML("c"), "templates/cm.yaml": "name: lookups-table\n"}, false},
-		{"README only", map[string]string{"Chart.yaml": chartYAML("c"), "README.md": "uses lookup"}, false},
+		{"none", map[string]string{"Chart.yaml": cy, "templates/cm.yaml": "kind: ConfigMap\n"}, false},
+		{"comment only", map[string]string{"Chart.yaml": cy, "templates/cm.yaml": "{{/* never call lookup here */}}\n{{- /* lookup\n lookup */ -}}\n# lookup\nkind: ConfigMap\n"}, false},
+		{"yaml comment only", map[string]string{"Chart.yaml": cy, "templates/cm.yaml": "# lookup the thing\nkind: ConfigMap\n"}, false},
+		{"a field named lookup", map[string]string{"Chart.yaml": cy, "templates/cm.yaml": "{{ .Values.lookup }}{{ $lookup := 1 }}"}, false},
+		{"in a template", map[string]string{"Chart.yaml": cy, "templates/cm.yaml": `{{ $x := lookup "v1" "ConfigMap" "ns" "n" }}`}, true},
+		{"in a helper of the chart", map[string]string{"Chart.yaml": cy, "templates/_helpers.tpl": `{{- define "h" }}{{ lookup "v1" "Secret" "" "" }}{{ end }}`}, true},
+		{"inside range", map[string]string{"Chart.yaml": cy, "templates/cm.yaml": `{{ range .Values.l }}{{ $x := lookup "v1" "Secret" . "n" }}{{ end }}`}, true},
+		{"inside with", map[string]string{"Chart.yaml": cy, "templates/cm.yaml": `{{ with .Values.a }}{{ lookup "v1" "Secret" . "n" }}{{ end }}`}, true},
+		{"inside if/else", map[string]string{"Chart.yaml": cy, "templates/cm.yaml": `{{ if .Values.a }}x{{ else }}{{ lookup "v1" "Secret" "a" "n" }}{{ end }}`}, true},
+		{"as an argument", map[string]string{"Chart.yaml": cy, "templates/cm.yaml": `{{ include "x" (lookup "v1" "Secret" .Release.Namespace "n") }}`}, true},
+		{"in a pipeline", map[string]string{"Chart.yaml": cy, "templates/cm.yaml": `{{ (lookup "v1" "Secret" "a" "n").data | toYaml }}`}, true},
+		{"in NOTES.txt", map[string]string{"Chart.yaml": cy, "templates/NOTES.txt": `{{ lookup "v1" "Secret" "a" "n" }}`}, true},
+		{"unparseable template", map[string]string{"Chart.yaml": cy, "templates/cm.yaml": `{{ if }}{{ lookup`}, true},
+		{"unparseable, no word", map[string]string{"Chart.yaml": cy, "templates/cm.yaml": `{{ end }}`}, true},
+		{"default value with template text, no tpl", map[string]string{"Chart.yaml": cy, "templates/cm.yaml": "kind: ConfigMap\n", "values.yaml": setX}, false},
+		{"default value with template text, tpl", map[string]string{"Chart.yaml": cy, "templates/cm.yaml": "{{ tpl .Values.x . }}", "values.yaml": setX}, true},
+		{"default value with the word, tpl", map[string]string{"Chart.yaml": cy, "templates/cm.yaml": "{{ tpl .Values.x . }}", "values.yaml": "x: 'lookup'\n# lookup\n"}, false},
+		{"default value with bad template text, tpl", map[string]string{"Chart.yaml": cy, "templates/cm.yaml": "{{ tpl .Values.x . }}", "values.yaml": "x: '{{ lookup'\n"}, true},
+		{"nested default value, tpl", map[string]string{"Chart.yaml": cy, "templates/cm.yaml": "{{ tpl .Values.x . }}", "values.yaml": "x:\n  - a: '{{ lookup \"v1\" \"Secret\" \"\" \"\" }}'\n"}, true},
+		{"file rendered by tpl, tpl", map[string]string{"Chart.yaml": cy, "templates/cm.yaml": `{{ tpl (.Files.Get "c.tmpl") . }}`, "c.tmpl": `{{ lookup "v1" "Secret" "" "" }}`}, true},
+		{"file with the word, tpl", map[string]string{"Chart.yaml": cy, "templates/cm.yaml": `{{ tpl (.Files.Get "c.tmpl") . }}`, "c.tmpl": `lookup {{ .Release.Name }}`}, false},
+		{"a word that only contains it", map[string]string{"Chart.yaml": cy, "templates/cm.yaml": "name: lookups-table\n"}, false},
+		{"README only", map[string]string{"Chart.yaml": cy, "README.md": "uses {{ lookup }}"}, false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			got, err := archiveUsesLookup(bytes.NewReader(chartArchive(t, "c", tc.files, nil)))
+			got, err := archiveFacts(bytes.NewReader(chartArchive(t, "c", tc.files, nil)))
 			if err != nil {
 				t.Fatal(err)
 			}
-			if got != tc.want {
-				t.Errorf("uses lookup = %v, want %v", got, tc.want)
+			if got.Lookup != tc.want {
+				t.Errorf("uses lookup = %v, want %v", got.Lookup, tc.want)
 			}
 		})
 	}
@@ -627,20 +706,46 @@ func TestChartUsesLookup(t *testing.T) {
 		grand := chartArchive(t, "grand", map[string]string{"Chart.yaml": chartYAML("grand"), "templates/_h.tpl": `{{ lookup "v1" "Namespace" "" "x" }}`}, nil)
 		sub := chartArchive(t, "sub", map[string]string{"Chart.yaml": chartYAML("sub"), "templates/cm.yaml": "kind: ConfigMap\n"}, map[string][]byte{"grand": grand})
 		parent := chartArchive(t, "c", map[string]string{"Chart.yaml": chartYAML("c"), "templates/cm.yaml": "kind: ConfigMap\n"}, map[string][]byte{"sub": sub})
-		got, err := archiveUsesLookup(bytes.NewReader(parent))
-		if err != nil || !got {
+		got, err := archiveFacts(bytes.NewReader(parent))
+		if err != nil || !got.Lookup {
 			t.Fatalf("got %v, %v: a lookup in a subchart's helper was not found", got, err)
 		}
 	})
+	t.Run("a subchart's tpl renders the parent's default value", func(t *testing.T) {
+		sub := chartArchive(t, "sub", map[string]string{"Chart.yaml": chartYAML("sub"), "templates/cm.yaml": "{{ tpl .Values.x . }}"}, nil)
+		parent := chartArchive(t, "c", map[string]string{"Chart.yaml": chartYAML("c"), "values.yaml": "sub:\n  x: '{{ lookup \"v1\" \"Secret\" \"\" \"\" }}'\n"}, map[string][]byte{"sub": sub})
+		got, err := archiveFacts(bytes.NewReader(parent))
+		if err != nil || !got.Lookup || !got.Tpl {
+			t.Fatalf("got %+v, %v, want Lookup and Tpl", got, err)
+		}
+	})
 	t.Run("the same chart without it", func(t *testing.T) {
-		grand := chartArchive(t, "grand", map[string]string{"Chart.yaml": chartYAML("grand"), "templates/_h.tpl": `{{ define "x" }}ok{{ end }}`}, nil)
+		grand := chartArchive(t, "grand", map[string]string{"Chart.yaml": chartYAML("grand"), "templates/_h.tpl": `{{ define "x" }}ok{{ end }}{{/* lookup */}}`}, nil)
 		sub := chartArchive(t, "sub", map[string]string{"Chart.yaml": chartYAML("sub"), "templates/cm.yaml": "kind: ConfigMap\n"}, map[string][]byte{"grand": grand})
 		parent := chartArchive(t, "c", map[string]string{"Chart.yaml": chartYAML("c"), "templates/cm.yaml": "kind: ConfigMap\n"}, map[string][]byte{"sub": sub})
-		got, err := archiveUsesLookup(bytes.NewReader(parent))
-		if err != nil || got {
+		got, err := archiveFacts(bytes.NewReader(parent))
+		if err != nil || got.Lookup {
 			t.Fatalf("got %v, %v, want false", got, err)
 		}
 	})
+}
+
+func TestValuesCallLookup(t *testing.T) {
+	for name, tc := range map[string]struct {
+		raw  string
+		want bool
+	}{
+		"the word":         {`{"a":"lookup"}`, false},
+		"a comment":        {`{"a":"{{/* lookup */}}"}`, false},
+		"a call":           {`{"a":{"b":["x","{{ lookup \"v1\" \"Secret\" \"\" \"\" }}"]}}`, true},
+		"broken text":      {`{"a":"{{ lookup"}`, true},
+		"undecodable":      {`{{`, true},
+		"template no call": {`{"a":"{{ .Release.Name }}"}`, false},
+	} {
+		if got := valuesCallLookup([]byte(tc.raw)); got != tc.want {
+			t.Errorf("%s: %v, want %v", name, got, tc.want)
+		}
+	}
 }
 
 // The real scanner, through the real fetch: a chart served over HTTP is scanned once and memoised.
@@ -663,7 +768,7 @@ func TestChartLookupScanner_FetchesAndScansAChart(t *testing.T) {
 	s := newChartLookupScanner()
 	for url, want := range map[string]bool{srv.URL + "/with-1.0.0.tgz": true, srv.URL + "/plain-1.0.0.tgz": false} {
 		pkg := &archive.Info{URL: url, Version: "1.0.0", Repo: "c"}
-		got, err := s.usesLookup(context.Background(), pkg)
+		got, err := s.usesLookup(context.Background(), pkg, nil)
 		if err != nil {
 			t.Skipf("cannot fetch from a loopback server here (%v); the archive scan is covered by TestChartUsesLookup", err)
 		}
@@ -671,7 +776,7 @@ func TestChartLookupScanner_FetchesAndScansAChart(t *testing.T) {
 			t.Errorf("%s: uses lookup = %v, want %v", url, got, want)
 		}
 		before := fetched.Load()
-		_, _ = s.usesLookup(context.Background(), pkg)
+		_, _ = s.usesLookup(context.Background(), pkg, nil)
 		if fetched.Load() != before {
 			t.Errorf("%s: scanned again on the second ask", url)
 		}

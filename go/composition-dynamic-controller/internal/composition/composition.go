@@ -2048,16 +2048,6 @@ func (h *handler) applyDerivedRBACWith(ctx context.Context, mg *unstructured.Uns
 	cached := use != nil && h.derivedRBAC.enabled()
 	if cached {
 		key, reason = h.derivedRBACKeyFor(ctx, mg, pkg, releaseName, use.revision)
-		if reason == "" {
-			// Once per chart identity, not per pass. Unknown is "asks", never "no lookup".
-			switch uses, err := h.derivedRBAC.lookups.usesLookup(ctx, pkg); {
-			case err != nil:
-				xcontext.Logger(ctx).Debug("Could not scan the chart for `lookup`; asking chart-inspector", "error", err.Error())
-				reason = rbacDecisionUnscanned
-			case uses:
-				reason = rbacDecisionLookup
-			}
-		}
 		cacheable = reason == ""
 	}
 	if cacheable {
