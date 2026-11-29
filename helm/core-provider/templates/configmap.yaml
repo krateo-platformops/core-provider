@@ -27,6 +27,13 @@ data:
   {{- include "core-provider.ownershipLeaseEnv" . | nindent 2 }}
   # #414: false is a dry run; core-provider logs the bindings it would remove.
   CORE_PROVIDER_REMOVE_DANGLING_CONTROLLER_RBAC: "{{ .Values.danglingControllerRBAC.remove }}"
+  {{- /* #402: the typed credentialUse switch. An explicit env key wins, rendered once (below), never twice. This chart does NOT create the index namespace; the installer does, when this is on. */}}
+  {{- if not (hasKey (.Values.env | default dict) "CORE_PROVIDER_CREDENTIAL_USE") }}
+  CORE_PROVIDER_CREDENTIAL_USE: {{ .Values.credentialUse.enabled | default false | quote }}
+  {{- end }}
+  {{- if not (hasKey (.Values.env | default dict) "CORE_PROVIDER_CREDENTIAL_USE_INDEX_NAMESPACE") }}
+  CORE_PROVIDER_CREDENTIAL_USE_INDEX_NAMESPACE: {{ .Values.credentialUse.indexNamespace | default "krateo-credential-use" | quote }}
+  {{- end }}
   {{- range $key, $value := .Values.env }}
   {{ $key }}: {{ $value | quote }}
   {{- end }}
