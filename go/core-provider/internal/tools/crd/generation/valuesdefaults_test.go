@@ -57,7 +57,7 @@ func genWith(t *testing.T, schemaJSON, valuesJSON string) (*apiextensionsv1.JSON
 	if err != nil {
 		t.Fatal(err)
 	}
-	invalid := ApplyValuesDefaults(crd, decodeValues(t, valuesJSON))
+	invalid := ApplyValuesDefaults(crd, decodeValues(t, valuesJSON), []byte(schemaJSON))
 	spec := crd.Spec.Versions[0].Schema.OpenAPIV3Schema.Properties["spec"]
 	return &spec, invalid
 }
@@ -87,12 +87,14 @@ func TestApplyValuesDefaults_Rules(t *testing.T) {
 		t.Fatalf("invalid = %v", invalid)
 	}
 	for _, c := range []struct{ path, want, rule string }{
-		{"restdefinitions.quota.enabled", "true", "rule 1: nova's case, schema false, values.yaml true"},
+		{"restdefinitions.quota.enabled", "true", "rule 1: nova's case, schema false, values.yaml true: replaced"},
 		{"restdefinitions.group.enabled", "<none>", "rule 2: schema default, no values.yaml key"},
-		{"replicas", "3", "rule 1: no schema default, values.yaml value"},
-		{"labels", `{"a":"b"}`, "rule 1: map"},
-		{"tags", `["x","y"]`, "rule 1: list"},
-		{"restdefinitions.quota", "{}", "rule 4: kept, a descendant is defaulted"},
+		// selfservice (2.13.137): values.yaml sets these and the schema declares no default, so the CRD
+		// must not add one; a has()-style CEL rule would see the field on every CR.
+		{"replicas", "<none>", "rule 3: no schema default, values.yaml value: NOT added"},
+		{"labels", "<none>", "rule 3: map with no schema default: NOT added"},
+		{"tags", "<none>", "rule 3: list with no schema default: NOT added"},
+		{"restdefinitions.quota", "{}", "rule 4: kept, a descendant is replaced"},
 		{"restdefinitions", "{}", "rule 4: kept, nested two deep"},
 		{"restdefinitions.group", "<none>", "rule 4: dropped, no defaulted descendant"},
 		{"plain", "<none>", "rule 4: dropped, no defaulted descendant"},
@@ -109,6 +111,86 @@ func TestApplyValuesDefaults_Rules(t *testing.T) {
 	if _, ok := spec.Properties["unknownKey"]; ok {
 		t.Errorf("rule 3: a values.yaml key with no schema property must not appear in the CRD")
 	}
+}
+
+// replaceSchema declares a default on a scalar, a list and a map; values.yaml disagrees with each.
+const replaceSchema = `{"type":"object","properties":{
+  "replicas":{"type":"integer","default":1},
+  "labels":{"type":"object","additionalProperties":{"type":"string"},"default":{}},
+  "tags":{"type":"array","items":{"type":"string"},"default":[]},
+  "flag":{"type":"boolean","default":false}}}`
+
+// A schema default of every shape is REPLACED by values.yaml's value.
+func TestApplyValuesDefaults_ReplacesADeclaredDefault(t *testing.T) {
+	spec, invalid := genWith(t, replaceSchema, `{"replicas":3,"labels":{"a":"b"},"tags":["x","y"],"flag":true}`)
+	if len(invalid) != 0 {
+		t.Fatalf("invalid = %v", invalid)
+	}
+	for path, want := range map[string]string{"replicas": "3", "labels": `{"a":"b"}`, "tags": `["x","y"]`, "flag": "true"} {
+		if got := def(t, spec, path); got != want {
+			t.Errorf("default at %q = %s, want %s (replaced)", path, got, want)
+		}
+	}
+}
+
+// No schema default, values.yaml true: NO default, at any depth (the selfservice vcluster / global case).
+func TestApplyValuesDefaults_NeverAddsADefault(t *testing.T) {
+	const s = `{"type":"object","properties":{"flag":{"type":"boolean"},"free":{"type":"object"},"vcluster":{"type":"object","properties":{"enabled":{"type":"boolean"},"sync":{"type":"object","properties":{"nodes":{"type":"boolean"}}}}}}}`
+	spec, invalid := genWith(t, s, `{"flag":true,"free":{"a":1},"vcluster":{"enabled":true,"sync":{"nodes":true}}}`)
+	if len(invalid) != 0 {
+		t.Fatalf("invalid = %v", invalid)
+	}
+	for _, p := range []string{"", "flag", "free", "vcluster", "vcluster.enabled", "vcluster.sync", "vcluster.sync.nodes"} {
+		if got := def(t, spec, p); got != "<none>" {
+			t.Errorf("default at %q = %s, want none: the schema declared none", p, got)
+		}
+	}
+}
+
+// A schema default with no values.yaml key, and one whose values.yaml key is null: dropped.
+func TestApplyValuesDefaults_SchemaDefaultWithoutValuesKeyIsDropped(t *testing.T) {
+	const s = `{"type":"object","properties":{"a":{"type":"boolean","default":true},"b":{"type":"boolean","default":true}}}`
+	spec, _ := genWith(t, s, `{"b":null}`)
+	for _, p := range []string{"a", "b"} {
+		if got := def(t, spec, p); got != "<none>" {
+			t.Errorf("default at %q = %s, want none", p, got)
+		}
+	}
+}
+
+// An object with no schema default whose children values.yaml sets: no `default: {}` on it and no
+// defaults below. A sibling object whose child the schema DOES default keeps its `{}`.
+func TestApplyValuesDefaults_ObjectWithoutSchemaDefaultGetsNoEmptyDefault(t *testing.T) {
+	const s = `{"type":"object","properties":{
+	  "plain":{"type":"object","properties":{"a":{"type":"string"},"inner":{"type":"object","properties":{"b":{"type":"integer"}}}}},
+	  "defaulted":{"type":"object","properties":{"c":{"type":"integer","default":1}}}}}`
+	spec, _ := genWith(t, s, `{"plain":{"a":"x","inner":{"b":2}},"defaulted":{"c":5}}`)
+	for p, want := range map[string]string{
+		"plain": "<none>", "plain.a": "<none>", "plain.inner": "<none>", "plain.inner.b": "<none>",
+		"defaulted": "{}", "defaulted.c": "5",
+	} {
+		if got := def(t, spec, p); got != want {
+			t.Errorf("default at %q = %s, want %s", p, got, want)
+		}
+	}
+}
+
+// A chart that declares no defaults gets a spec with none at any depth, whatever values.yaml holds:
+// the CRD is crdgen's render (the 2.13.136 generator) with its `default: {}` removed where nothing
+// below it is defaulted.
+func TestApplyValuesDefaults_NoSchemaDefaultsMeansNoDefaultsAtAnyDepth(t *testing.T) {
+	const bare = `{"type":"object","properties":{"restdefinitions":{"type":"object","properties":{"quota":{"type":"object","properties":{"enabled":{"type":"boolean"}}}}},"replicas":{"type":"integer"}}}`
+	spec, _ := genWith(t, bare, novaValues)
+	var walk func(n *apiextensionsv1.JSONSchemaProps, path string)
+	walk = func(n *apiextensionsv1.JSONSchemaProps, path string) {
+		if n.Default != nil {
+			t.Errorf("default %s at %q, want none", n.Default.Raw, path)
+		}
+		for k, c := range n.Properties {
+			walk(&c, path+"."+k)
+		}
+	}
+	walk(spec, "")
 }
 
 func TestApplyValuesDefaults_NoValuesYaml(t *testing.T) {
@@ -138,7 +220,7 @@ func TestApplyValuesDefaults_InvalidValueIsNotADefault(t *testing.T) {
 }
 
 func TestApplyValuesDefaults_ObjectWithRequiredGetsNoEmptyDefault(t *testing.T) {
-	const s = `{"type":"object","properties":{"db":{"type":"object","required":["host"],"properties":{"host":{"type":"string"},"port":{"type":"integer"}}}}}`
+	const s = `{"type":"object","properties":{"db":{"type":"object","required":["host"],"properties":{"host":{"type":"string"},"port":{"type":"integer","default":1}}}}}`
 	spec, _ := genWith(t, s, `{"db":{"host":"h","port":5432}}`)
 	if got := def(t, spec, "db.port"); got != "5432" {
 		t.Fatalf("db.port = %s", got)
@@ -172,5 +254,30 @@ func TestDescribeDifferences_IsBounded(t *testing.T) {
 	got := DescribeDifferences(d, 10)
 	if !strings.HasSuffix(got, "; +3 more") || strings.Count(got, "schema default") != 10 {
 		t.Fatalf("got %q", got)
+	}
+}
+
+// An object the AUTHOR gave a default keeps what crdgen gave it (`{}`) when values.yaml has the key,
+// and loses it when values.yaml has none (rule 2, as for a leaf).
+func TestApplyValuesDefaults_ObjectWithAnAuthoredDefault(t *testing.T) {
+	const s = `{"type":"object","properties":{"o":{"type":"object","default":{},"properties":{"x":{"type":"string"}}}}}`
+	crd, err := GenerateCRD([]byte(s), schema.GroupVersionKind{Group: "test.krateo.io", Version: "v1", Kind: "Nova"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sp := crd.Spec.Versions[0].Schema.OpenAPIV3Schema.Properties["spec"]
+	if sp.Properties["o"].Default == nil {
+		t.Fatalf("premise: crdgen must keep the author's default on o")
+	}
+	withKey, _ := genWith(t, s, `{"o":{"x":"y"}}`)
+	if got := def(t, withKey, "o"); got != "{}" {
+		t.Errorf("values.yaml has o: default = %s, want {}", got)
+	}
+	if got := def(t, withKey, "o.x"); got != "<none>" {
+		t.Errorf("o.x has no schema default: default = %s, want none", got)
+	}
+	withoutKey, _ := genWith(t, s, `{"other":1}`)
+	if got := def(t, withoutKey, "o"); got != "<none>" {
+		t.Errorf("values.yaml has no o: default = %s, want none", got)
 	}
 }

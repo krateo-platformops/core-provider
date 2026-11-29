@@ -17,8 +17,9 @@ import (
 const maxDefaultDifferencesInMessage = 10
 
 // generatedFromChart is the CRD for a chart (#686): crdgen's render of its values.schema.json, with
-// every default then taken from its values.yaml (crdutils.ApplyValuesDefaults), so a Composition
-// and a `helm install` of the chart agree by construction. Every place that generates a CRD for a
+// every default the schema declares replaced by its values.yaml value, and none added
+// (crdutils.ApplyValuesDefaults), so a Composition and a `helm install` of the chart agree by
+// construction. Every place that generates a CRD for a
 // definition goes through here, so the served CRD, the one Create applies and the one Update applies
 // cannot disagree about defaults.
 //
@@ -32,7 +33,7 @@ func generatedFromChart(spec chart.SpecSchemaResult, gvk schema.GroupVersionKind
 	if err != nil {
 		return crdutils.Generated{}, nil, err
 	}
-	return g, crdutils.ApplyValuesDefaults(g.CRD, spec.Values), nil
+	return g, crdutils.ApplyValuesDefaults(g.CRD, spec.Values, spec.Bytes), nil
 }
 
 // crdFromChart is generatedFromChart for the callers that need only the CRD.
