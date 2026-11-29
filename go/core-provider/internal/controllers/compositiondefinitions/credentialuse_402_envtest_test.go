@@ -17,6 +17,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	eventsv1 "k8s.io/api/events/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
+	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
@@ -75,6 +76,21 @@ type cu402 struct {
 // options.
 func startCU402(t *testing.T, indexNS bool, edit func(*env644, *CredentialUseOptions)) *cu402 {
 	t.Helper()
+	return startCU402With(t, indexNS, func(e *env644) *CredentialUseOptions {
+		cu := &CredentialUseOptions{
+			ServiceAccount: "core-provider", ServiceAccountNamespace: self642NS,
+			Resync: 300 * time.Millisecond, GrantWait: 2 * time.Second,
+		}
+		if edit != nil {
+			edit(e, cu)
+		}
+		return cu
+	})
+}
+
+// startCU402With is startCU402 with the options built by the caller: nil is credential-use off.
+func startCU402With(t *testing.T, indexNS bool, build func(*env644) *CredentialUseOptions) *cu402 {
+	t.Helper()
 	_ = apis.AddToScheme(clientgoscheme.Scheme) // the event recorders build their references with it, as main.go does
 	e := start644(t)
 	if indexNS {
@@ -104,13 +120,7 @@ func startCU402(t *testing.T, indexNS bool, edit func(*env644, *CredentialUseOpt
 	if err != nil {
 		t.Fatal(err)
 	}
-	cu := &CredentialUseOptions{
-		ServiceAccount: "core-provider", ServiceAccountNamespace: self642NS,
-		Resync: 300 * time.Millisecond, GrantWait: 2 * time.Second,
-	}
-	if edit != nil {
-		edit(e, cu)
-	}
+	cu := build(e)
 	if err := Setup(mgr, Options{
 		LeaseTimings: envtestLeaseTimings,
 		ControllerOptions: controller.Options{
@@ -597,4 +607,82 @@ func TestEnvtest_402_DeleteOfAHeldSecret(t *testing.T) {
 		_, err := c.getSecret(self642CDNS, "chart-pw")
 		return apierrors.IsNotFound(err)
 	})
+}
+
+// Dormant by default: with the switch at its default, a definition naming a Secret produces NOTHING of
+// credential-use, with the index namespace present (so only the switch can be the reason), and reconciles
+// exactly as before.
+func TestEnvtest_402_DormantByDefault(t *testing.T) {
+	c := startCU402With(t, true, func(*env644) *CredentialUseOptions {
+		return CredentialUseFor(CredentialUseDefault, cuNS, "core-provider", self642NS)
+	})
+	c.secret(self642CDNS, "chart-pw")
+	nn := c.define("dormant", self642CDNS, "chart-pw")
+	c.until("established", func() bool { return c.established(nn) })
+	c.until("Ready", func() bool {
+		cd := &compositiondefinitionsv1alpha1.CompositionDefinition{}
+		return c.e.c.cl.Get(context.Background(), nn, cd) == nil && cd.GetCondition(rtv1.TypeReady).Status == metav1.ConditionTrue
+	})
+	// Several poll intervals (3s): whatever a tracker would have written by now, it would have.
+	time.Sleep(10 * time.Second)
+
+	ctx := context.Background()
+	if s, err := c.getSecret(self642CDNS, "chart-pw"); err != nil || len(s.Finalizers) != 0 || s.Labels[credentialuse.LabelHeld] != "" {
+		t.Errorf("the Secret must be untouched: %v finalizers=%v labels=%v", err, s.Finalizers, s.Labels)
+	}
+	if err := c.e.c.cl.Get(ctx, types.NamespacedName{Name: CredentialUseRoleName}, &rbacv1.ClusterRole{}); !apierrors.IsNotFound(err) {
+		t.Errorf("no ClusterRole %s may exist: %v", CredentialUseRoleName, err)
+	}
+	if err := c.e.c.cl.Get(ctx, types.NamespacedName{Name: CredentialUseRoleName}, &rbacv1.ClusterRoleBinding{}); !apierrors.IsNotFound(err) {
+		t.Errorf("no ClusterRoleBinding %s may exist: %v", CredentialUseRoleName, err)
+	}
+	hasCU := func(m map[string]string) []string {
+		var out []string
+		for k := range m {
+			if strings.HasPrefix(k, credentialuse.Domain+"/") || strings.HasPrefix(k, "credential-use.") {
+				out = append(out, k)
+			}
+		}
+		return out
+	}
+	cd := &compositiondefinitionsv1alpha1.CompositionDefinition{}
+	if err := c.e.c.cl.Get(ctx, nn, cd); err != nil {
+		t.Fatal(err)
+	}
+	if got := hasCU(cd.Annotations); len(got) != 0 {
+		t.Errorf("the definition carries credential-use annotations: %v", got)
+	}
+	for _, f := range cd.Finalizers {
+		if strings.HasPrefix(f, "credential-use.") {
+			t.Errorf("the definition carries %s", f)
+		}
+	}
+	crd := &apiextensionsv1.CustomResourceDefinition{}
+	if err := c.e.c.cl.Get(ctx, types.NamespacedName{Name: "compositiondefinitions.core.krateo.io"}, crd); err != nil {
+		t.Fatal(err)
+	}
+	if got := hasCU(crd.Annotations); len(got) != 0 {
+		t.Errorf("the CRD carries credential-use annotations: %v", got)
+	}
+	var l corev1.ConfigMapList
+	if err := c.e.c.cl.List(ctx, &l, client.InNamespace(cuNS)); err != nil {
+		t.Fatal(err)
+	}
+	for _, cm := range l.Items {
+		if cm.Name != "kube-root-ca.crt" {
+			t.Errorf("no index ConfigMap may exist: found %s in %s", cm.Name, cuNS)
+		}
+	}
+	var evs eventsv1.EventList
+	if err := c.e.c.cl.List(ctx, &evs); err != nil {
+		t.Fatal(err)
+	}
+	for _, ev := range evs.Items {
+		if ev.Reason == EventReasonCredentialUseUnavailable || strings.HasPrefix(ev.Reason, "Credential") {
+			t.Errorf("unexpected credential-use event %s on %s", ev.Reason, ev.Regarding.Name)
+		}
+	}
+	if got := c.outcomes(time.Time{}); len(got) != 0 {
+		t.Errorf("no credentialuse.acquire span event may exist: %v", got)
+	}
 }

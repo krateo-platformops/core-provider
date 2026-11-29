@@ -108,8 +108,8 @@ func run() int {
 	healthProbePort := flag.Int("health-probe-port", env.Int(fmt.Sprintf("%s_HEALTH_PROBE_PORT", envVarPrefix), 8081),
 		"The port serving /healthz (liveness: the process answers) and /readyz (readiness: the manager's informers have completed their first successful list). 0 disables both.")
 
-	credentialUse := flag.Bool("credential-use", env.Bool(fmt.Sprintf("%s_CREDENTIAL_USE", envVarPrefix), true),
-		"Hold the Secret a CompositionDefinition's chart credentials name with provider-runtime's credential-use finalizer (core-provider#402). It is left off, and reported, while the index namespace does not exist.")
+	credentialUse := flag.Bool("credential-use", env.Bool(fmt.Sprintf("%s_CREDENTIAL_USE", envVarPrefix), compositiondefinitions.CredentialUseDefault),
+		"Off by default until proven on a real cluster (#402); set true to enable. Hold the Secret a CompositionDefinition's chart credentials name with provider-runtime's credential-use finalizer (core-provider#402). It is left off, and reported, while the index namespace does not exist.")
 	credentialUseNamespace := flag.String("credential-use-index-namespace", env.String(fmt.Sprintf("%s_CREDENTIAL_USE_INDEX_NAMESPACE", envVarPrefix), compositiondefinitions.CredentialUseIndexNamespace),
 		"The namespace installer creates for credential-use's index ConfigMap. No CompositionDefinition may live in it.")
 	flag.Parse()
@@ -320,14 +320,8 @@ func run() int {
 	if !hasActor {
 		log.Info("POD_NAMESPACE or POD_SERVICE_ACCOUNT is unset: audit records will name no actor and be marked incomplete")
 	}
-	var credentialUseOpts *compositiondefinitions.CredentialUseOptions
-	if *credentialUse {
-		credentialUseOpts = &compositiondefinitions.CredentialUseOptions{
-			IndexNamespace:          *credentialUseNamespace,
-			ServiceAccount:          os.Getenv("POD_SERVICE_ACCOUNT"),
-			ServiceAccountNamespace: os.Getenv("POD_NAMESPACE"),
-		}
-	}
+	credentialUseOpts := compositiondefinitions.CredentialUseFor(*credentialUse, *credentialUseNamespace,
+		os.Getenv("POD_SERVICE_ACCOUNT"), os.Getenv("POD_NAMESPACE"))
 	if err := compositiondefinitions.Setup(mgr, compositiondefinitions.Options{
 		CredentialUse:      credentialUseOpts,
 		LeaseTimings:       leaseTimings,

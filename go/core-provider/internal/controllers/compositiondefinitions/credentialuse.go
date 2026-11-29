@@ -57,6 +57,19 @@ const (
 	EventReasonCredentialUseUnavailable = "CredentialUseUnavailable"
 )
 
+// CredentialUseDefault is the default of the switch (--credential-use, CORE_PROVIDER_CREDENTIAL_USE): off
+// until the hold is proven on a real cluster (#402). Set true to enable. Off, Setup does nothing of
+// credential-use: no tracker, no informer, no ClusterRole, no event.
+const CredentialUseDefault = false
+
+// CredentialUseFor is Options.CredentialUse for the switch: nil when it is off.
+func CredentialUseFor(on bool, indexNamespace, serviceAccount, serviceAccountNamespace string) *CredentialUseOptions {
+	if !on {
+		return nil
+	}
+	return &CredentialUseOptions{IndexNamespace: indexNamespace, ServiceAccount: serviceAccount, ServiceAccountNamespace: serviceAccountNamespace}
+}
+
 // CredentialUseOptions turn the Secret hold on. nil in Options leaves it off.
 type CredentialUseOptions struct {
 	// IndexNamespace defaults to CredentialUseIndexNamespace.
