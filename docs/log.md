@@ -139,3 +139,17 @@ the upstream roadmap and set the direction for everything below.
   absent from `Reads` is read too, never taken as healthy or absent. `Reads` carries Secret data and is never
   logged. Measured on envtest (Deployment, ConfigMap, CR, ClusterRole): 5 reads per child per pass before, 1 after.
   Attribute the rollup's reads with `composition_health_rollup_reads_total{source=reused|get}`.
+
+## #402 fix 2 (credential-use) withdrawn (2026-11-29)
+
+- **core-provider no longer holds the Secret a definition's chart credentials name** (revert of #711's and #716's
+  credential-use, decided 2026-11-29). By provider-runtime v1.22.0's design (docs/design-credential-use-finalizer.md §5), a
+  pull Secret deleted in a live namespace is released after DeletionGrace (60 s) even while definitions name it, to keep
+  delete-and-recreate rotation working. #409 (2.13.77) already made a definition's Delete independent of its chart and
+  Secret. What credential-use still protected, the Secret's namespace being deleted while a definition uses it, does not
+  justify its lifecycle cost: finalizers on Secrets, a self-granted ClusterRole, a Disown-first off procedure (otherwise
+  the Secrets are left undeletable), and a crash-loop with OTel off found by acmp's real-cluster proof. No cluster ever
+  enabled it. Removed: the `--credential-use` / `--credential-use-index-namespace` flags, `credentialUse.*` chart values,
+  the `CredentialUseUnavailable` event, the `core-provider-credential-use` ClusterRole, and the namespaces `list`/`watch` in
+  the chart ClusterRole. Kept: the provider-runtime v1.22.0 bump (without a `CredentialRefsProvider` the runtime does
+  nothing credential-use).

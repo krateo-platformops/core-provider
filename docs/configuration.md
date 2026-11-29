@@ -30,7 +30,6 @@ from.
 | `strategy` | `{}` | The engine Deployment's strategy. Empty: not rendered, so Kubernetes' default applies (the new pod starts beside the old one, which needs room for one more pod). `rollingUpdate: {maxSurge: 0, maxUnavailable: 1}` replaces the pod in place, which fits a full pod quota; a new pod that cannot start then leaves no engine running. |
 | `priorityClassName` | `""` | PriorityClass of the engine's pod. Empty: not rendered. The class must exist. It does not bypass a `ResourceQuota`. |
 | `env` | `CORE_PROVIDER_DEBUG: "false"` | Extra engine env, rendered into the env ConfigMap. |
-| `env.CORE_PROVIDER_CREDENTIAL_USE` (flag `--credential-use`) | unset = `false` | Hold the Secret a definition's `spec.chart.credentials.passwordRef` names with provider-runtime's credential-use finalizer (#402). **Off by default until proven on a real cluster (#402); set `"true"` to enable.** On, it needs the namespace `krateo-credential-use` (installer; override with `CORE_PROVIDER_CREDENTIAL_USE_INDEX_NAMESPACE`); without it the hold stays off, logged at startup and as a `CredentialUseUnavailable` Warning event on each definition that names a Secret. Off, nothing of it runs: no finalizer, no `core-provider-credential-use` ClusterRole or binding, no annotation, no index, no event. |
 
 ## OpenTelemetry (`otel.*`) — engine AND every CDC
 
