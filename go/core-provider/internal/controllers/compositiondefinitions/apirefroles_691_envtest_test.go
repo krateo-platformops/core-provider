@@ -287,10 +287,17 @@ func TestApiRefRoles691Envtest(t *testing.T) {
 
 	// SNOWPLOW DOWN: cannot determine is not empty. A composition leaves and another arrives while it
 	// is down: no Role is deleted and none is written from half an answer.
+	//
+	// The arrival is created FIRST. With zero compositions left the plan needs no /rbac call at all, so
+	// it is complete and empty, and pruning team-b's Role is correct: the composition really is gone and
+	// a successful LIST said so. Deleting c2 first lets the reconcile its deletion triggers run in that
+	// window, before c4 exists, and the test then observes a correct prune (the intermittent failure
+	// this ordering removes). While c4 is listed its answer is not cached and snowplow is down, so the
+	// plan cannot be determined, which is the case under test.
 	sp.status.Store(http.StatusServiceUnavailable)
 	before := sp.calls.Load()
-	deleteComposition("team-b", "c2")
 	composition("team-c", "c4")
+	deleteComposition("team-b", "c2")
 	eventually691(t, "the reconciler tried and was refused", func() bool { return sp.calls.Load() >= before+2 })
 	time.Sleep(3 * time.Second)
 	if got := namespacesWithRoles(); !same(got, []string{"team-b"}) {
