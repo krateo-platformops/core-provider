@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/krateo-platformops/core-provider/internal/tools/objects"
+	"helm.sh/helm/v3/pkg/chart"
 	"helm.sh/helm/v3/pkg/chart/loader"
 	"helm.sh/helm/v3/pkg/chartutil"
 	"helm.sh/helm/v3/pkg/engine"
@@ -70,15 +71,35 @@ func splitNotes(chartName string, files map[string]string) (map[string]string, s
 // manifests and its rendered NOTES.txt ("" when it has none).
 func renderChartWithNotes(t *testing.T, chartDir string, overrides map[string]any) (map[string]string, string) {
 	t.Helper()
-	shippedChart := chartDir
+	chrt := loadChartWithVersions(t, chartDir)
+	caps := chartutil.DefaultCapabilities.Copy()
+	// The chart's own floor (Chart.yaml kubeVersion).
+	caps.KubeVersion = chartutil.KubeVersion{Version: "v1.36.0", Major: "1", Minor: "36"}
+	// ToRenderValues also validates the values against values.schema.json.
+	vals, err := chartutil.ToRenderValues(chrt, overrides,
+		chartutil.ReleaseOptions{Name: "core-provider", Namespace: "krateo-system", IsInstall: true}, caps)
+	if err != nil {
+		t.Fatalf("values for the shipped chart: %v", err)
+	}
+	out, err := engine.Render(chrt, vals)
+	if err != nil {
+		t.Fatalf("rendering the shipped chart: %v", err)
+	}
+	return splitNotes(chrt.Name(), out)
+}
+
+// loadChartWithVersions loads the chart at chartDir from a copy whose Chart.yaml placeholders are
+// substituted, so the loader's own validation accepts it.
+func loadChartWithVersions(t *testing.T, chartDir string) *chart.Chart {
+	t.Helper()
 	// The chart carries the release workflow's placeholders (CHART_VERSION / APP_VERSION), which are
 	// not valid semver. Substitute them in a copy, exactly as the lint workflow does.
 	dir := t.TempDir()
-	err := filepath.WalkDir(shippedChart, func(p string, d fs.DirEntry, err error) error {
+	err := filepath.WalkDir(chartDir, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
-		rel, err := filepath.Rel(shippedChart, p)
+		rel, err := filepath.Rel(chartDir, p)
 		if err != nil {
 			return err
 		}
@@ -102,20 +123,7 @@ func renderChartWithNotes(t *testing.T, chartDir string, overrides map[string]an
 	if err != nil {
 		t.Fatalf("loading the shipped chart: %v", err)
 	}
-	caps := chartutil.DefaultCapabilities.Copy()
-	// The chart's own floor (Chart.yaml kubeVersion).
-	caps.KubeVersion = chartutil.KubeVersion{Version: "v1.36.0", Major: "1", Minor: "36"}
-	// ToRenderValues also validates the values against values.schema.json.
-	vals, err := chartutil.ToRenderValues(chrt, overrides,
-		chartutil.ReleaseOptions{Name: "core-provider", Namespace: "krateo-system", IsInstall: true}, caps)
-	if err != nil {
-		t.Fatalf("values for the shipped chart: %v", err)
-	}
-	out, err := engine.Render(chrt, vals)
-	if err != nil {
-		t.Fatalf("rendering the shipped chart: %v", err)
-	}
-	return splitNotes(chrt.Name(), out)
+	return chrt
 }
 
 // mountedTemplate returns the file core-provider would read from the mounted ConfigMap rendered by
@@ -318,5 +326,92 @@ func TestShippedCoreProviderDeployment_ProbesTheHealthEndpoints(t *testing.T) {
 	}
 	if got := cm.Data["CORE_PROVIDER_HEALTH_PROBE_PORT"]; got != strconv.Itoa(int(port)) {
 		t.Errorf("core-provider is told to serve probes on %q, but the probes reach port %d", got, port)
+	}
+}
+
+// renderCoreProviderConfigMap renders the shipped chart and returns core-provider's own ConfigMap,
+// both decoded and as raw text (to count how many times a key is rendered).
+func renderCoreProviderConfigMap(t *testing.T, overrides map[string]any) (corev1.ConfigMap, string) {
+	t.Helper()
+	raw := renderShippedChart(t, overrides)["core-provider/templates/configmap.yaml"]
+	var cm corev1.ConfigMap
+	if err := yaml.Unmarshal([]byte(raw), &cm); err != nil {
+		t.Fatalf("decoding core-provider's ConfigMap: %v", err)
+	}
+	return cm, raw
+}
+
+// #402: the typed credentialUse values reach the ConfigMap, once each, and the ConfigMap is the one
+// the core-provider container reads through envFrom (so the key is not set and then ignored).
+func TestShippedCoreProvider_CredentialUseValues(t *testing.T) {
+	const useKey, nsKey = "CORE_PROVIDER_CREDENTIAL_USE", "CORE_PROVIDER_CREDENTIAL_USE_INDEX_NAMESPACE"
+	for name, tc := range map[string]struct {
+		values          map[string]any
+		wantUse, wantNS string
+	}{
+		"default":         {nil, "false", "krateo-credential-use"},
+		"enabled":         {map[string]any{"credentialUse": map[string]any{"enabled": true}}, "true", "krateo-credential-use"},
+		"index namespace": {map[string]any{"credentialUse": map[string]any{"indexNamespace": "x"}}, "false", "x"},
+		// An explicit env key wins over the typed value, and is rendered once (the #469 rule).
+		"env wins for the switch": {map[string]any{
+			"credentialUse": map[string]any{"enabled": false},
+			"env":           map[string]any{useKey: "true"},
+		}, "true", "krateo-credential-use"},
+		"env wins for the namespace": {map[string]any{
+			"credentialUse": map[string]any{"indexNamespace": "typed"},
+			"env":           map[string]any{nsKey: "from-env"},
+		}, "false", "from-env"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			cm, raw := renderCoreProviderConfigMap(t, tc.values)
+			for key, want := range map[string]string{useKey: tc.wantUse, nsKey: tc.wantNS} {
+				if got := cm.Data[key]; got != want {
+					t.Errorf("%s = %q, want %q", key, got, want)
+				}
+				// "\n  KEY:" with the trailing colon, so the switch's name does not match the namespace key.
+				if n := strings.Count(raw, "\n  "+key+":"); n != 1 {
+					t.Errorf("%s rendered %d times, want exactly once:\n%s", key, n, raw)
+				}
+			}
+		})
+	}
+
+	// The wiring: core-provider's container reads this very ConfigMap through envFrom.
+	manifests := renderShippedChart(t, nil)
+	var dep appsv1.Deployment
+	if err := yaml.Unmarshal([]byte(manifests["core-provider/templates/deployment.yaml"]), &dep); err != nil {
+		t.Fatalf("decoding core-provider's Deployment: %v", err)
+	}
+	cm, _ := renderCoreProviderConfigMap(t, nil)
+	found := false
+	for _, ef := range controllerContainer(t, dep).EnvFrom {
+		if ef.ConfigMapRef != nil && ef.ConfigMapRef.Name == cm.Name {
+			found = true
+		}
+	}
+	if !found {
+		t.Errorf("the core-provider container does not envFrom its ConfigMap %q", cm.Name)
+	}
+}
+
+// The values schema refuses a malformed index namespace and an unknown credentialUse key.
+func TestShippedChartSchema_RefusesBadCredentialUse(t *testing.T) {
+	for name, bad := range map[string]map[string]any{
+		"non DNS-1123 namespace": {"indexNamespace": "Bad_Name"},
+		"namespace too long":     {"indexNamespace": strings.Repeat("a", 64)},
+		"unknown key":            {"nope": true},
+		"enabled not a boolean":  {"enabled": "yes"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			chrt := loadChartWithVersions(t, shippedChart)
+			_, err := chartutil.ToRenderValues(chrt, map[string]any{"credentialUse": bad},
+				chartutil.ReleaseOptions{Name: "core-provider", Namespace: "krateo-system", IsInstall: true}, chartutil.DefaultCapabilities.Copy())
+			if err == nil {
+				t.Fatalf("credentialUse %v was accepted", bad)
+			}
+			if !strings.Contains(err.Error(), "credentialUse") {
+				t.Errorf("refused, but not on credentialUse: %v", err)
+			}
+		})
 	}
 }
