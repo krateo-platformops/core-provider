@@ -43,9 +43,7 @@ func cutAfter(body string) http.HandlerFunc {
 // through. Every case runs a real server over a real transport: the classification is about what the
 // network does, so a hand-built error would assert the test's own idea of it.
 func TestResources_UnreachableIsOnlyANoAnswer(t *testing.T) {
-	closed := httptest.NewServer(http.NotFoundHandler())
-	closedURL := closed.URL
-	closed.Close()
+	closedURL := refusedURL724(t)
 
 	cases := []struct {
 		name        string

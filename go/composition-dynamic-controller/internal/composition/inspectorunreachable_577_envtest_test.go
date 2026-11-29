@@ -158,7 +158,7 @@ func TestEnvtest_InspectorUnreachable_KeepsReadyForTheGrace(t *testing.T) {
 		name, url string
 		kept      bool
 	}{
-		{"refused: Ready kept, then recorded once the grace ends", refusedURL(), true},
+		{"refused: Ready kept, then recorded once the grace ends", refusedURL(t), true},
 		{"control, a 500: recorded at once", inspector500.URL, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

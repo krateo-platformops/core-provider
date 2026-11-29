@@ -136,18 +136,18 @@ func TestCreateFailedOnDerivedRBAC_AgainstObserve(t *testing.T) {
 		{name: "RBAC: a reason nobody classified, at 403", url: renders, apply: teapot646, chart: "True/Renderable", rbac: "False/ApplyFailed"},
 		{name: "before the render, a Forbidden resolving the kind", url: "http://127.0.0.1:9", plural: noGVR646{}},
 		// KEPT: the grace.
-		{name: "no answer, first create: no Ready to keep", url: refusedURL(), chart: down, rbac: notEvaluated},
-		{name: "no answer, inside the grace: the last Ready is kept", url: refusedURL(), stored: []metav1.Condition{creating},
+		{name: "no answer, first create: no Ready to keep", url: refusedURL(t), chart: down, rbac: notEvaluated},
+		{name: "no answer, inside the grace: the last Ready is kept", url: refusedURL(t), stored: []metav1.Condition{creating},
 			chart: down, ready: "False/Creating", asObserve: true, readyHas: "an earlier failure", errHas: "Ready is kept as last assessed until"},
-		{name: "no answer, inside the grace: Unavailable is kept", url: refusedURL(), stored: []metav1.Condition{unavailable}, counted: 3,
+		{name: "no answer, inside the grace: Unavailable is kept", url: refusedURL(t), stored: []metav1.Condition{unavailable}, counted: 3,
 			chart: down, ready: "False/Unavailable", asObserve: true, readyHas: "since fixed", errHas: "Ready is kept as last assessed until"},
-		{name: "no answer, the grace over", url: refusedURL(), stored: []metav1.Condition{unavailable, at(inspectorDown, 6*time.Minute)}, chart: down, rbac: notEvaluated},
+		{name: "no answer, the grace over", url: refusedURL(t), stored: []metav1.Condition{unavailable, at(inspectorDown, 6*time.Minute)}, chart: down, rbac: notEvaluated},
 		// KEPT: InstallFailing.
 		{name: "an unserved kind over InstallFailing", url: answer646(t, 422, `{"message":"no matches for kind"}`), stored: []metav1.Condition{failing}, counted: 3,
 			chart: "False/UnservedKind", rbac: notEvaluated, ready: "False/InstallFailing", readyHas: "the first install has failed 3 times (0 automatic retries so far); last error: hook failed; the next retry did not start: generating RBAC"},
 		{name: "a conflict over InstallFailing", url: renders, apply: conflict646, stored: []metav1.Condition{failing}, counted: 3,
 			chart: "True/Renderable", rbac: "False/ApplyFailed", ready: "False/InstallFailing", readyHas: "the next retry did not start: applying rbac"},
-		{name: "no answer, the grace over, over InstallFailing", url: refusedURL(), stored: []metav1.Condition{failing, at(inspectorDown, 6*time.Minute)}, counted: 3,
+		{name: "no answer, the grace over, over InstallFailing", url: refusedURL(t), stored: []metav1.Condition{failing, at(inspectorDown, 6*time.Minute)}, counted: 3,
 			chart: down, rbac: notEvaluated, ready: "False/InstallFailing", readyHas: "the next retry did not start"},
 		{name: "counted as failing, Ready since a refusal that was fixed", url: answer646(t, 500, "boom"), stored: []metav1.Condition{unavailable}, counted: 4,
 			chart: down, rbac: notEvaluated, ready: "False/InstallFailing", readyHas: "failed 4 times"},
@@ -304,7 +304,7 @@ func TestChartVerdict_EveryReasonIsClassified(t *testing.T) {
 // kept while chart-inspector gives no answer. CONTROL: the same object on Observe's path is kept.
 func TestCreateFailedOnDerivedRBAC_AStoredTrueIsNotKept(t *testing.T) {
 	mg := fireworkFor577(t, condition.Available())
-	cause := rbacFailureFrom(t, mg, refusedURL())
+	cause := rbacFailureFrom(t, mg, refusedURL(t))
 	if keep, _ := keepReadyWhileInspectorUnreachable(mg, cause, time.Now()); !keep {
 		t.Fatal("control: Observe would not keep it, so this tests nothing")
 	}
