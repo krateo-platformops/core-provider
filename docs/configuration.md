@@ -156,6 +156,10 @@ Measure it with `composition_rbac_generation_decisions_total{reason}`: `skipped`
 chart-inspector; `key_changed`, `lookup` and `unscannable` made a call (`composition_rbac_generation_total`
 counts the calls).
 
+The health rollup reads each managed child from the object the same pass's Reconcile already confirmed
+(#697, plumbing v1.114.0) when that pass wrote nothing, and with its own GET otherwise. Measure it with
+`composition_health_rollup_reads_total{source}`: `reused` took the object Reconcile held, `get` made a request.
+
 ## The env ConfigMap contract
 
 The engine reads env from a ConfigMap rendered by

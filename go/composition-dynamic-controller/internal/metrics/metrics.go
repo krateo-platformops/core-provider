@@ -57,6 +57,9 @@ type Metrics struct {
 	rbacGenerationErrors    metric.Int64Counter
 	rbacGenerationDecisions metric.Int64Counter
 
+	// Health rollup reads (#697 step c)
+	healthRollupReads metric.Int64Counter
+
 	// RBAC Apply metrics
 	rbacApplyDuration metric.Float64Histogram
 	rbacApplyTotal    metric.Int64Counter
@@ -215,6 +218,14 @@ func newMetrics(meter metric.Meter, log logging.Logger, deploymentName string) (
 	m.rbacGenerationDecisions, err = meter.Int64Counter(
 		"composition_rbac_generation_decisions_total",
 		metric.WithDescription("Observe passes by what the derived-RBAC cache decided (#697): reason=skipped re-applied the cached rules without asking chart-inspector; lookup (the chart calls lookup), key_changed and unscannable asked it"),
+	)
+	if err != nil {
+		return nil, err
+	}
+
+	m.healthRollupReads, err = meter.Int64Counter(
+		"composition_health_rollup_reads_total",
+		metric.WithDescription("Children the health rollup read, by source (#697): source=reused took the object Reconcile already confirmed this pass; source=get made its own GET"),
 	)
 	if err != nil {
 		return nil, err
@@ -431,6 +442,14 @@ func (m *Metrics) IncRBACGenerationDecision(ctx context.Context, reason string) 
 		return
 	}
 	m.rbacGenerationDecisions.Add(ctx, 1, metric.WithAttributes(append(m.instanceAttrs(), attribute.String("reason", reason))...))
+}
+
+// AddHealthRollupReads counts n children the health rollup read from source ("reused" or "get").
+func (m *Metrics) AddHealthRollupReads(ctx context.Context, source string, n int) {
+	if m == nil || m.healthRollupReads == nil || n <= 0 {
+		return
+	}
+	m.healthRollupReads.Add(ctx, int64(n), metric.WithAttributes(append(m.instanceAttrs(), attribute.String("source", source))...))
 }
 
 func (m *Metrics) IncRBACGenerationErrors(ctx context.Context) {

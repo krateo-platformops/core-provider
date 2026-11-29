@@ -171,6 +171,10 @@ type statusManagerOpts struct {
 	// signature at every caller to return a verdict only one of them wants.
 	absentChildren *[]string
 
+	// reads, when non-nil, is what Reconcile confirmed in this pass and the rollup may use instead of
+	// a GET (#697 step c). Set only by Observe, from reconcileReadsOf. Holds Secret data: never log it.
+	reads *childReads
+
 	// installHooksNotRun, when set, says the first install failed and nothing is written to the release
 	// (#636, planReport): Ready reads HooksMayNotHaveRun instead of the rollup's verdict.
 	installHooksNotRun string
@@ -437,7 +441,7 @@ func (h *handler) deriveReadyFromHealth(ctx context.Context, mg *unstructured.Un
 	rollupRan := false
 	if h.kubeconfig != nil {
 		if dyn, err := dynamicclient.NewForConfig(h.kubeconfig); err == nil {
-			v = h.rollupManagedChildren(ctx, dyn, mg)
+			v = h.rollupManagedChildrenFrom(ctx, dyn, mg, opts.reads)
 			rollupRan = true
 		}
 	}
