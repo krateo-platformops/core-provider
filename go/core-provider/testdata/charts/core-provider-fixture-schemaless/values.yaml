@@ -1,0 +1,18 @@
+# A string.
+greeting: hello
+# An integer.
+replicas: 2
+# A boolean.
+enabled: true
+# A nested object.
+service:
+  # A string inside the object.
+  name: fixture
+  # An integer inside the object.
+  port: 8080
+# A list of strings.
+tags:
+  - alpha
+  - beta
+# A null value: inference cannot type it, so it is reported as untyped.
+note: null

@@ -1,0 +1,101 @@
+# Publishes the #568 schemaless TEST FIXTURE chart by hand. Never run by a tag or a push: workflow_dispatch only,
+# and dry_run defaults to true. The chart lives outside helm/ (so release-tag/release-oci, chart_root: helm,
+# never publish it) and goes to its own registry namespace, test-charts, apart from /charts.
+name: publish-fixture-chart
+
+on:
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Lint, assert, package and check the registry, but do not push"
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+env:
+  CHART_DIR: go/core-provider/testdata/charts/core-provider-fixture-schemaless
+  CHART_NAME: core-provider-fixture-schemaless
+  CHART_VERSION: 0.1.0
+  REGISTRY_NS: oci://ghcr.io/krateo-platformops/test-charts
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+
+      - name: Install helm
+        uses: azure/setup-helm@1a275c3b69536ee54be43f2070a358922e12c8d4 # v4.3.1
+
+      - name: Lint
+        run: helm lint "$CHART_DIR"
+
+      - name: Assert the fixture is what its README says
+        run: bash .github/scripts/check-fixture-chart.sh "$CHART_DIR"
+
+      - name: Package
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/pkg"
+          helm package "$CHART_DIR" -d "$RUNNER_TEMP/pkg"
+          test -f "$RUNNER_TEMP/pkg/$CHART_NAME-$CHART_VERSION.tgz"
+          # The content digest: sha256 over every file's own sha256, by path. Independent of tar metadata
+          # (helm package is not byte-reproducible), so it can tell identical content from different.
+          mkdir -p "$RUNNER_TEMP/local"
+          tar -xzf "$RUNNER_TEMP/pkg/$CHART_NAME-$CHART_VERSION.tgz" -C "$RUNNER_TEMP/local"
+          (cd "$RUNNER_TEMP/local/$CHART_NAME" && find . -type f | LC_ALL=C sort | xargs sha256sum | sha256sum | cut -d' ' -f1) > "$RUNNER_TEMP/local.digest"
+          echo "local content digest: $(cat "$RUNNER_TEMP/local.digest")"
+
+      - name: Log in to ghcr.io
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ACTOR: ${{ github.actor }}
+        run: echo "$TOKEN" | helm registry login ghcr.io -u "$ACTOR" --password-stdin
+
+      # Refuse to overwrite a version: fail if it exists with different content. An error that is not
+      # "not found" is a failed check, not an absent version.
+      - name: Check the registry for an existing version
+        run: |
+          set -uo pipefail
+          mkdir -p "$RUNNER_TEMP/existing"
+          if helm pull "$REGISTRY_NS/$CHART_NAME" --version "$CHART_VERSION" --untar --untardir "$RUNNER_TEMP/existing" 2> "$RUNNER_TEMP/pull.err"; then
+            remote="$(cd "$RUNNER_TEMP/existing/$CHART_NAME" && find . -type f | LC_ALL=C sort | xargs sha256sum | sha256sum | cut -d' ' -f1)"
+            echo "$CHART_VERSION exists; remote content digest: $remote"
+            if [ "$remote" = "$(cat "$RUNNER_TEMP/local.digest")" ]; then
+              echo "identical content: nothing to push"
+              echo "ALREADY_PUBLISHED=true" >> "$GITHUB_ENV"
+            else
+              echo "FAIL: $CHART_NAME $CHART_VERSION is already published with different content; bump the chart version"
+              exit 1
+            fi
+          elif grep -Eqi 'not found|404|manifest unknown|name unknown' "$RUNNER_TEMP/pull.err"; then
+            echo "$CHART_VERSION is not in the registry"
+            echo "ALREADY_PUBLISHED=false" >> "$GITHUB_ENV"
+          else
+            echo "FAIL: could not tell whether $CHART_VERSION exists:"; cat "$RUNNER_TEMP/pull.err"
+            exit 1
+          fi
+
+      - name: Push
+        if: ${{ !inputs.dry_run && env.ALREADY_PUBLISHED != 'true' }}
+        run: helm push "$RUNNER_TEMP/pkg/$CHART_NAME-$CHART_VERSION.tgz" "$REGISTRY_NS" | tee "$RUNNER_TEMP/push.out"
+
+      - name: Pull it back and assert the digest
+        if: ${{ !inputs.dry_run }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/back"
+          helm pull "$REGISTRY_NS/$CHART_NAME" --version "$CHART_VERSION" --untar --untardir "$RUNNER_TEMP/back"
+          back="$(cd "$RUNNER_TEMP/back/$CHART_NAME" && find . -type f | LC_ALL=C sort | xargs sha256sum | sha256sum | cut -d' ' -f1)"
+          echo "pulled-back content digest: $back"
+          [ "$back" = "$(cat "$RUNNER_TEMP/local.digest")" ] || { echo "FAIL: the pulled chart differs from the packaged one"; exit 1; }
+          echo "published: $REGISTRY_NS/$CHART_NAME:$CHART_VERSION"
+
+      - name: Dry run note
+        if: ${{ inputs.dry_run }}
+        run: echo "dry run, nothing was pushed. Re-dispatch with dry_run=false to publish $REGISTRY_NS/$CHART_NAME:$CHART_VERSION"

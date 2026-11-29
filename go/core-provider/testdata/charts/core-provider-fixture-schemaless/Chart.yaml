@@ -1,0 +1,6 @@
+apiVersion: v2
+name: core-provider-fixture-schemaless
+description: "TEST FIXTURE for core-provider values-schema inference (#568). Not a product chart."
+type: application
+version: 0.1.0
+appVersion: "0.1.0"
