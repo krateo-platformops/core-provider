@@ -294,3 +294,25 @@ func TestApiRefRBACStatus_CountsWhatTheCapCut(t *testing.T) {
 		}
 	}
 }
+
+// With snowplow down, a definition with NO composition left has a complete, empty plan and no call is
+// made (there is nothing to ask about), so its Roles are correctly pruned; one uncached composition
+// makes the plan not determined. The pair is #691's snowplow-down guarantee: it holds while some
+// composition's reads are unknown, not for a definition that has none.
+func TestPlan_SnowplowDownOnlyMattersWhileACompositionNeedsAnAnswer(t *testing.T) {
+	sp := newPlanSnowplow(t)
+	sp.status.Store(http.StatusServiceUnavailable)
+	withSnowplowURL(t, sp.srv.URL)
+	ctx := context.Background()
+
+	none, err := plannerFor691(sp, planDyn(restAction(1))).plan(ctx, planDefinition(), planGVR)
+	if err != nil || none == nil || len(none.Compositions) != 0 || none.additive() || sp.calls.Load() != 0 {
+		t.Fatalf("no compositions: plan=%+v err=%v calls=%d, want a complete empty plan and no call", none, err, sp.calls.Load())
+	}
+
+	one, err := plannerFor691(sp, planDyn(restAction(1), planComposition("a", "c1"))).plan(ctx, planDefinition(), planGVR)
+	var nd *notDetermined
+	if one != nil || !errors.As(err, &nd) {
+		t.Fatalf("one uncached composition: plan=%v err=%v, want a notDetermined error", one, err)
+	}
+}
