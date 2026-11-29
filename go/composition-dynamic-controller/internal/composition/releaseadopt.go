@@ -115,7 +115,9 @@ func (h *handler) recordedOwnership(mg *unstructured.Unstructured, rel *helmconf
 		// Same rule as resolveReleaseName: no GVR, no identity, and both fallbacks are destructive.
 		return releaseNoEvidence, nil, fmt.Errorf("resolving the composition GVR to match the recorded release against: %w", err)
 	}
-	cand := candidateFromRelease(rel)
+	// Cached by (namespace, name, revision, manifest hash): this runs on every Observe, and the decode
+	// costs milliseconds at hundreds of objects (BenchmarkCandidateFromRelease).
+	cand := recordedIdentities.candidate(rel)
 	if cand.Owns(identityFor(gvr, mg.GetName(), mg.GetNamespace())) {
 		return releaseOwned, cand.Identities, nil
 	}
