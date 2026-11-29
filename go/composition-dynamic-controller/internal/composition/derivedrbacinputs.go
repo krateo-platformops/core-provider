@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"io"
-	"regexp"
 	"sync"
 	"time"
 
@@ -12,8 +11,6 @@ import (
 	"github.com/krateo-platformops/composition-dynamic-controller/internal/tools/archive"
 	"github.com/krateo-platformops/plumbing/helm/getter"
 	"github.com/krateo-platformops/plumbing/helm/getter/cache"
-	"helm.sh/helm/v3/pkg/chart"
-	"helm.sh/helm/v3/pkg/chart/loader"
 )
 
 // The two inputs of chart-inspector's answer that the derived-RBAC cache (#697) takes from outside the
@@ -65,16 +62,12 @@ func (v *inspectorVersions) observe(version string) {
 
 // ---- `lookup` in the chart -----------------------------------------------------------------------
 
-// lookupWord matches the template function by word boundary. A comment, a string, a value named
-// "lookup" all match: a false positive only disables the cache for that chart, the safe direction.
-// A false negative would apply stale RBAC, so this errs wide.
-var lookupWord = regexp.MustCompile(`\blookup\b`)
-
 // chartIdent is a chart's identity as the cache sees it: where it comes from and which version.
 // (Credentials do not change what the archive is, so they are not part of it.)
 type chartIdent struct{ URL, Repo, Version string }
 
-// chartLookupScanner says whether a chart calls `lookup`, once per chart identity. The archive comes
+// chartLookupScanner says whether a chart calls `lookup` (a CALL in a parsed template, not the word:
+// see lookupcall.go), once per chart identity. The archive comes
 // from the same disk cache the helm client reads (plumbing's default directory), which is the chart
 // helm's Reconcile loads, so a chart already fetched is not fetched again; the first pass that needs
 // a chart not yet cached fetches it once, and the Reconcile that follows finds it there.
@@ -83,9 +76,9 @@ type chartIdent struct{ URL, Repo, Version string }
 // avoids. A chart republished under the same version is as stale to helm's own cache.
 type chartLookupScanner struct {
 	mu   sync.Mutex
-	memo map[chartIdent]bool
+	memo map[chartIdent]chartFacts
 	// scan decides one chart. Replaced in tests.
-	scan func(ctx context.Context, id chartIdent, auth *archive.Auth, insecureTLS bool) (bool, error)
+	scan func(ctx context.Context, id chartIdent, auth *archive.Auth, insecureTLS bool) (chartFacts, error)
 
 	once sync.Once
 	disk *cache.DiskCache
@@ -93,16 +86,17 @@ type chartLookupScanner struct {
 }
 
 func newChartLookupScanner() *chartLookupScanner {
-	s := &chartLookupScanner{memo: map[chartIdent]bool{}}
+	s := &chartLookupScanner{memo: map[chartIdent]chartFacts{}}
 	s.scan = s.scanArchive
 	return s
 }
 
-// usesLookup reports whether any chart this composition's RBAC is derived from calls `lookup`. The
-// cdc renders the chart recorded for its own version (#461) and chart-inspector the definition's
-// current one, so both are scanned when they differ. An error means unknown, which the caller must
-// not read as "no".
-func (s *chartLookupScanner) usesLookup(ctx context.Context, pkg *archive.Info) (bool, error) {
+// usesLookup reports whether this composition's RBAC is derived from a render that calls `lookup`: any
+// chart it is derived from (the cdc renders the chart recorded for its own version (#461) and
+// chart-inspector the definition's current one, so both are scanned when they differ) or, when a chart
+// renders strings with `tpl`, a value of the composition (valuesJSON) that holds template text calling
+// it. An error means unknown, which the caller must not read as "no".
+func (s *chartLookupScanner) usesLookup(ctx context.Context, pkg *archive.Info, valuesJSON []byte) (bool, error) {
 	if s == nil || s.scan == nil {
 		return false, fmt.Errorf("no chart scanner")
 	}
@@ -110,30 +104,37 @@ func (s *chartLookupScanner) usesLookup(ctx context.Context, pkg *archive.Info) 
 	if pkg.DefinitionVersion != "" && pkg.DefinitionVersion != pkg.Version {
 		ids = append(ids, chartIdent{pkg.URL, pkg.Repo, pkg.DefinitionVersion})
 	}
-	found := false
+	var all chartFacts
 	for _, id := range ids {
 		s.mu.Lock()
-		uses, known := s.memo[id]
+		f, known := s.memo[id]
 		s.mu.Unlock()
 		if !known {
 			var err error
-			uses, err = s.scan(ctx, id, pkg.Auth, pkg.InsecureSkipTLSverify)
+			f, err = s.scan(ctx, id, pkg.Auth, pkg.InsecureSkipTLSverify)
 			if err != nil {
 				return false, fmt.Errorf("scanning chart %s@%s: %w", id.URL, id.Version, err)
 			}
 			s.mu.Lock()
-			s.memo[id] = uses
+			s.memo[id] = f
 			s.mu.Unlock()
 		}
-		found = found || uses
+		all.Lookup = all.Lookup || f.Lookup
+		all.Tpl = all.Tpl || f.Tpl
 	}
-	return found, nil
+	if all.Lookup {
+		return true, nil
+	}
+	if all.Tpl {
+		return valuesCallLookup(valuesJSON), nil
+	}
+	return false, nil
 }
 
-func (s *chartLookupScanner) scanArchive(ctx context.Context, id chartIdent, auth *archive.Auth, insecureTLS bool) (bool, error) {
+func (s *chartLookupScanner) scanArchive(ctx context.Context, id chartIdent, auth *archive.Auth, insecureTLS bool) (chartFacts, error) {
 	s.once.Do(func() { s.disk, s.derr = cache.NewDiskCache() })
 	if s.derr != nil {
-		return false, s.derr
+		return chartFacts{}, s.derr
 	}
 	opts := []getter.Option{
 		getter.WithVersion(id.Version),
@@ -146,42 +147,10 @@ func (s *chartLookupScanner) scanArchive(ctx context.Context, id chartIdent, aut
 	}
 	r, _, err := getter.Get(ctx, id.URL, opts...)
 	if err != nil {
-		return false, err
+		return chartFacts{}, err
 	}
 	if c, ok := r.(io.Closer); ok {
 		defer c.Close()
 	}
-	return archiveUsesLookup(r)
+	return archiveFacts(r)
 }
-
-// archiveUsesLookup reports whether any template of the chart in r, or of any subchart at any depth,
-// mentions `lookup`. Every file under templates/ counts (helpers, partials, *.tpl, NOTES), and so does
-// each chart's values.yaml: a template that runs `tpl` over a value renders whatever that value holds.
-func archiveUsesLookup(r io.Reader) (bool, error) {
-	ch, err := loader.LoadArchive(r)
-	if err != nil {
-		return false, fmt.Errorf("loading chart archive: %w", err)
-	}
-	return chartUsesLookup(ch), nil
-}
-
-func chartUsesLookup(ch *chart.Chart) bool {
-	for _, f := range ch.Templates {
-		if lookupWord.Match(f.Data) {
-			return true
-		}
-	}
-	for _, f := range ch.Raw {
-		if f.Name == chartValuesFile && lookupWord.Match(f.Data) {
-			return true
-		}
-	}
-	for _, dep := range ch.Dependencies() {
-		if chartUsesLookup(dep) {
-			return true
-		}
-	}
-	return false
-}
-
-const chartValuesFile = "values.yaml"
