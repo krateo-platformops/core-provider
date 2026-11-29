@@ -398,18 +398,75 @@ jobs:
             exit 1
           fi
 
-  envtest-core-provider:
-    # core-provider's `envtest`-tagged suites, against a real kube-apiserver (#393). The
-    # scale-to-zero reconciler drives provider-runtime's scaletozero helper, whose scale-subresource
-    # GET/PATCH and paginated metadata-only LIST are apiserver behaviour: a fake client would only
-    # verify that the fake agrees with the code. Two suites today:
-    #   - TestScaleToZeroEnvtest / ...WakeWatch (internal/controllers/compositiondefinitions): the
-    #     decision states, and the wake watch through a running manager;
-    #   - TestKeepLiveReplicasEnvtest (internal/tools/deploy): a controller scaled to 0 survives the
-    #     definition's full re-apply when opted in, and is restored when not.
-    # Both FAIL (not skip) without KUBEBUILDER_ASSETS; the skip guard below is belt and braces.
-    name: envtest (real apiserver, core-provider)
+  # core-provider's `envtest`-tagged suites, against a real kube-apiserver (#393). The
+  # scale-to-zero reconciler drives provider-runtime's scaletozero helper, whose scale-subresource
+  # GET/PATCH and paginated metadata-only LIST are apiserver behaviour: a fake client would only
+  # verify that the fake agrees with the code. The suites live in internal/controllers/compositiondefinitions
+  # (the bulk: scale-to-zero, #402, #644, #649, #652, #653, ...), internal/tools/deploy, internal/tools/crd
+  # and .../helpers/getters.
+  #
+  # SHARDED, because one binary ran them serially and outgrew its timeout. Measured on this runner:
+  #   1202s  locally at 20m, every test passing (why the timeout was raised to 30m);
+  #   ~29m   job duration on #704, #709, #710 (binary near 1700s);
+  #   1800.112s, `panic: test timed out after 30m0s`, on #711, which adds 7 envtests (run 46284701110).
+  # Raising -timeout again only moves the cliff and blunts the timeout's real job (catching a hang), so
+  # the work is split instead. Three jobs, in this order:
+  #   envtest-core-provider-plan   `go test -list` per package -> one sorted "<package> <test>" plan, an artifact;
+  #   envtest-core-provider-shard  4 shards; shard I runs the plan lines whose 0-based index mod 4 == I, each
+  #                                package in one `go test -run '^(A|B|...)$'` with an exact-name regex;
+  #   envtest-core-provider        the COVERAGE GATE (needs: every shard), see below.
+  # Why 4: the per-test durations of the failed run sum to ~1870s over the 84 tests that finished, and the
+  # slowest single test is 336s (TestEnvtest_402_HoldOrderAndRelease). Index-mod-N over the sorted plan is
+  # NOT balanced by duration (simulated on those durations: N=3 -> 578/395/899s, N=4 -> 281/315/677/599s),
+  # so N=4 is the smallest N whose worst shard (~11m, plus the ~2m of setup) leaves about 2.5x headroom under
+  # the 30m per-binary timeout, which stays at 30m. The rule is chosen over a duration-balanced split on
+  # purpose: it needs no checked-in duration table that rots, and balance is not a correctness property
+  # here. The gate is.
+  #
+  # The COVERAGE GATE is the point of the design: sharding by name can silently drop a test (a name that
+  # lands in no shard, or a regex that matches nothing, exits 0 having run nothing). The gate compares the
+  # set of tests each shard REPORTED (its top-level `--- PASS`/`--- FAIL` lines) with the listed set and fails
+  # on a test missing, a test in two shards, a test not listed, any non-PASS, or a shard that ran 0 tests.
+  # Each shard also keeps the `--- SKIP` guard (a skip means KUBEBUILDER_ASSETS was not resolved).
+  # Logic: .github/scripts/envtest-shard.sh (the same script runs locally; see its header).
+  #
+  # The gate carries the old job's exact name, `envtest (real apiserver, core-provider)`, so a required
+  # check or a doc that names it keeps meaning "the whole envtest suite passed". It runs `if: always()` and
+  # inspects needs.*.result itself, so a failed or cancelled shard turns it red instead of skipped.
+  envtest-core-provider-plan:
+    name: envtest plan (core-provider)
     runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        with:
+          go-version: 'stable'
+      - name: List every envtest test, per package
+        working-directory: go/core-provider
+        run: |
+          set -euo pipefail
+          ../../.github/scripts/envtest-shard.sh plan | tee /tmp/envtest-plan.tsv
+          n=$(wc -l < /tmp/envtest-plan.tsv)
+          # A listing that matches nothing is not a plan: the shards would each fail on 0 tests, but say it here.
+          if [ "$n" -lt 3 ]; then
+            echo "::error::only $n envtest tests listed, expected many - the -list filter or the build tag is not matching"
+            exit 1
+          fi
+          echo "planned $n envtest tests"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: envtest-plan
+          path: /tmp/envtest-plan.tsv
+          if-no-files-found: error
+
+  envtest-core-provider-shard:
+    name: envtest shard ${{ matrix.shard }}/4 (core-provider)
+    needs: envtest-core-provider-plan
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3]
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
       - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
@@ -419,30 +476,47 @@ jobs:
       # about this runner's toolchain, not about core-provider's controller-runtime version.
       - name: Install setup-envtest
         run: go install sigs.k8s.io/controller-runtime/tools/setup-envtest@v0.0.0-20260125163108-a19ec76a3c5d
-      - name: Run the core-provider envtest suite
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: envtest-plan
+          path: /tmp/plan
+      - name: Run this shard's envtests
         working-directory: go/core-provider
         run: |
           set -euo pipefail
           export KUBEBUILDER_ASSETS="$(setup-envtest use 1.36.0 -p path)"
           echo "KUBEBUILDER_ASSETS=$KUBEBUILDER_ASSETS"
-          # -timeout bounds ONE test binary, and internal/controllers/compositiondefinitions runs its
-          # envtests serially: 1015s on this runner before #653 (run 45563877034), whose tests add
-          # ~160s that cannot shrink without measuring less (a dead member is Unavailable only after a
-          # lease duration plus G, and the production rate limiter is measured on purpose). At 20m
-          # the binary timed out locally at 1202s with every test passing. 30m leaves room.
-          go test -tags envtest -count=1 -timeout 30m -v -run 'Envtest' ./... 2>&1 | tee /tmp/envtest.log
-          if grep -q -- "--- SKIP" /tmp/envtest.log; then
-            echo "::error::an envtest test SKIPPED - this job exists to run them"
-            grep -- "--- SKIP" /tmp/envtest.log
-            exit 1
-          fi
-          # Denominator: a -run filter that matches nothing exits 0 having run nothing.
-          n=$(grep -c -- "^--- PASS: Test.*Envtest" /tmp/envtest.log || true)
-          if [ "$n" -lt 3 ]; then
-            echo "::error::only $n top-level envtest tests passed, expected at least 3 - the filter or the build tag is not matching"
-            exit 1
-          fi
-          echo "ran $n top-level envtest tests"
+          ../../.github/scripts/envtest-shard.sh run 4 ${{ matrix.shard }} /tmp/plan/envtest-plan.tsv /tmp/ran-${{ matrix.shard }}.tsv
+      # Upload even when the run failed: the gate reports what each shard did.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: envtest-ran-${{ matrix.shard }}
+          path: /tmp/ran-${{ matrix.shard }}.tsv
+          if-no-files-found: warn
+
+  envtest-core-provider:
+    name: envtest (real apiserver, core-provider)
+    needs: [envtest-core-provider-plan, envtest-core-provider-shard]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      - name: Plan and every shard must have succeeded
+        run: |
+          echo "plan: ${{ needs.envtest-core-provider-plan.result }}  shards: ${{ needs.envtest-core-provider-shard.result }}"
+          [ "${{ needs.envtest-core-provider-plan.result }}" = success ] && [ "${{ needs.envtest-core-provider-shard.result }}" = success ]
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: envtest-*
+          path: /tmp/art
+      - name: Every listed test ran exactly once
+        run: |
+          ls -R /tmp/art
+          ran=""
+          for i in 0 1 2 3; do ran="$ran /tmp/art/envtest-ran-$i/ran-$i.tsv"; done
+          # shellcheck disable=SC2086
+          .github/scripts/envtest-shard.sh gate /tmp/art/envtest-plan/envtest-plan.tsv $ran
 
   envtest-chart-inspector:
     # chart-inspector's envtest-tagged tests (#583: a template `fail` answered 400 TemplateRefused
