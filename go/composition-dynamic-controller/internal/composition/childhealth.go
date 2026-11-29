@@ -145,7 +145,7 @@ func classifyChild(group string, obj *unstructured.Unstructured) childState {
 
 // childHealth is childEvalOf's state.
 func (h *handler) childHealth(ctx context.Context, dyn dynamic.Interface, ref map[string]any) childState {
-	return h.childEvalOf(ctx, dyn, ref).state
+	return h.childEvalOf(ctx, dyn, ref, nil).state
 }
 
 func isNativeGroup(group string) bool {
@@ -221,7 +221,18 @@ type healthVerdict struct {
 // converting an RBAC gap into a fleet-wide outage. A missing grant must not regress a working
 // composition — that is the whole point of the fail-safe, and naming is the one change that can undo
 // it while looking like a fix.
-func (h *handler) rollupManagedChildren(ctx context.Context, dyn dynamic.Interface, mg *unstructured.Unstructured) (verdict healthVerdict) {
+func (h *handler) rollupManagedChildren(ctx context.Context, dyn dynamic.Interface, mg *unstructured.Unstructured) healthVerdict {
+	return h.rollupManagedChildrenFrom(ctx, dyn, mg, nil)
+}
+
+// rollupManagedChildrenFrom is rollupManagedChildren that takes a child from reads when Reconcile
+// already confirmed it in this pass (#697 step c, see reconcileReadsOf), and GETs every other. A nil
+// reads GETs every child. Either way it reports how many children it took from each source.
+func (h *handler) rollupManagedChildrenFrom(ctx context.Context, dyn dynamic.Interface, mg *unstructured.Unstructured, reads *childReads) (verdict healthVerdict) {
+	if reads == nil {
+		reads = &childReads{}
+	}
+	defer reads.report(ctx)
 	// Set on EVERY return, once, here. unevaluated used to be set only on the two Ready paths, so on
 	// a failing or converging parent healthEvaluatedChildren (total - unevaluated - unreadable)
 	// counted the unevaluated children as evaluated. The by-cause counts must sum to it on every
@@ -283,7 +294,7 @@ func (h *handler) rollupManagedChildren(ctx context.Context, dyn dynamic.Interfa
 		if !ok {
 			continue
 		}
-		ev := h.childEvalOf(ctx, dyn, ref)
+		ev := h.childEvalOf(ctx, dyn, ref, reads)
 		switch ev.state {
 		case childFailed:
 			id := childID(ref)
@@ -781,7 +792,10 @@ func availableReason(unevaluated, total int) string {
 // childEvalOf GETs one managed child (as the controller SA) and classifies it. Any read it cannot
 // complete degrades to healthy — never to a failure — so a missing RBAC grant or a create race
 // cannot regress the parent.
-func (h *handler) childEvalOf(ctx context.Context, dyn dynamic.Interface, ref map[string]any) childEval {
+//
+// A child that reads has (the object Reconcile confirmed this pass) is classified from it and not
+// GOTTEN; any child absent from reads is GOTTEN, never assumed healthy or absent.
+func (h *handler) childEvalOf(ctx context.Context, dyn dynamic.Interface, ref map[string]any, reads *childReads) childEval {
 	apiVersion := stringField(ref, "apiVersion")
 	resource := stringField(ref, "resource")
 	name := stringField(ref, "name")
@@ -794,6 +808,12 @@ func (h *handler) childEvalOf(ctx context.Context, dyn dynamic.Interface, ref ma
 		return is(childHealthy)
 	}
 	gvr := gv.WithResource(resource)
+
+	if obj := reads.lookup(gvr, namespace, name); obj != nil {
+		reads.countReused()
+		return classifyChildEval(gv.Group, obj)
+	}
+	reads.countGotten()
 
 	var ri dynamic.ResourceInterface = dyn.Resource(gvr)
 	if namespace != "" {

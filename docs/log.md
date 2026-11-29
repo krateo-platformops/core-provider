@@ -126,3 +126,16 @@ the upstream roadmap and set the direction for everything below.
   immutable ConfigMap that a pod on its node still names) or can't mount them; it never runs the new ones.
 - **A missing template key refuses the render** (#651, `missingkey=error`), on rows that already exist. A
   scan for `<no value>` would have missed half of it: a missing key piped through `quote` renders nothing.
+
+## One read per child at steady state (2026-11)
+
+- **The health rollup reuses what Reconcile already read** (#697, step c, plumbing v1.114.0): on an idle
+  composition each 60 s pass read every managed child six times (chart-inspector's render, plumbing's
+  Reconcile four times, the rollup once). Chart-inspector's render is cached (step a) and plumbing's four reads are
+  one (v1.113.0, step b). Now Observe sets `UpgradeConfig.CollectReads`, and the rollup classifies a child from
+  `ReconcileResult.Reads` instead of its own GET, **only** when Reconcile returned a result and no error, did
+  not reach step 7 (`Changed` is false) and returned a non-nil `Reads`. On a Changed pass (the real Upgrade runs
+  after `Reads` is taken), a nil `Reads`, a `WriteNothing` pass or an error, every child is read as before; a child
+  absent from `Reads` is read too, never taken as healthy or absent. `Reads` carries Secret data and is never
+  logged. Measured on envtest (Deployment, ConfigMap, CR, ClusterRole): 5 reads per child per pass before, 1 after.
+  Attribute the rollup's reads with `composition_health_rollup_reads_total{source=reused|get}`.

@@ -786,7 +786,11 @@ func (h *handler) Observe(ctx context.Context, mg *unstructured.Unstructured) (o
 		var priorRecord map[string]interface{}
 		recordRevision := operationRecorder(&mg, &priorRecord, updateOpts, log)
 		reconcileRes, err = helmPhase(log, "reconcile", releaseName, func() (*helmconfig.ReconcileResult, error) {
-			return hc.Reconcile(ctx, releaseName, pkg.URL, reconcileConfig(actionConfig, recordRevision, retiring, updateWithheld))
+			cfg := reconcileConfig(actionConfig, recordRevision, retiring, updateWithheld)
+			// #697 step c: the rollup below reuses what this pass read (reconcileReadsOf) instead of
+			// GETting each child again. Observe only: Update discards them, and they carry Secret data.
+			cfg.CollectReads = true
+			return hc.Reconcile(ctx, releaseName, pkg.URL, cfg)
 		})
 		// #597: under a withheld update the reconcile wrote nothing, and two of its errors mean only that
 		// drift could not be MEASURED (a webhook denied the dry run, or the stored manifest needs a
@@ -949,6 +953,7 @@ func (h *handler) Observe(ctx context.Context, mg *unstructured.Unstructured) (o
 		force:          false,
 		resources:      nil, // we don't need to set resources here as they are already set when a resource is created/updated
 		absentChildren: &absentChildren,
+		reads:          reconcileReadsOf(reconcileRes, nil), // #697: the error returned above, so nil here; a steady pass's reads replace the rollup's GETs
 		previousDigest: previousDigest,
 		digest:         digest,
 		message:        readyMessageAvailable,
