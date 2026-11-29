@@ -42,7 +42,19 @@ func TestPoolReadyz_ProcessLevelAndLatched(t *testing.T) {
 		set(map[string]string{"bad": "1", "good": "1"})
 		p.now = now
 		p.indexListed()
-		soon(t, "bad failed", func() bool { return f.saw("stop bad=1") })
+		// "stop bad=1" is logged by the fake inside the attempt, before it returns: the pool records the
+		// failure (poolMember.last, what ReadyzCheck reads) only after. Wait for the record itself.
+		soon(t, "bad's failure recorded", func() bool {
+			p.mu.Lock()
+			defer p.mu.Unlock()
+			m := p.running["bad"]
+			if m == nil {
+				return false
+			}
+			m.mu.Lock()
+			defer m.mu.Unlock()
+			return m.last != nil
+		})
 		// good runs in a fake with no controller to sync: it is what keeps the process waiting.
 		if err := p.ReadyzCheck(nil); err == nil || !strings.Contains(err.Error(), "good") || strings.Contains(err.Error(), "bad") {
 			t.Fatalf("ReadyzCheck = %v, want only good waited for", err)
