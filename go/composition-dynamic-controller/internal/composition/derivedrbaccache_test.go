@@ -668,6 +668,9 @@ func TestChartUsesLookup(t *testing.T) {
 	}{
 		{"none", map[string]string{"Chart.yaml": cy, "templates/cm.yaml": "kind: ConfigMap\n"}, false},
 		{"comment only", map[string]string{"Chart.yaml": cy, "templates/cm.yaml": "{{/* never call lookup here */}}\n{{- /* lookup\n lookup */ -}}\n# lookup\nkind: ConfigMap\n"}, false},
+		{"comment first, then a real call, same file", map[string]string{"Chart.yaml": cy, "templates/cm.yaml": "{{/* lookup the Secret */}}\n{{ $x := lookup \"v1\" \"Secret\" \"ns\" \"n\" }}\n"}, true},
+		{"real call first, then a comment, same file", map[string]string{"Chart.yaml": cy, "templates/cm.yaml": "{{ $x := lookup \"v1\" \"Secret\" \"ns\" \"n\" }}\n{{/* lookup the Secret */}}\n"}, true},
+		{"comment first, no real call, same file", map[string]string{"Chart.yaml": cy, "templates/cm.yaml": "{{/* lookup the Secret */}}\n{{ $x := .Values.a }}\nkind: ConfigMap\n"}, false},
 		{"yaml comment only", map[string]string{"Chart.yaml": cy, "templates/cm.yaml": "# lookup the thing\nkind: ConfigMap\n"}, false},
 		{"a field named lookup", map[string]string{"Chart.yaml": cy, "templates/cm.yaml": "{{ .Values.lookup }}{{ $lookup := 1 }}"}, false},
 		{"in a template", map[string]string{"Chart.yaml": cy, "templates/cm.yaml": `{{ $x := lookup "v1" "ConfigMap" "ns" "n" }}`}, true},
