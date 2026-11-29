@@ -1033,25 +1033,6 @@
         }
       }
     },
-    "credentialUse": {
-      "type": "object",
-      "title": "Hold the Secret a CompositionDefinition's chart credentials name (#402)",
-      "additionalProperties": false,
-      "properties": {
-        "enabled": {
-          "type": "boolean",
-          "title": "A CompositionDefinition holds the Secret its spec.chart.credentials.passwordRef names (provider-runtime credential-use). Off until proven on a real cluster",
-          "default": false
-        },
-        "indexNamespace": {
-          "type": "string",
-          "title": "The dedicated namespace holding provider-runtime's index ConfigMap. Must exist before enabling and hold no CompositionDefinitions; created by the installer, not this chart",
-          "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$",
-          "maxLength": 63,
-          "default": "krateo-credential-use"
-        }
-      }
-    },
     "danglingControllerRBAC": {
       "type": "object",
       "title": "Bindings left by retired composition controllers (#414)",

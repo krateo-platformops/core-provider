@@ -191,18 +191,6 @@ tolerations: []
 affinity: {}
 env:
   CORE_PROVIDER_DEBUG: "false"
-# credentialUse (#402): the typed switch for core-provider's --credential-use and
-# --credential-use-index-namespace flags, rendered into core-provider's ConfigMap as
-# CORE_PROVIDER_CREDENTIAL_USE and CORE_PROVIDER_CREDENTIAL_USE_INDEX_NAMESPACE. An explicit
-# CORE_PROVIDER_CREDENTIAL_USE or CORE_PROVIDER_CREDENTIAL_USE_INDEX_NAMESPACE under `env` still wins
-# for that key, rendered once.
-credentialUse:
-  # #402: a CompositionDefinition holds the Secret its spec.chart.credentials.passwordRef names
-  # (provider-runtime credential-use). Off until proven on a real cluster.
-  enabled: false
-  # The dedicated namespace holding provider-runtime's index ConfigMap. It must exist before
-  # enabling, must hold no CompositionDefinitions, and is created by the installer, not this chart.
-  indexNamespace: krateo-credential-use
 # danglingControllerRBAC (#414): RoleBindings and ClusterRoleBindings whose ONLY subject is a retired
 # composition controller version's ServiceAccount, which no longer exists, for a version no longer on
 # the Kind's CRD. Older derived-RBAC naming eras left them behind, still holding their roles' rules.
