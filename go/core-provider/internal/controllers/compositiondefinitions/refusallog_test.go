@@ -439,6 +439,58 @@ func TestRefusalLineContract(t *testing.T) {
 	}
 }
 
+// The doc also says what the line does not cover: a failed-verdict Ready reason written by anything other than
+// core-provider (provider-runtime's reconciler) gets no refusal line. The reasons and their writers are read from
+// cd-ready-reasons.json, the same source of truth the consumer reads, and each must be named in that section.
+func TestRefusalLineDocumentedBoundary(t *testing.T) {
+	b, err := os.ReadFile("../../../../../docs/internals/engine-log-lines.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const heading = "## What the line does not cover"
+	_, section, ok := strings.Cut(string(b), heading)
+	if !ok {
+		t.Fatalf("the doc has no %q section", heading)
+	}
+	if i := strings.Index(section, "\n## "); i >= 0 {
+		section = section[:i]
+	}
+	j, err := os.ReadFile("../../../../../docs/cd-ready-reasons.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var reg struct {
+		Reasons []struct {
+			Condition string   `json:"condition"`
+			Reason    string   `json:"reason"`
+			Verdict   string   `json:"verdict"`
+			Writers   []string `json:"writers"`
+		} `json:"reasons"`
+	}
+	if err := json.Unmarshal(j, &reg); err != nil {
+		t.Fatal(err)
+	}
+	checked := 0
+	for _, r := range reg.Reasons {
+		if r.Condition != string(rtv1.TypeReady) || r.Verdict != string(cdreason.Failed) {
+			continue
+		}
+		for _, w := range r.Writers {
+			if w == string(cdreason.WriterCoreProvider) {
+				continue
+			}
+			checked++
+			if !strings.Contains(section, "`"+r.Reason+"`") {
+				t.Errorf("the %q section does not list the failed-verdict reason %s, written by %s", heading, r.Reason, w)
+			}
+		}
+	}
+	// A control: the registry has at least one such reason today, so a zero would mean the read failed.
+	if checked == 0 {
+		t.Fatal("no failed-verdict Ready reason with a non-core-provider writer was read from cd-ready-reasons.json")
+	}
+}
+
 // The doc a consumer reads names the same message and keys, so the doc and the code cannot drift apart.
 func TestRefusalLineDocumented(t *testing.T) {
 	b, err := os.ReadFile("../../../../../docs/internals/engine-log-lines.md")

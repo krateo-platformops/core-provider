@@ -56,3 +56,30 @@ To exclude the matching errors, join the two lines on `reconcileID`:
 ```text
 msg = "Reconciler error"  AND  reconcileID NOT IN (reconcileID of msg = "definition refused")
 ```
+
+## What the line does not cover
+
+The line is written by core-provider's external client, so it covers only a failed-verdict Ready reason
+that client returns inside a `ReadyAssessed` error. A failed-verdict reason that **provider-runtime's
+reconciler** writes itself, from its own code and not from anything core-provider's client returned, gets
+**no** `definition refused` line. The writer is the `writer` field of
+[cd-ready-reasons.json](../cd-ready-reasons.json); the failed-verdict reasons whose writer is not
+`core-provider` are, as of core-provider 2.13.146 with provider-runtime v1.22.0 (core-provider's pin), one,
+written at two sites. This is the **current** boundary, not a permanent one: provider-runtime is adding the
+same `definition refused` line at the `reconciler.go:1305` site in a future release, after which that
+row's last column changes and this limitation is removed.
+
+| reason | provider-runtime site | returns | `Reconciler error` line | `definition refused` line |
+|--------|-----------------------|---------|-------------------------|---------------------------|
+| `CreateWithheldByPolicy` | `pkg/reconciler/reconciler.go:1305`: the resource is absent under an observe-only `krateo.io/management-policy`; sets `CreateWithheldByPolicy` and `ReconcileError` | an error | **yes** | no |
+| `CreateWithheldByPolicy` | `pkg/reconciler/reconciler.go:1581`: the resource is absent and the policy withholds create otherwise (not observe-only); sets `CreateWithheldByPolicy` and `ReconcileSuccess` | nil, requeued after the poll interval | no | no |
+
+So a consumer that excludes `Reconciler error` lines by `reconcileID` as above still sees the
+observe-only `CreateWithheldByPolicy` error (site 1305): no refusal line carries its `reconcileID`, so it
+is not excluded. Keep a Ready-reason fallback for that reason, for example also exclude a definition whose
+Ready condition has reason `CreateWithheldByPolicy`. The other site (1581) returns nil, so it logs no error
+line to exclude. Once provider-runtime emits the line at 1305, the fallback for that site is no longer
+needed and this entry is removed.
+
+A new failed-verdict reason whose writer is not `core-provider` must be added to this section:
+`TestRefusalLineDocumentedBoundary` fails until it is named here.
