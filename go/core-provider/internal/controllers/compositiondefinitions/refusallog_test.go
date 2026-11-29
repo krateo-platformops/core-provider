@@ -40,7 +40,7 @@ import (
 const (
 	contractMsg = "definition refused"
 	// The keys the line adds, and nothing else of its own.
-	contractKeys = "class,generation,name,namespace,reconcileID,reason"
+	contractKeys = "generation,name,namespace,reconcileID,reason,verdict"
 )
 
 // logBuf is a log sink two loggers share, as the engine's logger and controller-runtime's share stderr.
@@ -253,7 +253,7 @@ func TestRefusalLineCarriesTheReconcileID(t *testing.T) {
 		t.Fatalf("reconcileIDs on the refusal lines %v differ from controller-runtime's %v", got, want)
 	}
 	for _, r := range refused {
-		if r["reason"] != cdreason.ReasonValuesSchemaMissing || r["class"] != "failed" ||
+		if r["reason"] != cdreason.ReasonValuesSchemaMissing || r["verdict"] != "failed" ||
 			r["namespace"] != "krateo-system" || r["name"] != "refused" || r["generation"] != float64(7) {
 			t.Errorf("refusal line has the wrong values: %v", r)
 		}
@@ -364,8 +364,8 @@ func TestRefusalLineOnlyForAFailedClassReadyAssessedError(t *testing.T) {
 					t.Errorf("refusal reconcileIDs %v differ from controller-runtime's %v", got, want)
 				}
 				for _, r := range refused {
-					if r["reason"] != tc.reason || r["class"] != "failed" {
-						t.Errorf("wrong reason or class: %v", r)
+					if r["reason"] != tc.reason || r["verdict"] != "failed" {
+						t.Errorf("wrong reason or verdict: %v", r)
 					}
 				}
 			}

@@ -27,7 +27,7 @@ const (
 	RefusalMessage = "definition refused"
 
 	refusalKeyReason      = "reason"
-	refusalKeyClass       = "class"
+	refusalKeyVerdict     = "verdict"
 	refusalKeyNamespace   = "namespace"
 	refusalKeyName        = "name"
 	refusalKeyReconcileID = "reconcileID"
@@ -73,7 +73,7 @@ func (r *refusalLogged) Delete(ctx context.Context, mg resource.Managed) error {
 }
 
 // logRefusal logs the line when err is a ReadyAssessed error AND the definition's Ready reason is of
-// class failed in the cdreason registry. Any other error, a ReadyAssessed one with a converging
+// verdict failed in the cdreason registry. Any other error, a ReadyAssessed one with a converging
 // reason included, and a nil error, log nothing.
 func (r *refusalLogged) logRefusal(ctx context.Context, mg resource.Managed, err error) {
 	if err == nil || !reconciler.IsReadyAssessed(err) {
@@ -93,7 +93,7 @@ func (r *refusalLogged) logRefusal(ctx context.Context, mg resource.Managed, err
 	// "Reconciler error" line (TestRefusalLineCarriesTheReconcileID).
 	logging.WithContext(r.log, ctx).Info(RefusalMessage,
 		refusalKeyReason, string(reason),
-		refusalKeyClass, string(class),
+		refusalKeyVerdict, string(class),
 		refusalKeyNamespace, cr.GetNamespace(),
 		refusalKeyName, cr.GetName(),
 		refusalKeyReconcileID, string(controller.ReconcileIDFromContext(ctx)),

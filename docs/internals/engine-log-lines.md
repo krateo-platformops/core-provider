@@ -17,7 +17,7 @@ one is a breaking change to be announced. The cdc's lines are in
 
 ## `definition refused`
 
-A CompositionDefinition can be refused with a **failed-class** Ready reason: the chart has no
+A CompositionDefinition can be refused with a **failed-verdict** Ready reason: the chart has no
 `values.schema.json` (`ValuesSchemaMissing`), its schema defaults contradict it
 (`SchemaDefaultContradiction`), a derived name does not fit (`DerivedNameTooLong`), a remote chart
 URL is unreachable from the target (`RemoteChartUnreachable`), or the chart cannot be read
@@ -27,8 +27,7 @@ for every such reconcile, **by design**. The refusal line lets an alert exclude 
 
 Emitted **exactly once per refused reconcile**, and **only** when both hold: the error the
 CompositionDefinition's external client returns is marked `ReadyAssessed`, and the Ready reason on the
-definition has class `failed` in the registry behind [cd-ready-reasons.json](../cd-ready-reasons.json)
-(its `verdict`). A converging reason (`Creating`), a successful reconcile and an error not marked
+definition has verdict `failed` in the registry behind [cd-ready-reasons.json](../cd-ready-reasons.json). A converging reason (`Creating`), a successful reconcile and an error not marked
 `ReadyAssessed` log nothing. It is written at one place, the boundary where the external client
 returns to the runtime (`refusallog.go`), whichever of Observe, Create or Update returned the error.
 
@@ -37,15 +36,15 @@ returns to the runtime (`refusallog.go`), whichever of Observe, Create or Update
 | level | Info (an expected, explained outcome, not an error) |
 | `msg` | `definition refused` |
 | `reason` | the Ready reason exactly as in cd-ready-reasons.json, e.g. `ValuesSchemaMissing` |
-| `class` | `failed` |
+| `verdict` | `failed` (the `verdict` field of cd-ready-reasons.json) |
 | `namespace` | the definition's namespace |
 | `name` | the definition's name |
 | `reconcileID` | the ID controller-runtime generated for this reconcile: the **same** value as `reconcileID` on the `Reconciler error` line of that reconcile |
 | `generation` | the definition's `metadata.generation` (a number) |
 
-The failed-class reasons core-provider writes today are `Unavailable`, `RemoteChartUnreachable`,
+The failed-verdict reasons core-provider writes today are `Unavailable`, `RemoteChartUnreachable`,
 `SchemaDefaultContradiction`, `ValuesSchemaMissing` and `DerivedNameTooLong`; the table in
-[cd-ready-reasons.md](../cd-ready-reasons.md) is authoritative, and a new failed reason that is
+[cd-ready-reasons.md](../cd-ready-reasons.md) is authoritative, and a new failed-verdict reason that is
 returned as a `ReadyAssessed` error is logged without a change here.
 
 The key names do not repeat any the engine's logger already writes on this line (`controller` is the
