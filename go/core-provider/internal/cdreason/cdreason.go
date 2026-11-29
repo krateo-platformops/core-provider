@@ -648,6 +648,27 @@ func Table() []Reason {
 	}, nonReady()...)
 }
 
+// ReadyVerdict is the verdict (docs/cd-ready-reasons.json's `verdict`, the class a reason is read as)
+// of the Ready reason named reason, and false for a string the registry does not list as a Ready
+// reason, or lists with two verdicts (none does today: TestReadyReasonVerdictIsUnambiguous). A
+// reason string can appear under two writers (Creating, Deleting): they agree, so the answer is one.
+func ReadyVerdict(reason string) (Verdict, bool) {
+	var (
+		v     Verdict
+		found bool
+	)
+	for _, r := range Table() {
+		if r.condType != rtv1.TypeReady || string(r.reason) != reason {
+			continue
+		}
+		if found && r.verdict != v {
+			return "", false
+		}
+		v, found = r.verdict, true
+	}
+	return v, found
+}
+
 // RuntimeConstructors are provider-runtime's own constructors for the reasons it writes, so a test can
 // assert each listed status against what the runtime actually builds.
 func RuntimeConstructors() []rtv1.Condition {

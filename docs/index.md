@@ -49,6 +49,9 @@ all three images and the chart ship together from a single plain-semver tag.
   Kubernetes Event and log line a cdc instance emits, traced across
   cdc/unstructured-runtime/plumbing, with the ClickHouse predicates that select
   them. Read it before writing an Alert on compositions.
+- [internals/engine-log-lines.md](./internals/engine-log-lines.md) — the engine's log
+  lines that are a consumer contract (`definition refused`: one line per refused
+  CompositionDefinition reconcile, joinable to `Reconciler error` by `reconcileID`).
 
 Component-local docs: the CDC's runtime contract is in
 [go/composition-dynamic-controller/README.md](../go/composition-dynamic-controller/README.md);

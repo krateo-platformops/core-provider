@@ -485,7 +485,8 @@ func (c *connector) Connect(ctx context.Context, mg resource.Managed) (reconcile
 		log.Debug("Deploying to remote target cluster", "host", tc.Config.Host)
 	}
 
-	return ext, nil
+	// c.log, not log: log already carries name and namespace, which the refusal line sets itself.
+	return withRefusalLog(ext, c.log), nil
 }
 
 type external struct {
