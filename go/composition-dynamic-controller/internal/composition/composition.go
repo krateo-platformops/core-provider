@@ -492,6 +492,13 @@ func (h *handler) Observe(ctx context.Context, mg *unstructured.Unstructured) (o
 		}, nil
 	}
 
+	// The release-name label is write-once and Create writes it before fetching the chart, so a labelled
+	// CR can name a release another composition installed meanwhile. Everything below applies this
+	// composition's chart and RBAC to it: refuse first, on the release already read.
+	if ferr := h.refuseForeignRelease(mg, rel); ferr != nil {
+		return controller.ExternalObservation{}, ferr
+	}
+
 	// unstructured-runtime#77. From here Observe APPLIES changes (derived RBAC, the stuck-release
 	// recovery, helm Reconcile), so this is where it declares its act. For the first act on a new
 	// krateo.io/traceparent value, StartAct writes the continuation marker and joins the upstream
@@ -1215,6 +1222,10 @@ func (h *handler) Create(ctx context.Context, mg *unstructured.Unstructured) (er
 	if err != nil {
 		return fmt.Errorf("finding helm release: %w", err)
 	}
+	// Create upgrades a release that is already there; it must be this composition's.
+	if ferr := h.refuseForeignRelease(mg, rel); ferr != nil {
+		return ferr
+	}
 	// #636: a first install that failed is installed again, not upgraded, so its install hooks run.
 	failedGate := newFailedInstallGate(mg, pkg, dyn)
 	mg, failed, err := h.assessFailedInstall(ctx, mg, hc, rel, releaseName, failedGate, updateOpts, log, "Create")
@@ -1500,6 +1511,9 @@ func (h *handler) Update(ctx context.Context, mg *unstructured.Unstructured) err
 	if err != nil {
 		return fmt.Errorf("finding helm release: %w", err)
 	}
+	if ferr := h.refuseForeignRelease(mg, rel); ferr != nil {
+		return ferr
+	}
 	failedGate := newFailedInstallGate(mg, pkg, dyn)
 	mg, failed, err := h.assessFailedInstall(ctx, mg, hc, rel, releaseName, failedGate, updateOpts, log, "Update")
 	if err != nil {
@@ -1750,6 +1764,12 @@ func (h *handler) Delete(ctx context.Context, mg *unstructured.Unstructured) err
 		log.Debug("Release not found, nothing to uninstall.")
 		h.eventRecorder.Event(mg, event.Normal(reasonDeleted, "Delete", fmt.Sprintf("Release not found, nothing to uninstall: %s", mg.GetName())))
 		return nil
+	}
+
+	// Never uninstall (or roll back) a release another composition owns. "Cannot determine" is not
+	// reached here: a release with no readable identity has always been torn down by name.
+	if ferr := h.refuseForeignRelease(mg, rel); ferr != nil {
+		return fmt.Errorf("refusing to tear down: %w", ferr)
 	}
 
 	pkg, err := h.locateForTeardown(log, mg)
