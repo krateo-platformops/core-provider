@@ -78,8 +78,31 @@ func (h *handler) Exists(ctx context.Context, mg *unstructured.Unstructured) (bo
 		return false, fmt.Errorf("finding helm release: %w", err)
 	}
 
-	log.Debug("Resolved incomplete-create existence from helm storage", "release", releaseName, "exists", rel != nil)
-	return rel != nil, nil
+	if rel == nil {
+		log.Debug("Resolved incomplete-create existence from helm storage", "release", releaseName, "exists", false)
+		return false, nil
+	}
+
+	// A release holds the name. Whose is it? resolveReleaseName answers that only for a CR WITHOUT the
+	// release-name label; Create writes the label before it fetches the chart, so after a pre-helm
+	// refusal the label is present and a same-name release installed by ANOTHER composition would read
+	// as this create having landed. Recovery would then record external-create-succeeded for an
+	// install that never happened. The same comparison, on the release already in hand (no extra read).
+	own, ids, err := h.recordedOwnership(mg, rel)
+	if err != nil {
+		return false, fmt.Errorf("checking whose release %q is: %w", releaseName, err)
+	}
+	switch own {
+	case releaseForeign:
+		return false, fmt.Errorf("%w: release %q is recorded as belonging to %v (composition %s/%s)",
+			ErrReleaseNameTaken, releaseName, ids, mg.GetNamespace(), mg.GetName())
+	case releaseNoEvidence:
+		return false, fmt.Errorf("%w: release %q (composition %s/%s)",
+			ErrReleaseIdentityUnknown, releaseName, mg.GetNamespace(), mg.GetName())
+	}
+
+	log.Debug("Resolved incomplete-create existence from helm storage", "release", releaseName, "exists", true)
+	return true, nil
 }
 
 // Compile-time proof that the handler still satisfies the optional interface. Without this the

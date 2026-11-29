@@ -79,6 +79,75 @@ var ErrAmbiguousRelease = fmt.Errorf("more than one existing helm release could 
 // compositions so an operator can rename one.
 var ErrReleaseNameTaken = fmt.Errorf("the helm release name this composition would use is already held by another composition")
 
+// ErrReleaseIdentityUnknown reports that a release exists under this composition's name but its
+// recorded composition identity cannot be read: the manifest is empty or undecodable, or carries no
+// complete identity (a release installed before the post-renderer stamped one, or a hooks-only chart
+// whose recorded manifest is empty by construction, #311).
+//
+// Returned by Exists only. "Cannot determine whose release this is" must be neither "mine" (recovery
+// would record a create that may be another composition's) nor "absent" (recovery would install over
+// it): it is an error, and the runtime waits.
+var ErrReleaseIdentityUnknown = fmt.Errorf("the helm release stored under this composition's name has no readable composition identity")
+
+// releaseOwnership is the verdict of comparing a stored release's recorded identity with a CR's.
+type releaseOwnership int
+
+const (
+	// releaseOwned: the release's recorded objects claim this composition.
+	releaseOwned releaseOwnership = iota
+	// releaseForeign: the release records identities, and none is this composition's.
+	releaseForeign
+	// releaseNoEvidence: nothing readable to compare. NOT a match, and not a mismatch either.
+	releaseNoEvidence
+)
+
+// recordedOwnership is the ONE comparison of a stored release's recorded identity with this
+// composition's. resolveReleaseName's candidate scan (candidateFromRelease + Owns) and every caller
+// that holds a release it is about to act on go through the same two functions, so the question
+// "whose release is this" has a single definition.
+//
+// It does no helm read: the caller already holds rel (Exists, Observe, Create, Update and Delete all
+// GetRelease by the resolved name right after resolving it). The cost is one GVR lookup through the
+// pluralizer and one decode of rel's recorded manifest.
+func (h *handler) recordedOwnership(mg *unstructured.Unstructured, rel *helmconfig.Release) (releaseOwnership, []compositionIdentity, error) {
+	gvr, err := h.pluralizer.GVKtoGVR(mg.GroupVersionKind())
+	if err != nil {
+		// Same rule as resolveReleaseName: no GVR, no identity, and both fallbacks are destructive.
+		return releaseNoEvidence, nil, fmt.Errorf("resolving the composition GVR to match the recorded release against: %w", err)
+	}
+	// Cached by (namespace, name, revision, manifest hash): this runs on every Observe, and the decode
+	// costs milliseconds at hundreds of objects (BenchmarkCandidateFromRelease).
+	cand := recordedIdentities.candidate(rel)
+	if cand.Owns(identityFor(gvr, mg.GetName(), mg.GetNamespace())) {
+		return releaseOwned, cand.Identities, nil
+	}
+	if len(cand.Identities) == 0 {
+		return releaseNoEvidence, nil, nil
+	}
+	return releaseForeign, cand.Identities, nil
+}
+
+// refuseForeignRelease returns an ErrReleaseNameTaken error when rel's recorded identity is another
+// composition's, and nil otherwise, INCLUDING when there is no evidence: for the callers that act on
+// a release the composition has been reconciling (Observe, Create, Update, Delete) a legacy or
+// hooks-only release has always been theirs by name, and refusing it would wedge every such
+// composition. Only a positive mismatch is refused. Exists, which decides whether a create landed,
+// is stricter; see exists.
+func (h *handler) refuseForeignRelease(mg *unstructured.Unstructured, rel *helmconfig.Release) error {
+	if rel == nil {
+		return nil
+	}
+	o, ids, err := h.recordedOwnership(mg, rel)
+	if err != nil {
+		return err
+	}
+	if o == releaseForeign {
+		return fmt.Errorf("%w: release %q is recorded as belonging to %v (composition %s/%s)",
+			ErrReleaseNameTaken, rel.Name, ids, mg.GetNamespace(), mg.GetName())
+	}
+	return nil
+}
+
 // resolveReleaseName returns the release name this composition's helm release is stored under,
 // ADOPTING an existing release for the same name and namespace rather than minting a new one from
 // the CR's UID.
