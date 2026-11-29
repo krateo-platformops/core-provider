@@ -16,6 +16,9 @@ This document describes how to integrate the metrics instrumentation into the Co
 - `composition_rbac_generation_errors` - Counter of RBAC generation failures
 - `composition_rbac_generation_decisions_total{reason}` - Counter of Observe passes by what the derived-RBAC cache decided (#697): `skipped` re-applied the cached rules without asking chart-inspector; `lookup` (the chart calls `lookup`), `key_changed` and `unscannable` asked it. `composition_rbac_generation_total` counts the calls
 
+### Health Rollup Metrics
+- `composition_health_rollup_reads_total{source}` - Counter of children the health rollup read (#697): `reused` took the object Reconcile already confirmed in the same pass, `get` made its own GET. Their sum is the rollup's child count; `get` is what reaches the apiserver (and its audit log)
+
 ### RBAC Apply Metrics
 - `composition_rbac_apply_duration_seconds` - Histogram of RBAC apply duration
 - `composition_rbac_apply_total` - Counter of RBAC apply operations

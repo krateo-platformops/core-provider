@@ -76,7 +76,7 @@ func unhandledRollupReasons(t *testing.T, file string) (missing, produced, handl
 			continue
 		}
 		switch fd.Name.Name {
-		case "rollupManagedChildren":
+		case "rollupManagedChildren", "rollupManagedChildrenFrom": // the wrapper returns no reason; its body is ...From (#697 step c)
 			ast.Inspect(fd.Body, func(n ast.Node) bool {
 				switch x := n.(type) {
 				case *ast.CompositeLit:
