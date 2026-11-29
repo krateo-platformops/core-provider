@@ -35,8 +35,14 @@ import (
 // in-test: no network.
 const fixtureChartDir = "../../../testdata/charts/core-provider-fixture-schemaless"
 
-// maxFixtureCRDBytes: the fixture exists so the generated CRD is small and the inference readable.
-const maxFixtureCRDBytes = 16 * 1024
+// The fixture exists so the inferred schema stays small and readable (the etcd size class a large chart hit).
+// The inferred spec schema is what the fixture controls, so it gets the tight bound. The whole CRD is
+// dominated by the generator's fixed envelope (status, conditions, metadata schemas), which can grow
+// harmlessly, so it only gets a coarse etcd-safety bound, far from the 1.5 MB request limit.
+const (
+	maxFixtureSchemaBytes = 4096
+	maxFixtureCRDBytes    = 64 * 1024
+)
 
 // fixtureChartTGZ packages the fixture's source directory as helm would (one top-level directory named
 // after the chart).
@@ -240,7 +246,10 @@ func TestFixtureSchemaless_GeneratedCRDIsSmall(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Logf("generated CRD for %s: %d bytes as JSON (limit %d); inferred schema %d bytes", gvk.Kind, len(b), maxFixtureCRDBytes, len(s.Bytes))
+	t.Logf("inferred spec schema: %d bytes (limit %d); generated CRD for %s: %d bytes as JSON (limit %d)", len(s.Bytes), maxFixtureSchemaBytes, gvk.Kind, len(b), maxFixtureCRDBytes)
+	if len(s.Bytes) == 0 || len(s.Bytes) >= maxFixtureSchemaBytes {
+		t.Errorf("inferred spec schema is %d bytes, want 0 < size < %d", len(s.Bytes), maxFixtureSchemaBytes)
+	}
 	if len(b) == 0 || len(b) >= maxFixtureCRDBytes {
 		t.Errorf("generated CRD is %d bytes, want 0 < size < %d", len(b), maxFixtureCRDBytes)
 	}
