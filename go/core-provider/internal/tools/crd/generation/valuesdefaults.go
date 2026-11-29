@@ -40,9 +40,11 @@ func (d DefaultDifference) String() string {
 	}
 }
 
-// ApplyValuesDefaults makes the generated CRD default from the chart's values.yaml instead of from
-// its values.schema.json (#686). It rewrites every `default` in the spec schema of every version of
-// crd, in place, and returns the values.yaml values it could not use as a default.
+// ApplyValuesDefaults makes the generated CRD's defaults agree with the chart's values.yaml where the
+// chart's values.schema.json declares a default (#686), and adds none. It rewrites every `default` in
+// the spec schema of every version of crd, in place, and returns the values.yaml values it could not
+// use. authored is the chart's values.schema.json spec schema as the chart wrote it (not crdgen's
+// output, which adds a `default: {}` the author never wrote).
 //
 // Why. helm never applies a values.schema.json default: a `helm install` of the chart takes its
 // defaults from values.yaml. crdgen puts the schema's defaults in the CRD, and `default: {}` on every
@@ -52,29 +54,44 @@ func (d DefaultDifference) String() string {
 // restdefinitions.quota.enabled: schema false, values.yaml true). The decision (Diego, 2026-11-28) is
 // that the CRD follows values.yaml, so the two install paths agree by construction.
 //
+// Replace, never add (Diego, 2026-11-28, after 2.13.137: selfservice forbids `vcluster` and `global`
+// with `!has(self.vcluster)`, declares no default for them, and values.yaml sets them; defaulting
+// them made the apiserver add them before validation and reject every CR). For a field the schema
+// does not default, the spec omits it and helm fills it from values.yaml at render, exactly as `helm
+// install` does, so adding a default there agrees with nothing and breaks has()-style rules.
+//
 // The rules, per schema property at a path:
-//  1. values.yaml has a scalar, list or map at the path: the CRD default is that value, whatever the
-//     schema's `default` says.
-//  2. values.yaml has no key (or null, which helm treats as unset): there is NO default, a schema
-//     `default` included, because helm would not apply it either. This holds below arrays and maps
+//  1. The schema DECLARES a default at the path and values.yaml has a scalar, list or map there: the
+//     CRD default is the values.yaml value, replacing the schema's.
+//  2. The schema declares a default and values.yaml has no key (or null, which helm treats as unset):
+//     there is NO default, because helm would not apply it either. This holds below arrays and maps
 //     too: the defaults inside `items` and `additionalProperties` come from no values.yaml path.
-//  3. A values.yaml key with no schema property is left alone: the CRD cannot default what it does
+//  3. The schema declares NO default at the path: the CRD has none, whatever values.yaml holds. A
+//     values.yaml key with no schema property is left alone too: the CRD cannot default what it does
 //     not declare.
-//  4. An object that declares properties keeps crdgen's `default: {}` ONLY when a descendant
-//     received a default from values.yaml: the `{}` exists to materialize those nested defaults, so
-//     an object with none gets no `default`. This function never adds a `default: {}`: where crdgen
-//     withheld it (an object with `required`), it stays withheld.
+//  4. An object that declares properties keeps crdgen's `default: {}` ONLY when crdgen gave it one
+//     and either a descendant received a (replaced) default, or the authored schema declared a
+//     default on the object and values.yaml has the key. An object without those gets no `default`.
+//     This function never adds a `default: {}`: where crdgen withheld it (an object with
+//     `required`), it stays withheld; with no schema defaults anywhere the result has none.
 //  5. CRD defaulting applies to omitted fields only, so values a composition already stores do not
 //     change. (The apiserver also applies defaults when it READS, so a served schema is not rewritten
-//     in place: see specdrift.go, which keeps a served version whose defaults differ.)
+//     in place unless the difference is defaults-only: see specdrift.go, which also takes the
+//     removal of defaults 2.13.137 to 2.13.140 added.)
 //
 // A values.yaml value the schema's constraints refuse (a type mismatch, an enum, a bound) is not made
-// a default and is returned with Invalid set: the apiserver validates defaults, and one bad default
-// would refuse the whole CRD.
-func ApplyValuesDefaults(crd *apiextensionsv1.CustomResourceDefinition, values map[string]any) []DefaultDifference {
+// a default and is returned with Invalid set, whether or not the schema declares a default there:
+// helm validates values.yaml against the schema, and one bad default would refuse the whole CRD.
+func ApplyValuesDefaults(crd *apiextensionsv1.CustomResourceDefinition, values map[string]any, authored []byte) []DefaultDifference {
 	var invalid []DefaultDifference
 	if crd == nil {
 		return nil
+	}
+	var auth map[string]any
+	dec := json.NewDecoder(bytes.NewReader(authored))
+	dec.UseNumber()
+	if err := dec.Decode(&auth); err != nil {
+		auth = nil // no authored schema to read: no default is declared anywhere, so none is set
 	}
 	for i := range crd.Spec.Versions {
 		v := &crd.Spec.Versions[i]
@@ -89,7 +106,7 @@ func ApplyValuesDefaults(crd *apiextensionsv1.CustomResourceDefinition, values m
 		if values != nil {
 			root = values
 		}
-		applyNode(&spec, root, values != nil, "", &invalid)
+		applyNode(&spec, auth, root, values != nil, "", &invalid)
 		v.Schema.OpenAPIV3Schema.Properties["spec"] = spec
 	}
 	sort.Slice(invalid, func(i, j int) bool { return invalid[i].Path < invalid[j].Path })
@@ -97,24 +114,28 @@ func ApplyValuesDefaults(crd *apiextensionsv1.CustomResourceDefinition, values m
 }
 
 // applyNode rewrites n's default (and its descendants') from val, the values.yaml value at path, and
-// reports whether n or a descendant received one.
-func applyNode(n *apiextensionsv1.JSONSchemaProps, val any, has bool, path string, invalid *[]DefaultDifference) bool {
+// auth, the authored schema node at the same path (nil when the authored schema has none there). It
+// reports whether n or a descendant received a default.
+func applyNode(n *apiextensionsv1.JSONSchemaProps, auth map[string]any, val any, has bool, path string, invalid *[]DefaultDifference) bool {
 	if has && val == nil {
 		has = false // `key: null` unsets the key in helm
 	}
+	_, authDefault := auth["default"]
 	if len(n.Properties) > 0 {
 		hadDefault := n.Default != nil
 		m, _ := val.(map[string]any)
+		authProps, _ := auth["properties"].(map[string]any)
 		anyDefault := false
 		for name, child := range n.Properties {
 			cv, ch := m[name]
-			if applyNode(&child, cv, has && ch, joinPath(path, name), invalid) {
+			ca, _ := authProps[name].(map[string]any)
+			if applyNode(&child, ca, cv, has && ch, joinPath(path, name), invalid) {
 				anyDefault = true
 			}
 			n.Properties[name] = child
 		}
 		n.Default = nil
-		if anyDefault && hadDefault && len(n.Required) == 0 {
+		if hadDefault && len(n.Required) == 0 && (anyDefault || (authDefault && has)) {
 			n.Default = &apiextensionsv1.JSON{Raw: []byte("{}")}
 		}
 		return anyDefault
@@ -129,6 +150,9 @@ func applyNode(n *apiextensionsv1.JSONSchemaProps, val any, has bool, path strin
 	if err := validAgainst(n, val); err != nil {
 		*invalid = append(*invalid, DefaultDifference{Path: path, Values: jsonOf(val), Invalid: true})
 		return false
+	}
+	if !authDefault {
+		return false // replace, never add
 	}
 	raw, err := json.Marshal(val)
 	if err != nil {
