@@ -95,12 +95,13 @@ type refusedLoop struct {
 	existsErr  bool                             // (c): the check cannot answer
 	afterFirst func(*unstructured.Unstructured) // runs once, after the first refused create
 
-	mu      sync.Mutex
-	log     []string // "create", "exists:true|false|err", "observe", in order
-	creates int
-	exists  int
-	obs     int
-	perCall []string // helm-storage reads made by each Exists call
+	mu         sync.Mutex
+	log        []string // "create", "exists:true|false|err", "observe", in order
+	creates    int
+	exists     int
+	obs        int
+	existsErrs []error  // every error Exists returned, in order
+	perCall    []string // helm-storage reads made by each Exists call
 }
 
 func (l *refusedLoop) record(s string) { l.mu.Lock(); l.log = append(l.log, s); l.mu.Unlock() }
@@ -160,6 +161,7 @@ func (l *refusedLoop) Exists(ctx context.Context, mg *unstructured.Unstructured)
 	l.perCall = append(l.perCall, fmt.Sprintf("GET=%d LIST=%d", l.reads.get.Load()-g0, l.reads.list.Load()-l0))
 	switch {
 	case err != nil:
+		l.existsErrs = append(l.existsErrs, err)
 		l.log = append(l.log, "exists:err")
 	case ok:
 		l.log = append(l.log, "exists:true")
@@ -256,6 +258,8 @@ func TestEnvtest_RefusedCreate_RuntimeConfirmsViaExists(t *testing.T) {
 		labelled bool
 		// adopts is whether the runtime must stop at the confirm.
 		adopts bool
+		// wantErr, when set, is the error family every Exists answer must be.
+		wantErr error
 	}
 	arms := []arm{
 		{name: "a-release-exists-on-the-retry-is-adopted", adopts: true,
@@ -266,14 +270,14 @@ func TestEnvtest_RefusedCreate_RuntimeConfirmsViaExists(t *testing.T) {
 		// (d1) another composition (a different kind, the same name) already holds this composition's
 		// release name, and this CR has no release-name label yet: Exists resolves the name through
 		// resolveReleaseName, which refuses (ErrReleaseNameTaken), so the check errors and nothing is adopted.
-		{name: "d1-another-compositions-release-unlabelled-cr-is-not-adopted",
+		{name: "d1-another-compositions-release-unlabelled-cr-is-not-adopted", wantErr: ErrReleaseNameTaken,
 			before: func(t *testing.T, st *storage.Storage, ns, cr string) { releaseFor(t, st, ns, cr, "postgreses", cr) }},
-		// (d2) KNOWN GAP, pinned as it is today. Once krateo.io/release-name is on the CR (Create writes
-		// it before it asks for the chart, so a refused create leaves it there), resolveReleaseName
-		// returns it without looking at any identity and Exists is GetRelease(name) != nil. A release
-		// of ANOTHER composition holding that name reads as this composition's create having landed.
-		// The correct behaviour is adopts=false; flip this arm when Exists checks the recorded identity.
-		{name: "d2-KNOWN-GAP-another-compositions-release-labelled-cr-is-adopted", adopts: true, labelled: true,
+		// (d2) Once krateo.io/release-name is on the CR (Create writes it before it asks for the chart,
+		// so a refused create leaves it there), a release of ANOTHER composition holding that name must
+		// not read as this create having landed (core-provider#710): Exists compares the release's
+		// recorded identity and answers ErrReleaseNameTaken, so the runtime's confirm errors and it
+		// retries as classified, and the other composition's release is left exactly as it was.
+		{name: "d2-another-compositions-release-labelled-cr-is-not-adopted", labelled: true, wantErr: ErrReleaseNameTaken,
 			before: func(t *testing.T, st *storage.Storage, ns, cr string) { releaseFor(t, st, ns, cr, "postgreses", cr) }},
 	}
 
@@ -299,6 +303,13 @@ func TestEnvtest_RefusedCreate_RuntimeConfirmsViaExists(t *testing.T) {
 			if tc.before != nil {
 				tc.before(t, st, ns, cr)
 			}
+			// The release another composition holds, as it is before the controller starts.
+			var foreign *release.Release
+			if tc.wantErr != nil {
+				if foreign, err = st.Last(cr); err != nil {
+					t.Fatal(err)
+				}
+			}
 
 			reads := &storageReads{}
 			hcfg := rest.CopyConfig(cfg)
@@ -317,7 +328,7 @@ func TestEnvtest_RefusedCreate_RuntimeConfirmsViaExists(t *testing.T) {
 			// next resync or a watch event, not a requeue. The adopting arm gets a short resync to see it;
 			// the others keep an hour so no resync Observe lands between the refusal and the retry.
 			resync := time.Hour
-			if tc.adopts && !strings.HasPrefix(tc.name, "d2") {
+			if tc.adopts {
 				resync = 10 * time.Second
 			}
 			c, err := builder.Build(ctx, builder.Configuration{Config: cfg, GVR: gvr, ProviderName: "composition-dynamic-controller"},
@@ -350,16 +361,6 @@ func TestEnvtest_RefusedCreate_RuntimeConfirmsViaExists(t *testing.T) {
 
 			if tc.adopts {
 				waitUntil(t, "the runtime to adopt the release instead of creating again", 90*time.Second, succeeded)
-				if strings.HasPrefix(tc.name, "d2") {
-					// The foreign release is not this composition's, so the Observe stub keeps saying it
-					// is absent and the runtime goes on to create: only the adoption is asserted.
-					log, _, _, _ := loop.snapshot()
-					t.Logf("%s", summary())
-					if len(log) < 3 || log[2] != "exists:true" {
-						t.Errorf("sequence = %v, want observe, create, exists:true, ...", log)
-					}
-					return
-				}
 				// The next pass (the resync) Observes and reconciles normally, and nothing creates again.
 				_, _, _, obs0 := loop.snapshot()
 				waitUntil(t, "the resync after the adoption to Observe", 60*time.Second, func() bool {
@@ -418,8 +419,27 @@ func TestEnvtest_RefusedCreate_RuntimeConfirmsViaExists(t *testing.T) {
 			if asked != 1 {
 				t.Errorf("Exists was asked %d times between the first create and the second, want 1 (the confirm); creates=%d exists=%d: %v", asked, creates, exists, log)
 			}
+			if tc.wantErr != nil {
+				loop.mu.Lock()
+				errs := append([]error(nil), loop.existsErrs...)
+				loop.mu.Unlock()
+				if len(errs) == 0 {
+					t.Errorf("Exists never errored: %s", summary())
+				}
+				for _, e := range errs {
+					if !errors.Is(e, tc.wantErr) {
+						t.Errorf("Exists answered %v, want the %v family", e, tc.wantErr)
+					}
+				}
+			}
+			if foreign != nil {
+				now, err := st.Last(cr)
+				if err != nil || now.Version != foreign.Version || now.Manifest != foreign.Manifest || now.Info.Status != foreign.Info.Status {
+					t.Errorf("the other composition's release was touched: before rev %d, after %+v (err %v)", foreign.Version, now, err)
+				}
+			}
 			want := "exists:false"
-			if tc.existsErr || strings.HasPrefix(tc.name, "d1") {
+			if tc.existsErr || tc.wantErr != nil {
 				want = "exists:err"
 			}
 			if second > 0 && log[second-1] != want {
