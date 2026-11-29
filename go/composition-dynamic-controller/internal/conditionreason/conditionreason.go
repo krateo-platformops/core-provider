@@ -350,9 +350,17 @@ var (
 		"Observe failed and the handler did not wrap its error with ReadyAssessed", Clearance{NextPass, "the next observation, after the retry backoff"},
 		Doc{Since: "2.13.60", Action: "Wait: it clears on the next observation. If it lasts, the message names the error."})
 	runtimeCreateOutcomeUnknown = ready(condition.ReasonCreateOutcomeUnknown, metav1.ConditionFalse, WriterRuntime,
-		"worker: a create whose outcome cannot be determined is not repeated (krateo.io/external-create-pending set, the existence check failed); reconciliation and deletion both wait on it; message: the cause, that it clears by itself once the check answers, and the remediation (unstructured-runtime#93, #107)",
-		Clearance{Indefinite, "until an existence check succeeds (retried every resync; a transient cause clears by itself) or a human, having verified the external state, removes krateo.io/external-create-pending"},
-		Doc{Since: "2.13.103", Action: "Wait: it clears once the existence check answers. If it lasts, an admin checks the external system, then selects Clear create-pending annotation on the resource's page.", Actors: []Actor{ActorAdmin}, Control: ControlClearCreatePending, Annotation: removeAnnotation(urmeta.AnnotationKeyExternalCreatePending)})
+		"worker: a create whose outcome cannot be determined is not repeated (krateo.io/external-create-pending set, the existence check failed); reconciliation and deletion both wait on it; message: the cause, that it clears by itself once the check answers, and the remediation (unstructured-runtime#93, #107). Bounded since unstructured-runtime v1.37.0 (#140): once the marker is older than the escalation bound it is CreateOutcomeUnresolved instead",
+		Clearance{Indefinite, "until an existence check succeeds (retried every resync; a transient cause clears by itself) or a human, having verified the external state, removes krateo.io/external-create-pending; not forever as this reason: once the marker is older than the runtime's escalation bound (15m by default; this controller does not set it) it is reported as CreateOutcomeUnresolved instead"},
+		Doc{Since: "2.13.103", Action: "Wait: it clears once the existence check answers. If it lasts, an admin checks the external system, then selects Clear create-pending annotation on the resource's page; left alone it escalates to CreateOutcomeUnresolved after the runtime's bound.", Actors: []Actor{ActorAdmin}, Control: ControlClearCreatePending, Annotation: removeAnnotation(urmeta.AnnotationKeyExternalCreatePending)})
+	runtimeCreateOutcomeUnresolved = ready(condition.ReasonCreateOutcomeUnresolved, metav1.ConditionFalse, WriterRuntime,
+		"worker: CreateOutcomeUnknown that outlasted the escalation bound, measured from krateo.io/external-create-pending's own timestamp (unstructured-runtime#140, escalateCreateOutcome); the message states the marker's age, that a \"no match\" is not proof of absence, and both ways out; read as failed",
+		Clearance{Indefinite, "until an existence check answers (checks continue on every resync), or a human corrects the object's identifier, or having verified the external state removes krateo.io/external-create-pending"},
+		Doc{Since: Unreleased, Action: "An admin checks the external system. If the resource exists under another form, correct the object's identifier; if it does not exist, select Clear create-pending annotation on the resource's page, which enqueues a create.", Actors: []Actor{ActorAdmin}, Control: ControlClearCreatePending, Annotation: removeAnnotation(urmeta.AnnotationKeyExternalCreatePending)})
+	runtimeDeletionWaitsOnCreateOutcome = ready(condition.ReasonDeletionWaitsOnCreateOutcome, metav1.ConditionFalse, WriterRuntime,
+		"worker: the object is being deleted (deletionTimestamp set) while krateo.io/external-create-pending is still unanswered, so the finalizer is held; set on the first pass that sees both, with no bound; the runtime never releases the finalizer because of this report (unstructured-runtime#140, escalateCreateOutcome); read as failed",
+		Clearance{Indefinite, "until an existence check answers, or a human, having verified the external state, removes krateo.io/external-create-pending, after which deletion proceeds"},
+		Doc{Since: Unreleased, Action: "An admin checks the external system: the resource may exist and would be left behind. If it does not exist, select Clear create-pending annotation on the resource's page, after which the deletion proceeds.", Actors: []Actor{ActorAdmin}, Control: ControlClearCreatePending, Annotation: removeAnnotation(urmeta.AnnotationKeyExternalCreatePending)})
 	runtimeDeleting = ready(condition.ReasonDeleting, metav1.ConditionFalse, WriterRuntime,
 		"Delete is in progress or failed (message: the error, on failure)", Clearance{Timer, "until deletion completes: finalizer-bearing children get {childTeardownGrace}, then the release is uninstalled with each hook and wait within {helmOperationTimeout}"},
 		Doc{Since: "2.12.0", Action: "Wait: it clears when the deletion completes."})
@@ -553,7 +561,7 @@ func Table() []Reason {
 		Available, AvailablePartialCoverage, ReconcileGracefullyPaused,
 		Creating, Unavailable, HelmOperationInProgress, InstallFailing, PendingHelmOperation, HooksMayNotHaveRun,
 		ZeroEvidence, ChildrenForbidden, InventoryNotRecorded, CreateWithheldByPolicy, UpdateWithheldByPolicy, RecoveryWithheldByPolicy,
-		runtimeReadyPaused, runtimeCreating, runtimeObserveFailed, runtimeCreateOutcomeUnknown, runtimeDeleting,
+		runtimeReadyPaused, runtimeCreating, runtimeObserveFailed, runtimeCreateOutcomeUnknown, runtimeCreateOutcomeUnresolved, runtimeDeletionWaitsOnCreateOutcome, runtimeDeleting,
 		SyncedGracefullyPaused, SyncedGracefulPausePending,
 		runtimeSyncedSuccess, runtimeSyncedError, runtimeSyncedPaused, runtimeSyncedDeferred,
 		runtimeSyncedPolicyInvalid, runtimeSyncedDeletionPolicyInvalid,
@@ -575,6 +583,8 @@ func RuntimeConstructors() []metav1.Condition {
 		condition.Available(),
 		condition.ZeroEvidence(),
 		condition.CreateOutcomeUnknown(""),
+		condition.CreateOutcomeUnresolved(""),
+		condition.DeletionWaitsOnCreateOutcome(""),
 		// Synced, written by the runtime (#528). ReconcilePaused shares its string with Ready's
 		// ReadyPaused, which is why this is a list keyed by type and reason, not a map by reason.
 		condition.ReconcileSuccess(),
