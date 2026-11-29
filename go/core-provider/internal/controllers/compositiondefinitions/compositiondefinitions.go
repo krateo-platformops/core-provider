@@ -139,6 +139,12 @@ type Options struct {
 	// measured by them: a pool member's freshness (#653) and a controller leaving a pool (#652).
 	// Required: an invalid set, zero included, is refused by Setup.
 	LeaseTimings deploy.OwnershipLeaseTimings
+
+	// CredentialUse turns on the hold of the Secret a definition's chart credentials name
+	// (core-provider#402, credentialuse.go). nil leaves it off.
+	CredentialUse *CredentialUseOptions
+	// TracerProvider is the reconciler's, when it is not the process-wide one. Tests only.
+	TracerProvider trace.TracerProvider
 }
 
 func Setup(mgr ctrl.Manager, o Options) error {
@@ -187,25 +193,30 @@ func Setup(mgr ctrl.Manager, o Options) error {
 	}
 	leases.synced = leaseInformer.HasSynced
 	dyn := dynamic.NewForConfigOrDie(mgr.GetConfig())
-	r := reconciler.NewReconciler(mgr,
-		resource.ManagedKind(compositiondefinitionsv1alpha1.CompositionDefinitionGroupVersionKind),
-		reconciler.WithExternalConnecter(&connector{
-			client:     kubernetes.NewForConfigOrDie(mgr.GetConfig()),
-			dynamic:    dyn,
-			planner:    plannerFor(dyn),
-			kube:       cli,
-			apiReader:  mgr.GetAPIReader(),
-			log:        l,
-			recorder:   recorder,
-			pluralizer: o.Pluralizer,
+	var cu *credentialUseWiring
+	if o.CredentialUse != nil {
+		if cu, err = newCredentialUse(mgr, o.CredentialUse, l); err != nil {
+			return err
+		}
+	}
+	var conn reconciler.ExternalConnecter = &connector{
+		client:     kubernetes.NewForConfigOrDie(mgr.GetConfig()),
+		dynamic:    dyn,
+		planner:    plannerFor(dyn),
+		kube:       cli,
+		apiReader:  mgr.GetAPIReader(),
+		log:        l,
+		recorder:   recorder,
+		pluralizer: o.Pluralizer,
 
-			removeDanglingRBAC: o.RemoveDanglingRBAC,
-			audit:              o.Audit,
-			leases:             leases,
-			requeue:            requeue,
-			writtenBy:          o.WrittenBy,
-			leaseTimings:       o.LeaseTimings,
-		}),
+		removeDanglingRBAC: o.RemoveDanglingRBAC,
+		audit:              o.Audit,
+		leases:             leases,
+		requeue:            requeue,
+		writtenBy:          o.WrittenBy,
+		leaseTimings:       o.LeaseTimings,
+	}
+	ropts := []reconciler.ReconcilerOption{
 		reconciler.WithPollIntervalHook(memberPollHook(requeue)),
 		reconciler.WithTimeout(reconcileTimeout),
 		reconciler.WithPollInterval(o.ControllerOptions.PollInterval),
@@ -213,12 +224,27 @@ func Setup(mgr ctrl.Manager, o Options) error {
 		reconciler.WithMetrics(o.Metrics),
 		reconciler.WithRecorder(event.NewAPIRecorder(recorder)),
 		reconciler.WithThrottledRecorder(event.NewAPIRecorder(throttledRecorder)),
+	}
+	if o.TracerProvider != nil {
+		ropts = append(ropts, reconciler.WithTracerProvider(o.TracerProvider))
+	}
+	var gate func(reconcile.Reconciler) reconcile.Reconciler = func(in reconcile.Reconciler) reconcile.Reconciler { return in }
+	if cu != nil {
+		conn = cu.connecter(conn)
+		ropts = append(ropts, cu.options...)
+		gate = func(in reconcile.Reconciler) reconcile.Reconciler { return cu.gate(in, throttledRecorder) }
+	}
+	r := reconciler.NewReconciler(mgr,
+		resource.ManagedKind(compositiondefinitionsv1alpha1.CompositionDefinitionGroupVersionKind),
+		append([]reconciler.ReconcilerOption{reconciler.WithExternalConnecter(conn)}, ropts...)...,
 	)
 
 	return ctrl.NewControllerManagedBy(mgr).
 		Named(name).
 		WithOptions(o.ControllerOptions.ForControllerRuntime()).
-		For(&compositiondefinitionsv1alpha1.CompositionDefinition{}).
+		// credential-use's predicate and source are no-ops while it is off (provider-runtime v1.22.0).
+		For(&compositiondefinitionsv1alpha1.CompositionDefinition{}, builder.WithPredicates(r.IgnoreCredentialUseRecord())).
+		WatchesRawSource(r.CredentialUseSource()).
 		// Re-reconcile a CompositionDefinition when a Secret it references changes (its
 		// chart credentials, or a kubeconfig Secret behind its KubernetesTarget), so
 		// credentials rotated out-of-band (e.g. by External Secrets Operator) are picked
@@ -240,7 +266,7 @@ func Setup(mgr ctrl.Manager, o Options) error {
 		// #653: a pool member's state is its Lease. A holder that changes, a Lease created or deleted,
 		// and a renewal after a silence wake the definitions it is for; a renewal does not.
 		Watches(&coordinationv1.Lease{}, leaseHandler(leases, cli)).
-		Complete(ratelimiter.New(name, r, o.ControllerOptions.GlobalRateLimiter))
+		Complete(ratelimiter.New(name, gate(r), o.ControllerOptions.GlobalRateLimiter))
 }
 
 // enqueueForReferencedSecret maps a Secret event to reconcile requests for every
