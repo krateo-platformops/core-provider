@@ -2413,6 +2413,23 @@ func (e *external) observeWithoutChart(ctx context.Context, cr *compositiondefin
 		return reconciler.ExternalObservation{ResourceExists: false, ResourceUpToDate: false}, nil
 	}
 
+	// #719: a definition being deleted asks the same hand-over question the readable path asks. A
+	// sibling that keeps the shared Kind's CRD makes Delete skip it and return nil, so answering from
+	// the CRD alone would say "exists" again and run Delete for ever. The chart is not needed for it:
+	// handedOver reads the recorded GVK and the other definitions. "Cannot determine" is an error,
+	// never "absent".
+	if meta.WasDeleted(cr) {
+		gone, err := e.handedOver(ctx, cr, cr.Status.CurrentGVK(), gvr)
+		if err != nil {
+			return reconciler.ExternalObservation{}, fmt.Errorf("error checking whether this definition has handed over while the chart is unreadable: %w", err)
+		}
+		if gone {
+			log.Info("Chart unreadable and the definition is being deleted; its Kind is kept by another definition and its own controller is gone, reporting the external resource absent",
+				"gvr", gvr.String(), "error", cause.Error())
+			return reconciler.ExternalObservation{ResourceExists: false}, nil
+		}
+	}
+
 	crd, err := crdclient.Get(ctx, e.kube, gvr.GroupResource())
 	if err != nil {
 		// A failed CRD read is a live apiserver problem, not a permanent state, and retrying is
