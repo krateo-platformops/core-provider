@@ -69,27 +69,29 @@ msg = "Reconciler error"  AND  reconcileID NOT IN (reconcileID of msg = "definit
 
 ## What the line does not cover
 
-The line is written for a failed-verdict Ready reason that comes with a `ReadyAssessed` error. The filter is
-the same as before the hook, and provider-runtime's own errors are not marked `ReadyAssessed`, so a failed-verdict
-reason that **provider-runtime's reconciler** writes itself, from its own code and not from anything
-core-provider's client returned, still gets **no** `definition refused` line. The writer is the `writer` field of
-[cd-ready-reasons.json](../cd-ready-reasons.json); the failed-verdict reasons whose writer is not
-`core-provider` are, as of this page's last review, one,
-written at two sites (the line numbers are provider-runtime v1.24.0's, re-derived from that tag's source,
-which is the version core-provider pins). The hook makes it possible to cover the first site, because the hook is called for any error
-`Reconcile` returns, but the filter above does not select it today: this boundary is unchanged.
+The line is written for a failed-verdict Ready reason that comes with either of two errors: a `ReadyAssessed` one
+(core-provider's own refusals), or provider-runtime's observe-only `CreateWithheldByPolicy` error, recognised by
+`reconciler.IsCreateWithheldByPolicy(err)` (provider-runtime v1.25.0) **and** only when the definition's Ready
+reason is `CreateWithheldByPolicy` too. Requiring both is deliberate: a Ready reason kept from an earlier pass
+cannot make a different error log, and the predicate cannot log a pass whose Ready says something else. Every
+other provider-runtime error is not marked `ReadyAssessed`, so a failed-verdict reason that **provider-runtime's
+reconciler** writes itself, from its own code and not from anything core-provider's client returned, and that
+returns an error the predicate does not name, still gets **no** `definition refused` line. The writer is the `writer`
+field of [cd-ready-reasons.json](../cd-ready-reasons.json); the failed-verdict reasons whose writer is not
+`core-provider` are, as of this page's last review, one, written at two sites (the line numbers are
+provider-runtime v1.25.0's, re-derived from that tag's source, which is the version core-provider pins).
 
 | reason | provider-runtime site | returns | `Reconciler error` line | `definition refused` line |
 |--------|-----------------------|---------|-------------------------|---------------------------|
-| `CreateWithheldByPolicy` | `pkg/reconciler/reconciler.go:1365`: the resource is absent under an observe-only `krateo.io/management-policy`; sets `CreateWithheldByPolicy` and `ReconcileError` | an error | **yes** | no |
-| `CreateWithheldByPolicy` | `pkg/reconciler/reconciler.go:1651`: the resource is absent and the policy withholds create otherwise (not observe-only); sets `CreateWithheldByPolicy` and `ReconcileSuccess` | nil, requeued after the poll interval | no | no |
+| `CreateWithheldByPolicy` | `pkg/reconciler/reconciler.go:1379`: the resource is absent under an observe-only `krateo.io/management-policy`; sets `CreateWithheldByPolicy` and `ReconcileError`, and returns the error wrapping `ErrCreateWithheldByPolicy` | an error | **yes** | **yes**, by `IsCreateWithheldByPolicy` and the Ready reason (`TestRefusalLineOnlyForAFailedClassReadyAssessedError`) |
+| `CreateWithheldByPolicy` | `pkg/reconciler/reconciler.go:1666`: the resource is absent and the policy withholds create otherwise (not observe-only); sets `CreateWithheldByPolicy` and `ReconcileSuccess` | nil, requeued after the poll interval | no | no |
 
-So a consumer that excludes `Reconciler error` lines by `reconcileID` as above still sees the
-observe-only `CreateWithheldByPolicy` error (site 1365): no refusal line carries its `reconcileID`, so it
-is not excluded. Keep a Ready-reason fallback for that reason, for example also exclude a definition whose
-Ready condition has reason `CreateWithheldByPolicy`. The other site (1651) returns nil, so it logs no error
-line to exclude. Covering that site is a separate decision: the hook would have to accept an error that is not
-`ReadyAssessed`, and this page would change with it.
+So a consumer that excludes `Reconciler error` lines by `reconcileID` as above now excludes the observe-only
+`CreateWithheldByPolicy` error too: its refusal line carries that `reconcileID`, with `reason`
+`CreateWithheldByPolicy` and `verdict` `failed`; the message, keys and values are the same as for any refusal.
+The other site (1666) returns nil, so it logs no error line and there is nothing to pair. Covering it is not
+needed for the exclusion, and it would need a hook arm for a pass that is not an error.
 
 A new failed-verdict reason whose writer is not `core-provider` must be added to this section:
-`TestRefusalLineDocumentedBoundary` fails until it is named here.
+`TestRefusalLineDocumentedBoundary` fails until it is named here. The section is not empty: `CreateWithheldByPolicy`
+stays named by the table, because the second site is still not covered.
