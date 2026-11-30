@@ -25,12 +25,12 @@
 // invalidation is not stored when it returns AFTER it (generation counter). Errors, non-200s and
 // 404s are never stored, so a 404 for a group-version that does not exist yet cannot stick.
 // Staleness is therefore bounded by the TTL for changes a CRD event does not cover (aggregated
-// APIServices, built-in groups after an upgrade, a CRD becoming Established after its Add event).
+// APIServices, built-in groups after an upgrade). A CRD becoming Established or changing its accepted
+// names or stored versions IS covered: plumbing's informer resets on those served-state changes.
 package discoverycache
 
 import (
 	"bytes"
-	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -40,18 +40,8 @@ import (
 	"sync"
 	"time"
 
-	helmv3 "github.com/krateo-platformops/plumbing/helm/v3"
-	apiextclient "k8s.io/apiextensions-apiserver/pkg/client/clientset/clientset"
 	"k8s.io/client-go/rest"
 )
-
-// WatchCRDs empties the cache on every CRD add, spec change and delete, using plumbing's own CRD
-// informer (the one helm's RESTMapper reset hangs off) so both see the same events by the same
-// filter. plumbing's WithCRDInformer has no hook for a second invalidator, hence a second informer.
-// It runs until ctx is done.
-func (c *Cache) WatchCRDs(ctx context.Context, cli apiextclient.Interface, resync time.Duration, logf func(format string, v ...interface{})) error {
-	return helmv3.NewCRDInformer(resync, cli, c, logf).Start(ctx)
-}
 
 const (
 	// DefaultTTL is the staleness bound for changes no CRD event announces.
@@ -111,7 +101,9 @@ func New(ttl time.Duration, maxEntries int, obs Observer) *Cache {
 }
 
 // Reset drops every entry and advances the generation, so a response already in flight is not
-// stored when it returns. It is the invalidator the CRD informer calls.
+// stored when it returns. It is the invalidator plumbing's WithCRDInformer calls (as an `also`
+// entry, after the RESTMapper), on the informer's goroutine: it takes c.mu, so it is safe
+// concurrently with the round trips.
 func (c *Cache) Reset() { c.invalidate("crd-event") }
 
 func (c *Cache) invalidate(reason string) {

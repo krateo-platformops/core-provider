@@ -16,9 +16,6 @@ import (
 	"helm.sh/helm/v3/pkg/chart"
 	"helm.sh/helm/v3/pkg/chartutil"
 	"helm.sh/helm/v3/pkg/engine"
-	apiextv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
-	apiextfake "k8s.io/apiextensions-apiserver/pkg/client/clientset/clientset/fake"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/discovery"
 	"k8s.io/client-go/discovery/cached/memory"
 	"k8s.io/client-go/rest"
@@ -200,44 +197,6 @@ func TestInvalidationRefetchesOnNextLookup(t *testing.T) {
 	if got := f.count("/version"); got != 2 {
 		t.Errorf("/version = %d after invalidation, want 2", got)
 	}
-}
-
-func TestCRDEventInvalidates(t *testing.T) {
-	f := newFakeAPI(t)
-	base, c := cachedBase(t, f)
-	shared := sharedClient(t, base)
-	render(t, base, shared)
-
-	cli := apiextfake.NewSimpleClientset()
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	if err := c.WatchCRDs(ctx, cli, time.Hour, nil); err != nil {
-		t.Fatal(err)
-	}
-	time.Sleep(200 * time.Millisecond) // let the informer start before the event
-	// Warm again so the cache is non-empty when the event arrives.
-	render(t, base, shared)
-	before := f.count("/apis/example.org/v1")
-	if before != 1 {
-		t.Fatalf("precondition: %d", before)
-	}
-	if _, err := cli.ApiextensionsV1().CustomResourceDefinitions().Create(ctx, &apiextv1.CustomResourceDefinition{
-		ObjectMeta: metav1.ObjectMeta{Name: "foos.example.org"},
-	}, metav1.CreateOptions{}); err != nil {
-		t.Fatal(err)
-	}
-	deadline := time.Now().Add(5 * time.Second)
-	for {
-		render(t, base, shared)
-		if f.count("/apis/example.org/v1") > before {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("a CRD add never invalidated the cache:%s", f.dump())
-		}
-		time.Sleep(50 * time.Millisecond)
-	}
-	t.Logf("CRD add invalidated the cache:%s", f.dump())
 }
 
 // gate is an inner RoundTripper that parks the first request until released.
