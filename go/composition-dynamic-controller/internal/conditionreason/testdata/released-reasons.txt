@@ -54,3 +54,4 @@ Synced/False/ReconcilePaused/unstructured-runtime	2.12.0
 Synced/True/ReconcileSuccess/unstructured-runtime	2.12.0
 Ready/False/CreateOutcomeUnresolved/unstructured-runtime	2.13.148
 Ready/False/DeletionWaitsOnCreateOutcome/unstructured-runtime	2.13.148
+Ready/False/CreateOutcomeUnanswerable/unstructured-runtime	2.13.151

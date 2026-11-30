@@ -726,7 +726,7 @@
         "kind": "indefinite",
         "detail": "does not clear by itself: re-running the check cannot help, so a human must act, either having verified by hand that the external resource is absent removes krateo.io/external-create-pending, or deletes the object (the external resource is then kept, not deleted)"
       },
-      "sinceVersion": "unreleased",
+      "sinceVersion": "2.13.151",
       "action": "An admin checks the external system by hand, because the runtime cannot. If the resource does not exist, select Clear create-pending annotation on the resource's page, which enqueues a create. If it exists, do not clear it. Deleting the object also works: the finalizer is released without calling Delete, so an external resource, if one was created, is kept.",
       "actors": [
         "admin"
@@ -745,7 +745,7 @@
             "kind": "indefinite",
             "detail": "does not clear by itself: re-running the check cannot help, so a human must act, either having verified by hand that the external resource is absent removes krateo.io/external-create-pending, or deletes the object (the external resource is then kept, not deleted)"
           },
-          "sinceVersion": "unreleased",
+          "sinceVersion": "2.13.151",
           "action": "An admin checks the external system by hand, because the runtime cannot. If the resource does not exist, select Clear create-pending annotation on the resource's page, which enqueues a create. If it exists, do not clear it. Deleting the object also works: the finalizer is released without calling Delete, so an external resource, if one was created, is kept.",
           "actors": [
             "admin"
