@@ -14,6 +14,7 @@ import (
 	"time"
 
 	_ "github.com/krateo-platformops/chart-inspector/docs"
+	"github.com/krateo-platformops/chart-inspector/internal/discoverycache"
 	"github.com/krateo-platformops/chart-inspector/internal/handlers"
 	"github.com/krateo-platformops/chart-inspector/internal/handlers/health"
 	getresources "github.com/krateo-platformops/chart-inspector/internal/handlers/resources/get"
@@ -25,6 +26,7 @@ import (
 	"github.com/krateo-platformops/plumbing/logger"
 	plurals "github.com/krateo-platformops/unstructured-runtime/pkg/pluralizer"
 	httpSwagger "github.com/swaggo/http-swagger"
+	apiextclient "k8s.io/apiextensions-apiserver/pkg/client/clientset/clientset"
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/clientcmd"
@@ -116,6 +118,30 @@ func main() {
 	// stale-mapping retry, not the composition being rendered, so they are labelled "(shared)" and
 	// each render builds its own labelled copy (handlers/resources/get). See internal/useragent.
 	cfg.UserAgent = useragent.Shared(buildVersion)
+
+	// Discovery cache (#534), installed BEFORE any client is built from cfg and inherited by every
+	// per-render rest.CopyConfig of it. TTL 0 turns it off.
+	if ttl := env.Duration(discoveryCacheTTLEnv, discoverycache.DefaultTTL); ttl != 0 {
+		dcache := discoverycache.New(ttl, discoverycache.DefaultMaxEntries, telemetry.NewDiscoveryCacheObserver(log))
+		if err := dcache.Install(cfg); err != nil {
+			log.Error("Installing the discovery cache.", "error", err)
+			os.Exit(1)
+		}
+		// plumbing's own CRD informer (WithCRDInformer below) resets only helm's RESTMapper and has
+		// no hook for a second invalidator, so the cache gets its own, built from the same exported
+		// informer and therefore the same event filter: CRD add, spec change, delete.
+		apiExt, err := apiextclient.NewForConfig(cfg)
+		if err != nil {
+			log.Error("Creating the API extensions client.", "error", err)
+			os.Exit(1)
+		}
+		if err := dcache.WatchCRDs(telCtx, apiExt, 30*time.Minute, func(format string, v ...interface{}) {
+			log.Debug(fmt.Sprintf(format, v...))
+		}); err != nil {
+			log.Error("Starting the discovery cache's CRD informer.", "error", err)
+			os.Exit(1)
+		}
+	}
 
 	dyn, err := dynamic.NewForConfig(cfg)
 	if err != nil {
@@ -230,6 +256,10 @@ func main() {
 // (#582): terminationGracePeriodSeconds minus the preStop sleep minus 5 s, so Shutdown gives up
 // before the kubelet's SIGKILL rather than being cut by it. A CONTRACT with the chart
 // (templates/chart-inspector/deployment.yaml); each side pins the literal in a test.
+// discoveryCacheTTLEnv bounds how stale cached API discovery can be for changes no CRD event
+// announces (#534). Clamped to [10s, 1h]; "0" disables the cache.
+const discoveryCacheTTLEnv = "DISCOVERY_CACHE_TTL"
+
 const shutdownTimeoutEnv = "SHUTDOWN_TIMEOUT"
 
 // shutdownTimeout is how long Shutdown waits for in-flight renders. 30 s when the chart does not
