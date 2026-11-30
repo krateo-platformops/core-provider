@@ -39,7 +39,7 @@ import (
 	"github.com/krateo-platformops/core-provider/internal/tools/policy"
 	coretelemetry "github.com/krateo-platformops/core-provider/internal/tools/telemetry"
 	"github.com/krateo-platformops/plumbing/managementpolicy"
-	rtv1"github.com/krateo-platformops/provider-runtime/apis/common/v1"
+	rtv1 "github.com/krateo-platformops/provider-runtime/apis/common/v1"
 	"github.com/krateo-platformops/provider-runtime/pkg/controller"
 
 	"github.com/krateo-platformops/provider-runtime/pkg/logging"
