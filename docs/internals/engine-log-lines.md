@@ -25,11 +25,21 @@ URL is unreachable from the target (`RemoteChartUnreachable`), or the chart cann
 kept on Ready, and the error is requeued with backoff. controller-runtime logs `Reconciler error`
 for every such reconcile, **by design**. The refusal line lets an alert exclude exactly those.
 
-Emitted **exactly once per refused reconcile**, and **only** when both hold: the error the
-CompositionDefinition's external client returns is marked `ReadyAssessed`, and the Ready reason on the
-definition has verdict `failed` in the registry behind [cd-ready-reasons.json](../cd-ready-reasons.json). A converging reason (`Creating`), a successful reconcile and an error not marked
-`ReadyAssessed` log nothing. It is written at one place, the boundary where the external client
-returns to the runtime (`refusallog.go`), whichever of Observe, Create or Update returned the error.
+Emitted **once per `Reconcile` call that returns an error**, and **only** when both hold: the error that
+`Reconcile` returns is marked `ReadyAssessed`, and the Ready reason on the definition, as that pass left it,
+has verdict `failed` in the registry behind [cd-ready-reasons.json](../cd-ready-reasons.json). A converging
+reason (`Creating`), an error not marked `ReadyAssessed` and a pass that returns no error log nothing.
+
+It is written at one place, `refusalHook` in `refusallog.go`, installed on the managed reconciler with
+provider-runtime's `reconciler.WithReconcileErrorHook` (v1.24.0). The runtime calls the hook once, where
+`Reconcile` returns, after the pass's status write, with the reconcile's context, the object as the pass left
+it (the re-read one under credential-use) and the exact error returned; whichever of Observe, Create or Update
+returned the error, the hook sees the one `Reconcile` error. The hook is not called when `Reconcile` returns nil
+(a success, a conflict requeued without an error since provider-runtime v1.23.0, a deferral, a paused
+definition), when the object could not be read, or when the pass panics. When the status write itself
+conflicts, `Reconcile` returns an error that still wraps the pass's `ReadyAssessed` error, and the Ready
+condition the pass set in memory is what the hook reads, so the line is written although that status write
+was rejected (`TestRefusalLineOncePerFailingReconcile`).
 
 | field | value |
 |-------|-------|
@@ -59,27 +69,27 @@ msg = "Reconciler error"  AND  reconcileID NOT IN (reconcileID of msg = "definit
 
 ## What the line does not cover
 
-The line is written by core-provider's external client, so it covers only a failed-verdict Ready reason
-that client returns inside a `ReadyAssessed` error. A failed-verdict reason that **provider-runtime's
-reconciler** writes itself, from its own code and not from anything core-provider's client returned, gets
-**no** `definition refused` line. The writer is the `writer` field of
+The line is written for a failed-verdict Ready reason that comes with a `ReadyAssessed` error. The filter is
+the same as before the hook, and provider-runtime's own errors are not marked `ReadyAssessed`, so a failed-verdict
+reason that **provider-runtime's reconciler** writes itself, from its own code and not from anything
+core-provider's client returned, still gets **no** `definition refused` line. The writer is the `writer` field of
 [cd-ready-reasons.json](../cd-ready-reasons.json); the failed-verdict reasons whose writer is not
-`core-provider` are, as of core-provider 2.13.146 with provider-runtime v1.22.0 (core-provider's pin), one,
-written at two sites. This is the **current** boundary, not a permanent one: provider-runtime is adding the
-same `definition refused` line at the `reconciler.go:1305` site in a future release, after which that
-row's last column changes and this limitation is removed.
+`core-provider` are, as of this page's last review, one,
+written at two sites (the line numbers are provider-runtime v1.24.0's, re-derived from that tag's source,
+which is the version core-provider pins). The hook makes it possible to cover the first site, because the hook is called for any error
+`Reconcile` returns, but the filter above does not select it today: this boundary is unchanged.
 
 | reason | provider-runtime site | returns | `Reconciler error` line | `definition refused` line |
 |--------|-----------------------|---------|-------------------------|---------------------------|
-| `CreateWithheldByPolicy` | `pkg/reconciler/reconciler.go:1305`: the resource is absent under an observe-only `krateo.io/management-policy`; sets `CreateWithheldByPolicy` and `ReconcileError` | an error | **yes** | no |
-| `CreateWithheldByPolicy` | `pkg/reconciler/reconciler.go:1581`: the resource is absent and the policy withholds create otherwise (not observe-only); sets `CreateWithheldByPolicy` and `ReconcileSuccess` | nil, requeued after the poll interval | no | no |
+| `CreateWithheldByPolicy` | `pkg/reconciler/reconciler.go:1365`: the resource is absent under an observe-only `krateo.io/management-policy`; sets `CreateWithheldByPolicy` and `ReconcileError` | an error | **yes** | no |
+| `CreateWithheldByPolicy` | `pkg/reconciler/reconciler.go:1651`: the resource is absent and the policy withholds create otherwise (not observe-only); sets `CreateWithheldByPolicy` and `ReconcileSuccess` | nil, requeued after the poll interval | no | no |
 
 So a consumer that excludes `Reconciler error` lines by `reconcileID` as above still sees the
-observe-only `CreateWithheldByPolicy` error (site 1305): no refusal line carries its `reconcileID`, so it
+observe-only `CreateWithheldByPolicy` error (site 1365): no refusal line carries its `reconcileID`, so it
 is not excluded. Keep a Ready-reason fallback for that reason, for example also exclude a definition whose
-Ready condition has reason `CreateWithheldByPolicy`. The other site (1581) returns nil, so it logs no error
-line to exclude. Once provider-runtime emits the line at 1305, the fallback for that site is no longer
-needed and this entry is removed.
+Ready condition has reason `CreateWithheldByPolicy`. The other site (1651) returns nil, so it logs no error
+line to exclude. Covering that site is a separate decision: the hook would have to accept an error that is not
+`ReadyAssessed`, and this page would change with it.
 
 A new failed-verdict reason whose writer is not `core-provider` must be added to this section:
 `TestRefusalLineDocumentedBoundary` fails until it is named here.

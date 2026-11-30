@@ -208,6 +208,9 @@ func Setup(mgr ctrl.Manager, o Options) error {
 			leaseTimings:       o.LeaseTimings,
 		}),
 		reconciler.WithPollIntervalHook(memberPollHook(requeue)),
+		// The "definition refused" line (refusallog.go). l, not a logger carrying name and namespace: the
+		// line sets those keys itself.
+		refusalHookOption(l),
 		reconciler.WithTimeout(reconcileTimeout),
 		reconciler.WithPollInterval(o.ControllerOptions.PollInterval),
 		reconciler.WithLogger(l),
@@ -460,8 +463,7 @@ func (c *connector) Connect(ctx context.Context, mg resource.Managed) (reconcile
 		log.Debug("Deploying to remote target cluster", "host", tc.Config.Host)
 	}
 
-	// c.log, not log: log already carries name and namespace, which the refusal line sets itself.
-	return withRefusalLog(ext, c.log), nil
+	return ext, nil
 }
 
 type external struct {

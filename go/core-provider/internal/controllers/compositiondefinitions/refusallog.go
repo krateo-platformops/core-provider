@@ -22,6 +22,11 @@ import (
 // backoff: controller-runtime logs "Reconciler error" for each, BY DESIGN, with the reconcileID it
 // generated for that reconcile. This line carries the same reconcileID, so an alert can exclude
 // exactly those errors, one for one.
+//
+// Where it is written: refusalHook, installed with reconciler.WithReconcileErrorHook (provider-runtime
+// v1.24.0). The runtime calls it once per Reconcile that returns a non-nil error, just before returning
+// and after the status write, so the 1:1 match with "Reconciler error" is the runtime's, not this
+// package's. Before it, an ExternalClient wrapper wrote the line at each method's return.
 const (
 	// RefusalMessage is the line's message.
 	RefusalMessage = "definition refused"
@@ -34,48 +39,27 @@ const (
 	refusalKeyGeneration  = "generation"
 )
 
-// refusalLogged is the one place the line is written: the boundary where the ExternalClient returns to
-// the runtime. It wraps every method, so a refusal from Observe, Create or Update (the C2 remote-chart
-// refusal is raised from Create and Update) is logged the same way, once, whichever returns it.
-type refusalLogged struct {
-	reconciler.ExternalClient
-	log logging.Logger
+// refusalHookOption is the option Setup passes to reconciler.NewReconciler, and the tests pass the same
+// one, so the installation is under test and not only the hook function.
+func refusalHookOption(log logging.Logger) reconciler.ReconcilerOption {
+	return reconciler.WithReconcileErrorHook(refusalHook(log))
 }
 
-// withRefusalLog is ext with the refusal line. log must not already carry the namespace, name or
-// reconcileID keys: a repeated key would be a second value on the line.
-func withRefusalLog(ext reconciler.ExternalClient, log logging.Logger) reconciler.ExternalClient {
-	return &refusalLogged{ExternalClient: ext, log: log}
-}
-
-func (r *refusalLogged) Observe(ctx context.Context, mg resource.Managed) (reconciler.ExternalObservation, error) {
-	obs, err := r.ExternalClient.Observe(ctx, mg)
-	r.logRefusal(ctx, mg, err)
-	return obs, err
-}
-
-func (r *refusalLogged) Create(ctx context.Context, mg resource.Managed) error {
-	err := r.ExternalClient.Create(ctx, mg)
-	r.logRefusal(ctx, mg, err)
-	return err
-}
-
-func (r *refusalLogged) Update(ctx context.Context, mg resource.Managed) error {
-	err := r.ExternalClient.Update(ctx, mg)
-	r.logRefusal(ctx, mg, err)
-	return err
-}
-
-func (r *refusalLogged) Delete(ctx context.Context, mg resource.Managed) error {
-	err := r.ExternalClient.Delete(ctx, mg)
-	r.logRefusal(ctx, mg, err)
-	return err
+// refusalHook is the one place the line is written. It is a reconciler.ReconcileErrorHook: the runtime
+// calls it with the reconcile's ctx (which carries the reconcileID controller-runtime generated), the
+// managed object as the pass left it (the re-read one under credential-use) and the exact error Reconcile
+// returns. log must not already carry the namespace, name or reconcileID keys: a repeated key would be a
+// second value on the line.
+func refusalHook(log logging.Logger) reconciler.ReconcileErrorHook {
+	return func(ctx context.Context, mg resource.Managed, err error) {
+		logRefusal(ctx, log, mg, err)
+	}
 }
 
 // logRefusal logs the line when err is a ReadyAssessed error AND the definition's Ready reason is of
 // verdict failed in the cdreason registry. Any other error, a ReadyAssessed one with a converging
-// reason included, and a nil error, log nothing.
-func (r *refusalLogged) logRefusal(ctx context.Context, mg resource.Managed, err error) {
+// reason included, logs nothing. (The runtime never calls the hook with a nil error.)
+func logRefusal(ctx context.Context, log logging.Logger, mg resource.Managed, err error) {
 	if err == nil || !reconciler.IsReadyAssessed(err) {
 		return
 	}
@@ -88,10 +72,10 @@ func (r *refusalLogged) logRefusal(ctx context.Context, mg resource.Managed, err
 	if !ok || class != cdreason.Failed {
 		return
 	}
-	// controller-runtime puts the reconcile's ID on the ctx it hands the reconciler, and the managed
-	// reconciler derives every ExternalClient ctx from it: the value is the one on that reconcile's
+	// controller-runtime puts the reconcile's ID on the ctx it hands the reconciler, and the runtime hands
+	// the hook that ctx with the reconcile span added: the value is the one on that reconcile's
 	// "Reconciler error" line (TestRefusalLineCarriesTheReconcileID).
-	logging.WithContext(r.log, ctx).Info(RefusalMessage,
+	logging.WithContext(log, ctx).Info(RefusalMessage,
 		refusalKeyReason, string(reason),
 		refusalKeyVerdict, string(class),
 		refusalKeyNamespace, cr.GetNamespace(),

@@ -25,11 +25,14 @@ import (
 	"github.com/krateo-platformops/provider-runtime/pkg/reconciler"
 	"github.com/krateo-platformops/provider-runtime/pkg/resource"
 	"github.com/krateo-platformops/provider-runtime/pkg/resource/fake"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	dynfake "k8s.io/client-go/dynamic/fake"
 	k8sfake "k8s.io/client-go/kubernetes/fake"
 	"k8s.io/client-go/util/workqueue"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	clientfake "sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 	"sigs.k8s.io/controller-runtime/pkg/controller"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 	"sigs.k8s.io/controller-runtime/pkg/source"
@@ -121,14 +124,26 @@ func (s *stubExternal) Update(ctx context.Context, mg resource.Managed) error {
 
 func (s *stubExternal) Delete(context.Context, resource.Managed) error { return nil }
 
-// stubConnector hands out the stub wrapped exactly as the production connector wraps its client.
+// stubConnector hands out the stub. The refusal line is not written by the client: the reconciler built by
+// newRefusalReconciler writes it through the hook Setup installs.
 type stubConnector struct {
 	ext *stubExternal
-	log logging.Logger
 }
 
 func (c stubConnector) Connect(context.Context, resource.Managed) (reconciler.ExternalClient, error) {
-	return withRefusalLog(c.ext, c.log), nil
+	return c.ext, nil
+}
+
+// newRefusalReconciler is the managed reconciler built as Setup builds it where the line is concerned:
+// the same option, refusalHookOption, with the engine's logger.
+func newRefusalReconciler(t *testing.T, kc client.Client, conn reconciler.ExternalConnecter, engine logging.Logger) *reconciler.Reconciler {
+	t.Helper()
+	return reconciler.NewReconciler(&fake.Manager{Client: kc, Scheme: scheme(t)},
+		resource.ManagedKind(compositiondefinitionsv1alpha1.CompositionDefinitionGroupVersionKind),
+		reconciler.WithExternalConnecter(conn),
+		reconciler.WithCreationGracePeriod(0),
+		refusalHookOption(engine),
+	)
 }
 
 func refusalCD() *compositiondefinitionsv1alpha1.CompositionDefinition {
@@ -149,19 +164,15 @@ type driven struct {
 // drive runs the managed reconciler, built the way Setup builds it, under a real controller-runtime
 // controller (the one that generates the reconcileID and logs "Reconciler error"), until it has
 // completed at least passes reconciles, then stops it and waits for it to return.
-func drive(t *testing.T, cd *compositiondefinitionsv1alpha1.CompositionDefinition, conn reconciler.ExternalConnecter, buf *logBuf, ctrlLog logr.Logger, passes int64) driven {
+func drive(t *testing.T, cd *compositiondefinitionsv1alpha1.CompositionDefinition, conn reconciler.ExternalConnecter, buf *logBuf, engine logging.Logger, ctrlLog logr.Logger, passes int64) driven {
 	t.Helper()
 	kc := clientfake.NewClientBuilder().WithScheme(scheme(t)).WithObjects(cd).WithStatusSubresource(cd).Build()
-	return driveOver(t, kc, cd, conn, buf, ctrlLog, passes)
+	return driveOver(t, kc, cd, conn, buf, engine, ctrlLog, passes)
 }
 
-func driveOver(t *testing.T, kc client.Client, cd *compositiondefinitionsv1alpha1.CompositionDefinition, conn reconciler.ExternalConnecter, buf *logBuf, ctrlLog logr.Logger, passes int64) driven {
+func driveOver(t *testing.T, kc client.Client, cd *compositiondefinitionsv1alpha1.CompositionDefinition, conn reconciler.ExternalConnecter, buf *logBuf, engine logging.Logger, ctrlLog logr.Logger, passes int64) driven {
 	t.Helper()
-	rec := reconciler.NewReconciler(&fake.Manager{Client: kc, Scheme: scheme(t)},
-		resource.ManagedKind(compositiondefinitionsv1alpha1.CompositionDefinitionGroupVersionKind),
-		reconciler.WithExternalConnecter(conn),
-		reconciler.WithCreationGracePeriod(0),
-	)
+	rec := newRefusalReconciler(t, kc, conn, engine)
 	var done atomic.Int64
 	counted := reconcile.Func(func(ctx context.Context, req reconcile.Request) (reconcile.Result, error) {
 		res, err := rec.Reconcile(ctx, req)
@@ -233,7 +244,7 @@ func TestRefusalLineCarriesTheReconcileID(t *testing.T) {
 		dynamic: dynfake.NewSimpleDynamicClient(scheme(t)), client: k8sfake.NewSimpleClientset(),
 		kube: kc, apiReader: kc, log: engine, pluralizer: notFoundPluralizer{},
 	}
-	d := driveOver(t, kc, cd, conn, buf, ctrlLog, 4)
+	d := driveOver(t, kc, cd, conn, buf, engine, ctrlLog, 4)
 
 	errs := buf.lines(t, "Reconciler error")
 	refused := buf.lines(t, contractMsg)
@@ -274,7 +285,7 @@ func TestReconcileIDReachesObserveAndCreate(t *testing.T) {
 		},
 	}
 	buf, engine, ctrlLog := recordingLoggers()
-	d := drive(t, refusalCD(), stubConnector{ext, engine}, buf, ctrlLog, 3)
+	d := drive(t, refusalCD(), stubConnector{ext}, buf, engine, ctrlLog, 3)
 
 	errs := buf.lines(t, "Reconciler error")
 	if int64(len(errs)) != d.passes {
@@ -347,7 +358,7 @@ func TestRefusalLineOnlyForAFailedClassReadyAssessedError(t *testing.T) {
 			if !tc.wantErrs {
 				passes = 1
 			}
-			d := drive(t, refusalCD(), stubConnector{tc.ext, engine}, buf, ctrlLog, passes)
+			d := drive(t, refusalCD(), stubConnector{tc.ext}, buf, engine, ctrlLog, passes)
 			errs := buf.lines(t, "Reconciler error")
 			if tc.wantErrs && int64(len(errs)) != d.passes {
 				t.Fatalf("%d \"Reconciler error\" lines for %d reconciles: the control did not fire", len(errs), d.passes)
@@ -382,9 +393,11 @@ func TestRefusalLineContract(t *testing.T) {
 	}}
 	buf, engine, _ := recordingLoggers()
 	cd := refusalCD()
-	ctx := context.Background()
-	if _, err := withRefusalLog(ext, engine).Observe(ctx, cd); !reconciler.IsReadyAssessed(err) {
-		t.Fatalf("the wrapper changed the error: %v", err)
+	// The real managed reconciler, called directly: no controller-runtime, so no reconcileID on the ctx.
+	kc := clientfake.NewClientBuilder().WithScheme(scheme(t)).WithObjects(cd).WithStatusSubresource(cd).Build()
+	managed := newRefusalReconciler(t, kc, stubConnector{ext}, engine)
+	if _, err := managed.Reconcile(context.Background(), reconcile.Request{NamespacedName: client.ObjectKeyFromObject(cd)}); !reconciler.IsReadyAssessed(err) {
+		t.Fatalf("Reconcile did not return the ReadyAssessed refusal: %v", err)
 	}
 	raws := []string{}
 	for _, ln := range buf.raw() {
@@ -512,5 +525,92 @@ func TestRefusalLineDocumented(t *testing.T) {
 				t.Errorf("the doc does not list the failed-class reason %s", r.String())
 			}
 		}
+	}
+}
+
+// ONE LINE PER FAILING RECONCILE, counted per call of the real managed reconciler (the hook is the runtime's:
+// it fires once on a Reconcile that returns an error). Each row says how many refusal lines ONE Reconcile
+// call writes, and the control on each row is the error (or its absence) that call returned. The mutants
+// this kills: the hook not installed (every want-1 row reads 0) and the verdict filter dropped (the
+// converging row reads 1).
+func TestRefusalLineOncePerFailingReconcile(t *testing.T) {
+	statusConflict := apierrors.NewConflict(schema.GroupResource{Group: compositiondefinitionsv1alpha1.Group, Resource: "compositiondefinitions"}, "refused", errors.New("the object has been modified"))
+	observeRefusal := func(cond func() rtv1.Condition, err error) *stubExternal {
+		return &stubExternal{observe: func(_ context.Context, cr *compositiondefinitionsv1alpha1.CompositionDefinition) (reconciler.ExternalObservation, error) {
+			cr.SetConditions(cond())
+			return reconciler.ExternalObservation{ResourceExists: true, ResourceUpToDate: true}, err
+		}}
+	}
+	for _, tc := range []struct {
+		name       string
+		ext        *stubExternal
+		statusFail error // returned by every status write
+		wantErr    bool
+		wantLines  int
+		wantReason string
+	}{
+		{
+			name:      "a failed-verdict refusal from Observe: one line",
+			ext:       observeRefusal(func() rtv1.Condition { return cdreason.ValuesSchemaMissing.WithMessage("m") }, reconciler.ReadyAssessed(errors.New("m"))),
+			wantErr:   true,
+			wantLines: 1, wantReason: cdreason.ReasonValuesSchemaMissing,
+		},
+		{
+			name:    "a converging reason with a ReadyAssessed error: none",
+			ext:     observeRefusal(func() rtv1.Condition { return cdreason.Creating.Condition() }, reconciler.ReadyAssessed(errors.New("m"))),
+			wantErr: true,
+		},
+		{
+			name:    "a failed-verdict reason with an error not marked ReadyAssessed: none",
+			ext:     observeRefusal(func() rtv1.Condition { return cdreason.ValuesSchemaMissing.WithMessage("m") }, errors.New("plain")),
+			wantErr: true,
+		},
+		{
+			name: "a nil-returning pass: none",
+			ext:  observeRefusal(func() rtv1.Condition { return cdreason.Available.Condition() }, nil),
+		},
+		{
+			// v1.23.0: a conflict from a method requeues with a nil error, so the hook is not called.
+			name: "a conflict from Observe, which the runtime requeues without an error: none",
+			ext:  observeRefusal(func() rtv1.Condition { return cdreason.ValuesSchemaMissing.WithMessage("m") }, statusConflict),
+		},
+		{
+			// The deliberate behaviour (PR body, c): the pass's error is ReadyAssessed and the Ready condition the pass
+			// set, in memory, is failed-verdict, so the line is written although the status write was rejected.
+			name:       "a refusal whose status write conflicts: one line, the conflict is the error",
+			ext:        observeRefusal(func() rtv1.Condition { return cdreason.ValuesSchemaMissing.WithMessage("m") }, reconciler.ReadyAssessed(errors.New("m"))),
+			statusFail: statusConflict,
+			wantErr:    true,
+			wantLines:  1, wantReason: cdreason.ReasonValuesSchemaMissing,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			buf, engine, _ := recordingLoggers()
+			cd := refusalCD()
+			kc := clientfake.NewClientBuilder().WithScheme(scheme(t)).WithObjects(cd).WithStatusSubresource(cd).
+				WithInterceptorFuncs(interceptor.Funcs{SubResourceUpdate: func(ctx context.Context, c client.Client, sub string, obj client.Object, opts ...client.SubResourceUpdateOption) error {
+					if tc.statusFail != nil {
+						return tc.statusFail
+					}
+					return c.SubResource(sub).Update(ctx, obj, opts...)
+				}}).Build()
+			rec := newRefusalReconciler(t, kc, stubConnector{tc.ext}, engine)
+			req := reconcile.Request{NamespacedName: client.ObjectKeyFromObject(cd)}
+			for call := 1; call <= 3; call++ {
+				before := len(buf.lines(t, contractMsg))
+				_, err := rec.Reconcile(context.Background(), req)
+				// The control: the call returned the error, or not, that the row says.
+				if (err != nil) != tc.wantErr {
+					t.Fatalf("call %d: Reconcile error = %v, want an error: %v", call, err, tc.wantErr)
+				}
+				lines := buf.lines(t, contractMsg)
+				if got := len(lines) - before; got != tc.wantLines {
+					t.Fatalf("call %d: %d %q lines from one Reconcile, want %d (all: %v)", call, got, contractMsg, tc.wantLines, buf.raw())
+				}
+				if tc.wantLines > 0 && lines[len(lines)-1]["reason"] != tc.wantReason {
+					t.Errorf("call %d: line reason = %v, want %s", call, lines[len(lines)-1]["reason"], tc.wantReason)
+				}
+			}
+		})
 	}
 }
