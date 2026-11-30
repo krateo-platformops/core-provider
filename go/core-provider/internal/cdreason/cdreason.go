@@ -496,7 +496,7 @@ var (
 		Doc{Since: "2.13.137", Action: "See the blueprint the message names: its schema is the one in use.", Actors: []Actor{ActorYou}, DetailFields: []string{"status.owner"}})
 
 	MigratedValuesAllValid = on(TypeMigratedValuesValid, "AllValid", metav1.ConditionTrue, WriterCoreProvider,
-		"every instance on the served version passed a dry-run create through it after the last migration; nothing reopens this until the next migration",
+		"every instance on the served version satisfies its schema and CEL rules, judged as an update that keeps its values without ratcheting, after the last migration; nothing reopens this until the next migration",
 		Clearance{Steady, "until the next migration"},
 		Doc{Since: "2.13.125"})
 	MigratedValuesRefused = on(TypeMigratedValuesValid, "ValuesRefusedByNewVersion", metav1.ConditionFalse, WriterCoreProvider,
@@ -504,7 +504,7 @@ var (
 		Clearance{Indefinite, "until the named instances satisfy the served version's schema; rechecked on every Observe"},
 		Doc{Since: "2.13.125", Action: "Edit the named compositions' values so they satisfy the new version's schema.", Actors: []Actor{ActorYou}, DetailFields: []string{"status.migratedValues.version", "status.migratedValues.refusedCount", "status.migratedValues.refused"}})
 	MigratedValuesUnchecked = on(TypeMigratedValuesValid, "ValidationIncomplete", metav1.ConditionUnknown, WriterCoreProvider,
-		"no instance was refused, but some could not be judged (the dry run failed for a reason that is not a spec validation error); the message names them; rechecked on every Observe",
+		"no instance was refused, but some could not be judged (the served version's schema or CEL rules could not be evaluated for them: the CRD is unreadable or not structural, a rule does not compile, or the cost budget ran out); the message names them; rechecked on every Observe",
 		Clearance{NextPass, "rechecked on every Observe"},
 		Doc{Since: "2.13.125", Action: "Wait: it is rechecked on every pass. If it lasts, the message names the compositions that could not be checked.", DetailFields: []string{"status.migratedValues.uncheckedCount", "status.migratedValues.unchecked"}})
 )

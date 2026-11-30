@@ -28,9 +28,14 @@ import (
 // It is ABSENT until a migration has moved an instance: before that there is no migrated value to
 // vouch for, and Unknown would read as "something could not be checked".
 //
-// COST. One dry-run create per instance the definition owns on the served version, after a
-// migration, and on each Observe only while some instance is refused or unchecked. Dry runs write
-// nothing to etcd.
+// HOW IT JUDGES (core-provider#732). Each instance is judged in process as an update that keeps its
+// values, without ratcheting: the served version's schema and CEL rules, read from the live CRD, with
+// self = oldSelf = the instance (getters/validate.go). It used to be a dry-run create, which made a
+// create-only transition rule refuse every pre-existing instance. Admission policies and webhooks are
+// out of scope: they are not a property of the version's schema, which is what this reports.
+//
+// COST. No apiserver call per instance: one CRD read per check (none when no instance is owned), after
+// a migration, and on each Observe only while some instance is refused or unchecked.
 //
 // STRUCTURED FORM (core-provider#623): status.migratedValues carries the same finding as data. One
 // builder, migratedValuesReport, produces both: it caps the check result once (the API package's
@@ -136,7 +141,7 @@ func migratedValuesReport(res getters.ValidationResult, listErr error) (rtv1.Con
 		return cdreason.MigratedValuesRefused.WithMessage(msg), values
 	}
 	return cdreason.MigratedValuesUnchecked.WithMessage(fmt.Sprintf(
-		"%d of %d instance(s) on version %s could not be checked (the dry run failed for a reason that is not a spec validation error): %s",
+		"%d of %d instance(s) on version %s could not be checked (the served version's schema or CEL rules could not be evaluated for them): %s",
 		values.UncheckedCount, res.Checked, res.Version, uncheckedList(values))), values
 }
 

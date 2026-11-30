@@ -140,15 +140,18 @@ was, so ignore it while `deletionTimestamp` is set. `kubectl get -o wide` shows 
 version's schema after a version migration (#614).** A migration rewrites only an instance's
 version label, and the apiserver ratchets validation on update, so an instance can move onto a
 version whose schema refuses a value it already holds (a field whose kind changed). core-provider
-checks each instance with a server-side **dry-run create** of a copy through the served version: a
-create is validated in full and persists nothing.
+judges each instance in process as an **update that keeps its values, without ratcheting**: the
+served version's schema (read from the live CRD) and its `x-kubernetes-validations` rules are
+evaluated with `self` and `oldSelf` both the instance, so a create-only transition rule (`oldSelf.hasValue() || ...`)
+passes as it would on a real write. Admission policies and webhooks are not consulted: they are not a
+property of the version's schema.
 
 | Status / reason | Meaning |
 |---|---|
 | absent | no migration has moved an instance since this was introduced |
 | `True` / `AllValid` | every instance passed after the last migration; nothing reopens it until the next one |
 | `False` / `ValuesRefusedByNewVersion` | the message names up to 10 instances (`ns/name (spec.field, ...)`); a write that changes those fields is refused until they satisfy the new schema |
-| `Unknown` / `ValidationIncomplete` | none refused, but some could not be judged (the dry run failed for a reason other than a spec validation error) |
+| `Unknown` / `ValidationIncomplete` | none refused, but some could not be judged (the CRD could not be read or is not structural, a rule does not compile, or the CEL cost budget ran out) |
 
 It runs after an Update pass that migrated at least one instance, and on every Observe while it is
 `False` or `Unknown`, so it clears once the values are fixed or the instances are gone. **It never

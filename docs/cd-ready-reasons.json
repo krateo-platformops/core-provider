@@ -1882,7 +1882,7 @@
       "cases": [
         {
           "writer": "core-provider",
-          "meaning": "every instance on the served version passed a dry-run create through it after the last migration; nothing reopens this until the next migration",
+          "meaning": "every instance on the served version satisfies its schema and CEL rules, judged as an update that keeps its values without ratcheting, after the last migration; nothing reopens this until the next migration",
           "clearance": {
             "kind": "steady",
             "detail": "until the next migration"
@@ -1957,7 +1957,7 @@
       "cases": [
         {
           "writer": "core-provider",
-          "meaning": "no instance was refused, but some could not be judged (the dry run failed for a reason that is not a spec validation error); the message names them; rechecked on every Observe",
+          "meaning": "no instance was refused, but some could not be judged (the served version's schema or CEL rules could not be evaluated for them: the CRD is unreadable or not structural, a rule does not compile, or the cost budget ran out); the message names them; rechecked on every Observe",
           "clearance": {
             "kind": "next pass",
             "detail": "rechecked on every Observe"
