@@ -1106,6 +1106,16 @@ func krateoEval(obj *unstructured.Unstructured) childEval {
 			// MAPPED AHEAD OF ARRIVAL, as TerminalByDesign was: until an oasgen release writes the
 			// reason, this arm is unreachable and those children still read healthy.
 			return unevaluatedBecause(causeAssertedReady)
+		case stringField(cm, "status") == "True" && stringField(cm, "reason") == "UpdateNotDeclared":
+			// oasgen-provider#1044. rest-dynamic-controller writes Ready=True/UpdateNotDeclared on a
+			// child whose external resource drifted and whose API declares no update verb. HEALTHY, by
+			// decision: it is the API-side twin of UpdateWithheldByPolicy (observed, exists, drifted,
+			// update withheld), and unlike AssumedUpToDate above the resource WAS observed. (On the create
+			// side both withheld forms are failed, CreateWithheldByPolicy and NoCreateVerbDeclared.)
+			// Writer: unstructured-runtime's condition.UpdateNotDeclared; the cdc never writes it, it
+			// implements no VerbDeclarer. Explicit so a change to the generic True arm cannot move it.
+			// MAPPED AHEAD OF ARRIVAL: until an oasgen release carries #1044 this arm is unreachable.
+			return is(childHealthy)
 		case stringField(cm, "status") == "True":
 			return is(childHealthy)
 		case stringField(cm, "status") == "False" && stringField(cm, "reason") == "TerminalByDesign":
@@ -1261,6 +1271,14 @@ func krateoEval(obj *unstructured.Unstructured) childEval {
 			// rollback that would recover it. FAILED: nothing clears it but a human or a policy change,
 			// so a parent counting it converging would wait forever. Named beside the child, as above.
 			return childEval{state: childFailed, detail: conditionreason.ReasonRecoveryWithheldByPolicy}
+		case stringField(cm, "status") == "False" && stringField(cm, "reason") == "CreateNotDeclared":
+			// oasgen-provider#1044. unstructured-runtime's gate fires BEFORE rest-dynamic-controller's own
+			// for a kind that declares no create verb, so the child reads Ready=False/CreateNotDeclared
+			// where it used to read NoCreateVerbDeclared (below). FAILED, the runtime-side twin of that
+			// arm: the API declares no create, so only a declaration change fixes it. Unmapped it fell to
+			// the converging default and held the parent at Creating forever. Named beside the child, as
+			// the withheld arms above are. Literal pinned to plumbing managementpolicy.ReasonCreateNotDeclared.
+			return childEval{state: childFailed, detail: "CreateNotDeclared"}
 		case stringField(cm, "reason") == "CreateUnreachable",
 			stringField(cm, "reason") == "NoCreateVerbDeclared",
 			stringField(cm, "reason") == "NoIdentifierRecorded":
