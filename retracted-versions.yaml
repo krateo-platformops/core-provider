@@ -37,3 +37,19 @@ retracted:
       Listed although nothing is pullable: charts could still be published for the existing tag
       later by dispatching release-oci, and Diego decided (2026-11-23) to skip it. 2.13.126 carries
       the same changes plus the workflow fix (#624).
+  - version: 2.13.151
+    charts: [core-provider]
+    use: 2.13.152
+    reason: >-
+      A self-heal loop on charts that render a null metadata.annotations. MEASURED: on a disposable
+      GKE rehearsal of 2.13.150 -> 2.13.151 (2026-11-30), authn and frontend each gained +62 helm
+      revisions in 31 min, from a drift self-heal on their Service's metadata.annotations. Cause,
+      reproduced by a differential through the post-renderer: plumbing v1.118.0's LabelsPostRender
+      keeps a null top-level metadata.annotations that v1.116.0 (2.13.150) dropped, so helm's patch
+      removed the annotations GKE writes (cloud.google.com/neg, networking.gke.io/target-pool) on
+      every pass. INFERRED, not measured: any chart rendering `annotations:` with no content on an
+      object another controller annotates loops the same way. Only the core-provider chart (it
+      deploys the composition-dynamic-controller that carries the plumbing) is affected;
+      core-provider-crds and core-provider-target at this version are not. 2.13.151 is WORSE than
+      2.13.150 in this respect, so it is listed although a later release supersedes it. Fixed in
+      2.13.152 (plumbing v1.118.1, #745).
