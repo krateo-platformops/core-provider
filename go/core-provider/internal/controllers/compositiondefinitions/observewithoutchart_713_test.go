@@ -11,9 +11,10 @@ import (
 	"github.com/krateo-platformops/provider-runtime/pkg/logging"
 	"github.com/krateo-platformops/provider-runtime/pkg/meta"
 	"github.com/krateo-platformops/provider-runtime/pkg/reconciler"
-	"github.com/krateo-platformops/provider-runtime/pkg/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 	clientfake "sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 )
 
 // #713: a definition that never reconciled (no GVK on status) and whose chart cannot be read is refused
@@ -113,10 +114,12 @@ func TestObserveWithoutChart_713_RefusalLine(t *testing.T) {
 				meta.SetExternalCreatePending(cd, time.Now())
 			}
 			e := &external{kube: clientfake.NewClientBuilder().WithScheme(scheme(t)).Build()}
-			ext := withRefusalLog(&stubExternal{observe: func(ctx context.Context, cr *compositiondefinitionsv1alpha1.CompositionDefinition) (reconciler.ExternalObservation, error) {
+			ext := &stubExternal{observe: func(ctx context.Context, cr *compositiondefinitionsv1alpha1.CompositionDefinition) (reconciler.ExternalObservation, error) {
 				return e.observeWithoutChart(ctx, cr, errors.New("chart gone"), logging.NewNopLogger())
-			}}, engine)
-			_, _ = ext.Observe(context.Background(), resource.Managed(cd))
+			}}
+			kc := clientfake.NewClientBuilder().WithScheme(scheme(t)).WithObjects(cd).WithStatusSubresource(cd).Build()
+			rec := newRefusalReconciler(t, kc, stubConnector{ext}, engine)
+			_, _ = rec.Reconcile(context.Background(), reconcile.Request{NamespacedName: client.ObjectKeyFromObject(cd)})
 
 			lines := buf.lines(t, RefusalMessage)
 			if len(lines) != tc.wantLines {
