@@ -10,6 +10,7 @@ package compositiondefinitions
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -26,6 +27,7 @@ import (
 	"github.com/krateo-platformops/provider-runtime/pkg/logging"
 	admissionregistrationv1 "k8s.io/api/admissionregistration/v1"
 	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -309,11 +311,14 @@ func TestEnvtest_614_MigratedValuesValid(t *testing.T) {
 		readyUnchanged(t, ok)
 	})
 
-	// ValidationIncomplete through a REAL path: a ValidatingAdmissionPolicy denies the dry-run create
-	// with no spec field in its causes (an admission policy's denial, the case validate.go names), so
-	// the instance's values cannot be judged. Installed last so it cannot affect the cases above, and
-	// it matches CREATE only, so the migration's UPDATE is admitted.
-	t.Run("a dry run an admission policy denies is unchecked, never valid", func(t *testing.T) {
+	// Admission is out of scope (#732): the check judges the served version's schema and CEL rules in
+	// process, and a policy or webhook is not a property of that schema. A ValidatingAdmissionPolicy
+	// that denies a CREATE of the instance's spec, which the dry-run create this check used to make
+	// classed Unchecked, must not move the verdict. Installed last so it cannot affect the cases above,
+	// and it matches CREATE only, so the migration's UPDATE is admitted.
+	t.Run("an admission policy that denies a create does not move the verdict", func(t *testing.T) {
+		// Created before the policy exists: it denies every create from then on.
+		mk("unreadable", "def-614-unreadable", map[string]any{"name": "unreadable"})
 		mk("blocked", "def-614-blocked", map[string]any{"name": "blocked"})
 		policy := &admissionregistrationv1.ValidatingAdmissionPolicy{
 			ObjectMeta: metav1.ObjectMeta{Name: "widget614-blocked"},
@@ -365,16 +370,51 @@ func TestEnvtest_614_MigratedValuesValid(t *testing.T) {
 		if err := e.migrateAndCheck(ctx, blocked, gvr2, gvk2, log); err != nil {
 			t.Fatalf("the migration must not be refused by a CREATE-only policy: %v", err)
 		}
-		if !cdreason.MigratedValuesUnchecked.Is(blocked.GetCondition(cdreason.TypeMigratedValuesValid)) {
-			t.Fatalf("a dry run the policy denies: %+v, want Unknown/ValidationIncomplete", blocked.GetCondition(cdreason.TypeMigratedValuesValid))
-		}
-		c := blocked.GetCondition(cdreason.TypeMigratedValuesValid)
-		if strings.Contains(c.Message, "refused by policy") {
-			t.Fatalf("the message must not carry the denial's text: %q", c.Message)
+		if c := blocked.GetCondition(cdreason.TypeMigratedValuesValid); !cdreason.MigratedValuesAllValid.Is(c) {
+			t.Fatalf("admission is out of scope, so the policy's denial must not make the instance unchecked or refused: %+v", c)
 		}
 		readyUnchanged(t, blocked)
-		back := persist(t, blocked)
-		agrees(t, back, "v2-0-0", nil, []string{"default/blocked"})
+	})
+
+	// ValidationIncomplete through a REAL path: the apiserver is real, but the identity the check
+	// runs as may not read CustomResourceDefinitions (RBAC), so the served version's schema is
+	// unavailable and no instance can be judged. Never valid.
+	t.Run("a CRD that cannot be read leaves the instances unchecked, never valid", func(t *testing.T) {
+		eu := &external{dynamic: crdForbidden{dyn}, kube: cl}
+		unreadable := newCD("def-614-unreadable", "v1-0-0", "v2-0-0")
+		if err := eu.migrateAndCheck(ctx, unreadable, gvr2, gvk2, log); err != nil {
+			t.Fatal(err)
+		}
+		c := unreadable.GetCondition(cdreason.TypeMigratedValuesValid)
+		if !cdreason.MigratedValuesUnchecked.Is(c) {
+			t.Fatalf("an unreadable CRD: %+v, want Unknown/ValidationIncomplete", c)
+		}
+		if strings.Contains(c.Message, "denied") {
+			t.Fatalf("the message must not carry the error's text: %q", c.Message)
+		}
+		readyUnchanged(t, unreadable)
+		back := persist(t, unreadable)
+		agrees(t, back, "v2-0-0", nil, []string{"default/unreadable"})
 		sample(t, "validation-incomplete", back)
 	})
+}
+
+// crdForbidden is a dynamic client that is forbidden to read CustomResourceDefinitions and is the
+// real one for everything else.
+type crdForbidden struct{ dynamic.Interface }
+
+func (c crdForbidden) Resource(gvr schema.GroupVersionResource) dynamic.NamespaceableResourceInterface {
+	r := c.Interface.Resource(gvr)
+	if gvr.Resource == "customresourcedefinitions" {
+		return forbiddenCRDs{r}
+	}
+	return r
+}
+
+type forbiddenCRDs struct {
+	dynamic.NamespaceableResourceInterface
+}
+
+func (forbiddenCRDs) Get(_ context.Context, name string, _ metav1.GetOptions, _ ...string) (*unstructured.Unstructured, error) {
+	return nil, apierrors.NewForbidden(schema.GroupResource{Group: "apiextensions.k8s.io", Resource: "customresourcedefinitions"}, name, errors.New("denied"))
 }

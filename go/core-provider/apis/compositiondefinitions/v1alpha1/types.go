@@ -558,8 +558,8 @@ type MigratedValues struct {
 	// +kubebuilder:validation:Minimum=0
 	RefusedCount int `json:"refusedCount"`
 
-	// UncheckedCount: how many instances could not be judged (the dry run failed for a reason that is
-	// not a spec validation error). Not capped: it can exceed len(unchecked).
+	// UncheckedCount: how many instances could not be judged (the served version's schema or CEL rules
+	// could not be evaluated for them). Not capped: it can exceed len(unchecked).
 	// +kubebuilder:validation:Minimum=0
 	UncheckedCount int `json:"uncheckedCount"`
 
