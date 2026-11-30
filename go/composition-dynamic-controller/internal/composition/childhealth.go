@@ -1319,6 +1319,28 @@ func krateoEval(obj *unstructured.Unstructured) childEval {
 			// Kept apart from oasgen #898 (a RestDefinition stuck at Creating on a fresh install): that is
 			// the generator's own object, not a REST child, and it reports Creating, which stays converging.
 			return childEval{state: childFailed, detail: "CreateRefusedPersistently"}
+		case stringField(cm, "status") == "False" && stringField(cm, "reason") == "DispatchedButNotObserved",
+			stringField(cm, "status") == "False" && stringField(cm, "reason") == "CorrelationTokenMissing":
+			// rest-dynamic-controller, SHIPPED TODAY in oasgen-provider 1.7.0 (not mapped ahead of
+			// arrival), go/rest-dynamic-controller/internal/controllers/dispatch.go:297
+			// (DispatchedButNotObserved) and :165 (CorrelationTokenMissing). Both build
+			// condition.Unavailable() (Type=Ready, Status=False, Reason=Unavailable) and then
+			// OVERWRITE the reason, which is exactly why the reason == "Unavailable" failed arm above
+			// does not catch them: by the time this rollup reads the condition the reason is no longer
+			// "Unavailable". They fell to the converging default, so the parent read Creating forever.
+			//
+			// DispatchedButNotObserved latches after maxDispatchObserveMisses (5) and deliberately
+			// never re-dispatches, because the invocation may already have happened. The likely cause
+			// is a RestDefinition correlation.echoedAt error, so only a definition change clears it.
+			//
+			// CorrelationTokenMissing: the resource is held and never dispatched until a human sets
+			// spec.<fromSpec>. Unlike the one above, it needs a spec edit, not a definition change.
+			// No reconcile, resync or vendor change moves it.
+			//
+			// Both FAILED, named beside the child by their REASON only (the same detail convention as
+			// CreateRefusedPersistently). PartialFieldMergeUnavailable is NOT mapped: it clears on the
+			// next successful read, so it stays converging.
+			return childEval{state: childFailed, detail: stringField(cm, "reason")}
 		case stringField(cm, "reason") == condition.ReasonCreateOutcomeUnknown,
 			stringField(cm, "reason") == condition.ReasonCreateOutcomeUnanswerable,
 			stringField(cm, "reason") == condition.ReasonCreateOutcomeUnresolved,
