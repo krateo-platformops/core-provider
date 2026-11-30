@@ -51,6 +51,13 @@ see the history note in `helm/core-provider/values.yaml`).
    nothing. If that happens, leave the tag (see below on re-tagging) and release the next
    version this way.
 
+   When the release ships a NEW Ready reason row (`docs/ready-reasons.json` or
+   `docs/cd-ready-reasons.json`), also raise `krateo.io/requires-portal` in
+   `helm/core-provider/Chart.yaml` to the first portal version that renders it; frontend
+   names that version when it adds the row. Do not tag until that version is published. A
+   portal that lacks a reason the controller writes shows it with no text and no action,
+   and only this chart knows which reasons it writes.
+
 3. **Tag with plain semver — `X.Y.Z`, no `v` prefix — and make it ANNOTATED.** The
    release workflows trigger on `[0-9]+.[0-9]+.[0-9]+` only; a `v`-prefixed tag ships
    **nothing**, silently.
