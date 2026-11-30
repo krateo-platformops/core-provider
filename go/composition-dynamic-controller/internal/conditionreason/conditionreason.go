@@ -350,9 +350,13 @@ var (
 		"Observe failed and the handler did not wrap its error with ReadyAssessed", Clearance{NextPass, "the next observation, after the retry backoff"},
 		Doc{Since: "2.13.60", Action: "Wait: it clears on the next observation. If it lasts, the message names the error."})
 	runtimeCreateOutcomeUnknown = ready(condition.ReasonCreateOutcomeUnknown, metav1.ConditionFalse, WriterRuntime,
-		"worker: a create whose outcome cannot be determined is not repeated (krateo.io/external-create-pending set, the existence check failed); reconciliation and deletion both wait on it; message: the cause, that it clears by itself once the check answers, and the remediation (unstructured-runtime#93, #107). Bounded since unstructured-runtime v1.37.0 (#140): once the marker is older than the escalation bound it is CreateOutcomeUnresolved instead",
+		"worker: a create whose outcome cannot be determined is not repeated (krateo.io/external-create-pending set, the existence check failed); reconciliation and deletion both wait on it; message: the cause, that it clears by itself once the check answers, and the remediation (unstructured-runtime#93, #107). Since unstructured-runtime v1.40.0 (#154) it means ONLY this incomplete state, checked again on every resync: a check the handler declared can never answer has its own reason, CreateOutcomeUnanswerable. Bounded since unstructured-runtime v1.37.0 (#140): once the marker is older than the escalation bound it is CreateOutcomeUnresolved instead",
 		Clearance{Indefinite, "until an existence check succeeds (retried every resync; a transient cause clears by itself) or a human, having verified the external state, removes krateo.io/external-create-pending; not forever as this reason: once the marker is older than the runtime's escalation bound (15m by default; this controller does not set it) it is reported as CreateOutcomeUnresolved instead"},
 		Doc{Since: "2.13.103", Action: "Wait: it clears once the existence check answers. If it lasts, an admin checks the external system, then selects Clear create-pending annotation on the resource's page; left alone it escalates to CreateOutcomeUnresolved after the runtime's bound.", Actors: []Actor{ActorAdmin}, Control: ControlClearCreatePending, Annotation: removeAnnotation(urmeta.AnnotationKeyExternalCreatePending)})
+	runtimeCreateOutcomeUnanswerable = ready(condition.ReasonCreateOutcomeUnanswerable, metav1.ConditionFalse, WriterRuntime,
+		"worker: a create was started (krateo.io/external-create-pending set) and the handler declared, with controller.ExistenceUnanswerable, that its existence check can NEVER answer for this object (the read needs a server-assigned id that was never recorded and the kind declares no lookup); reconciliation waits; message (unchanged from when this state reported CreateOutcomeUnknown): the cause and both ways out (unstructured-runtime#119, #154). It does not escalate to CreateOutcomeUnresolved: it is already the terminal, human-needed state. On deletion the finalizer is released without calling the handler's Delete, so it never reports DeletionWaitsOnCreateOutcome; read as failed",
+		Clearance{Indefinite, "does not clear by itself: re-running the check cannot help, so a human must act, either having verified by hand that the external resource is absent removes krateo.io/external-create-pending, or deletes the object (the external resource is then kept, not deleted)"},
+		Doc{Since: Unreleased, Action: "An admin checks the external system by hand, because the runtime cannot. If the resource does not exist, select Clear create-pending annotation on the resource's page, which enqueues a create. If it exists, do not clear it. Deleting the object also works: the finalizer is released without calling Delete, so an external resource, if one was created, is kept.", Actors: []Actor{ActorAdmin}, Control: ControlClearCreatePending, Annotation: removeAnnotation(urmeta.AnnotationKeyExternalCreatePending)})
 	runtimeCreateOutcomeUnresolved = ready(condition.ReasonCreateOutcomeUnresolved, metav1.ConditionFalse, WriterRuntime,
 		"worker: CreateOutcomeUnknown that outlasted the escalation bound, measured from krateo.io/external-create-pending's own timestamp (unstructured-runtime#140, escalateCreateOutcome); the message states the marker's age, that a \"no match\" is not proof of absence, and both ways out; read as failed",
 		Clearance{Indefinite, "until an existence check answers (checks continue on every resync), or a human corrects the object's identifier, or having verified the external state removes krateo.io/external-create-pending"},
@@ -561,7 +565,7 @@ func Table() []Reason {
 		Available, AvailablePartialCoverage, ReconcileGracefullyPaused,
 		Creating, Unavailable, HelmOperationInProgress, InstallFailing, PendingHelmOperation, HooksMayNotHaveRun,
 		ZeroEvidence, ChildrenForbidden, InventoryNotRecorded, CreateWithheldByPolicy, UpdateWithheldByPolicy, RecoveryWithheldByPolicy,
-		runtimeReadyPaused, runtimeCreating, runtimeObserveFailed, runtimeCreateOutcomeUnknown, runtimeCreateOutcomeUnresolved, runtimeDeletionWaitsOnCreateOutcome, runtimeDeleting,
+		runtimeReadyPaused, runtimeCreating, runtimeObserveFailed, runtimeCreateOutcomeUnknown, runtimeCreateOutcomeUnanswerable, runtimeCreateOutcomeUnresolved, runtimeDeletionWaitsOnCreateOutcome, runtimeDeleting,
 		SyncedGracefullyPaused, SyncedGracefulPausePending,
 		runtimeSyncedSuccess, runtimeSyncedError, runtimeSyncedPaused, runtimeSyncedDeferred,
 		runtimeSyncedPolicyInvalid, runtimeSyncedDeletionPolicyInvalid,
@@ -583,6 +587,7 @@ func RuntimeConstructors() []metav1.Condition {
 		condition.Available(),
 		condition.ZeroEvidence(),
 		condition.CreateOutcomeUnknown(""),
+		condition.CreateOutcomeUnanswerable(""),
 		condition.CreateOutcomeUnresolved(""),
 		condition.DeletionWaitsOnCreateOutcome(""),
 		// Synced, written by the runtime (#528). ReconcilePaused shares its string with Ready's
