@@ -75,19 +75,19 @@ reason that **provider-runtime's reconciler** writes itself, from its own code a
 core-provider's client returned, still gets **no** `definition refused` line. The writer is the `writer` field of
 [cd-ready-reasons.json](../cd-ready-reasons.json); the failed-verdict reasons whose writer is not
 `core-provider` are, as of this page's last review, one,
-written at two sites (the line numbers are provider-runtime v1.22.0's, the version this table was written
-against). The hook makes it possible to cover the first site, because the hook is called for any error
+written at two sites (the line numbers are provider-runtime v1.24.0's, re-derived from that tag's source,
+which is the version core-provider pins). The hook makes it possible to cover the first site, because the hook is called for any error
 `Reconcile` returns, but the filter above does not select it today: this boundary is unchanged.
 
 | reason | provider-runtime site | returns | `Reconciler error` line | `definition refused` line |
 |--------|-----------------------|---------|-------------------------|---------------------------|
-| `CreateWithheldByPolicy` | `pkg/reconciler/reconciler.go:1305`: the resource is absent under an observe-only `krateo.io/management-policy`; sets `CreateWithheldByPolicy` and `ReconcileError` | an error | **yes** | no |
-| `CreateWithheldByPolicy` | `pkg/reconciler/reconciler.go:1581`: the resource is absent and the policy withholds create otherwise (not observe-only); sets `CreateWithheldByPolicy` and `ReconcileSuccess` | nil, requeued after the poll interval | no | no |
+| `CreateWithheldByPolicy` | `pkg/reconciler/reconciler.go:1365`: the resource is absent under an observe-only `krateo.io/management-policy`; sets `CreateWithheldByPolicy` and `ReconcileError` | an error | **yes** | no |
+| `CreateWithheldByPolicy` | `pkg/reconciler/reconciler.go:1651`: the resource is absent and the policy withholds create otherwise (not observe-only); sets `CreateWithheldByPolicy` and `ReconcileSuccess` | nil, requeued after the poll interval | no | no |
 
 So a consumer that excludes `Reconciler error` lines by `reconcileID` as above still sees the
-observe-only `CreateWithheldByPolicy` error (site 1305): no refusal line carries its `reconcileID`, so it
+observe-only `CreateWithheldByPolicy` error (site 1365): no refusal line carries its `reconcileID`, so it
 is not excluded. Keep a Ready-reason fallback for that reason, for example also exclude a definition whose
-Ready condition has reason `CreateWithheldByPolicy`. The other site (1581) returns nil, so it logs no error
+Ready condition has reason `CreateWithheldByPolicy`. The other site (1651) returns nil, so it logs no error
 line to exclude. Covering that site is a separate decision: the hook would have to accept an error that is not
 `ReadyAssessed`, and this page would change with it.
 
