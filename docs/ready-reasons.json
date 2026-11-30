@@ -726,7 +726,7 @@
         "kind": "indefinite",
         "detail": "until an existence check answers (checks continue on every resync), or a human corrects the object's identifier, or having verified the external state removes krateo.io/external-create-pending"
       },
-      "sinceVersion": "unreleased",
+      "sinceVersion": "2.13.148",
       "action": "An admin checks the external system. If the resource exists under another form, correct the object's identifier; if it does not exist, select Clear create-pending annotation on the resource's page, which enqueues a create.",
       "actors": [
         "admin"
@@ -745,7 +745,7 @@
             "kind": "indefinite",
             "detail": "until an existence check answers (checks continue on every resync), or a human corrects the object's identifier, or having verified the external state removes krateo.io/external-create-pending"
           },
-          "sinceVersion": "unreleased",
+          "sinceVersion": "2.13.148",
           "action": "An admin checks the external system. If the resource exists under another form, correct the object's identifier; if it does not exist, select Clear create-pending annotation on the resource's page, which enqueues a create.",
           "actors": [
             "admin"
@@ -771,7 +771,7 @@
         "kind": "indefinite",
         "detail": "until an existence check answers, or a human, having verified the external state, removes krateo.io/external-create-pending, after which deletion proceeds"
       },
-      "sinceVersion": "unreleased",
+      "sinceVersion": "2.13.148",
       "action": "An admin checks the external system: the resource may exist and would be left behind. If it does not exist, select Clear create-pending annotation on the resource's page, after which the deletion proceeds.",
       "actors": [
         "admin"
@@ -790,7 +790,7 @@
             "kind": "indefinite",
             "detail": "until an existence check answers, or a human, having verified the external state, removes krateo.io/external-create-pending, after which deletion proceeds"
           },
-          "sinceVersion": "unreleased",
+          "sinceVersion": "2.13.148",
           "action": "An admin checks the external system: the resource may exist and would be left behind. If it does not exist, select Clear create-pending annotation on the resource's page, after which the deletion proceeds.",
           "actors": [
             "admin"

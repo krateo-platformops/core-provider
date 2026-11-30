@@ -52,3 +52,5 @@ Synced/False/ReconcileError/unstructured-runtime	2.12.0
 Synced/False/ReconcileGracefullyPaused/composition-dynamic-controller	2.12.0
 Synced/False/ReconcilePaused/unstructured-runtime	2.12.0
 Synced/True/ReconcileSuccess/unstructured-runtime	2.12.0
+Ready/False/CreateOutcomeUnresolved/unstructured-runtime	2.13.148
+Ready/False/DeletionWaitsOnCreateOutcome/unstructured-runtime	2.13.148
