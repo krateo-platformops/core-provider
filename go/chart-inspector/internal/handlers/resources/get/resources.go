@@ -189,10 +189,7 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	tracer := &tracer.Tracer{}
 	// Create a wrapped REST config with the tracer RoundTripper for this request
-	wrappedCfg := rest.CopyConfig(reqCfg)
-	wrappedCfg.WrapTransport = func(rt http.RoundTripper) http.RoundTripper {
-		return tracer.WithRoundTripper(rt)
-	}
+	wrappedCfg := tracedConfig(reqCfg, tracer)
 
 	compositionDefinitionU, err := dyn.
 		Resource(compositionDefinitionGVR).
@@ -415,6 +412,21 @@ const ReasonValuesSchemaViolation response.StatusReason = "ValuesSchemaViolation
 //
 // A CONTRACT WITH THE CDC, pinned on both sides like ReasonValuesSchemaViolation.
 const ReasonTemplateRefused response.StatusReason = "TemplateRefused"
+
+// tracedConfig is the config one render's helm and lookup clients are built from: a copy of the
+// render's config whose transport records every request in tr.
+//
+// Wrap COMPOSES with the base config's WrapTransport (the discovery cache, #534) instead of
+// replacing it: assigning WrapTransport here would silently drop the cache from every render's
+// lookups. The base wrapper stays inner, so the tracer still sees every request, cache hits
+// included.
+func tracedConfig(reqCfg *rest.Config, tr *tracer.Tracer) *rest.Config {
+	c := rest.CopyConfig(reqCfg)
+	c.Wrap(func(rt http.RoundTripper) http.RoundTripper {
+		return tr.WithRoundTripper(rt)
+	})
+	return c
+}
 
 // installFailureStatus maps an Install failure to the HTTP status that tells the caller WHOSE fault
 // it is. A 5xx is a claim about THIS SERVER: it is the one class a caller is entitled to read as

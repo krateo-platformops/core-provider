@@ -14,6 +14,7 @@ import (
 	"time"
 
 	_ "github.com/krateo-platformops/chart-inspector/docs"
+	"github.com/krateo-platformops/chart-inspector/internal/discoverycache"
 	"github.com/krateo-platformops/chart-inspector/internal/handlers"
 	"github.com/krateo-platformops/chart-inspector/internal/handlers/health"
 	getresources "github.com/krateo-platformops/chart-inspector/internal/handlers/resources/get"
@@ -117,6 +118,12 @@ func main() {
 	// each render builds its own labelled copy (handlers/resources/get). See internal/useragent.
 	cfg.UserAgent = useragent.Shared(buildVersion)
 
+	crdAlso, err := setupDiscoveryCache(cfg, log)
+	if err != nil {
+		log.Error("Installing the discovery cache.", "error", err)
+		os.Exit(1)
+	}
+
 	dyn, err := dynamic.NewForConfig(cfg)
 	if err != nil {
 		log.Error("Creating dynamic client.", "error", err)
@@ -126,16 +133,7 @@ func main() {
 	pluralizer := plurals.New()
 
 	// Initialize Helm client with global cache and CRD informer
-	helmClient, err := helmv3.NewClient(cfg,
-		helmv3.WithLogger(func(format string, v ...interface{}) {
-			log.Debug(fmt.Sprintf(format, v...))
-		}),
-		helmv3.WithCache(
-			cache.WithCleanupInterval(5*time.Minute),
-			cache.WithTTL(1*time.Hour),
-		),
-		helmv3.WithCRDInformer(cfg, 30*time.Minute),
-	)
+	helmClient, err := helmv3.NewClient(cfg, helmClientOptions(cfg, log, crdAlso)...)
 	if err != nil {
 		log.Error("Creating helm client.", "error", err)
 		os.Exit(1)
@@ -225,6 +223,41 @@ func main() {
 
 	log.Info("server gracefully stopped")
 }
+
+// setupDiscoveryCache (#534) installs the discovery cache on cfg, BEFORE any client is built from it
+// (every per-render rest.CopyConfig of cfg inherits it), and returns the caches the CRD informer must
+// reset: the cache itself, or nothing when DISCOVERY_CACHE_TTL is 0.
+func setupDiscoveryCache(cfg *rest.Config, log *slog.Logger) ([]interface{ Reset() }, error) {
+	ttl := env.Duration(discoveryCacheTTLEnv, discoverycache.DefaultTTL)
+	if ttl == 0 {
+		return nil, nil
+	}
+	dcache := discoverycache.New(ttl, discoverycache.DefaultMaxEntries, telemetry.NewDiscoveryCacheObserver(log))
+	if err := dcache.Install(cfg); err != nil {
+		return nil, err
+	}
+	return []interface{ Reset() }{dcache}, nil
+}
+
+// helmClientOptions is how main builds its helm client: a global cache and the CRD informer, which
+// resets helm's RESTMapper and then each of crdAlso on a CRD add, spec change, delete or served-state
+// change (plumbing v1.117.0).
+func helmClientOptions(cfg *rest.Config, log *slog.Logger, crdAlso []interface{ Reset() }) []helmv3.ClientOption {
+	return []helmv3.ClientOption{
+		helmv3.WithLogger(func(format string, v ...interface{}) {
+			log.Debug(fmt.Sprintf(format, v...))
+		}),
+		helmv3.WithCache(
+			cache.WithCleanupInterval(5*time.Minute),
+			cache.WithTTL(1*time.Hour),
+		),
+		helmv3.WithCRDInformer(cfg, 30*time.Minute, crdAlso...),
+	}
+}
+
+// discoveryCacheTTLEnv bounds how stale cached API discovery can be for changes no CRD event
+// announces (#534). Clamped to [10s, 1h]; "0" disables the cache.
+const discoveryCacheTTLEnv = "DISCOVERY_CACHE_TTL"
 
 // shutdownTimeoutEnv names the drain deadline the chart derives from the pod's termination budget
 // (#582): terminationGracePeriodSeconds minus the preStop sleep minus 5 s, so Shutdown gives up
