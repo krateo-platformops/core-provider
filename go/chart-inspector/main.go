@@ -18,6 +18,7 @@ import (
 	"github.com/krateo-platformops/chart-inspector/internal/handlers/health"
 	getresources "github.com/krateo-platformops/chart-inspector/internal/handlers/resources/get"
 	"github.com/krateo-platformops/chart-inspector/internal/telemetry"
+	"github.com/krateo-platformops/chart-inspector/internal/useragent"
 	"github.com/krateo-platformops/plumbing/env"
 	"github.com/krateo-platformops/plumbing/helm/getter/cache"
 	helmv3 "github.com/krateo-platformops/plumbing/helm/v3"
@@ -110,6 +111,12 @@ func main() {
 
 	cfg.QPS = -1 // rely on k8s api server rate limiting
 
+	// Everything built from this config is process-lifetime work: the shared discovery client and
+	// RESTMapper helm reuses across renders, and the CRD informer. Their reads follow a CRD event or a
+	// stale-mapping retry, not the composition being rendered, so they are labelled "(shared)" and
+	// each render builds its own labelled copy (handlers/resources/get). See internal/useragent.
+	cfg.UserAgent = useragent.Shared(buildVersion)
+
 	dyn, err := dynamic.NewForConfig(cfg)
 	if err != nil {
 		log.Error("Creating dynamic client.", "error", err)
@@ -141,6 +148,10 @@ func main() {
 		RestConfig:      cfg,
 		Plurarizer:      pluralizer,
 		HelmClient:      helmClient,
+		Version:         buildVersion,
+		DynamicFor: func(c *rest.Config) (dynamic.Interface, error) {
+			return dynamic.NewForConfig(c)
+		},
 	}
 
 	healthy := int32(0)

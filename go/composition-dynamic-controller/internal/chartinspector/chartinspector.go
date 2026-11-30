@@ -56,6 +56,28 @@ type Parameters struct {
 	ReleaseName string `json:"releaseName"`
 }
 
+// ForQueryParam is the query parameter naming the cdc that asks, so chart-inspector can put it in
+// the User-Agent of every Kubernetes request it makes for the render and an API server audit log
+// can attribute a read to the composition AND the controller that caused it. OPTIONAL: an older cdc
+// sends none and chart-inspector reads that as "unknown". A CONTRACT WITH chart-inspector
+// (internal/handlers/resources/get); each module pins the literal in a test.
+const ForQueryParam = "for"
+
+var callerIdentity string
+
+// SetCallerIdentity records who this process is, as "<deployment>/<version>", once at startup. Every
+// Resources call sends it as ForQueryParam. Empty sends nothing.
+func SetCallerIdentity(deployment, version string) {
+	switch {
+	case deployment == "":
+		callerIdentity = ""
+	case version == "":
+		callerIdentity = deployment
+	default:
+		callerIdentity = deployment + "/" + version
+	}
+}
+
 type ChartInspectorInterface interface {
 	Resources(ctx context.Context, params Parameters) ([]Resource, error)
 }
@@ -180,6 +202,7 @@ func (c *ChartInspector) Resources(ctx context.Context, params Parameters) ([]Re
 	setQueryIfNotEmpty(&query, "compositionVersion", params.CompositionVersion)
 	setQueryIfNotEmpty(&query, "compositionResource", params.CompositionResource)
 	setQueryIfNotEmpty(&query, "releaseName", params.ReleaseName)
+	setQueryIfNotEmpty(&query, ForQueryParam, callerIdentity)
 
 	req.URL.RawQuery = query.Encode()
 

@@ -21,6 +21,7 @@ import (
 	"github.com/go-logr/logr"
 	"github.com/krateo-platformops/composition-dynamic-controller/internal/auditrec"
 	"github.com/krateo-platformops/composition-dynamic-controller/internal/authn"
+	"github.com/krateo-platformops/composition-dynamic-controller/internal/chartinspector"
 	"github.com/krateo-platformops/composition-dynamic-controller/internal/composition"
 	"github.com/krateo-platformops/composition-dynamic-controller/internal/health"
 	"github.com/krateo-platformops/composition-dynamic-controller/internal/manager"
@@ -307,6 +308,9 @@ func main() {
 	log.Info("Ownership lease timings", "leaseDuration", leaseTimings.LeaseDuration.String(),
 		"renewDeadline", leaseTimings.RenewDeadline.String(), "retryPeriod", leaseTimings.RetryPeriod.String())
 
+	// Identify this controller to chart-inspector, which puts it in the User-Agent of the API requests it
+	// makes for our renders (a measurement aid for the audit log).
+	chartinspector.SetCallerIdentity(*deploymentName, serviceVersion)
 	log.WithValues("deploymentName", *deploymentName).
 		WithValues("otelEnabled", *otelEnabled).
 		WithValues("otelServiceName", *otelServiceName).

@@ -15,6 +15,7 @@ import (
 	"github.com/krateo-platformops/chart-inspector/internal/handlers/resources"
 	"github.com/krateo-platformops/chart-inspector/internal/helper"
 	"github.com/krateo-platformops/chart-inspector/internal/tracer"
+	"github.com/krateo-platformops/chart-inspector/internal/useragent"
 	helmconfig "github.com/krateo-platformops/plumbing/helm"
 	helmutils "github.com/krateo-platformops/plumbing/helm/utils"
 	helmv3 "github.com/krateo-platformops/plumbing/helm/v3"
@@ -112,8 +113,30 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Every Kubernetes request this render makes carries a User-Agent naming the composition and the
+	// cdc that asked, so an API server audit log can attribute it (a measurement aid: nothing about
+	// what is read, how often, or as whom changes). The cdc's identity arrives as the optional `for`
+	// query parameter; an older cdc sends none and reads as "unknown".
+	reqCfg := rest.CopyConfig(h.RestConfig)
+	reqCfg.UserAgent = useragent.Composition(h.Version, compositionGroup, compositionResource,
+		compositionNamespace, compositionName, r.URL.Query().Get("for"))
+
+	// A dynamic client from this render's config, for the GETs below. client-go caches the HTTP
+	// transport by TLS options, not by User-Agent (transport/cache.go tlsCacheKey), so this shares
+	// the connection pool instead of opening one per render; pinned by TestPerRenderClientsShareOneTransport.
+	dyn := h.DynamicClient
+	if h.DynamicFor != nil {
+		var derr error
+		dyn, derr = h.DynamicFor(reqCfg)
+		if derr != nil {
+			log.ErrorContext(ctx, "unable to build the dynamic client", slog.Any("err", derr))
+			response.InternalError(w, derr)
+			return
+		}
+	}
+
 	k8scli := getter.NewClient(
-		h.DynamicClient,
+		dyn,
 	)
 
 	compositionGVR := schema.GroupVersionResource{
@@ -129,7 +152,7 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	log.InfoContext(ctx, "Handling request to get resources")
 
-	composition, err := h.DynamicClient.
+	composition, err := dyn.
 		Resource(compositionGVR).
 		Namespace(compositionNamespace).
 		Get(ctx, compositionName, v1.GetOptions{})
@@ -166,12 +189,12 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	tracer := &tracer.Tracer{}
 	// Create a wrapped REST config with the tracer RoundTripper for this request
-	wrappedCfg := rest.CopyConfig(h.RestConfig)
+	wrappedCfg := rest.CopyConfig(reqCfg)
 	wrappedCfg.WrapTransport = func(rt http.RoundTripper) http.RoundTripper {
 		return tracer.WithRoundTripper(rt)
 	}
 
-	compositionDefinitionU, err := h.DynamicClient.
+	compositionDefinitionU, err := dyn.
 		Resource(compositionDefinitionGVR).
 		Namespace(compositionDefinitionNamespace).
 		Get(ctx, compositionDefinitionName, v1.GetOptions{})

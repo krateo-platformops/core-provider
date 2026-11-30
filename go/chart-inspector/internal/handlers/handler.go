@@ -20,4 +20,12 @@ type HandlerOptions struct {
 	Plurarizer      pluralizer
 	RestConfig      *rest.Config
 	HelmClient      helmconfig.Client
+
+	// Version is the build version, the first field of every request's User-Agent.
+	Version string
+	// DynamicFor builds the dynamic client for ONE render from that render's copy of RestConfig, which
+	// carries the render's User-Agent. nil falls back to DynamicClient, which carries whatever
+	// User-Agent it was built with (the startup one). main sets it; a test that injects a fake
+	// DynamicClient leaves it nil.
+	DynamicFor func(*rest.Config) (dynamic.Interface, error)
 }
