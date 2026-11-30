@@ -64,10 +64,13 @@ annotations:
   krateo.io/category: application
   krateo.io/maturity: stable
   krateoSupportedVersion: ">= 2.5.1"
-  # Minimum portal version. core-provider #557 (first shipped in 2.13.108) made a
-  # CompositionDefinition's Ready/Synced reasons a registry (docs/cd-ready-reasons.md), and the
-  # portal's blueprint cards render those reasons from portal 1.8.133 on (portal change #457).
+  # Minimum portal version: the HIGHEST portal version that renders a reason this chart's
+  # controllers write. Today that is 1.8.251 (portal #621), the first portal carrying
+  # CreateOutcomeUnanswerable, the composition Ready reason core-provider 2.13.151 introduced
+  # (#737); measured on the published portal charts (present in 1.8.251, absent in 1.8.248, with
+  # CreateOutcomeUnresolved, present in both, as the control). It subsumes the earlier 1.8.133
+  # floor (the CD reason registry, #557, portal #457).
   # installer's check-chart-requires-floors.py reads krateo.io/requires-<component> annotations on
   # this chart, and <component> must match installer's pin name exactly: portal. The value grammar
   # is comma-separated "<op> X.Y.Z" terms; anything else is refused by that gate.
-  krateo.io/requires-portal: ">= 1.8.133"
+  krateo.io/requires-portal: ">= 1.8.251"
