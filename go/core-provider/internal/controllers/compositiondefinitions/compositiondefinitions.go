@@ -38,6 +38,7 @@ import (
 	pluralizerlib "github.com/krateo-platformops/core-provider/internal/tools/pluralizer"
 	"github.com/krateo-platformops/core-provider/internal/tools/policy"
 	coretelemetry "github.com/krateo-platformops/core-provider/internal/tools/telemetry"
+	"github.com/krateo-platformops/plumbing/managementpolicy"
 	rtv1 "github.com/krateo-platformops/provider-runtime/apis/common/v1"
 	"github.com/krateo-platformops/provider-runtime/pkg/controller"
 
@@ -2344,6 +2345,24 @@ func statusGVR(cr *compositiondefinitionsv1alpha1.CompositionDefinition) (schema
 	return gv.WithResource(cr.Status.Resource), true
 }
 
+// refusesUnreadableChart reports whether a definition that never reconciled (no GVK on status) and
+// whose chart cannot be read is refused from Observe (#713) rather than answered "absent". The input
+// states, all with an unreadable chart:
+//
+//	never reconciled, no create handshake, Create allowed -> refuse: Create would only read Creating
+//	create pending or half-created (marker newest)        -> answer absent: the runtime's unresolved-
+//	                                                         create recovery runs only on an ANSWER (#235)
+//	being deleted                                         -> answer absent: the runtime finalizes it
+//	Create withheld by policy                             -> answer absent: Create is never called, so
+//	                                                         the runtime's own CreateWithheldByPolicy stands
+//
+// A definition with a recorded GVK never reaches it.
+func refusesUnreadableChart(cr *compositiondefinitionsv1alpha1.CompositionDefinition) bool {
+	return !meta.WasDeleted(cr) &&
+		!meta.ExternalCreateIncomplete(cr) &&
+		meta.ManagementDecision(cr).May(managementpolicy.Create)
+}
+
 // observeWithoutChart answers "does the external resource exist?" when the chart cannot be read
 // (#235).
 //
@@ -2374,11 +2393,27 @@ func statusGVR(cr *compositiondefinitionsv1alpha1.CompositionDefinition) (schema
 // error from the phase that can act on it, and (for Create) stamping external-create-failed so
 // the handshake closes instead of hanging. The condition set here names the chart error so the
 // cause is visible on the object without waiting for that.
+//
+// The one exception is #713: a definition that never reconciled, with no create handshake in
+// flight, is refused here (refusesUnreadableChart) because the runtime overwrites this Ready with
+// Creating on the failed Create, and Creating has no deadline.
 func (e *external) observeWithoutChart(ctx context.Context, cr *compositiondefinitionsv1alpha1.CompositionDefinition, cause error, log logging.Logger) (reconciler.ExternalObservation, error) {
 	cr.SetConditions(cdreason.Unavailable.
 		WithMessage(fmt.Sprintf("chart could not be read: %v", cause)))
 
 	gvr, ok := statusGVR(cr)
+	if !ok && refusesUnreadableChart(cr) {
+		// #713: never reconciled, and the runtime WOULD call Create. Create fails on the same chart and
+		// the runtime writes Ready=False/Creating with every Create outcome, over the Unavailable set
+		// above: a converging reason with no deadline for a definition that is stuck. Observe keeps
+		// Ready and returns an error instead, the way ValuesSchemaMissing and the other refusals do, so
+		// Create is never called and no create handshake starts. Each pass re-reads the chart, so a
+		// chart that becomes readable takes the normal create path.
+		log.Info("Chart unreadable and the definition never reconciled; refusing before Create, which would read Creating for ever",
+			"error", cause.Error())
+		e.recordObservedGeneration(cr) // #644: Unavailable is about this spec's chart
+		return reconciler.ExternalObservation{}, reconciler.ReadyAssessed(fmt.Errorf("chart could not be read: %w", cause))
+	}
 	if !ok {
 		// Never reconciled: no recorded GVK, therefore no generated CRD. "Does not exist" is true.
 		log.Info("Chart unreadable and no GVK on status; reporting the external resource absent so an unresolved create can recover",

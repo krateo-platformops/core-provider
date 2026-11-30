@@ -8,10 +8,12 @@ import (
 	"go/token"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/krateo-platformops/core-provider/apis"
 	compositiondefinitionsv1alpha1 "github.com/krateo-platformops/core-provider/apis/compositiondefinitions/v1alpha1"
 	"github.com/krateo-platformops/provider-runtime/pkg/logging"
+	"github.com/krateo-platformops/provider-runtime/pkg/meta"
 	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -104,12 +106,14 @@ func TestObserveWithoutChart_ReportsExistsWhenTheCRDIsPresent(t *testing.T) {
 }
 
 // A definition that has NEVER reconciled has no recorded GVK — and therefore no generated CRD, so
-// "does not exist" is true rather than a guess. This is the path a brand-new definition whose very
-// first chart fetch fails takes, which is exactly the half-created case.
+// "does not exist" is true rather than a guess. This is the half-created case: its create is pending, so
+// the answer is what lets the runtime's unresolved-create recovery run. (With nothing in flight the
+// definition is refused instead, #713: TestObserveWithoutChart_713_InputStates.)
 func TestObserveWithoutChart_NoStatusGVKIsTruthfullyAbsent(t *testing.T) {
 	cd := &compositiondefinitionsv1alpha1.CompositionDefinition{}
 	cd.SetName("never-reconciled")
 	cd.SetNamespace("krateo-system")
+	meta.SetExternalCreatePending(cd, time.Now())
 	cli := clientfake.NewClientBuilder().WithScheme(scheme(t)).Build()
 
 	e := &external{kube: cli}

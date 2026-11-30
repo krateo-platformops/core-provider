@@ -606,18 +606,13 @@ func TestEnvtest_644_RefusalsAreAboutThisSpec(t *testing.T) {
 		_, _ = d.pass()
 		_, _ = d.pass()
 		d.want("unreadable, create withheld", 1, 1, "False/CreateWithheldByPolicy")
-		// With Create allowed, Create's own re-read drops it: a NEW definition that cannot be read
-		// reports Ready=False/Creating and no field. Absent, never ahead.
+		// With Create allowed it is refused (#713): Create is never called, so Ready stays Unavailable
+		// and is about this spec, instead of Creating (with Create's re-read dropping the field).
 		d2 := e.define(t, "never2", "never2", nil)
 		for i := 0; i < 2; i++ {
 			_, _ = d2.pass()
 		}
-		d2.want("unreadable, create attempted", 1, 0, "False/Creating")
-		if u, _ := e.c.raw.Resource(cdGVR644).Namespace(d2.key.Namespace).Get(context.Background(), d2.key.Name, metav1.GetOptions{}); u != nil {
-			if _, found, _ := unstructured.NestedFieldNoCopy(u.Object, "status", "observedGeneration"); found {
-				t.Error("observedGeneration is served as 0: it must be ABSENT, which a reader tells from behind")
-			}
-		}
+		d2.want("unreadable, refused", 1, 1, "False/Unavailable")
 	})
 
 	// The CRD serves the version and is not Established yet.

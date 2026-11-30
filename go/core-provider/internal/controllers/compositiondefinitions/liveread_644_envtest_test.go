@@ -136,7 +136,9 @@ func TestEnvtest_644_LiveReadHoldsNoRemovedField(t *testing.T) {
 
 			e := &external{mgmt: cl, kube: cl, apiReader: cl, dynamic: c.dyn, mgmtDynamic: c.dyn, client: c.cs, log: logging.NewNopLogger(), pluralizer: notFoundPluralizer{}}
 			observed := cached.DeepCopy()
-			if _, err := e.Observe(ctx, observed); err != nil {
+			// A never-reconciled definition with an unreadable chart is refused (#713): the error is marked
+			// ReadyAssessed and Ready is Unavailable. Any other error is not what this test is about.
+			if _, err := e.Observe(ctx, observed); err != nil && !reconciler.IsReadyAssessed(err) {
 				t.Fatalf("Observe: %v", err)
 			}
 			if observed.GetCondition(rtv1.TypeReady).Reason != "Unavailable" {
