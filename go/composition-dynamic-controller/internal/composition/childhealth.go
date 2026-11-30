@@ -1320,6 +1320,7 @@ func krateoEval(obj *unstructured.Unstructured) childEval {
 			// the generator's own object, not a REST child, and it reports Creating, which stays converging.
 			return childEval{state: childFailed, detail: "CreateRefusedPersistently"}
 		case stringField(cm, "reason") == condition.ReasonCreateOutcomeUnknown,
+			stringField(cm, "reason") == condition.ReasonCreateOutcomeUnanswerable,
 			stringField(cm, "reason") == condition.ReasonCreateOutcomeUnresolved,
 			stringField(cm, "reason") == condition.ReasonDeletionWaitsOnCreateOutcome:
 			// unstructured-runtime v1.37.0 (#140) adds two reasons that continue this state, and both
@@ -1330,6 +1331,11 @@ func krateoEval(obj *unstructured.Unstructured) childEval {
 			// delete held by the same unanswered marker ("Verdict: failed"). Without them here a child
 			// that escalated would fall to the converging default below and flip from failed to
 			// converging exactly when the runtime says it has waited too long.
+			// unstructured-runtime v1.40.0 (#154) splits a third out of CreateOutcomeUnknown:
+			// CreateOutcomeUnanswerable, the state where the handler declared the existence check can
+			// NEVER answer ("Verdict: failed", condition.go ReasonCreateOutcomeUnanswerable). It was
+			// CreateOutcomeUnknown (failed) before the split, and a human must act on it, so it stays
+			// failed rather than falling to the converging default.
 			// unstructured-runtime#93 (v1.21.0): a create the runtime refuses to repeat because its
 			// outcome cannot be determined. It stays until an existence check succeeds or a human,
 			// having verified the external state, clears krateo.io/external-create-pending: a parent
