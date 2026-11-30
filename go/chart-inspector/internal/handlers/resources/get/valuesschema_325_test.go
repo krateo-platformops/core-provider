@@ -305,9 +305,7 @@ func TestHandler_SchemaSatisfiedButClusterUnreachableStillAnswers500(t *testing.
 
 // CONTROL. The chart cannot be fetched at all: its server is down. Not the author's chart, 500.
 func TestHandler_ChartServerUnreachableStillAnswers500(t *testing.T) {
-	srv := httptest.NewServer(http.NotFoundHandler())
-	url := srv.URL + "/chart.tgz"
-	srv.Close()
+	url := refusedURL724(t) + "/chart.tgz"
 
 	rec := doRequest(t, realChainFixture(t, url, map[string]any{}))
 	b := decodeStatus(t, rec)

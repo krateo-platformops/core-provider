@@ -96,11 +96,7 @@ func TestInspect_BoundsAnOversizedBody(t *testing.T) {
 }
 
 func TestInspect_UnreachableIsSnowplowUnavailable(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
-	url := srv.URL
-	srv.Close()
-
-	_, err := New(url).Inspect(context.Background(), Params{APIRefName: "ra", APIRefNamespace: "ns"})
+	_, err := New(refusedURL724(t)).Inspect(context.Background(), Params{APIRefName: "ra", APIRefNamespace: "ns"})
 	var e *Error
 	if !errors.As(err, &e) || e.Cause != CauseSnowplowUnavailable {
 		t.Fatalf("want SnowplowUnavailable, got %v", err)
