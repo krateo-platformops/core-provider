@@ -1,6 +1,7 @@
 package processor
 
 import (
+	"fmt"
 	"io"
 	"strings"
 
@@ -8,6 +9,7 @@ import (
 	"github.com/krateo-platformops/plumbing/helm"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/util/yaml"
+	sigsyaml "sigs.k8s.io/yaml"
 )
 
 func DecodeMinRelease(rel *helm.Release) ([]MinimalMetadata, string, error) {
@@ -42,7 +44,11 @@ func DecodeRelease[T any, PT interface {
 	// content or every reconcile sees a spurious diff. The per-reconcile krateo.io/traceparent
 	// (+ tracestate) annotations, stamped on EVERY resource including nested *.krateo.io CR
 	// children, change each cycle; stripping them here keeps the digest content-only (no churn).
-	if err := h.SumHashStrings(stripTraceContext(rel.Manifest)); err != nil {
+	stripped, err := stripTraceContext(rel.Manifest)
+	if err != nil {
+		return nil, "", err
+	}
+	if err := h.SumHashStrings(stripped); err != nil {
 		return nil, "", err
 	}
 
@@ -94,7 +100,11 @@ func ComputeReleaseDigest(rel *helm.Release) (string, error) {
 	// so hashing them would make the composition perpetually "out-of-date" and trigger a helm
 	// Upgrade on every reconcile (churn). They are still stamped on the live resources for
 	// trace propagation — just not counted as a content change.
-	err := h.SumHashStrings(stripTraceContext(rel.Manifest))
+	stripped, err := stripTraceContext(rel.Manifest)
+	if err != nil {
+		return "", err
+	}
+	err = h.SumHashStrings(stripped)
 	if err != nil {
 		return "", err
 	}
@@ -102,22 +112,80 @@ func ComputeReleaseDigest(rel *helm.Release) (string, error) {
 	return h.GetHash(), nil
 }
 
-// stripTraceContext removes the krateo.io/traceparent and krateo.io/tracestate annotation
-// lines from a rendered manifest so they do not affect the release digest. Only those lines
-// are removed and everything else stays byte-identical; a manifest that never carried them
-// (fast path) hashes exactly as before the feature existed.
-func stripTraceContext(manifest string) string {
-	if !strings.Contains(manifest, "krateo.io/traceparent") && !strings.Contains(manifest, "krateo.io/tracestate") {
-		return manifest
+// Annotation keys the post-renderer stamps per reconcile (plumbing helm/utils LabelsPostRender).
+const (
+	annotationTraceparent = "krateo.io/traceparent"
+	annotationTracestate  = "krateo.io/tracestate"
+)
+
+// stripTraceContext removes the krateo.io/traceparent and krateo.io/tracestate annotations from a
+// rendered manifest so they do not affect the release digest.
+//
+// It is structural, not line based: since plumbing v1.118.0 the post-renderer edits metadata in the
+// rendered bytes, so a chart that writes metadata or annotations in YAML flow style
+// (`annotations: {a: b}`) gets the annotations stamped INSIDE that line, which a line strip never
+// saw. Each YAML document that carries either key is parsed (sigs.k8s.io/yaml, the YAML 1.1 reader
+// Kubernetes uses), the two keys are deleted from metadata.annotations, and an annotations map left
+// empty is removed (the same document with `annotations: {}` or none hashes alike). That document is
+// then hashed as its canonical encoding (sorted keys), so block and flow style agree.
+//
+// A document that carries neither key is left byte-identical, and so is a manifest that never had
+// them: their digests do not move.
+func stripTraceContext(manifest string) (string, error) {
+	if !strings.Contains(manifest, annotationTraceparent) && !strings.Contains(manifest, annotationTracestate) {
+		return manifest, nil
 	}
-	lines := strings.Split(manifest, "\n")
-	kept := make([]string, 0, len(lines))
-	for _, line := range lines {
-		t := strings.TrimSpace(line)
-		if strings.HasPrefix(t, "krateo.io/traceparent:") || strings.HasPrefix(t, "krateo.io/tracestate:") {
+	var out strings.Builder
+	var doc strings.Builder
+	flush := func() error {
+		d := doc.String()
+		doc.Reset()
+		if !strings.Contains(d, annotationTraceparent) && !strings.Contains(d, annotationTracestate) {
+			out.WriteString(d)
+			return nil
+		}
+		stripped, err := stripTraceContextDoc(d)
+		if err != nil {
+			return err
+		}
+		out.WriteString(stripped)
+		return nil
+	}
+	for _, line := range strings.SplitAfter(manifest, "\n") {
+		if strings.TrimRight(line, " \t\r\n") == "---" {
+			if err := flush(); err != nil {
+				return "", err
+			}
+			out.WriteString(line)
 			continue
 		}
-		kept = append(kept, line)
+		doc.WriteString(line)
 	}
-	return strings.Join(kept, "\n")
+	if err := flush(); err != nil {
+		return "", err
+	}
+	return out.String(), nil
+}
+
+// stripTraceContextDoc is stripTraceContext for one YAML document.
+func stripTraceContextDoc(d string) (string, error) {
+	var obj map[string]interface{}
+	if err := sigsyaml.Unmarshal([]byte(d), &obj); err != nil {
+		return "", fmt.Errorf("stripping trace context for the release digest: %w", err)
+	}
+	md, _ := obj["metadata"].(map[string]interface{})
+	ann, _ := md["annotations"].(map[string]interface{})
+	if ann == nil {
+		return d, nil
+	}
+	delete(ann, annotationTraceparent)
+	delete(ann, annotationTracestate)
+	if len(ann) == 0 {
+		delete(md, "annotations")
+	}
+	b, err := sigsyaml.Marshal(obj)
+	if err != nil {
+		return "", fmt.Errorf("encoding a manifest for the release digest: %w", err)
+	}
+	return string(b), nil
 }
