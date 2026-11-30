@@ -64,3 +64,10 @@ annotations:
   krateo.io/category: application
   krateo.io/maturity: stable
   krateoSupportedVersion: ">= 2.5.1"
+  # Minimum portal version. core-provider #557 (first shipped in 2.13.108) made a
+  # CompositionDefinition's Ready/Synced reasons a registry (docs/cd-ready-reasons.md), and the
+  # portal's blueprint cards render those reasons from portal 1.8.133 on (portal change #457).
+  # installer's check-chart-requires-floors.py reads krateo.io/requires-<component> annotations on
+  # this chart, and <component> must match installer's pin name exactly: portal. The value grammar
+  # is comma-separated "<op> X.Y.Z" terms; anything else is refused by that gate.
+  krateo.io/requires-portal: ">= 1.8.133"
