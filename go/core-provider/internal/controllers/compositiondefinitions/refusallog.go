@@ -24,7 +24,7 @@ import (
 // exactly those errors, one for one.
 //
 // Where it is written: refusalHook, installed with reconciler.WithReconcileErrorHook (provider-runtime
-// v1.24.0). The runtime calls it once per Reconcile that returns a non-nil error, just before returning
+// v1.24.0; IsCreateWithheldByPolicy since v1.25.0). The runtime calls it once per Reconcile that returns a non-nil error, just before returning
 // and after the status write, so the 1:1 match with "Reconciler error" is the runtime's, not this
 // package's. Before it, an ExternalClient wrapper wrote the line at each method's return.
 const (
@@ -56,11 +56,19 @@ func refusalHook(log logging.Logger) reconciler.ReconcileErrorHook {
 	}
 }
 
-// logRefusal logs the line when err is a ReadyAssessed error AND the definition's Ready reason is of
+// logRefusal logs the line when err is a ReadyAssessed error (or the observe-only
+// CreateWithheldByPolicy error, whose Ready reason must then be CreateWithheldByPolicy) AND the definition's Ready reason is of
 // verdict failed in the cdreason registry. Any other error, a ReadyAssessed one with a converging
 // reason included, logs nothing. (The runtime never calls the hook with a nil error.)
 func logRefusal(ctx context.Context, log logging.Logger, mg resource.Managed, err error) {
-	if err == nil || !reconciler.IsReadyAssessed(err) {
+	// Two errors are in scope. A ReadyAssessed one is core-provider's own refusal. The other is the
+	// runtime's observe-only refusal (provider-runtime v1.25.0), which is not marked ReadyAssessed and is
+	// recognised by IsCreateWithheldByPolicy; it counts only when Ready really reads CreateWithheldByPolicy
+	// too, so a reason kept from an earlier pass cannot make a different error log (the predicate here),
+	// and the predicate cannot log a pass whose Ready says something else (the reason check below).
+	assessed := err != nil && reconciler.IsReadyAssessed(err)
+	withheld := err != nil && reconciler.IsCreateWithheldByPolicy(err)
+	if !assessed && !withheld {
 		return
 	}
 	cr, ok := mg.(*compositiondefinitionsv1alpha1.CompositionDefinition)
@@ -70,6 +78,9 @@ func logRefusal(ctx context.Context, log logging.Logger, mg resource.Managed, er
 	reason := cr.GetCondition(rtv1.TypeReady).Reason
 	class, ok := cdreason.ReadyVerdict(string(reason))
 	if !ok || class != cdreason.Failed {
+		return
+	}
+	if !assessed && reason != rtv1.ReasonCreateWithheldByPolicy {
 		return
 	}
 	// controller-runtime puts the reconcile's ID on the ctx it hands the reconciler, and the runtime hands

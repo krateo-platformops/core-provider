@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -312,6 +313,7 @@ func TestRefusalLineOnlyForAFailedClassReadyAssessedError(t *testing.T) {
 		wantLines int // per reconcile
 		wantErrs  bool
 		reason    string
+		policy    string // krateo.io/management-policy annotation, when set
 	}{
 		{
 			name: "a converging reason marked ReadyAssessed logs nothing",
@@ -332,6 +334,26 @@ func TestRefusalLineOnlyForAFailedClassReadyAssessedError(t *testing.T) {
 			name: "an error not marked ReadyAssessed logs nothing, whatever Ready says",
 			ext: &stubExternal{observe: func(_ context.Context, cr *compositiondefinitionsv1alpha1.CompositionDefinition) (reconciler.ExternalObservation, error) {
 				cr.SetConditions(cdreason.ValuesSchemaMissing.WithMessage("set, but the error is plain"))
+				return reconciler.ExternalObservation{}, errors.New("plain")
+			}},
+			wantErrs: true,
+		},
+		{
+			// The runtime's own error, not marked ReadyAssessed: provider-runtime decides it from the
+			// annotation and an Observe that reports the definition absent, then sets Ready itself.
+			name:   "an observe-only definition that is absent logs one line per reconcile (IsCreateWithheldByPolicy)",
+			policy: "observe",
+			ext: &stubExternal{observe: func(context.Context, *compositiondefinitionsv1alpha1.CompositionDefinition) (reconciler.ExternalObservation, error) {
+				return reconciler.ExternalObservation{ResourceExists: false}, nil
+			}},
+			wantLines: 1, wantErrs: true, reason: string(rtv1.ReasonCreateWithheldByPolicy),
+		},
+		{
+			// The stale-reason hazard: Ready kept CreateWithheldByPolicy from an earlier pass and this
+			// pass fails with a plain error. The reason alone must not log.
+			name: "a plain error with a stale CreateWithheldByPolicy Ready reason logs nothing",
+			ext: &stubExternal{observe: func(_ context.Context, cr *compositiondefinitionsv1alpha1.CompositionDefinition) (reconciler.ExternalObservation, error) {
+				cr.SetConditions(rtv1.CreateWithheldByPolicy("stale, from an earlier pass"))
 				return reconciler.ExternalObservation{}, errors.New("plain")
 			}},
 			wantErrs: true,
@@ -358,7 +380,11 @@ func TestRefusalLineOnlyForAFailedClassReadyAssessedError(t *testing.T) {
 			if !tc.wantErrs {
 				passes = 1
 			}
-			d := drive(t, refusalCD(), stubConnector{tc.ext}, buf, engine, ctrlLog, passes)
+			cd := refusalCD()
+			if tc.policy != "" {
+				cd.SetAnnotations(map[string]string{"krateo.io/management-policy": tc.policy})
+			}
+			d := drive(t, cd, stubConnector{tc.ext}, buf, engine, ctrlLog, passes)
 			errs := buf.lines(t, "Reconciler error")
 			if tc.wantErrs && int64(len(errs)) != d.passes {
 				t.Fatalf("%d \"Reconciler error\" lines for %d reconciles: the control did not fire", len(errs), d.passes)
@@ -612,5 +638,52 @@ func TestRefusalLineOncePerFailingReconcile(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// IsCreateWithheldByPolicy true, but Ready says something else: the predicate alone must not log. The
+// runtime never produces this pair (it sets CreateWithheldByPolicy in the same pass that returns the
+// error), so it cannot be driven through the reconciler; it is the hook called with the pair by hand,
+// the only way to hold the reason check apart from the predicate.
+func TestRefusalLineWithheldErrorNeedsTheWithheldReason(t *testing.T) {
+	buf, engine, _ := recordingLoggers()
+	cr := refusalCD()
+	cr.SetConditions(cdreason.ValuesSchemaMissing.WithMessage("a failed reason, but not the withheld one"))
+	err := fmt.Errorf("observe: %w", reconciler.ErrCreateWithheldByPolicy)
+	if !reconciler.IsCreateWithheldByPolicy(err) {
+		t.Fatal("the control: the wrapped error is not recognised by the predicate")
+	}
+	refusalHook(engine)(context.Background(), cr, err)
+	if n := len(buf.lines(t, contractMsg)); n != 0 {
+		t.Errorf("%d refusal lines for the withheld error with Ready reason %s", n, cr.GetCondition(rtv1.TypeReady).Reason)
+	}
+	// The same error with the matching reason does log (the control for the zero above).
+	cr.SetConditions(rtv1.CreateWithheldByPolicy("m"))
+	refusalHook(engine)(context.Background(), cr, err)
+	if n := len(buf.lines(t, contractMsg)); n != 1 {
+		t.Errorf("%d refusal lines for the withheld error with the matching reason, want 1", n)
+	}
+}
+
+// The stale-reason hazard at the hook: a plain error arrives with Ready still reading
+// CreateWithheldByPolicy (kept from an earlier pass). The reason alone must not log. This holds the
+// predicate apart from the reason check: the reconciler-driven row of the same hazard is silent for a
+// plain error whatever the hook does, so it cannot tell the predicate from its absence.
+func TestRefusalLineStaleWithheldReasonNeedsTheWithheldError(t *testing.T) {
+	buf, engine, _ := recordingLoggers()
+	cr := refusalCD()
+	cr.SetConditions(rtv1.CreateWithheldByPolicy("stale, from an earlier pass"))
+	err := errors.New("plain")
+	if reconciler.IsCreateWithheldByPolicy(err) || reconciler.IsReadyAssessed(err) {
+		t.Fatal("the control: the plain error is recognised")
+	}
+	refusalHook(engine)(context.Background(), cr, err)
+	if n := len(buf.lines(t, contractMsg)); n != 0 {
+		t.Errorf("%d refusal lines for a plain error with a stale CreateWithheldByPolicy reason", n)
+	}
+	// The control for the zero: the same Ready with the withheld error logs.
+	refusalHook(engine)(context.Background(), cr, fmt.Errorf("observe: %w", reconciler.ErrCreateWithheldByPolicy))
+	if n := len(buf.lines(t, contractMsg)); n != 1 {
+		t.Errorf("%d refusal lines for the withheld error, want 1", n)
 	}
 }
