@@ -224,10 +224,6 @@ func main() {
 	log.Info("server gracefully stopped")
 }
 
-// shutdownTimeoutEnv names the drain deadline the chart derives from the pod's termination budget
-// (#582): terminationGracePeriodSeconds minus the preStop sleep minus 5 s, so Shutdown gives up
-// before the kubelet's SIGKILL rather than being cut by it. A CONTRACT with the chart
-// (templates/chart-inspector/deployment.yaml); each side pins the literal in a test.
 // setupDiscoveryCache (#534) installs the discovery cache on cfg, BEFORE any client is built from it
 // (every per-render rest.CopyConfig of cfg inherits it), and returns the caches the CRD informer must
 // reset: the cache itself, or nothing when DISCOVERY_CACHE_TTL is 0.
@@ -263,6 +259,10 @@ func helmClientOptions(cfg *rest.Config, log *slog.Logger, crdAlso []interface{ 
 // announces (#534). Clamped to [10s, 1h]; "0" disables the cache.
 const discoveryCacheTTLEnv = "DISCOVERY_CACHE_TTL"
 
+// shutdownTimeoutEnv names the drain deadline the chart derives from the pod's termination budget
+// (#582): terminationGracePeriodSeconds minus the preStop sleep minus 5 s, so Shutdown gives up
+// before the kubelet's SIGKILL rather than being cut by it. A CONTRACT with the chart
+// (templates/chart-inspector/deployment.yaml); each side pins the literal in a test.
 const shutdownTimeoutEnv = "SHUTDOWN_TIMEOUT"
 
 // shutdownTimeout is how long Shutdown waits for in-flight renders. 30 s when the chart does not
