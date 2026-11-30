@@ -3,8 +3,10 @@ package composition
 import (
 	"context"
 	"errors"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"syscall"
 	"testing"
 	"time"
 
@@ -60,11 +62,23 @@ func rbacFailureFrom(t *testing.T, mg *unstructured.Unstructured, url string) er
 	return err
 }
 
-func refusedURL() string {
-	srv := httptest.NewServer(http.NotFoundHandler())
-	u := srv.URL
-	srv.Close()
-	return u
+// refusedURL is an address that refuses connections by construction: port 9 is privileged, so no
+// unprivileged test server can ever be given it. A closed httptest server's ephemeral port is NOT
+// equivalent: it is free again at once, and a later httptest server in the same process can take it
+// and answer (#724). The premise is checked, not assumed: the address is dialled once and the test
+// fails unless the kernel answers connection refused.
+func refusedURL(t testing.TB) string {
+	t.Helper()
+	const addr = "127.0.0.1:9"
+	c, err := net.DialTimeout("tcp", addr, 2*time.Second)
+	if err == nil {
+		c.Close()
+		t.Fatalf("refusedURL premise broken: %s accepted a connection", addr)
+	}
+	if !errors.Is(err, syscall.ECONNREFUSED) {
+		t.Fatalf("refusedURL premise broken: dialling %s failed with %v, want connection refused", addr, err)
+	}
+	return "http://" + addr
 }
 
 // #577. A refused chart-inspector reaches Observe still classified as unreachable (rbacgen keeps the
@@ -75,7 +89,7 @@ func TestApplyDerivedRBAC_UnreachableAssessesNothing(t *testing.T) {
 	rbacComplete := metav1.Condition{Type: "RBACComplete", Status: metav1.ConditionTrue, Reason: "Complete", Message: "last pass", LastTransitionTime: metav1.NewTime(time.Now().Add(-time.Hour))}
 
 	mg := fireworkFor577(t, rbacComplete)
-	err := rbacFailureFrom(t, mg, refusedURL())
+	err := rbacFailureFrom(t, mg, refusedURL(t))
 	if !chartinspector.IsUnreachable(err) {
 		t.Fatalf("a refused connection reached Observe as %v, not unreachable", err)
 	}
@@ -110,7 +124,7 @@ func TestKeepReadyWhileInspectorUnreachable(t *testing.T) {
 
 	unreachable := func(t *testing.T, stored ...metav1.Condition) (*unstructured.Unstructured, error) {
 		mg := fireworkFor577(t, stored...)
-		return mg, rbacFailureFrom(t, mg, refusedURL())
+		return mg, rbacFailureFrom(t, mg, refusedURL(t))
 	}
 
 	t.Run("first unreachable pass after a True ChartRenderable: kept, for 5 minutes", func(t *testing.T) {
