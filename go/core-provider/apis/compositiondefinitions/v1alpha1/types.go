@@ -65,7 +65,8 @@ type Credentials struct {
 	// namespace other than the CompositionDefinition's own works only if the Secret carries
 	// core.krateo.io/chart-credential-allowed-namespaces: "<ns>[,<ns>...]" naming the definition's
 	// namespace (no wildcard). For a remote definition (spec.deploy.targetRef) the Secret is copied
-	// to the target as is.
+	// to the target, holding only the auths entry that serves the chart's registry; revoking the opt-in
+	// annotation removes that copy.
 	// +optional
 	PullSecretRef *PullSecretReference `json:"pullSecretRef,omitempty"`
 	// PasswordRef: reference to secret containing password for private repo.

@@ -250,3 +250,24 @@ func entryCredential(e map[string]any, host, where string) (Credential, error) {
 	sort.Strings(names)
 	return Credential{}, fmt.Errorf("pull secret %s, registry %q: the entry has an unsupported shape (fields present: %s; want auth, or username and password)", where, host, quotedJoin(names))
 }
+
+// OnlyHost returns a dockerconfigjson document holding ONLY the auths entry that serves host, for a
+// copy that leaves this cluster: the Secret's other registries' credentials stay where they are.
+// The entry is validated first, with FromSecret, so what is projected is what a pull would use.
+func OnlyHost(sec *corev1.Secret, host string) ([]byte, error) {
+	if _, err := FromSecret(sec, host); err != nil {
+		return nil, err
+	}
+	var cfg struct {
+		Auths map[string]json.RawMessage `json:"auths"`
+	}
+	if err := json.Unmarshal(sec.Data[corev1.DockerConfigJsonKey], &cfg); err != nil {
+		return nil, fmt.Errorf("pull secret %s/%s: %s is not valid dockerconfigjson", sec.Namespace, sec.Name, corev1.DockerConfigJsonKey)
+	}
+	for k, raw := range cfg.Auths {
+		if h, ok := NormalizeKey(k); ok && h == host {
+			return json.Marshal(map[string]any{"auths": map[string]json.RawMessage{k: raw}})
+		}
+	}
+	return nil, fmt.Errorf("no auth for registry %q in pull secret %s/%s", host, sec.Namespace, sec.Name)
+}

@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	dynamicfake "k8s.io/client-go/dynamic/fake"
@@ -263,5 +264,32 @@ func TestResolve_SecretShape(t *testing.T) {
 	}
 	if _, err := Resolve(context.Background(), fake(), Ref{Name: "pull", Namespace: "ns"}, "ns", "oci://r.example/c", false); err == nil {
 		t.Fatal("missing Secret accepted")
+	}
+}
+
+// OnlyHost keeps the one entry that serves the host, under its original key, and nothing else.
+func TestOnlyHost(t *testing.T) {
+	auths := map[string]map[string]any{
+		"https://ghcr.io/": authEntry("u", "p"),
+		"docker.io":        authEntry("hub", planted),
+		"quay.io":          authEntry("q", planted),
+	}
+	sec := &corev1.Secret{Type: corev1.SecretTypeDockerConfigJson, Data: map[string][]byte{".dockerconfigjson": []byte(cfgJSON(t, auths))}}
+	sec.Namespace, sec.Name = "ns", "pull"
+	out, err := OnlyHost(sec, "ghcr.io")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got struct {
+		Auths map[string]json.RawMessage `json:"auths"`
+	}
+	if err := json.Unmarshal(out, &got); err != nil || len(got.Auths) != 1 || got.Auths["https://ghcr.io/"] == nil {
+		t.Fatalf("OnlyHost = %s, %v", out, err)
+	}
+	if strings.Contains(string(out), planted) {
+		t.Fatalf("another registry's entry travelled: %s", out)
+	}
+	if _, err := OnlyHost(sec, "registry.example"); err == nil {
+		t.Fatal("a host with no entry produced a document")
 	}
 }

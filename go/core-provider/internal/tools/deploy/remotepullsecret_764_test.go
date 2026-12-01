@@ -61,9 +61,9 @@ func project(t *testing.T, hub, spoke *dynamicfake.FakeDynamicClient, cdNS, cdNa
 	return ProjectPullSecret(context.Background(), hub, spoke, cdNS, cdName, pullChartFor(secNS, secName))
 }
 
-// Requirement 9: copied AS IS (type, every key), labelled with its source and its user, the allowed
+// Requirement 9: copied with its type, labelled with its source and its user, the allowed
 // namespaces annotation carried so the cdc on the target applies the same opt-in.
-func TestProjectPullSecret_CopiesAsIsAndLabels(t *testing.T) {
+func TestProjectPullSecret_CopiesTypeAndLabels(t *testing.T) {
 	hub := credFake(hubPullSecret("kube-system", "ghcr-pull", map[string]any{pullsecret.AllowedNamespacesAnnotation: "team"}))
 	spoke := credFake()
 	if err := project(t, hub, spoke, "team", "app", "kube-system", "ghcr-pull"); err != nil {
@@ -80,8 +80,11 @@ func TestProjectPullSecret_CopiesAsIsAndLabels(t *testing.T) {
 		t.Fatalf("type = %q: the copy must keep the Secret's type", typ)
 	}
 	data, _, _ := unstructured.NestedMap(got.Object, "data")
-	if len(data) != 2 || data[".dockerconfigjson"] != dockerCfgB64 || data["extra"] != b64Other {
-		t.Fatalf("data = %v: the copy must be as is", data)
+	// The one registry in this Secret serves the chart, so its document is carried over unchanged; the
+	// Secret's other keys do not travel (a Secret with several registries is TestProjectPullSecret_
+	// OnlyTheMatchedRegistryTravels_764).
+	if len(data) != 1 || data[".dockerconfigjson"] == "" {
+		t.Fatalf("data keys = %v, want only .dockerconfigjson", data)
 	}
 	l := got.GetLabels()
 	if l[ProjectedByLabel] != ProjectedByValue || l[ProjectedFromLabel] != "kube-system.ghcr-pull" {

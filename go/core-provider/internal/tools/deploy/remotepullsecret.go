@@ -26,8 +26,9 @@ import (
 
 // Projected pull secrets (spec.chart.credentials.pullSecretRef on a remote definition).
 //
-// The Secret is copied to the target AS IS (type kubernetes.io/dockerconfigjson, every key), so the
-// cdc on the target reads the same Secret it would read on the hub. Who needs the copy is recorded ON
+// The Secret is copied to the target as a dockerconfigjson Secret holding ONLY the auths entry that
+// serves the chart's registry host, so the cdc on the target reads what it would read on the hub and the
+// Secret's other registries' credentials do not travel. Who needs the copy is recorded ON
 // the copy, one label per referencing CompositionDefinition (ProjectedForLabelPrefix + a hash of its
 // namespace/name, value ns.name): never a list in one value, because two definitions adding
 // themselves to one value would rewrite each other on every reconcile. A definition adds and removes
@@ -109,13 +110,33 @@ func ProjectPullSecret(ctx context.Context, hubDynamic, spokeDynamic dynamic.Int
 	if err := runtime.DefaultUnstructuredConverter.FromUnstructured(hub.Object, src); err != nil {
 		return fmt.Errorf("decoding pull secret %s/%s", ns, name)
 	}
+	// A refusal means this definition may no longer hold a copy: one it holds from before (the opt-in
+	// annotation was revoked, the Secret was retyped) is released with it, ref-counted as usual, so
+	// revoking access removes what was already projected and not only what would be projected next.
+	refuse := func(refusal error) error {
+		if rerr := releasePullSecret(ctx, spokeDynamic, cdNamespace, cdName, ns, name); rerr != nil {
+			return fmt.Errorf("%w; releasing the copy this definition already held also failed: %v", refusal, rerr)
+		}
+		return refusal
+	}
 	if string(src.Type) != pullsecret.SecretType {
-		return fmt.Errorf("pull secret %s/%s has type %q, want %q", ns, name, src.Type, pullsecret.SecretType)
+		return refuse(fmt.Errorf("pull secret %s/%s has type %q, want %q", ns, name, src.Type, pullsecret.SecretType))
 	}
 	if !pullsecret.AllowedIn(ns, cdNamespace, src.Annotations) {
-		return fmt.Errorf("pull secret %s/%s is in another namespace than the CompositionDefinition (%s) and does not list it in the annotation %s: not projected",
-			ns, name, cdNamespace, pullsecret.AllowedNamespacesAnnotation)
+		return refuse(fmt.Errorf("pull secret %s/%s is in another namespace than the CompositionDefinition (%s) and does not list it in the annotation %s: not projected",
+			ns, name, cdNamespace, pullsecret.AllowedNamespacesAnnotation))
 	}
+	// Only the auths entry that serves the chart's registry travels: the Secret is the cluster's pull
+	// secret and holds every registry's credential, and the target needs one.
+	host, err := pullsecret.RegistryHost(chart.Url)
+	if err != nil {
+		return refuse(err)
+	}
+	only, err := pullsecret.OnlyHost(src, host)
+	if err != nil {
+		return refuse(err)
+	}
+	src.Data = map[string][]byte{corev1.DockerConfigJsonKey: only}
 
 	nsObj := &corev1.Namespace{
 		TypeMeta:   metav1.TypeMeta{APIVersion: "v1", Kind: "Namespace"},
