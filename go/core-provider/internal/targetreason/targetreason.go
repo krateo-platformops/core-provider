@@ -60,22 +60,22 @@ var (
 	CredentialsUnreadable = Reason{
 		Name: "CredentialsUnreadable", Status: metav1.ConditionFalse, Connection: ConnectionDown,
 		Meaning: "core-provider cannot build a client for the target, so it never called the target: the credential Secret cannot be read (not found, or the read failed), the referenced key is missing, the kubeconfig does not parse, or the Secret carries neither a kubeconfig nor token+server. The message names which.",
-		Since:   Unreleased,
+		Since:   "2.13.155",
 	}
 	AuthFailed = Reason{
 		Name: "AuthFailed", Status: metav1.ConditionFalse, Connection: ConnectionDown,
 		Meaning: "The target's API answered 401 or 403: the credential was read and sent, and the target refused it (an expired or revoked token, or an identity that may not read /version).",
-		Since:   Unreleased,
+		Since:   "2.13.155",
 	}
 	Unreachable = Reason{
 		Name: "Unreachable", Status: metav1.ConditionFalse, Connection: ConnectionDown,
 		Meaning: "The call to the target's API failed for a reason other than 401 or 403: connection refused, DNS, timeout, TLS, or a 5xx answer. The message carries the underlying error.",
-		Since:   Unreleased,
+		Since:   "2.13.155",
 	}
 	VersionTooOld = Reason{
 		Name: "VersionTooOld", Status: metav1.ConditionFalse, Connection: ConnectionHealthy,
 		Meaning: "The target is reachable and authenticated, but runs a Kubernetes version below 1.36, the floor for a target (the composition-version MutatingAdmissionPolicy is GA from 1.36 and cannot be served below it). status.version carries the version. The connection is Healthy: only the version is wrong.",
-		Since:   Unreleased,
+		Since:   "2.13.155",
 	}
 )
 

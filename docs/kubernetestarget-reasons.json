@@ -18,7 +18,7 @@
       "reason": "CredentialsUnreadable",
       "connectionStatus": "Down",
       "meaning": "core-provider cannot build a client for the target, so it never called the target: the credential Secret cannot be read (not found, or the read failed), the referenced key is missing, the kubeconfig does not parse, or the Secret carries neither a kubeconfig nor token+server. The message names which.",
-      "sinceVersion": "unreleased"
+      "sinceVersion": "2.13.155"
     },
     {
       "type": "Ready",
@@ -26,7 +26,7 @@
       "reason": "AuthFailed",
       "connectionStatus": "Down",
       "meaning": "The target's API answered 401 or 403: the credential was read and sent, and the target refused it (an expired or revoked token, or an identity that may not read /version).",
-      "sinceVersion": "unreleased"
+      "sinceVersion": "2.13.155"
     },
     {
       "type": "Ready",
@@ -34,7 +34,7 @@
       "reason": "Unreachable",
       "connectionStatus": "Down",
       "meaning": "The call to the target's API failed for a reason other than 401 or 403: connection refused, DNS, timeout, TLS, or a 5xx answer. The message carries the underlying error.",
-      "sinceVersion": "unreleased"
+      "sinceVersion": "2.13.155"
     },
     {
       "type": "Ready",
@@ -42,7 +42,7 @@
       "reason": "VersionTooOld",
       "connectionStatus": "Healthy",
       "meaning": "The target is reachable and authenticated, but runs a Kubernetes version below 1.36, the floor for a target (the composition-version MutatingAdmissionPolicy is GA from 1.36 and cannot be served below it). status.version carries the version. The connection is Healthy: only the version is wrong.",
-      "sinceVersion": "unreleased"
+      "sinceVersion": "2.13.155"
     },
     {
       "type": "ProjectedCredentials",
