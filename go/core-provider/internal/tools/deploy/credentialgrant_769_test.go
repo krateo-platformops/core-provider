@@ -66,6 +66,7 @@ func lookupDigest(t *testing.T, root string, dyn *dynamicfake.FakeDynamicClient)
 	t.Helper()
 	o := contractDeployOptions(root, dyn)
 	o.Spec = revokeSpec()
+	o.CredentialGrantNeededElsewhere = never // production sets it on the options Observe gives both calls
 	dig, err := Lookup(contractCtx(), nil, o)
 	if err != nil {
 		t.Fatalf("Lookup: %v", err)
