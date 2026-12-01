@@ -59,7 +59,11 @@ func ForSpec(ctx context.Context, dyn dynamic.Interface, nfo *v1alpha1.ChartInfo
 		return nil, err
 	}
 	opts = append(opts, credOpts...)
-	dat, url, err := getter.Get(ctx, nfo.Url,
+	chartURL, err := resolvers.CredentialedChartURL(ctx, nfo, credOpts)
+	if err != nil {
+		return nil, err
+	}
+	dat, url, err := getter.Get(ctx, chartURL,
 		opts...,
 	)
 	if err != nil {

@@ -8,6 +8,7 @@ import (
 	"net/http"
 
 	coreprovv1 "github.com/krateo-platformops/core-provider/apis/compositiondefinitions/v1alpha1"
+	"github.com/krateo-platformops/core-provider/pkg/chartrepo"
 	"github.com/krateo-platformops/unstructured-runtime/pkg/meta"
 
 	"github.com/krateo-platformops/chart-inspector/internal/getter"
@@ -271,6 +272,17 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		installCfg.ActionConfig.Password = passwd
+	}
+
+	// A credentialed Helm repository pull must not hand the credential to the host the repository's
+	// index names (the getter would): refused before the render, whichever form the credential has.
+	if installCfg.ActionConfig.Username != "" || installCfg.ActionConfig.Password != "" {
+		cr := compositionDefinition.Spec.Chart
+		if _, err := chartrepo.Resolve(ctx, cr.Url, cr.Repo, cr.Version, cr.InsecureSkipVerifyTLS, installCfg.ActionConfig.Username, installCfg.ActionConfig.Password); err != nil {
+			log.ErrorContext(ctx, "refused a credentialed chart repository pull", slog.Any("err", err))
+			response.InternalError(w, err)
+			return
+		}
 	}
 
 	// Install with DryRun to get templated manifest using global helm client with tracer integration
