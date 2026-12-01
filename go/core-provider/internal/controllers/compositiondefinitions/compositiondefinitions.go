@@ -1928,6 +1928,13 @@ func (e *external) seedRemoteTargetIfNeeded(ctx context.Context, cr *composition
 		return fmt.Errorf("seeding remote target: %w", err)
 	}
 
+	// #759 — the cdc on the spoke pulls the chart with spec.chart.credentials.passwordRef read on the
+	// SPOKE, so the credential Secret is projected there (and re-applied when it rotates on the hub:
+	// enqueueForReferencedSecret re-reconciles this definition, and this runs on every Observe).
+	if err := deploy.ProjectChartCredential(ctx, e.mgmtDynamic, e.dynamic, cr.Spec.Chart); err != nil {
+		return fmt.Errorf("projecting chart credential to remote target: %w", err)
+	}
+
 	// Inc 2 — project the chart-inspector so the projected cdc's URL_CHART_INSPECTOR (a management-
 	// cluster Service DNS baked into its ConfigMap) resolves on the spoke. Coordinates come from the
 	// same cdc-configmap template core-provider uses to wire every cdc, so no new config is needed.
@@ -1952,6 +1959,10 @@ func (e *external) teardownRemoteSeedIfNeeded(ctx context.Context, cr *compositi
 	coords, err := deploy.ChartInspectorCoordsFromConfigmapTemplate(CDCtemplateConfigmapPath)
 	if err != nil {
 		return fmt.Errorf("resolving chart-inspector coordinates for remote teardown: %w", err)
+	}
+	// #759 — before the own shadow goes: the credential is kept while another shadow still names it.
+	if err := deploy.DeleteProjectedChartCredential(ctx, e.dynamic, cr.Namespace, cr.Name, cr.Spec.Chart); err != nil {
+		return fmt.Errorf("removing projected chart credential: %w", err)
 	}
 	if err := deploy.TeardownRemoteSeed(ctx, e.kube, e.dynamic, deploy.RemoteSeedTeardownOptions{
 		Namespace:      cr.Namespace,
