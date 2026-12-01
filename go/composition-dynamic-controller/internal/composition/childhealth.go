@@ -1342,6 +1342,22 @@ func krateoEval(obj *unstructured.Unstructured) childEval {
 			// Kept apart from oasgen #898 (a RestDefinition stuck at Creating on a fresh install): that is
 			// the generator's own object, not a REST child, and it reports Creating, which stays converging.
 			return childEval{state: childFailed, detail: "CreateRefusedPersistently"}
+		case stringField(cm, "status") == "False" && stringField(cm, "reason") == "SpecChangeNotApplied":
+			// MAPPED AHEAD OF ARRIVAL, as TerminalByDesign and NoCreateVerbDeclared were: unreachable
+			// until an oasgen release emits it (oasgen #1050, planned for oasgen-provider 1.8.1).
+			// rest-dynamic-controller: a spec edit bumped the generation but no write was issued and
+			// none ever will be for that field, because the kind declares no update verb or its
+			// compareScope excludes the edited field. Type=Ready, Status=False, terminal=false: it
+			// clears when the spec is reverted or the definition changes.
+			//
+			// FAILED (Diego, 2026-12-01): the edit is dropped, so the parent must not read healthy
+			// or converging while the user's change silently goes nowhere. Distinct from
+			// UpdateNotDeclared, which stays healthy for a no-update kind with NO pending edit; this
+			// reason exists only when an edit is pending and unapplied. Named beside the child by its
+			// reason, as CreateRefusedPersistently is. The literal is pinned in
+			// specchangenotapplied_test.go; re-pin it to oasgen's exported constant or reason table
+			// (#1045) once released.
+			return childEval{state: childFailed, detail: "SpecChangeNotApplied"}
 		case stringField(cm, "status") == "False" && stringField(cm, "reason") == "DispatchedButNotObserved",
 			stringField(cm, "status") == "False" && stringField(cm, "reason") == "CorrelationTokenMissing":
 			// rest-dynamic-controller, SHIPPED TODAY in oasgen-provider 1.7.0 (not mapped ahead of
