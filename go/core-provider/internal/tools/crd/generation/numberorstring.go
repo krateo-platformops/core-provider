@@ -4,9 +4,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"sort"
+	"strconv"
 	"strings"
-
-	apiservercel "k8s.io/apiserver/pkg/cel"
 )
 
 // A values.schema.json field declared as a union of a number and a string (#776) is generated as an
@@ -60,14 +59,20 @@ func (p NumberOrStringPath) Display() string {
 
 // NumberOrStringPaths returns where specSchema (the chart's values.schema.json spec schema, as
 // authored) declares a number|string union, below the composition's `spec`, sorted by Display. It
-// follows local $ref (#/...) and allOf members. A union under a property whose name cannot be written
-// in CEL is returned in skipped instead: the field is still untyped, and not policed.
+// follows local $ref (#/...) and allOf members. A property name is never a reason to skip: every
+// segment is addressed by index (see celPath), which takes any string.
+//
+// skipped names the unions the policy does NOT reach, because they sit where a path cannot name them:
+// inside a oneOf/anyOf that is not itself the number|string union, a not, an if/then/else, patternProperties,
+// additionalItems, a tuple `items`, dependencies. Those fields are still untyped (the normalizer
+// untypes every such union) and so accept any value, which is why they are returned and reported.
 func NumberOrStringPaths(specSchema []byte) (paths []NumberOrStringPath, skipped []string) {
 	var root map[string]any
 	if err := json.Unmarshal(specSchema, &root); err != nil {
 		return nil, nil
 	}
 	seen := map[string]bool{}
+	seenSkipped := map[string]bool{}
 	var walk func(node map[string]any, at NumberOrStringPath, refs map[string]bool)
 	walk = func(node map[string]any, at NumberOrStringPath, refs map[string]bool) {
 		if ref, ok := node["$ref"].(string); ok {
@@ -89,11 +94,7 @@ func NumberOrStringPaths(specSchema []byte) (paths []NumberOrStringPath, skipped
 					return
 				}
 				seen[d] = true
-				if _, ok := celPath(at); ok {
-					paths = append(paths, at)
-				} else {
-					skipped = append(skipped, d)
-				}
+				paths = append(paths, at)
 				return
 			}
 		}
@@ -117,11 +118,50 @@ func NumberOrStringPaths(specSchema []byte) (paths []NumberOrStringPath, skipped
 				}
 			}
 		}
+		// What the walk cannot name: say it.
+		for _, key := range []string{"oneOf", "anyOf", "not", "if", "then", "else", "patternProperties", "additionalItems", "dependencies", "dependentSchemas", "prefixItems"} {
+			if sub, ok := node[key]; ok && containsUnion(sub) {
+				note := at.Display() + " (inside " + key + ")"
+				if !seenSkipped[note] {
+					seenSkipped[note] = true
+					skipped = append(skipped, note)
+				}
+			}
+		}
+		if tuple, ok := node["items"].([]any); ok && containsUnion(tuple) {
+			note := at.Display() + " (inside a tuple items)"
+			if !seenSkipped[note] {
+				seenSkipped[note] = true
+				skipped = append(skipped, note)
+			}
+		}
 	}
 	walk(root, NumberOrStringPath{{Kind: SegProp, Name: "spec"}}, map[string]bool{})
 	sort.Slice(paths, func(i, j int) bool { return paths[i].Display() < paths[j].Display() })
 	sort.Strings(skipped)
 	return paths, skipped
+}
+
+// containsUnion reports whether a decoded schema fragment holds a number|string union anywhere.
+func containsUnion(v any) bool {
+	switch n := v.(type) {
+	case map[string]any:
+		if isNumberOrStringAuthored(n) {
+			return true
+		}
+		for _, c := range n {
+			if containsUnion(c) {
+				return true
+			}
+		}
+	case []any:
+		for _, c := range n {
+			if containsUnion(c) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // resolveRef follows a local JSON pointer ("#/$defs/q") in root, nil when it does not resolve.
@@ -161,59 +201,34 @@ func isNumberOrString(v any) bool {
 	return false
 }
 
-// celProp is how CEL names property name on an object, ok false when it must not be addressed. Only a
-// name that needs no escaping is addressed. Kubernetes' escaping (__dash__, __underscores__, __dot__,
-// __slash__, __{keyword}__) is accepted by the apiserver in a policy, but MEASURED on 1.36 it does not
-// enforce: a bool at spec.my-key, spec.a__b and spec.in was admitted by a policy built with the escaped
-// names (the generated spec is an open object, whose keys CEL does not unescape). A rule that is
-// accepted and never fires is worse than a field reported as not policed, so those are skipped and
-// named (NumberOrStringPaths' skipped, the NumberOrStringPolicyChecked message).
-func celProp(name string) (string, bool) {
-	esc, ok := apiservercel.Escape(name)
-	if !ok || esc != name {
-		return "", false
-	}
-	return name, true
-}
-
 // celPath builds the check for one path: true when the field is absent or a number or a string, for
-// every element of every array and every value of every map on the way. ok is false when a property
-// name has no CEL spelling.
-func celPath(p NumberOrStringPath) (string, bool) {
-	var gen func(expr string, segs NumberOrStringPath, depth int) (string, bool)
-	gen = func(expr string, segs NumberOrStringPath, depth int) (string, bool) {
+// every element of every array and every value of every map on the way. Every segment below `spec` is
+// addressed by INDEX, `'name' in m` as the presence guard and `m['name']` as the access, never by
+// field selection. In a ValidatingAdmissionPolicy the object is dynamically typed and its children are
+// maps, so Kubernetes' property-name escaping (__dash__, __in__) does not apply: MEASURED on 1.36, a
+// policy that selected `my__dash__key` was accepted and never fired. An index takes any string, so a
+// name with a dash, a dot, a double underscore, a leading digit or a reserved word is checked like any
+// other.
+func celPath(p NumberOrStringPath) string {
+	var gen func(expr string, segs NumberOrStringPath, depth int) string
+	gen = func(expr string, segs NumberOrStringPath, depth int) string {
 		if len(segs) == 0 {
-			return fmt.Sprintf("(type(%[1]s) == int || type(%[1]s) == uint || type(%[1]s) == double || type(%[1]s) == string)", expr), true
+			return fmt.Sprintf("(type(%[1]s) == int || type(%[1]s) == uint || type(%[1]s) == double || type(%[1]s) == string)", expr)
 		}
 		switch s := segs[0]; s.Kind {
 		case SegProp:
-			name, ok := celProp(s.Name)
-			if !ok {
-				return "", false
-			}
-			child := expr + "." + name
-			inner, ok := gen(child, segs[1:], depth)
-			if !ok {
-				return "", false
-			}
-			return fmt.Sprintf("!has(%s) || %s", child, inner), true
+			key := strconv.Quote(s.Name)
+			return fmt.Sprintf("!(%s in %s) || %s", key, expr, gen(fmt.Sprintf("%s[%s]", expr, key), segs[1:], depth))
 		case SegItems:
 			v := fmt.Sprintf("e%d", depth)
-			inner, ok := gen(v, segs[1:], depth+1)
-			if !ok {
-				return "", false
-			}
-			return fmt.Sprintf("%s.all(%s, %s)", expr, v, inner), true
+			return fmt.Sprintf("%s.all(%s, %s)", expr, v, gen(v, segs[1:], depth+1))
 		default:
 			k := fmt.Sprintf("k%d", depth)
-			inner, ok := gen(fmt.Sprintf("%s[%s]", expr, k), segs[1:], depth+1)
-			if !ok {
-				return "", false
-			}
-			return fmt.Sprintf("%s.all(%s, %s)", expr, k, inner), true
+			return fmt.Sprintf("%s.all(%s, %s)", expr, k, gen(fmt.Sprintf("%s[%s]", expr, k), segs[1:], depth+1))
 		}
 	}
-	return gen("object", p, 0)
+	// p[0] is always `spec`, which has a field of its own on the object.
+	return fmt.Sprintf("!has(object.spec) || %s", gen("object.spec", p[1:], 0))
 }
 
 // Validation is one rule of the generated admission policy.
@@ -226,10 +241,7 @@ type Validation struct {
 func NumberOrStringValidations(paths []NumberOrStringPath) []Validation {
 	out := make([]Validation, 0, len(paths))
 	for _, p := range paths {
-		expr, ok := celPath(p)
-		if !ok {
-			continue
-		}
+		expr := celPath(p)
 		out = append(out, Validation{Expression: expr, Message: p.Display() + " must be a number or a string"})
 	}
 	return out

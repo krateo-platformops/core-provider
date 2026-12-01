@@ -36,14 +36,14 @@ func numberOrStringSpec(specSchema []byte, gvr schema.GroupVersionResource) (pol
 	}, skipped, nil
 }
 
-// skippedNote says which number|string fields are untyped and not policed because their names cannot
-// be addressed in CEL, "" when there are none. Never silent: it goes into the condition's message and
+// skippedNote says which number|string fields are untyped and not policed because the policy cannot name
+// where they are (inside a oneOf, a not, patternProperties ...), "" when there are none. Never silent: it goes into the condition's message and
 // the log.
 func skippedNote(skipped []string) string {
 	if len(skipped) == 0 {
 		return ""
 	}
-	return fmt.Sprintf("%d field(s) accept any value because their names cannot be addressed in CEL: %s",
+	return fmt.Sprintf("%d field(s) accept any value because the policy cannot name where they are: %s",
 		len(skipped), strings.Join(skipped, ", "))
 }
 

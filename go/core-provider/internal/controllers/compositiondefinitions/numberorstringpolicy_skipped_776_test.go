@@ -19,8 +19,9 @@ var nosGVR = schema.GroupVersionResource{Group: "composition.krateo.io", Version
 func TestNumberOrStringPolicyCondition_NamesTheFieldsItCannotPolice(t *testing.T) {
 	const both = `{"type":"object","properties":{
 	  "ok":{"anyOf":[{"type":"number"},{"type":"string"}]},
-	  "9bad":{"anyOf":[{"type":"number"},{"type":"string"}]},
-	  "sp ace":{"anyOf":[{"type":"number"},{"type":"string"}]}}}`
+	  "9bad-name":{"anyOf":[{"type":"number"},{"type":"string"}]},
+	  "inOneOf":{"oneOf":[{"type":"object","properties":{"u":{"anyOf":[{"type":"number"},{"type":"string"}]}}},{"type":"null"}]},
+	  "pat":{"type":"object","patternProperties":{"^x":{"anyOf":[{"type":"number"},{"type":"string"}]}}}}}`
 	e := &external{kube: fake.NewClientBuilder().Build()}
 	spec, skipped, err := numberOrStringSpec([]byte(both), nosGVR)
 	if err != nil {
@@ -34,8 +35,8 @@ func TestNumberOrStringPolicyCondition_NamesTheFieldsItCannotPolice(t *testing.T
 		t.Fatalf("needs=%v err=%v", needs, err)
 	}
 	c := cr.GetCondition(cdreason.TypeNumberOrStringPolicyChecked)
-	want := "2 field(s) accept any value because their names cannot be addressed in CEL: spec.9bad, spec.sp ace"
-	if c.Reason != "Checked" || c.Status != "True" || !strings.Contains(c.Message, want) || !strings.Contains(c.Message, "checks 1 number|string field(s)") {
+	want := "2 field(s) accept any value because the policy cannot name where they are: spec.inOneOf (inside oneOf), spec.pat (inside patternProperties)"
+	if c.Reason != "Checked" || c.Status != "True" || !strings.Contains(c.Message, want) || !strings.Contains(c.Message, "checks 2 number|string field(s)") {
 		t.Fatalf("condition = %s/%s %q, want Checked/True naming %q", c.Status, c.Reason, c.Message, want)
 	}
 	if got := skippedNote(skipped); got != want {
@@ -43,14 +44,14 @@ func TestNumberOrStringPolicyCondition_NamesTheFieldsItCannotPolice(t *testing.T
 	}
 
 	// Nothing policed at all: still Checked, still naming them.
-	const onlyBad = `{"type":"object","properties":{"9bad":{"anyOf":[{"type":"number"},{"type":"string"}]}}}`
+	const onlyBad = `{"type":"object","properties":{"pat":{"type":"object","patternProperties":{"^x":{"anyOf":[{"type":"number"},{"type":"string"}]}}}}}`
 	e2 := &external{kube: fake.NewClientBuilder().Build()}
 	cr2 := &v1alpha1.CompositionDefinition{}
 	if _, err := e2.observeNumberOrStringPolicy(context.Background(), cr2, []byte(onlyBad), nosGVR); err != nil {
 		t.Fatal(err)
 	}
 	c2 := cr2.GetCondition(cdreason.TypeNumberOrStringPolicyChecked)
-	if c2.Reason != "Checked" || !strings.Contains(c2.Message, "1 field(s) accept any value because their names cannot be addressed in CEL: spec.9bad") {
+	if c2.Reason != "Checked" || !strings.Contains(c2.Message, "1 field(s) accept any value because the policy cannot name where they are: spec.pat (inside patternProperties)") {
 		t.Fatalf("condition = %s/%s %q", c2.Status, c2.Reason, c2.Message)
 	}
 

@@ -50,7 +50,10 @@ const schema776 = `{
     "plain": {"type": "string"},
     "my-key": {"anyOf": [{"type": "number"}, {"type": "string"}]},
     "a__b": {"anyOf": [{"type": "number"}, {"type": "string"}]},
-    "in": {"anyOf": [{"type": "number"}, {"type": "string"}]}
+    "in": {"anyOf": [{"type": "number"}, {"type": "string"}]},
+    "x.y": {"anyOf": [{"type": "number"}, {"type": "string"}]},
+    "9lead": {"anyOf": [{"type": "number"}, {"type": "string"}]},
+    "nested": {"type": "object", "properties": {"my-key": {"anyOf": [{"type": "number"}, {"type": "string"}]}}}
   }
 }`
 
@@ -140,8 +143,8 @@ func TestNumberOrStringPolicyOnARealApiserverEnvtest(t *testing.T) {
 
 	// The policy, from the same schema.
 	paths, skipped := crdutils.NumberOrStringPaths([]byte(schema776))
-	if got := strings.Join(skipped, ","); got != "spec.a__b,spec.in,spec.my-key" {
-		t.Fatalf("skipped = %q, want the three names that need CEL escaping", got)
+	if len(skipped) != 0 {
+		t.Fatalf("skipped = %v: every property name is addressed by index, nothing here is unpoliced", skipped)
 	}
 	spec := NumberOrStringSpec{CRDName: crd.Name, Group: gvk.Group, Version: gvk.Version, Resource: crd.Spec.Names.Plural, Paths: paths}
 	if err := EnsureNumberOrString(ctx, cl, spec); err != nil {
@@ -185,13 +188,21 @@ func TestNumberOrStringPolicyOnARealApiserverEnvtest(t *testing.T) {
 		{"alert threshold []", alert([]any{}), false, "spec.defaultAlerts.alerts[].threshold"},
 		{"map value 0.5 and string", map[string]any{"limits": map[string]any{"a": 0.5, "b": "1Gi"}}, true, ""},
 		{"map value true", map[string]any{"limits": map[string]any{"a": 1, "b": true}}, false, "spec.limits.*"},
-		// Names that need CEL escaping are NOT policed, and said so (skipped, below). MEASURED on this
-		// apiserver: a policy built with the escaped names (my__dash__key, a__underscores__b, __in__)
-		// was accepted and never fired, so addressing them would have been a silent gap; these admit a
-		// bool because nothing checks them, which the condition reports.
-		{"unpoliced (needs escaping) my-key true", map[string]any{"my-key": true}, true, ""},
-		{"unpoliced (needs escaping) a__b true", map[string]any{"a__b": true}, true, ""},
-		{"unpoliced (reserved word) in true", map[string]any{"in": true}, true, ""},
+		// Names that are not CEL identifiers are checked by index syntax (see celPath). MEASURED first:
+		// a policy that selected the escaped name (my__dash__key, __in__) was accepted and never fired.
+		{"my-key 0.5", map[string]any{"my-key": 0.5}, true, ""},
+		{`my-key "1Gi"`, map[string]any{"my-key": "1Gi"}, true, ""},
+		{"my-key true", map[string]any{"my-key": true}, false, "spec.my-key"},
+		{"a__b 3", map[string]any{"a__b": int64(3)}, true, ""},
+		{"a__b true", map[string]any{"a__b": true}, false, "spec.a__b"},
+		{"in (reserved word) 3", map[string]any{"in": int64(3)}, true, ""},
+		{"in (reserved word) true", map[string]any{"in": true}, false, "spec.in"},
+		{"x.y (dot) 0.001", map[string]any{"x.y": 0.001}, true, ""},
+		{"x.y (dot) true", map[string]any{"x.y": true}, false, "spec.x.y"},
+		{"9lead (leading digit) \"a\"", map[string]any{"9lead": "a"}, true, ""},
+		{"9lead (leading digit) true", map[string]any{"9lead": true}, false, "spec.9lead"},
+		{"nested my-key 2", map[string]any{"nested": map[string]any{"my-key": int64(2)}}, true, ""},
+		{"nested my-key []", map[string]any{"nested": map[string]any{"my-key": []any{}}}, false, "spec.nested.my-key"},
 		{"integer|string control: 8080", map[string]any{"port": int64(8080)}, true, ""},
 		{"integer|string control: 1.5 refused by the CRD", map[string]any{"port": 1.5}, false, ""},
 		{"plain string control: number refused by the CRD", map[string]any{"plain": int64(3)}, false, ""},

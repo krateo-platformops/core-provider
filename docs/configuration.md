@@ -82,12 +82,14 @@ To roll out in observe mode, install with `Warn` or `Warn,Audit`, read the warni
 then set `Deny`. The chart passes the value to the controller as `COMPOSITION_TYPE_POLICY_ACTIONS`;
 set the chart value, not the env key (the chart's `env` map is open, so a mistyped key there would be
 accepted and ignored; setting `COMPOSITION_TYPE_POLICY_ACTIONS` in `env` fails the render). A
-number|string field whose property name needs CEL escaping (a `-`, `.`, `/`, `__`, a reserved word, a
-leading digit or any other character) is untyped and **not policed**: a policy built with the escaped
-name is accepted by the apiserver and never fires, so it is skipped instead, and the
-`NumberOrStringPolicyChecked` message names each such path ("N field(s) accept any value because their
-names cannot be addressed in CEL: ..."). A policy whose CEL does not type-check is reported on the
-CompositionDefinition (condition `NumberOrStringPolicyChecked`).
+policy addresses every property by index (`'name' in m`, `m['name']`), so any property name is checked,
+a `-`, `.`, `/`, `__`, a reserved word or a leading digit included (Kubernetes' escaping, `__dash__`,
+is accepted in a policy but never fires, measured on 1.36). What the policy does **not** reach is a
+number|string union inside a `oneOf`/`anyOf` that is not itself the union, a `not`, an
+`if`/`then`/`else`, `patternProperties`, `additionalItems`, a tuple `items` or `dependencies`: such a field
+is untyped and accepts any value, and the `NumberOrStringPolicyChecked` message names each ("N field(s)
+accept any value because the policy cannot name where they are: ..."). A policy whose CEL does not
+type-check is reported on the CompositionDefinition (condition `NumberOrStringPolicyChecked`).
 
 ## `chartInspector.*`
 

@@ -118,21 +118,25 @@ func TestNumberOrStringPaths(t *testing.T) {
 	  "a__b":{"oneOf":[{"type":"number"},{"type":"string"}]},
 	  "x.y/z":{"oneOf":[{"type":"number"},{"type":"string"}]},
 	  "in":{"oneOf":[{"type":"number"},{"type":"string"}]},
-	  "sp ace":{"oneOf":[{"type":"number"},{"type":"string"}]}
+	  "sp ace":{"oneOf":[{"type":"number"},{"type":"string"}]},
+	  "inOneOf":{"oneOf":[{"type":"object","properties":{"u":{"oneOf":[{"type":"number"},{"type":"string"}]}}},{"type":"null"}]},
+	  "pat":{"type":"object","patternProperties":{"^x":{"anyOf":[{"type":"number"},{"type":"string"}]}}}
 	}}`
 	paths, skipped := NumberOrStringPaths([]byte(s))
 	var got []string
 	for _, p := range paths {
 		got = append(got, p.Display())
 	}
-	want := []string{"spec.a", "spec.deep.alerts[].t", "spec.m.*", "spec.viaAllOf.x", "spec.viaRef"}
+	// Every property name is addressed (by index): a leading digit, a double underscore, a dot and a
+	// slash, a reserved word and a space are paths like any other.
+	want := []string{"spec.9bad", "spec.a", "spec.a__b", "spec.deep.alerts[].t", "spec.in", "spec.m.*", "spec.sp ace", "spec.viaAllOf.x", "spec.viaRef", "spec.x.y/z"}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("paths\n got %v\nwant %v", got, want)
 	}
-	// A name that needs escaping in CEL is not addressed: measured on a real apiserver, a policy built
-	// with the escaped name is accepted and never fires (see celProp). It is reported instead.
-	if !reflect.DeepEqual(skipped, []string{"spec.9bad", "spec.a__b", "spec.in", "spec.sp ace", "spec.x.y/z"}) {
-		t.Errorf("skipped = %v, want [spec.9bad spec.a__b spec.in spec.sp ace spec.x.y/z]", skipped)
+	// What the walk cannot name is reported: a union inside a oneOf that is not the union, and inside
+	// patternProperties.
+	if !reflect.DeepEqual(skipped, []string{"spec.inOneOf (inside oneOf)", "spec.pat (inside patternProperties)"}) {
+		t.Errorf("skipped = %v", skipped)
 	}
 }
 
@@ -166,9 +170,11 @@ func TestNumberOrStringValidations_CEL(t *testing.T) {
 		return "(type(" + e + ") == int || type(" + e + ") == uint || type(" + e + ") == double || type(" + e + ") == string)"
 	}
 	want := map[string]string{
-		"spec.t must be a number or a string":          "!has(object.spec) || !has(object.spec.t) || " + isNum("object.spec.t"),
-		"spec.alerts[].v must be a number or a string": "!has(object.spec) || !has(object.spec.alerts) || object.spec.alerts.all(e0, !has(e0.v) || " + isNum("e0.v") + ")",
-		"spec.m.* must be a number or a string":        "!has(object.spec) || !has(object.spec.m) || object.spec.m.all(k0, " + isNum("object.spec.m[k0]") + ")",
+		"spec.t must be a number or a string":          `!has(object.spec) || !("t" in object.spec) || ` + isNum(`object.spec["t"]`),
+		"spec.alerts[].v must be a number or a string": `!has(object.spec) || !("alerts" in object.spec) || object.spec["alerts"].all(e0, !("v" in e0) || ` + isNum(`e0["v"]`) + ")",
+		"spec.m.* must be a number or a string":        `!has(object.spec) || !("m" in object.spec) || object.spec["m"].all(k0, ` + isNum(`object.spec["m"][k0]`) + ")",
+		// A name that is not a CEL identifier is indexed like any other.
+		"spec.my-key must be a number or a string": `!has(object.spec) || !("my-key" in object.spec) || ` + isNum(`object.spec["my-key"]`),
 	}
 	for msg, expr := range want {
 		v, ok := got[msg]
