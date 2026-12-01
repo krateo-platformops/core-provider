@@ -7,6 +7,7 @@ package kubernetestargets
 import (
 	"context"
 	"fmt"
+	"sort"
 	"time"
 
 	compositiondefinitionsv1alpha1 "github.com/krateo-platformops/core-provider/apis/compositiondefinitions/v1alpha1"
@@ -16,9 +17,15 @@ import (
 	"github.com/krateo-platformops/provider-runtime/pkg/logging"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/version"
+	"k8s.io/client-go/util/workqueue"
 	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/builder"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/event"
+	"sigs.k8s.io/controller-runtime/pkg/handler"
+	"sigs.k8s.io/controller-runtime/pkg/predicate"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 )
 
@@ -52,8 +59,84 @@ func Setup(mgr ctrl.Manager, o Options) error {
 	}
 	return ctrl.NewControllerManagedBy(mgr).
 		For(&compositiondefinitionsv1alpha1.KubernetesTarget{}).
+		// status.usedBy must follow a CompositionDefinition being created, deleted or retargeted, not
+		// only the 2m poll (docs/design/placement-status.md, section 4.3).
+		Watches(&compositiondefinitionsv1alpha1.CompositionDefinition{}, definitionHandler(),
+			builder.WithPredicates(predicate.Funcs{UpdateFunc: retargeted})).
 		Named("kubernetestarget").
 		Complete(r)
+}
+
+// targetOf returns the name of the KubernetesTarget a CompositionDefinition references, or "" when
+// its deployment is local.
+func targetOf(cd *compositiondefinitionsv1alpha1.CompositionDefinition) string {
+	if cd == nil || cd.Spec.Deploy == nil || cd.Spec.Deploy.TargetRef == nil {
+		return ""
+	}
+	return cd.Spec.Deploy.TargetRef.Name
+}
+
+// retargeted passes an update only when the referenced target changed. The count depends on nothing
+// else in a CompositionDefinition, and a definition is updated on every reconcile of its status.
+func retargeted(e event.UpdateEvent) bool {
+	oldCD, ok1 := e.ObjectOld.(*compositiondefinitionsv1alpha1.CompositionDefinition)
+	newCD, ok2 := e.ObjectNew.(*compositiondefinitionsv1alpha1.CompositionDefinition)
+	if !ok1 || !ok2 {
+		return false
+	}
+	return targetOf(oldCD) != targetOf(newCD)
+}
+
+// definitionHandler enqueues the target a CompositionDefinition references. On an update it enqueues
+// the OLD target as well as the new one: a retarget must drop the count on the cluster it left.
+func definitionHandler() handler.EventHandler {
+	add := func(q workqueue.TypedRateLimitingInterface[reconcile.Request], o client.Object) {
+		cd, ok := o.(*compositiondefinitionsv1alpha1.CompositionDefinition)
+		if !ok {
+			return
+		}
+		if name := targetOf(cd); name != "" {
+			q.Add(reconcile.Request{NamespacedName: types.NamespacedName{Namespace: cd.Namespace, Name: name}})
+		}
+	}
+	return handler.Funcs{
+		CreateFunc: func(_ context.Context, e event.CreateEvent, q workqueue.TypedRateLimitingInterface[reconcile.Request]) {
+			add(q, e.Object)
+		},
+		DeleteFunc: func(_ context.Context, e event.DeleteEvent, q workqueue.TypedRateLimitingInterface[reconcile.Request]) {
+			add(q, e.Object)
+		},
+		UpdateFunc: func(_ context.Context, e event.UpdateEvent, q workqueue.TypedRateLimitingInterface[reconcile.Request]) {
+			add(q, e.ObjectOld)
+			add(q, e.ObjectNew)
+		},
+	}
+}
+
+// computeUsedBy lists the CompositionDefinitions in the target's namespace that reference it, from
+// the manager's cached client (no API call). The error is returned, never folded into a count of 0:
+// 0 means "nothing uses this target", and a failed list must not read as that.
+func (r *Reconciler) computeUsedBy(ctx context.Context, kt *compositiondefinitionsv1alpha1.KubernetesTarget, now metav1.Time) (*compositiondefinitionsv1alpha1.KubernetesTargetUsage, error) {
+	list := &compositiondefinitionsv1alpha1.CompositionDefinitionList{}
+	if err := r.client.List(ctx, list, client.InNamespace(kt.Namespace)); err != nil {
+		return nil, err
+	}
+	var names []string
+	for i := range list.Items {
+		if targetOf(&list.Items[i]) == kt.Name {
+			names = append(names, list.Items[i].Name)
+		}
+	}
+	sort.Strings(names)
+	u := &compositiondefinitionsv1alpha1.KubernetesTargetUsage{DefinitionCount: len(names), ObservedAt: now}
+	if len(names) > compositiondefinitionsv1alpha1.MaxUsedByDefinitions {
+		names = names[:compositiondefinitionsv1alpha1.MaxUsedByDefinitions]
+		u.Truncated = true
+	}
+	for _, n := range names {
+		u.Definitions = append(u.Definitions, compositiondefinitionsv1alpha1.UsedByDefinition{Name: n})
+	}
+	return u, nil
 }
 
 // Reconciler probes a KubernetesTarget's reachability and records it in status.
@@ -119,6 +202,14 @@ func (r *Reconciler) record(ctx context.Context, kt *compositiondefinitionsv1alp
 		kt.Status.KubeconfigSecretResourceVersion = secretRV
 	}
 	kt.Status.SetConditions(reason.Condition(msg))
+	// usedBy is computed here, before the one Status().Update both branches share, so this controller
+	// stays the only writer of the target's status. A failed list errors the reconcile (retried with
+	// backoff) rather than writing a count of 0.
+	usedBy, err := r.computeUsedBy(ctx, kt, now)
+	if err != nil {
+		return reconcile.Result{}, fmt.Errorf("cannot compute status.usedBy: %w", err)
+	}
+	kt.Status.UsedBy = usedBy
 	if err := r.client.Status().Update(ctx, kt); err != nil {
 		return reconcile.Result{}, err
 	}
