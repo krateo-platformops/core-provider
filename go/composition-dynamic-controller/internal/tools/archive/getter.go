@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/krateo-platformops/composition-dynamic-controller/internal/tools/chartrepo"
 	"github.com/krateo-platformops/composition-dynamic-controller/internal/tools/pullsecret"
 	compositionMeta "github.com/krateo-platformops/composition-dynamic-controller/pkg/meta"
 
@@ -313,18 +312,6 @@ func (g *dynamicGetter) get(uns *unstructured.Unstructured, withCredentials bool
 		}
 	}
 	insecureSkipTLSverify := chart.insecureSkipVerifyTLS
-
-	// A credentialed Helm repository pull must not hand the credential to the host the repository's
-	// index names (plumbing's getter would): refused here, before Info.Auth reaches any pull. Every pull
-	// in the cdc (the helm client in composition.go, the derived-RBAC scan) takes its credential from
-	// Info.Auth, so this one check covers them all. The helm client resolves the index again itself, so
-	// this is a check, not a pinned URL (see pkg chartrepo).
-	if withCredentials && (username != "" || password != "") {
-		if _, err := chartrepo.Resolve(context.Background(), packageUrl, repo, packageVersion, insecureSkipTLSverify, username, password); err != nil {
-			g.logger.Debug("Refused a credentialed chart repository pull", "error", err.Error(), "compositionDefinitionName", compositionDefinition.GetName(), "compositionDefinitionNamespace", compositionDefinition.GetNamespace())
-			return nil, err
-		}
-	}
 
 	compositionDefinitionGVR, err := g.pluralizer.GVKtoGVR(compositionDefinition.GroupVersionKind())
 	if err != nil {

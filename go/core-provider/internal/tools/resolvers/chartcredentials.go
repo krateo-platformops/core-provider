@@ -6,36 +6,10 @@ import (
 	"fmt"
 
 	"github.com/krateo-platformops/core-provider/apis/compositiondefinitions/v1alpha1"
-	"github.com/krateo-platformops/core-provider/pkg/chartrepo"
 	"github.com/krateo-platformops/core-provider/pkg/pullsecret"
 	"github.com/krateo-platformops/plumbing/helm/getter"
 	"k8s.io/client-go/dynamic"
 )
-
-// CredentialedChartURL is the URL to hand the getter together with credOpts. For a credentialed Helm
-// repository pull it is the chart's own URL, resolved from the repository's index and checked to be on
-// the repository's scheme and host (pkg/chartrepo): the getter would otherwise send the credential to
-// whatever host the index names. Anything else (no credential, oci, a direct tgz) is nfo.Url as is.
-// Handing the getter the checked URL means it fetches exactly what was checked.
-func CredentialedChartURL(ctx context.Context, nfo *v1alpha1.ChartInfo, credOpts []getter.Option) (string, error) {
-	if len(credOpts) == 0 {
-		return nfo.Url, nil
-	}
-	var g getter.GetOptions
-	for _, o := range credOpts {
-		if err := o(&g); err != nil {
-			return "", err
-		}
-	}
-	resolved, err := chartrepo.Resolve(ctx, nfo.Url, nfo.Repo, nfo.Version, nfo.InsecureSkipVerifyTLS, g.Username, g.Password)
-	if err != nil {
-		return "", err
-	}
-	if resolved == "" {
-		return nfo.Url, nil
-	}
-	return resolved, nil
-}
 
 // ChartCredentialOptions is the getter option carrying the chart registry credential a ChartInfo
 // names: username + passwordRef, or pullSecretRef (a dockerconfigjson Secret). It returns nil options

@@ -57,11 +57,7 @@ func ChartInfoFromSpec(ctx context.Context, dyn dynamic.Interface, nfo *v1alpha1
 		return nil, "", err
 	}
 	opts = append(opts, credOpts...)
-	chartURL, err := resolvers.CredentialedChartURL(ctx, nfo, credOpts)
-	if err != nil {
-		return nil, "", err
-	}
-	bData, err := chartBytesFromSpecWithRetry(ctx, chartURL, opts, log)
+	bData, err := chartBytesFromSpecWithRetry(ctx, nfo.Url, opts, log)
 	if err != nil {
 		return nil, "", err
 	}
