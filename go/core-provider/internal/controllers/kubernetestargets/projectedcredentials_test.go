@@ -64,7 +64,7 @@ func projectedCopy(ns, name, cd string) corev1.Secret {
 			deploy.ProjectedForLabelPrefix + "abcdef": cd,
 		}},
 		Type: corev1.SecretTypeDockerConfigJson,
-		Data: map[string][]byte{".dockerconfigjson": []byte(`{"auths":{"r":{"auth":"PLANTED-TOKEN-7f3a9c"}}}`)},
+		Data: map[string][]byte{".dockerconfigjson": []byte(`{"auths":{"r":{"auth":"planted-xxxxxxxxxxxx"}}}`)},
 	}
 }
 
@@ -154,7 +154,7 @@ func TestFinalize_DeletionRefusedWhileProjectedCredentialsLive(t *testing.T) {
 			t.Errorf("condition message %q lacks %q", c.Message, want)
 		}
 	}
-	if strings.Contains(c.Message, "PLANTED-TOKEN") {
+	if strings.Contains(c.Message, "planted-xxxx") {
 		t.Errorf("the condition carries a credential value: %q", c.Message)
 	}
 
@@ -188,7 +188,7 @@ func TestFinalize_AbandonAnnotationReleasesAndRecordsWhatWasLeft(t *testing.T) {
 	}
 	select {
 	case ev := <-e.rec.Events:
-		if !strings.Contains(ev, targetreason.ProjectedCredentialsAbandoned.Name) || strings.Contains(ev, "PLANTED-TOKEN") {
+		if !strings.Contains(ev, targetreason.ProjectedCredentialsAbandoned.Name) || strings.Contains(ev, "planted-xxxx") {
 			t.Errorf("event = %q", ev)
 		}
 	default:

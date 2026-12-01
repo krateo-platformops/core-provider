@@ -28,7 +28,7 @@ import (
 // surface the token. The credential steps are the real ones against fake hub and spoke clients.
 
 const (
-	token764   = "PLANTED-TOKEN-7f3a9c"
+	token764   = "planted-xxxxxxxxxxxx"
 	dockerCfg  = `{"auths":{"registry.example":{"auth":"%s"}}}`
 	hubNS      = "krateo-system"
 	targetName = "spoke"

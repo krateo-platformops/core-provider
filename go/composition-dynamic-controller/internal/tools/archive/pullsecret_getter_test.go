@@ -17,7 +17,7 @@ import (
 	dynamicfake "k8s.io/client-go/dynamic/fake"
 )
 
-const plantedToken = "PLANTED-TOKEN-7f3a9c"
+const plantedToken = "planted-xxxxxxxxxxxx"
 
 // captureLogger records every line at every level, values included.
 type captureLogger struct {

@@ -14,7 +14,7 @@ import (
 	dynamicfake "k8s.io/client-go/dynamic/fake"
 )
 
-const planted = "PLANTED-TOKEN-7f3a9c"
+const planted = "planted-xxxxxxxxxxxx"
 
 func b64(s string) string { return base64.StdEncoding.EncodeToString([]byte(s)) }
 

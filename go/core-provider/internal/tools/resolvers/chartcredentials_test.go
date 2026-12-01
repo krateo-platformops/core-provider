@@ -27,7 +27,7 @@ import (
 )
 
 // planted is a recognisable credential: it is what the redirect and never-surfaced tests look for.
-const planted = "PLANTED-TOKEN-7f3a9c"
+const planted = "planted-xxxxxxxxxxxx"
 
 func pullSecret(ns, name string, ann map[string]any, auths map[string]map[string]any) *unstructured.Unstructured {
 	cfg, _ := json.Marshal(map[string]any{"auths": auths})

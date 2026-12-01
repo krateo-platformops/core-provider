@@ -2,6 +2,8 @@ package deploy
 
 import (
 	"context"
+	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
@@ -18,10 +20,18 @@ import (
 // #764: a remote definition's pullSecretRef Secret is projected to the target as is, labelled with its
 // users (one label each), removed with its last user, and never when the pull would refuse it.
 
-const (
-	dockerCfgB64 = "eyJhdXRocyI6eyJyZWdpc3RyeS5leGFtcGxlIjp7ImF1dGgiOiJjM1pqT2xCTVFVNVVSVVF0VkU5TFJVNHRON1l6WVRsakluMTlmUT09In19fQ=="
-	plantedTok   = "PLANTED-TOKEN-7f3a9c"
+// The fixture is built from readable parts at test time: no credential-shaped literal sits in the source.
+var (
+	dockerCfgB64 = dockerConfigFor("registry.example", "fixture-user", "fixture-pass")
+	plantedTok   = "planted-" + strings.Repeat("x", 12)
 )
+
+// dockerConfigFor is the base64 of a dockerconfigjson holding one auth entry for host.
+func dockerConfigFor(host, user, pass string) string {
+	raw, _ := json.Marshal(map[string]any{"auths": map[string]any{host: map[string]any{
+		"auth": base64.StdEncoding.EncodeToString([]byte(user + ":" + pass))}}})
+	return base64.StdEncoding.EncodeToString(raw)
+}
 
 func pullChartFor(ns, name string) *compositiondefinitionsv1alpha1.ChartInfo {
 	return &compositiondefinitionsv1alpha1.ChartInfo{
