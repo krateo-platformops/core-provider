@@ -122,9 +122,10 @@ func staleCredentialGrant(ctx context.Context, opts DeployOptions, base types.Na
 	}
 	needed, err := opts.CredentialGrantNeededElsewhere(ctx)
 	if err != nil {
-		// Cannot determine: skip only the revoke. The grant stays, Deploy goes on, and the next reconcile asks
-		// again (a standing grant is drift, Lookup hashes it). Failing here would stop every Deploy and Observe
-		// of a definition whose only fault is an unlistable sibling set.
+		// Cannot determine: skip only the revoke. The grant stays and Deploy goes on. Nothing is returned, so on
+		// this pass Lookup hashes no stale-grant marker either; the next Observe calls this again, re-lists the
+		// siblings, and only once that succeeds does a standing grant show up as drift and get revoked. Failing
+		// here would stop every Deploy and Observe of a definition whose only fault is an unlistable sibling set.
 		contexttools.LoggerFromCtx(ctx, logging.NewNopLogger()).Info("Not revoking the credentials grant: could not determine whether another definition needs it",
 			"namespace", role.Namespace, "name", role.Name, "error", err.Error())
 		return nil, nil
