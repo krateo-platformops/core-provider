@@ -13,6 +13,7 @@ import (
 	compositiondefinitionsv1alpha1 "github.com/krateo-platformops/core-provider/apis/compositiondefinitions/v1alpha1"
 	"github.com/krateo-platformops/core-provider/internal/targetreason"
 	"github.com/krateo-platformops/core-provider/internal/tools/clusterkube"
+	"github.com/krateo-platformops/core-provider/internal/tools/deploy"
 	"github.com/krateo-platformops/provider-runtime/pkg/controller"
 	"github.com/krateo-platformops/provider-runtime/pkg/logging"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -54,6 +55,7 @@ func Setup(mgr ctrl.Manager, o Options) error {
 	}
 	r := &Reconciler{
 		client: mgr.GetClient(),
+		hub:    mgr.GetAPIReader(),
 		log:    o.ControllerOptions.Logger.WithValues("controller", "kubernetestarget"),
 		poll:   poll,
 	}
@@ -142,8 +144,11 @@ func (r *Reconciler) computeUsedBy(ctx context.Context, kt *compositiondefinitio
 // Reconciler probes a KubernetesTarget's reachability and records it in status.
 type Reconciler struct {
 	client client.Client
-	log    logging.Logger
-	poll   time.Duration
+	// hub reads the hub's own kube-system Namespace, uncached: the hub's id (deploy.HubClusterID) is
+	// compared with the target's to refuse a target that is the hub (#766).
+	hub  client.Reader
+	log  logging.Logger
+	poll time.Duration
 }
 
 // Reconcile probes the target cluster's API and records reachability, version and the credential
@@ -177,6 +182,29 @@ func (r *Reconciler) Reconcile(ctx context.Context, req reconcile.Request) (reco
 			reason = targetreason.AuthFailed
 		}
 		return r.record(ctx, kt, reason, fmt.Sprintf("target discovery failed: %v", err), nil, clients.SecretResourceVersion)
+	}
+	// #766 — a target whose server is the hub cluster itself. The answer is read from the target's own
+	// kube-system Namespace UID and the hub's; neither read failing is read as "not the hub".
+	hubID, err := deploy.HubClusterID(ctx, r.hub)
+	if err != nil {
+		// About the hub, not the target: nothing is recorded as the target's state, and the reconcile retries.
+		return reconcile.Result{}, err
+	}
+	ns, err := clients.Clientset.CoreV1().Namespaces().Get(ctx, "kube-system", metav1.GetOptions{})
+	if err != nil {
+		reason := targetreason.Unreachable
+		if apierrors.IsUnauthorized(err) || apierrors.IsForbidden(err) {
+			reason = targetreason.AuthFailed
+		}
+		return r.record(ctx, kt, reason, fmt.Sprintf("cannot read the target's kube-system Namespace to tell it from the hub: %v", err), ver, clients.SecretResourceVersion)
+	}
+	if string(ns.UID) == "" {
+		return r.record(ctx, kt, targetreason.Unreachable, "the target's kube-system Namespace has no UID, so it cannot be told from the hub", ver, clients.SecretResourceVersion)
+	}
+	if string(ns.UID) == hubID {
+		return r.record(ctx, kt, targetreason.TargetIsHub,
+			"the target's server is this hub cluster (same kube-system Namespace UID); remote deploy to the hub is not supported, use a local definition (no spec.deploy.targetRef)",
+			ver, clients.SecretResourceVersion)
 	}
 	if targetreason.TooOld(*ver) {
 		return r.record(ctx, kt, targetreason.VersionTooOld,

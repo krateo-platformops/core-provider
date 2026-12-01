@@ -70,11 +70,16 @@ var (
 		Meaning: "The target is reachable and authenticated, but runs a Kubernetes version below 1.36, the floor for a target (the composition-version MutatingAdmissionPolicy is GA from 1.36 and cannot be served below it). status.version carries the version. The connection is Healthy: only the version is wrong.",
 		Since:   "2.13.155",
 	}
+	TargetIsHub = Reason{
+		Name: "TargetIsHub", Status: metav1.ConditionFalse, Connection: ConnectionHealthy,
+		Meaning: "The target's API answered, and its kube-system Namespace has the same UID as the hub's: the target's server is this hub cluster. Remote deploy to the hub is not supported, because the seed would write a shadow CompositionDefinition into the hub's own API, over the real one when namespace and name match. Use a local definition (no spec.deploy.targetRef). The connection is Healthy: only the choice of target is wrong. Nothing is written to the target.",
+		Since:   Unreleased,
+	}
 )
 
 // Table is every reason, in the order the docs list them.
 func Table() []Reason {
-	return []Reason{Available, CredentialsUnreadable, AuthFailed, Unreachable, VersionTooOld}
+	return []Reason{Available, CredentialsUnreadable, AuthFailed, Unreachable, VersionTooOld, TargetIsHub}
 }
 
 func (r Reason) String() string { return r.Name }

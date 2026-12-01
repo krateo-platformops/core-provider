@@ -110,7 +110,7 @@ func TestKubernetesTargetReasonTableIsCurrent(t *testing.T) {
 }
 
 func TestTableIsWellFormed(t *testing.T) {
-	want := []string{"Available", "CredentialsUnreadable", "AuthFailed", "Unreachable", "VersionTooOld"}
+	want := []string{"Available", "CredentialsUnreadable", "AuthFailed", "Unreachable", "VersionTooOld", "TargetIsHub"}
 	seen := map[string]bool{}
 	for i, r := range Table() {
 		if r.Name != want[i] {
@@ -138,6 +138,10 @@ func TestTableIsWellFormed(t *testing.T) {
 	// VersionTooOld connected, so it is Healthy; the three that did not reach a verdict are Down.
 	if VersionTooOld.Connection != ConnectionHealthy {
 		t.Error("VersionTooOld connected: connectionStatus must be Healthy")
+	}
+	// TargetIsHub answered too (its kube-system UID was read), so it is Healthy and not Ready.
+	if TargetIsHub.Connection != ConnectionHealthy || TargetIsHub.Status != "False" {
+		t.Errorf("TargetIsHub = %s/%s, want Healthy and False", TargetIsHub.Connection, TargetIsHub.Status)
 	}
 	for _, r := range []Reason{CredentialsUnreadable, AuthFailed, Unreachable} {
 		if r.Connection != ConnectionDown {

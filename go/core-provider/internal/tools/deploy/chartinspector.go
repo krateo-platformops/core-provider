@@ -88,7 +88,14 @@ func parseChartInspectorURL(rawURL string) (ChartInspectorCoords, error) {
 // assets, so it tracks the chart automatically — a chart bump to the chart-inspector image/RBAC
 // needs no code change here. Idempotent; every object is applied create-or-update through the
 // spoke-swapped client.
-func ProjectChartInspector(ctx context.Context, mgmt client.Client, spoke client.Client, spokeDynamic dynamic.Interface, coords ChartInspectorCoords) error {
+//
+// Ownership (#766): every object the projection creates is labelled SeededByHubLabel=hubID. An object
+// of the same name that already exists on the spoke WITHOUT that label for this hub (a spoke running
+// its own chart-inspector) is not the projection's: it is neither updated nor, later, deleted.
+func ProjectChartInspector(ctx context.Context, mgmt client.Client, spoke client.Client, spokeDynamic dynamic.Interface, coords ChartInspectorCoords, hubID string) error {
+	if hubID == "" {
+		return fmt.Errorf("projecting the chart-inspector needs the hub's id")
+	}
 	// target namespace on the spoke (the chart-inspector Service DNS lives in it).
 	ns := &corev1.Namespace{
 		TypeMeta:   metav1.TypeMeta{APIVersion: "v1", Kind: "Namespace"},
@@ -107,7 +114,10 @@ func ProjectChartInspector(ctx context.Context, mgmt client.Client, spoke client
 	stripServerMetadata(&sa.ObjectMeta)
 	sa.Secrets = nil
 	sa.ImagePullSecrets = nil
-	if _, err := applyRecorded(ctx, spokeDynamic, serviceAccountGVR, "ServiceAccount", auditrec.ActionRBACApply, sa, kubecli.ApplyOptions{}); err != nil {
+	if err := applyOwned(ctx, spokeDynamic, serviceAccountGVR, sa, hubID, func() error {
+		_, err := applyRecorded(ctx, spokeDynamic, serviceAccountGVR, "ServiceAccount", auditrec.ActionRBACApply, sa, kubecli.ApplyOptions{})
+		return err
+	}); err != nil {
 		return fmt.Errorf("projecting chart-inspector ServiceAccount: %w", err)
 	}
 
@@ -123,12 +133,18 @@ func ProjectChartInspector(ctx context.Context, mgmt client.Client, spoke client
 		}
 		cr.TypeMeta = metav1.TypeMeta{APIVersion: "rbac.authorization.k8s.io/v1", Kind: "ClusterRole"}
 		stripServerMetadata(&cr.ObjectMeta)
-		if _, err := applyRecorded(ctx, spokeDynamic, clusterRoleGVR, "ClusterRole", auditrec.ActionRBACApply, cr, kubecli.ApplyOptions{}); err != nil {
+		if err := applyOwned(ctx, spokeDynamic, clusterRoleGVR, cr, hubID, func() error {
+			_, err := applyRecorded(ctx, spokeDynamic, clusterRoleGVR, "ClusterRole", auditrec.ActionRBACApply, cr, kubecli.ApplyOptions{})
+			return err
+		}); err != nil {
 			return fmt.Errorf("projecting chart-inspector ClusterRole: %w", err)
 		}
 		crb.TypeMeta = metav1.TypeMeta{APIVersion: "rbac.authorization.k8s.io/v1", Kind: "ClusterRoleBinding"}
 		stripServerMetadata(&crb.ObjectMeta)
-		if _, err := applyRecorded(ctx, spokeDynamic, clusterRoleBindingGVR, "ClusterRoleBinding", auditrec.ActionRBACApply, crb, kubecli.ApplyOptions{}); err != nil {
+		if err := applyOwned(ctx, spokeDynamic, clusterRoleBindingGVR, crb, hubID, func() error {
+			_, err := applyRecorded(ctx, spokeDynamic, clusterRoleBindingGVR, "ClusterRoleBinding", auditrec.ActionRBACApply, crb, kubecli.ApplyOptions{})
+			return err
+		}); err != nil {
 			return fmt.Errorf("projecting chart-inspector ClusterRoleBinding: %w", err)
 		}
 	}
@@ -141,13 +157,16 @@ func ProjectChartInspector(ctx context.Context, mgmt client.Client, spoke client
 	// Project the ConfigMaps/Secrets the pod references (envFrom/env/volumes/imagePullSecrets) FIRST,
 	// else its pods fail with CreateContainerConfigError on the spoke (the chart-inspector reads its
 	// HOME / KRATEO_NAMESPACE from an envFrom ConfigMap).
-	if err := projectPodRefs(ctx, mgmt, spoke, spokeDynamic, coords.Namespace, &dep.Spec.Template.Spec); err != nil {
+	if err := projectPodRefs(ctx, mgmt, spoke, spokeDynamic, coords.Namespace, &dep.Spec.Template.Spec, hubID); err != nil {
 		return err
 	}
 	dep.TypeMeta = metav1.TypeMeta{APIVersion: "apps/v1", Kind: "Deployment"}
 	stripServerMetadata(&dep.ObjectMeta)
 	dep.Status = appsv1.DeploymentStatus{}
-	if _, err := kubecli.Apply(ctx, spokeDynamic, deploymentGVR, dep, kubecli.ApplyOptions{}); err != nil {
+	if err := applyOwned(ctx, spokeDynamic, deploymentGVR, dep, hubID, func() error {
+		_, err := kubecli.Apply(ctx, spokeDynamic, deploymentGVR, dep, kubecli.ApplyOptions{})
+		return err
+	}); err != nil {
 		return fmt.Errorf("projecting chart-inspector Deployment: %w", err)
 	}
 
@@ -165,10 +184,34 @@ func ProjectChartInspector(ctx context.Context, mgmt client.Client, spoke client
 	for i := range svc.Spec.Ports {
 		svc.Spec.Ports[i].NodePort = 0
 	}
-	if _, err := kubecli.Apply(ctx, spokeDynamic, serviceGVR, svc, kubecli.ApplyOptions{}); err != nil {
+	if err := applyOwned(ctx, spokeDynamic, serviceGVR, svc, hubID, func() error {
+		_, err := kubecli.Apply(ctx, spokeDynamic, serviceGVR, svc, kubecli.ApplyOptions{})
+		return err
+	}); err != nil {
 		return fmt.Errorf("projecting chart-inspector Service: %w", err)
 	}
 	return nil
+}
+
+// applyOwned runs write on obj only when the spoke does not already hold an object of that name that
+// someone else owns. Absent, or present with SeededByHubLabel=hubID: obj is labelled and written.
+// Present otherwise: nothing is written. A failed read is an error, never "absent".
+func applyOwned(ctx context.Context, dyn dynamic.Interface, gvr schema.GroupVersionResource, obj client.Object, hubID string, write func() error) error {
+	live, err := dyn.Resource(gvr).Namespace(obj.GetNamespace()).Get(ctx, obj.GetName(), metav1.GetOptions{})
+	switch {
+	case apierrors.IsNotFound(err):
+	case err != nil:
+		return fmt.Errorf("reading %s %q on target to see who owns it: %w", gvr.Resource, obj.GetName(), err)
+	case !ownedByHub(live.GetLabels(), hubID):
+		return nil
+	}
+	labels := obj.GetLabels()
+	if labels == nil {
+		labels = map[string]string{}
+	}
+	labels[SeededByHubLabel] = hubID
+	obj.SetLabels(labels)
+	return write()
 }
 
 // stripServerMetadata clears server-owned metadata so an object read from one cluster can be applied
@@ -191,7 +234,7 @@ func stripServerMetadata(m *metav1.ObjectMeta) {
 // projectPodRefs projects every ConfigMap and Secret a pod spec references (envFrom, env valueFrom,
 // volumes, imagePullSecrets) from the hub onto the spoke, in the given namespace. A referenced object
 // that is absent on the hub is skipped (it may be optional or auto-created, e.g. kube-root-ca.crt).
-func projectPodRefs(ctx context.Context, mgmt client.Client, spoke client.Client, spokeDynamic dynamic.Interface, namespace string, ps *corev1.PodSpec) error {
+func projectPodRefs(ctx context.Context, mgmt client.Client, spoke client.Client, spokeDynamic dynamic.Interface, namespace string, ps *corev1.PodSpec, hubID string) error {
 	cms, secrets := referencedConfig(ps)
 	for _, name := range cms {
 		cm := &corev1.ConfigMap{}
@@ -203,7 +246,10 @@ func projectPodRefs(ctx context.Context, mgmt client.Client, spoke client.Client
 		}
 		cm.TypeMeta = metav1.TypeMeta{APIVersion: "v1", Kind: "ConfigMap"}
 		stripServerMetadata(&cm.ObjectMeta)
-		if _, err := kubecli.Apply(ctx, spokeDynamic, configMapGVR, cm, kubecli.ApplyOptions{}); err != nil {
+		if err := applyOwned(ctx, spokeDynamic, configMapGVR, cm, hubID, func() error {
+			_, err := kubecli.Apply(ctx, spokeDynamic, configMapGVR, cm, kubecli.ApplyOptions{})
+			return err
+		}); err != nil {
 			return fmt.Errorf("projecting referenced ConfigMap %q: %w", name, err)
 		}
 	}
@@ -217,7 +263,10 @@ func projectPodRefs(ctx context.Context, mgmt client.Client, spoke client.Client
 		}
 		sec.TypeMeta = metav1.TypeMeta{APIVersion: "v1", Kind: "Secret"}
 		stripServerMetadata(&sec.ObjectMeta)
-		if _, err := applyRecorded(ctx, spokeDynamic, secretGVR, "Secret", auditrec.ActionSecretApply, sec, kubecli.ApplyOptions{}); err != nil {
+		if err := applyOwned(ctx, spokeDynamic, secretGVR, sec, hubID, func() error {
+			_, err := applyRecorded(ctx, spokeDynamic, secretGVR, "Secret", auditrec.ActionSecretApply, sec, kubecli.ApplyOptions{})
+			return err
+		}); err != nil {
 			return fmt.Errorf("projecting referenced Secret %q: %w", name, err)
 		}
 	}
@@ -289,13 +338,29 @@ func referencedConfig(ps *corev1.PodSpec) (cms []string, secrets []string) {
 // of ProjectChartInspector). Call it only once the last remote composition on the spoke is gone
 // (the caller ref-counts). Idempotent — a NotFound on any object is ignored. The referenced
 // ConfigMap shares the chart-inspector name, so it is removed with the namespaced set.
-func DeleteProjectedChartInspector(ctx context.Context, spoke client.Client, coords ChartInspectorCoords) error {
+//
+// Only what the projection created is deleted (#766): an object is deleted when it carries
+// SeededByHubLabel=hubID, and left alone when it does not (it is the spoke's own).
+func DeleteProjectedChartInspector(ctx context.Context, spoke client.Client, coords ChartInspectorCoords, hubID string) error {
+	if hubID == "" {
+		return fmt.Errorf("deleting the projected chart-inspector needs the hub's id")
+	}
 	// core-provider#423: the RBAC kinds of the set are recorded (rbac.delete); the Service,
 	// Deployment and ConfigMap are not in AUDIT-4's scope.
 	rbacGVR := map[string]schema.GroupVersionResource{
 		"ClusterRole": clusterRoleGVR, "ClusterRoleBinding": clusterRoleBindingGVR, "ServiceAccount": serviceAccountGVR,
 	}
 	del := func(obj client.Object, what string) error {
+		live := obj.DeepCopyObject().(client.Object)
+		if err := spoke.Get(ctx, client.ObjectKeyFromObject(obj), live); err != nil {
+			if apierrors.IsNotFound(err) {
+				return nil
+			}
+			return fmt.Errorf("reading chart-inspector %s to see who owns it: %w", what, err)
+		}
+		if !ownedByHub(live.GetLabels(), hubID) {
+			return nil
+		}
 		err := spoke.Delete(ctx, obj)
 		if gvr, ok := rbacGVR[what]; ok {
 			auditrec.RecordDeleteSent(ctx, auditrec.ActionRBACDelete, auditrec.Target{GVR: gvr, Kind: what, Namespace: obj.GetNamespace(), Name: obj.GetName(), Namespaces: auditrec.LabelsFromClient(spoke)}, string(obj.GetUID()), err)

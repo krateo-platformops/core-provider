@@ -44,6 +44,7 @@ func TestRemoteSeedWrittenByEnvtest(t *testing.T) {
 	seed := func(w compositiondefinitionsv1alpha1.WrittenBy) {
 		t.Helper()
 		if err := SeedRemoteTarget(ctx, kube, dyn, RemoteSeedOptions{
+			HubID:     "another-hub",
 			Namespace: "team-a", CDName: "app-a",
 			Chart:      &compositiondefinitionsv1alpha1.ChartInfo{Url: "oci://ghcr.io/example/krateo/demo", Version: "1.0.0"},
 			PackageURL: "oci://ghcr.io/example/krateo/demo:1.0.0",
