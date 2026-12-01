@@ -38,6 +38,8 @@ func newTargetAPI(t *testing.T) *targetAPI {
 		switch r.URL.Path {
 		case "/version":
 			_, _ = w.Write([]byte(`{"major":"1","minor":"36","gitVersion":"v1.36.1"}`))
+		case "/api/v1/namespaces/kube-system":
+			_, _ = w.Write([]byte(`{"apiVersion":"v1","kind":"Namespace","metadata":{"name":"kube-system","uid":"target-uid"}}`))
 		case "/api/v1/secrets":
 			a.mu.Lock()
 			defer a.mu.Unlock()
@@ -94,13 +96,13 @@ func newFinalizeEnv(t *testing.T, annotations map[string]string, closed bool) *f
 			KubeconfigRef: rtv1.SecretKeySelector{Reference: rtv1.Reference{Name: "spoke-kubeconfig", Namespace: "krateo-system"}, Key: "kubeconfig"},
 		},
 	}
-	cl := fake.NewClientBuilder().WithScheme(testScheme(t)).WithObjects(kt, tokenSecret(url)).
+	cl := fake.NewClientBuilder().WithScheme(testScheme(t)).WithObjects(kt, tokenSecret(url), hubNamespace()).
 		WithStatusSubresource(&compositiondefinitionsv1alpha1.KubernetesTarget{}).Build()
 	if err := cl.Delete(context.Background(), kt); err != nil {
 		t.Fatal(err)
 	}
 	rec := record.NewFakeRecorder(10)
-	return &finalizeEnv{r: &Reconciler{client: cl, log: logging.NewNopLogger(), poll: defaultPollInterval, rec: rec}, cl: cl, rec: rec, api: api}
+	return &finalizeEnv{r: &Reconciler{client: cl, hub: cl, log: logging.NewNopLogger(), poll: defaultPollInterval, rec: rec}, cl: cl, rec: rec, api: api}
 }
 
 func (e *finalizeEnv) reconcile(t *testing.T) reconcile.Result {
@@ -243,9 +245,9 @@ func TestReconcile_NoFinalizerNoCredentialCondition(t *testing.T) {
 			KubeconfigRef: rtv1.SecretKeySelector{Reference: rtv1.Reference{Name: "spoke-kubeconfig", Namespace: "krateo-system"}, Key: "kubeconfig"},
 		},
 	}
-	cl := fake.NewClientBuilder().WithScheme(testScheme(t)).WithObjects(kt, tokenSecret(api.URL)).
+	cl := fake.NewClientBuilder().WithScheme(testScheme(t)).WithObjects(kt, tokenSecret(api.URL), hubNamespace()).
 		WithStatusSubresource(&compositiondefinitionsv1alpha1.KubernetesTarget{}).Build()
-	r := &Reconciler{client: cl, log: logging.NewNopLogger(), poll: defaultPollInterval}
+	r := &Reconciler{client: cl, hub: cl, log: logging.NewNopLogger(), poll: defaultPollInterval}
 	if _, err := r.Reconcile(context.Background(), reconcile.Request{NamespacedName: types.NamespacedName{Namespace: "krateo-system", Name: "spoke"}}); err != nil {
 		t.Fatal(err)
 	}
@@ -270,9 +272,9 @@ func TestReconcile_ReportsProjectedCredentialsOnALiveTarget(t *testing.T) {
 			KubeconfigRef: rtv1.SecretKeySelector{Reference: rtv1.Reference{Name: "spoke-kubeconfig", Namespace: "krateo-system"}, Key: "kubeconfig"},
 		},
 	}
-	cl := fake.NewClientBuilder().WithScheme(testScheme(t)).WithObjects(kt, tokenSecret(api.URL)).
+	cl := fake.NewClientBuilder().WithScheme(testScheme(t)).WithObjects(kt, tokenSecret(api.URL), hubNamespace()).
 		WithStatusSubresource(&compositiondefinitionsv1alpha1.KubernetesTarget{}).Build()
-	r := &Reconciler{client: cl, log: logging.NewNopLogger(), poll: defaultPollInterval}
+	r := &Reconciler{client: cl, hub: cl, log: logging.NewNopLogger(), poll: defaultPollInterval}
 	run := func() *compositiondefinitionsv1alpha1.KubernetesTarget {
 		if _, err := r.Reconcile(context.Background(), reconcile.Request{NamespacedName: types.NamespacedName{Namespace: "krateo-system", Name: "spoke"}}); err != nil {
 			t.Fatal(err)

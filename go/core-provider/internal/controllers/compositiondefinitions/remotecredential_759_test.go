@@ -73,6 +73,7 @@ func wiringCD(remote, withCredential bool) *compositiondefinitionsv1alpha1.Compo
 
 func wiringHooks() remoteSeedHooks {
 	return remoteSeedHooks{
+		hubID: func(context.Context, client.Reader) (string, error) { return "hub-uid", nil },
 		packageURL: func(context.Context, dynamic.Interface, *compositiondefinitionsv1alpha1.ChartInfo, string) (string, error) {
 			return "oci://registry.example/charts/app:1.0.0", nil
 		},

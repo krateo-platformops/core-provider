@@ -27,6 +27,10 @@ type probeCase struct {
 	handler http.HandlerFunc
 	// closed starts the server and closes it before the probe: a refused connection.
 	closed bool
+	// targetUID is the UID of the target's kube-system Namespace; "" means "target-uid".
+	targetUID string
+	// nsStatus, when non-zero, is the HTTP status the target answers the kube-system read with.
+	nsStatus int
 	// secret builds the credential Secret given the server URL; nil means no Secret exists.
 	secret func(url string) *corev1.Secret
 
@@ -35,6 +39,13 @@ type probeCase struct {
 	wantConn    string
 	wantVersion string
 	wantRequeue time.Duration
+}
+
+const hubUID = "hub-uid"
+
+// hubNamespace is the hub's kube-system Namespace, whose UID is the hub's id.
+func hubNamespace() *corev1.Namespace {
+	return &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "kube-system", UID: hubUID}}
 }
 
 func secretWith(data map[string][]byte) *corev1.Secret {
@@ -93,6 +104,12 @@ func TestReconcile_ReasonTable(t *testing.T) {
 			handler: versionHandler(`{"major":"1","minor":"35+","gitVersion":"custom-build"}`)},
 			"VersionTooOld", metav1.ConditionFalse, "custom-build"),
 		// Not judged: an unparseable version must not read TooOld.
+		// #766: the target's kube-system UID is the hub's.
+		healthy(probeCase{name: "target is the hub cluster", secret: tokenSecret, targetUID: hubUID,
+			handler: versionHandler(`{"major":"1","minor":"36","gitVersion":"v1.36.4"}`)},
+			"TargetIsHub", metav1.ConditionFalse, "v1.36.4"),
+		down(probeCase{name: "kube-system unreadable on the target", secret: tokenSecret, nsStatus: http.StatusForbidden, wantVersion: "v1.36.4",
+			handler: versionHandler(`{"major":"1","minor":"36","gitVersion":"v1.36.4"}`)}, "AuthFailed"),
 		healthy(probeCase{name: "unparseable version is Available", secret: tokenSecret,
 			handler: versionHandler(`{"major":"","minor":"","gitVersion":"weird"}`)},
 			"Available", metav1.ConditionTrue, "weird"),
@@ -101,7 +118,23 @@ func TestReconcile_ReasonTable(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			url := "https://127.0.0.1:1"
 			if tc.handler != nil {
-				srv := httptest.NewServer(tc.handler)
+				uid := tc.targetUID
+				if uid == "" {
+					uid = "target-uid"
+				}
+				inner := tc.handler
+				srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					if r.URL.Path == "/api/v1/namespaces/kube-system" {
+						if tc.nsStatus != 0 {
+							http.Error(w, "nope", tc.nsStatus)
+							return
+						}
+						w.Header().Set("Content-Type", "application/json")
+						_, _ = w.Write([]byte(`{"apiVersion":"v1","kind":"Namespace","metadata":{"name":"kube-system","uid":"` + uid + `"}}`))
+						return
+					}
+					inner(w, r)
+				}))
 				url = srv.URL
 				if tc.closed {
 					srv.Close()
@@ -118,13 +151,13 @@ func TestReconcile_ReasonTable(t *testing.T) {
 					},
 				},
 			}
-			b := fake.NewClientBuilder().WithScheme(testScheme(t)).WithObjects(kt).
+			b := fake.NewClientBuilder().WithScheme(testScheme(t)).WithObjects(kt, hubNamespace()).
 				WithStatusSubresource(&compositiondefinitionsv1alpha1.KubernetesTarget{})
 			if tc.secret != nil {
 				b = b.WithObjects(tc.secret(url))
 			}
 			cl := b.Build()
-			r := &Reconciler{client: cl, log: logging.NewNopLogger(), poll: defaultPollInterval}
+			r := &Reconciler{client: cl, hub: cl, log: logging.NewNopLogger(), poll: defaultPollInterval}
 			res, err := r.Reconcile(context.Background(), reconcile.Request{NamespacedName: types.NamespacedName{Namespace: "krateo-system", Name: "spoke"}})
 			if err != nil {
 				t.Fatalf("Reconcile returned error: %v", err)

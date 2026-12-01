@@ -52,6 +52,15 @@ func e2eClient(t *testing.T, env string) client.Client {
 	return cl
 }
 
+func e2eHubID(t *testing.T, hub client.Client) string {
+	t.Helper()
+	id, err := HubClusterID(context.Background(), hub)
+	if err != nil {
+		t.Fatalf("hub id: %v", err)
+	}
+	return id
+}
+
 func TestE2E_ProjectChartInspector(t *testing.T) {
 	if os.Getenv("MGMT_KUBECONFIG") == "" || os.Getenv("TARGET_KUBECONFIG") == "" {
 		t.Skip("MGMT_KUBECONFIG and TARGET_KUBECONFIG must be set")
@@ -68,7 +77,7 @@ func TestE2E_ProjectChartInspector(t *testing.T) {
 		Port:      8081,
 	}
 
-	if err := ProjectChartInspector(ctx, hub, spoke, spokeDynamic, coords); err != nil {
+	if err := ProjectChartInspector(ctx, hub, spoke, spokeDynamic, coords, e2eHubID(t, hub)); err != nil {
 		t.Fatalf("ProjectChartInspector: %v", err)
 	}
 
@@ -124,7 +133,7 @@ func TestE2E_ProjectChartInspector(t *testing.T) {
 	}
 
 	// idempotent: a second projection must not error
-	if err := ProjectChartInspector(ctx, hub, spoke, spokeDynamic, coords); err != nil {
+	if err := ProjectChartInspector(ctx, hub, spoke, spokeDynamic, coords, e2eHubID(t, hub)); err != nil {
 		t.Fatalf("second ProjectChartInspector (idempotency): %v", err)
 	}
 	_ = metav1.NamespaceAll

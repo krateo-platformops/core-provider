@@ -43,9 +43,9 @@ func TestStatusProjectedCredentials_ExactStructureAndCleared(t *testing.T) {
 			KubeconfigRef: rtv1.SecretKeySelector{Reference: rtv1.Reference{Name: "spoke-kubeconfig", Namespace: "krateo-system"}, Key: "kubeconfig"},
 		},
 	}
-	cl := fake.NewClientBuilder().WithScheme(testScheme(t)).WithObjects(kt, tokenSecret(api.URL)).
+	cl := fake.NewClientBuilder().WithScheme(testScheme(t)).WithObjects(kt, tokenSecret(api.URL), hubNamespace()).
 		WithStatusSubresource(&compositiondefinitionsv1alpha1.KubernetesTarget{}).Build()
-	r := &Reconciler{client: cl, log: logging.NewNopLogger(), poll: defaultPollInterval}
+	r := &Reconciler{client: cl, hub: cl, log: logging.NewNopLogger(), poll: defaultPollInterval}
 	run := func() *compositiondefinitionsv1alpha1.ProjectedCredentialsStatus {
 		if _, err := r.Reconcile(context.Background(), reconcile.Request{NamespacedName: types.NamespacedName{Namespace: "krateo-system", Name: "spoke"}}); err != nil {
 			t.Fatal(err)

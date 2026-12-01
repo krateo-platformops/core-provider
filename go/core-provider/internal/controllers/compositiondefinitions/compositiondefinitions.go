@@ -1924,6 +1924,12 @@ func (e *external) seedRemoteTargetIfNeeded(ctx context.Context, cr *composition
 		return reconciler.ReadyAssessed(fmt.Errorf("remote chart %q is cluster-local and unreachable from the target", pkgURL))
 	}
 
+	// #766 — the hub's id: the ownership label on what the seed creates, and the value the target's own
+	// id is compared with before any write.
+	hubID, err := e.remoteHooks.hubIDOf(ctx, e.mgmt)
+	if err != nil {
+		return fmt.Errorf("identifying the hub for remote seed: %w", err)
+	}
 	// A KubernetesTarget that is about to hold a projected credential must not be deletable while the
 	// copy is live: the finalizer is put on it BEFORE the first copy is written, never after.
 	if _, _, named := cr.Spec.Chart.CredentialSecret(); named {
@@ -1933,6 +1939,7 @@ func (e *external) seedRemoteTargetIfNeeded(ctx context.Context, cr *composition
 	}
 
 	if err := e.remoteHooks.seedTargetFn()(ctx, e.kube, e.dynamic, deploy.RemoteSeedOptions{
+		HubID:      hubID,
 		Namespace:  cr.Namespace,
 		CDName:     cr.Name,
 		Chart:      cr.Spec.Chart,
@@ -1959,7 +1966,7 @@ func (e *external) seedRemoteTargetIfNeeded(ctx context.Context, cr *composition
 	// Inc 2 — project the chart-inspector so the projected cdc's URL_CHART_INSPECTOR (a management-
 	// cluster Service DNS baked into its ConfigMap) resolves on the spoke. Coordinates come from the
 	// same cdc-configmap template core-provider uses to wire every cdc, so no new config is needed.
-	if err := e.remoteHooks.doProjectInspector(ctx, e.mgmt, e.kube, e.dynamic); err != nil {
+	if err := e.remoteHooks.doProjectInspector(ctx, e.mgmt, e.kube, e.dynamic, hubID); err != nil {
 		return err
 	}
 	return nil
@@ -1977,16 +1984,21 @@ func (e *external) teardownRemoteSeedIfNeeded(ctx context.Context, cr *compositi
 	if err := e.remoteHooks.deleteCredentialFn()(ctx, e.dynamic, cr.Namespace, cr.Name, cr.Spec.Chart); err != nil {
 		return fmt.Errorf("removing projected chart credential: %w", err)
 	}
+	hubID, err := e.remoteHooks.hubIDOf(ctx, e.mgmt)
+	if err != nil {
+		return fmt.Errorf("identifying the hub for remote teardown: %w", err)
+	}
 	// The pull secret copy: this definition's label comes off it, and the copy goes with its last user.
 	// An unreachable target is an error here, so the teardown stays pending and is retried.
 	if err := e.remoteHooks.deletePullSecretFn()(ctx, e.dynamic, cr.Namespace, cr.Name, cr.Spec.Chart); err != nil {
 		return fmt.Errorf("removing projected chart pull secret: %w", err)
 	}
-	return e.remoteHooks.doTeardownSeed(ctx, e.kube, e.dynamic, cr.Namespace, cr.Name)
+	return e.remoteHooks.doTeardownSeed(ctx, e.kube, e.dynamic, cr.Namespace, cr.Name, hubID)
 }
 
 // remoteSeedHooks: see external.remoteHooks. A nil field is the real step.
 type remoteSeedHooks struct {
+	hubID             func(ctx context.Context, hub client.Reader) (string, error)
 	packageURL        func(ctx context.Context, hub dynamic.Interface, chart *compositiondefinitionsv1alpha1.ChartInfo, cdNamespace string) (string, error)
 	seedTarget        func(ctx context.Context, kube client.Client, dyn dynamic.Interface, opts deploy.RemoteSeedOptions) error
 	projectCredential func(ctx context.Context, hub, spoke dynamic.Interface, chart *compositiondefinitionsv1alpha1.ChartInfo) error
@@ -1996,6 +2008,13 @@ type remoteSeedHooks struct {
 	deletePullSecret  func(ctx context.Context, spoke dynamic.Interface, cdNamespace, cdName string, chart *compositiondefinitionsv1alpha1.ChartInfo) error
 	ensureTargetGuard func(ctx context.Context, hub client.Client, namespace, targetName string) error
 	teardownSeed      func(ctx context.Context, kube client.Client, dyn dynamic.Interface, namespace, cdName string) error
+}
+
+func (h remoteSeedHooks) hubIDOf(ctx context.Context, hub client.Reader) (string, error) {
+	if h.hubID != nil {
+		return h.hubID(ctx, hub)
+	}
+	return deploy.HubClusterID(ctx, hub)
 }
 
 func (h remoteSeedHooks) packageURLOf(ctx context.Context, hub dynamic.Interface, chart *compositiondefinitionsv1alpha1.ChartInfo, cdNamespace string) (string, error) {
@@ -2071,7 +2090,7 @@ func (h remoteSeedHooks) deleteCredentialFn() func(context.Context, dynamic.Inte
 	return deploy.DeleteProjectedChartCredential
 }
 
-func (h remoteSeedHooks) doProjectInspector(ctx context.Context, mgmt, kube client.Client, dyn dynamic.Interface) error {
+func (h remoteSeedHooks) doProjectInspector(ctx context.Context, mgmt, kube client.Client, dyn dynamic.Interface, hubID string) error {
 	if h.projectInspector != nil {
 		return h.projectInspector(ctx, mgmt, kube, dyn)
 	}
@@ -2080,13 +2099,13 @@ func (h remoteSeedHooks) doProjectInspector(ctx context.Context, mgmt, kube clie
 	if err != nil {
 		return fmt.Errorf("resolving chart-inspector coordinates for remote seed: %w", err)
 	}
-	if err := deploy.ProjectChartInspector(ctx, mgmt, kube, dyn, coords); err != nil {
+	if err := deploy.ProjectChartInspector(ctx, mgmt, kube, dyn, coords, hubID); err != nil {
 		return fmt.Errorf("projecting chart-inspector to remote target: %w", err)
 	}
 	return nil
 }
 
-func (h remoteSeedHooks) doTeardownSeed(ctx context.Context, kube client.Client, dyn dynamic.Interface, namespace, cdName string) error {
+func (h remoteSeedHooks) doTeardownSeed(ctx context.Context, kube client.Client, dyn dynamic.Interface, namespace, cdName, hubID string) error {
 	if h.teardownSeed != nil {
 		return h.teardownSeed(ctx, kube, dyn, namespace, cdName)
 	}
@@ -2095,6 +2114,7 @@ func (h remoteSeedHooks) doTeardownSeed(ctx context.Context, kube client.Client,
 		return fmt.Errorf("resolving chart-inspector coordinates for remote teardown: %w", err)
 	}
 	if err := deploy.TeardownRemoteSeed(ctx, kube, dyn, deploy.RemoteSeedTeardownOptions{
+		HubID:          hubID,
 		Namespace:      namespace,
 		CDName:         cdName,
 		ChartInspector: coords,

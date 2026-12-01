@@ -1,7 +1,7 @@
 ---
 type: API
 title: core-provider — Ready reasons of a KubernetesTarget
-description: Every condition reason the KubernetesTarget controller writes (Ready and ProjectedCredentials), with its status, meaning and the status.connectionStatus it comes with. Generated from the code.
+description: Every condition reason the KubernetesTarget controller writes (Ready, ProjectedCredentials and SeedOwnership), with its status, meaning and the status.connectionStatus it comes with. Generated from the code.
 resource: oci://ghcr.io/krateo-platformops/charts/core-provider
 tags: [api, conditions, ready, kubernetestarget]
 timestamp: 2026-12-01T00:00:00Z
@@ -27,11 +27,41 @@ a target's `Ready` carries exactly one of these.
   `definitions` are sorted too. It never carries a Secret's data or keys, and is absent when the condition is
   `NoProjectedCredentials`. Under `ProjectedCredentialsUnknown` it holds the last list that could be read, so read the
   condition's reason before it.
-- A target carries a second condition, `ProjectedCredentials`, whose reasons are the last four rows (connectionStatus
+- A target carries a second condition, `ProjectedCredentials`, whose reasons are the four rows named *Projected* (connectionStatus
   `-`: they do not move it). A target that has had a credential Secret projected onto it holds the finalizer
   `core.krateo.io/projected-credentials`: its deletion is refused while copies are live or cannot be listed, unless it
   is annotated `core.krateo.io/abandon-projected-credentials: "<reason>"`, which leaves the copies and records
   that in the condition.
+- A third condition, `SeedOwnership`, says whether everything the remote seed would write on the target is
+  one this hub seeded (the last two rows). The seed labels what it creates with
+  `core.krateo.io/seeded-by-hub: <hub id>`, where the hub id is the UID of the hub's `kube-system` Namespace, and
+  it only updates or deletes objects that carry that label with its own hub's id: the compositiondefinitions CRD, the
+  shadow CompositionDefinitions and the projected chart-inspector set. A same-name CompositionDefinition without the
+  label is refused (the seed names it and writes nothing). A CRD without it is used as it is when it serves
+  `v1alpha1` with the status fields the getter reads. Foreign chart-inspector objects are not updated. None of these
+  is ever deleted. A target Namespace without the label is never deleted either: the seed only ensures it exists.
+  Each skip is a log line (kind, namespace, name) and an entry in `SeedObjectsNotOwned`'s message. The condition is
+  written while at least one definition deploys to the target.
+- **Adopting objects an older core-provider seeded.** Objects seeded before this label existed carry none and show up
+  in `SeedObjectsNotOwned`. core-provider does not guess which are its own. For an object you know is a seed of this
+  hub, and only then, label it with the hub's id. Read the id on the hub, then label on the TARGET:
+
+  ```
+  kubectl get ns kube-system -o jsonpath='{.metadata.uid}'                      # on the hub
+  kubectl label <kind> <name> [-n <namespace>] core.krateo.io/seeded-by-hub=<hub kube-system UID>   # on the target
+  ```
+
+  for example `kubectl label crd compositiondefinitions.core.krateo.io core.krateo.io/seeded-by-hub=<uid>`. The next
+  probe turns the condition `SeedObjectsOwned`.
+
+  Run it with the TARGET cluster's kubeconfig. core-provider never seeds or tears down the hub cluster itself
+  (`TargetIsHub`), so a label applied on the hub has no effect.
+- **A target needs `get` on `namespaces/kube-system`.** The probe reads the target's `kube-system` Namespace UID to tell
+  the target from the hub (`TargetIsHub`), and the seed reads it before any write. A kubeconfig or token that could
+  read `/version` but not that Namespace goes `AuthFailed` (or `Unreachable`). Grant `get` on the core `namespaces`
+  resource, for example a ClusterRole rule `apiGroups: [''], resources: [namespaces], verbs: [get]`.
+  On the hub, core-provider reads its own `kube-system` Namespace with the `get` on `namespaces` that its ClusterRole
+  already carries (helm/core-provider/templates/clusterrole.yaml).
 
 | type | status | reason | connectionStatus | meaning |
 |---|---|---|---|---|
@@ -40,7 +70,11 @@ a target's `Ready` carries exactly one of these.
 | Ready | False | `AuthFailed` | Down | The target's API answered 401 or 403: the credential was read and sent, and the target refused it (an expired or revoked token, or an identity that may not read /version). |
 | Ready | False | `Unreachable` | Down | The call to the target's API failed for a reason other than 401 or 403: connection refused, DNS, timeout, TLS, or a 5xx answer. The message carries the underlying error. |
 | Ready | False | `VersionTooOld` | Healthy | The target is reachable and authenticated, but runs a Kubernetes version below 1.36, the floor for a target (the composition-version MutatingAdmissionPolicy is GA from 1.36 and cannot be served below it). status.version carries the version. The connection is Healthy: only the version is wrong. |
+| Ready | False | `TargetIsHub` | Healthy | The target's API answered, and its kube-system Namespace has the same UID as the hub's: the target's server is this hub cluster. Remote deploy to the hub is not supported, because the seed would write a shadow CompositionDefinition into the hub's own API, over the real one when namespace and name match. Use a local definition (no spec.deploy.targetRef). The connection is Healthy: only the choice of target is wrong. Nothing is written to the target. |
 | ProjectedCredentials | True | `NoProjectedCredentials` | - | No credential Secret that core-provider projected onto the target is there: the target can be deleted without leaving credentials behind. |
 | ProjectedCredentials | False | `ProjectedCredentialsLive` | - | Credential Secrets that core-provider projected onto the target are still there (the message lists each as namespace/name with the CompositionDefinitions using it, never a value). While any is, deleting the KubernetesTarget is refused: remove or retarget the definitions, or annotate the target core.krateo.io/abandon-projected-credentials with a reason to leave the copies behind. |
 | ProjectedCredentials | Unknown | `ProjectedCredentialsUnknown` | - | core-provider could not list the credential copies on the target (it is unreachable, or refused the read), so it cannot tell whether any are left. A deletion of the target is refused until it can, or until the abandon annotation is set. |
 | ProjectedCredentials | True | `ProjectedCredentialsAbandoned` | - | The target was deleted under the core.krateo.io/abandon-projected-credentials annotation: the message records the operator's reason and which copies (namespace/name) were left on the target, or that they could not be listed. |
+| SeedOwnership | True | `SeedObjectsOwned` | - | Every object the remote seed writes on the target (the compositiondefinitions CRD, the shadow CompositionDefinitions, the chart-inspector set) is either absent or carries core.krateo.io/seeded-by-hub with this hub's id, or no definition deploys to the target. |
+| SeedOwnership | False | `SeedObjectsNotOwned` | - | Objects the remote seed would write on the target exist without core.krateo.io/seeded-by-hub set to this hub's id (the message lists each as kind and namespace/name). The seed leaves them as they are and never deletes them. A same-name CompositionDefinition is refused (ErrForeignShadowCD); a foreign compositiondefinitions CRD is used as it is when it can serve the shadow; foreign chart-inspector objects are not updated. An object that an older core-provider seeded is in this list: if you know it is a seed of this hub, adopt it with kubectl label (docs/kubernetestarget-reasons.md). |
+| SeedOwnership | Unknown | `SeedOwnershipUnknown` | - | core-provider could not tell whether the objects the remote seed writes on the target are its own: it could not list the definitions using the target, resolve where the chart-inspector lives, or read the target's objects. The message says which step failed and why, never any object content. The previous verdict is not kept, because it may no longer be true. |

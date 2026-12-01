@@ -351,6 +351,9 @@ func run() int {
 	}
 	if err := kubernetestargets.Setup(mgr, kubernetestargets.Options{
 		ControllerOptions: o,
+		ChartInspector: func() (deploy.ChartInspectorCoords, error) {
+			return deploy.ChartInspectorCoordsFromConfigmapTemplate(compositiondefinitions.CDCtemplateConfigmapPath)
+		},
 	}); err != nil {
 		log.Error(err, "Cannot setup KubernetesTarget controller")
 		return 1
