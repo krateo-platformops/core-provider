@@ -7,9 +7,11 @@ import (
 
 	definitionsv1alpha1 "github.com/krateo-platformops/core-provider/apis/compositiondefinitions/v1alpha1"
 	"github.com/krateo-platformops/core-provider/internal/tools/auditrec"
+	contexttools "github.com/krateo-platformops/core-provider/internal/tools/context"
 	kubecli "github.com/krateo-platformops/core-provider/internal/tools/kube"
 	"github.com/krateo-platformops/core-provider/internal/tools/objects"
 	"github.com/krateo-platformops/core-provider/pkg/pullsecret"
+	"github.com/krateo-platformops/provider-runtime/pkg/logging"
 	corev1 "k8s.io/api/core/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -101,7 +103,8 @@ func grantsOnly(role *rbacv1.Role, credName string) bool {
 
 // staleCredentialGrant lists the credentials RoleBinding and Role that exist for a definition whose gate is
 // denied and that nothing else needs: the objects to delete, binding first. Empty when there is none, when
-// the live Role grants another Secret, when a sibling still needs it, or when that cannot be determined.
+// the live Role grants another Secret, when a sibling still needs it, or when that cannot be determined
+// (never an error for that: the revoke is skipped and retried).
 func staleCredentialGrant(ctx context.Context, opts DeployOptions, base types.NamespacedName, sa corev1.ServiceAccount, credNS, credName string) ([]grantObject, error) {
 	role, binding, err := renderCredentialGrant(opts, base, sa, credNS, credName)
 	if err != nil {
@@ -119,7 +122,12 @@ func staleCredentialGrant(ctx context.Context, opts DeployOptions, base types.Na
 	}
 	needed, err := opts.CredentialGrantNeededElsewhere(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("deciding whether another definition needs the credentials grant: %w", err)
+		// Cannot determine: skip only the revoke. The grant stays, Deploy goes on, and the next reconcile asks
+		// again (a standing grant is drift, Lookup hashes it). Failing here would stop every Deploy and Observe
+		// of a definition whose only fault is an unlistable sibling set.
+		contexttools.LoggerFromCtx(ctx, logging.NewNopLogger()).Info("Not revoking the credentials grant: could not determine whether another definition needs it",
+			"namespace", role.Namespace, "name", role.Name, "error", err.Error())
+		return nil, nil
 	}
 	if needed {
 		return nil, nil

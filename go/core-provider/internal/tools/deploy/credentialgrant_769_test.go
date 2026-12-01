@@ -248,3 +248,33 @@ func TestRevokingDoesNotRemoveARoleThatGrantsAnotherSecret(t *testing.T) {
 		t.Fatal("a Role granting another Secret was removed")
 	}
 }
+
+// A sibling list that fails skips ONLY the revoke: Deploy and Lookup carry on, and the grant stays for the
+// next reconcile to retry. Before, the error aborted every Deploy and Observe of the definition.
+func TestAFailedSiblingListSkipsTheRevokeAndDeployContinues(t *testing.T) {
+	root := mountShipped(t, nil)
+	dyn := contractCluster(hubPullSecret("creds", "ghcr-pull", map[string]any{pullsecret.AllowedNamespacesAnnotation: "tenant-a"}))
+	deployWith(t, root, dyn, never)
+	setAnnotation(t, dyn, nil)
+	failing := func(context.Context) (bool, error) { return false, errors.New("listing failed") }
+
+	o := contractDeployOptions(root, dyn)
+	o.Spec = revokeSpec()
+	o.CredentialGrantNeededElsewhere = failing
+	if _, err := Deploy(contractCtx(), nil, o); err != nil {
+		t.Fatalf("a failed sibling list aborted the dry-run Deploy: %v", err)
+	}
+	if _, err := Lookup(contractCtx(), nil, o); err != nil {
+		t.Fatalf("a failed sibling list aborted Lookup: %v", err)
+	}
+	o.DryRunServer = false
+	ctx, cancel := context.WithTimeout(contractCtx(), 300*time.Millisecond)
+	defer cancel()
+	// The rollout wait is all that may fail here (nothing runs it); everything before it must succeed.
+	if _, err := Deploy(ctx, nil, o); err != nil && !strings.Contains(err.Error(), "waiting for deployment") {
+		t.Fatalf("a failed sibling list aborted Deploy: %v", err)
+	}
+	if role, binding := grantsPresent(t, dyn); !role || !binding {
+		t.Fatalf("the grant was removed although the sibling list failed: role=%v binding=%v", role, binding)
+	}
+}
