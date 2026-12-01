@@ -372,14 +372,23 @@ func namedByOtherShadow(ctx context.Context, spoke dynamic.Interface, cdNamespac
 type ProjectedCopy struct {
 	Namespace   string
 	Name        string
-	Definitions []string
+	Definitions []DefinitionRef
 }
+
+// DefinitionRef names a CompositionDefinition.
+type DefinitionRef struct{ Namespace, Name string }
+
+func (d DefinitionRef) String() string { return d.Namespace + "." + d.Name }
 
 func (c ProjectedCopy) String() string {
 	if len(c.Definitions) == 0 {
 		return c.Namespace + "/" + c.Name
 	}
-	return fmt.Sprintf("%s/%s (used by %s)", c.Namespace, c.Name, strings.Join(c.Definitions, ", "))
+	defs := make([]string, len(c.Definitions))
+	for i, d := range c.Definitions {
+		defs[i] = d.String()
+	}
+	return fmt.Sprintf("%s/%s (used by %s)", c.Namespace, c.Name, strings.Join(defs, ", "))
 }
 
 // ListProjectedCopies lists the credential copies on a target: every Secret labelled ProjectedByLabel,
@@ -403,20 +412,29 @@ func ListProjectedCopies(ctx context.Context, spoke dynamic.Interface) ([]Projec
 	var out []ProjectedCopy
 	for i := range list.Items {
 		it := &list.Items[i]
-		set := map[string]bool{}
+		set := map[DefinitionRef]bool{}
 		for _, v := range forLabels(it.GetLabels()) {
-			set[v] = true
+			// "<namespace>.<name>": a namespace is a DNS label and has no dot, so the first dot splits it
+			// exactly. A hashed value (a name too long for a label) cannot be split and is not listed.
+			if ns, name, ok := strings.Cut(v, "."); ok && ns != "" && name != "" {
+				set[DefinitionRef{ns, name}] = true
+			}
 		}
 		for j := range shadows {
 			if sns, sname := shadowCredentialSecret(&shadows[j]); sns == it.GetNamespace() && sname == it.GetName() {
-				set[shadows[j].GetNamespace()+"."+shadows[j].GetName()] = true
+				set[DefinitionRef{shadows[j].GetNamespace(), shadows[j].GetName()}] = true
 			}
 		}
-		defs := make([]string, 0, len(set))
+		defs := make([]DefinitionRef, 0, len(set))
 		for d := range set {
 			defs = append(defs, d)
 		}
-		sort.Strings(defs)
+		sort.Slice(defs, func(a, b int) bool {
+			if defs[a].Namespace != defs[b].Namespace {
+				return defs[a].Namespace < defs[b].Namespace
+			}
+			return defs[a].Name < defs[b].Name
+		})
 		out = append(out, ProjectedCopy{Namespace: it.GetNamespace(), Name: it.GetName(), Definitions: defs})
 	}
 	sort.Slice(out, func(a, b int) bool {

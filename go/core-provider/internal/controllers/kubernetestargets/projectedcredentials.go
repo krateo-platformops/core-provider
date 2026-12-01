@@ -57,9 +57,34 @@ func (r *Reconciler) recordCredentials(ctx context.Context, kt *compositiondefin
 		r.credentialsUnknown(kt, err.Error())
 	case len(copies) == 0:
 		kt.Status.SetConditions(targetreason.NoProjectedCredentials.Condition(""))
+		kt.Status.ProjectedCredentials = projectedStatus(copies)
 	default:
 		kt.Status.SetConditions(targetreason.ProjectedCredentialsLive.Condition(describeCopies(copies)))
+		kt.Status.ProjectedCredentials = projectedStatus(copies)
 	}
+}
+
+// projectedStatus is status.projectedCredentials for the copies: nil for none (the field is absent
+// when the condition is NoProjectedCredentials), else the exact count, the copies sorted and capped,
+// and whether the cap cut the list. It is built from the same list the condition's message is.
+func projectedStatus(copies []deploy.ProjectedCopy) *compositiondefinitionsv1alpha1.ProjectedCredentialsStatus {
+	if len(copies) == 0 {
+		return nil
+	}
+	st := &compositiondefinitionsv1alpha1.ProjectedCredentialsStatus{Count: len(copies)}
+	shown := copies
+	if len(shown) > compositiondefinitionsv1alpha1.MaxProjectedSecrets {
+		shown = shown[:compositiondefinitionsv1alpha1.MaxProjectedSecrets]
+		st.Truncated = true
+	}
+	for _, c := range shown {
+		ps := compositiondefinitionsv1alpha1.ProjectedSecret{Namespace: c.Namespace, Name: c.Name}
+		for _, d := range c.Definitions {
+			ps.Definitions = append(ps.Definitions, compositiondefinitionsv1alpha1.ProjectedSecretDefinition{Namespace: d.Namespace, Name: d.Name})
+		}
+		st.Secrets = append(st.Secrets, ps)
+	}
+	return st
 }
 
 // credentialsUnknown records that the copies could not be listed. Only for a target holding the
@@ -98,6 +123,7 @@ func (r *Reconciler) finalize(ctx context.Context, kt *compositiondefinitionsv1a
 	switch {
 	case listErr == nil && len(copies) == 0:
 		kt.Status.SetConditions(targetreason.NoProjectedCredentials.Condition(""))
+		kt.Status.ProjectedCredentials = nil
 	case reason != "":
 		left := "the copies could not be listed (" + listErr2s(listErr) + ")"
 		if listErr == nil {
@@ -116,6 +142,7 @@ func (r *Reconciler) finalize(ctx context.Context, kt *compositiondefinitionsv1a
 		kt.Status.SetConditions(targetreason.ProjectedCredentialsLive.Condition(
 			fmt.Sprintf("deletion refused, projected credentials are still on the target: %s; remove or retarget the definitions using them, or annotate the target %s with a reason to leave them behind",
 				describeCopies(copies), deploy.AbandonProjectedCredentialsAnnotation)))
+		kt.Status.ProjectedCredentials = projectedStatus(copies)
 	}
 
 	if err := r.client.Status().Update(ctx, kt); err != nil {

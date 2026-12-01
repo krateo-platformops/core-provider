@@ -44,6 +44,12 @@ a target's ` + "`Ready`" + ` carries exactly one of these.
 - ` + "`status.version`" + ` is written whenever the target answered, including ` + "`VersionTooOld`" + `.
 - A ` + "`Down`" + ` target is re-probed every 30s, a ` + "`Healthy`" + ` one every 2m (` + "`VersionTooOld`" + ` included).
 - The version floor is 1.36, the ` + "`kubeVersion`" + ` of helm/target-chart.
+- ` + "`status.projectedCredentials`" + ` is the same information as the ` + "`ProjectedCredentials`" + ` condition, structured, written by
+  the same code so a consumer never parses the message: ` + "`{count, secrets: [{namespace, name, definitions: [{namespace, name}]}], truncated}`" + `.
+  ` + "`count`" + ` is exact; ` + "`secrets`" + ` is sorted by namespace then name and capped at 100 (` + "`truncated`" + ` says it was cut);
+  ` + "`definitions`" + ` are sorted too. It never carries a Secret's data or keys, and is absent when the condition is
+  ` + "`NoProjectedCredentials`" + `. Under ` + "`ProjectedCredentialsUnknown`" + ` it holds the last list that could be read, so read the
+  condition's reason before it.
 - A target carries a second condition, ` + "`ProjectedCredentials`" + `, whose reasons are the last four rows (connectionStatus
   ` + "`-`" + `: they do not move it). A target that has had a credential Secret projected onto it holds the finalizer
   ` + "`core.krateo.io/projected-credentials`" + `: its deletion is refused while copies are live or cannot be listed, unless it

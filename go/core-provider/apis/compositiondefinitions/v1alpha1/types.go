@@ -463,6 +463,51 @@ type KubernetesTargetStatus struct {
 	// of 0 means no CompositionDefinition in this namespace references the target.
 	// +optional
 	UsedBy *KubernetesTargetUsage `json:"usedBy,omitempty"`
+
+	// ProjectedCredentials lists the credential Secrets core-provider projected onto this target and the
+	// CompositionDefinitions using each, written by the same code that sets the ProjectedCredentials
+	// condition, so a consumer (the portal) never parses the condition's message. Absent when the
+	// condition is NoProjectedCredentials, and on a target that never had a credential projected.
+	// Never carries a Secret's data or its keys. When the condition is ProjectedCredentialsUnknown the
+	// copies could not be listed and this holds the last list that could be: read the condition's reason
+	// before this.
+	// +optional
+	ProjectedCredentials *ProjectedCredentialsStatus `json:"projectedCredentials,omitempty"`
+}
+
+// MaxProjectedSecrets caps ProjectedCredentialsStatus.Secrets. The count stays exact past the cap.
+const MaxProjectedSecrets = 100
+
+// ProjectedCredentialsStatus is the set of credential copies on a target.
+type ProjectedCredentialsStatus struct {
+	// Count is the number of projected credential Secrets on the target. It is exact, even when Secrets is capped.
+	Count int `json:"count"`
+
+	// Secrets lists the copies sorted by namespace then name, capped at 100.
+	// +optional
+	// +kubebuilder:validation:MaxItems=100
+	Secrets []ProjectedSecret `json:"secrets,omitempty"`
+
+	// Truncated is true when Secrets was capped and Count is larger than its length.
+	Truncated bool `json:"truncated"`
+}
+
+// ProjectedSecret is one credential Secret copied onto a target.
+type ProjectedSecret struct {
+	// Namespace of the Secret on the target.
+	Namespace string `json:"namespace"`
+	// Name of the Secret on the target.
+	Name string `json:"name"`
+	// Definitions are the CompositionDefinitions using the copy, sorted by namespace then name. A
+	// definition whose name is too long for a label value is not listed here (it still keeps the copy).
+	// +optional
+	Definitions []ProjectedSecretDefinition `json:"definitions,omitempty"`
+}
+
+// ProjectedSecretDefinition names a CompositionDefinition.
+type ProjectedSecretDefinition struct {
+	Namespace string `json:"namespace"`
+	Name      string `json:"name"`
 }
 
 // MaxUsedByDefinitions caps KubernetesTargetUsage.Definitions. The count stays exact past the cap.
