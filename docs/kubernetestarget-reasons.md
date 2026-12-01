@@ -1,7 +1,7 @@
 ---
 type: API
 title: core-provider — Ready reasons of a KubernetesTarget
-description: Every Ready reason the KubernetesTarget reachability controller writes, with its status, meaning and the status.connectionStatus it comes with. Generated from the code.
+description: Every condition reason the KubernetesTarget controller writes (Ready and ProjectedCredentials), with its status, meaning and the status.connectionStatus it comes with. Generated from the code.
 resource: oci://ghcr.io/krateo-platformops/charts/core-provider
 tags: [api, conditions, ready, kubernetestarget]
 timestamp: 2026-12-01T00:00:00Z
@@ -21,6 +21,17 @@ a target's `Ready` carries exactly one of these.
 - `status.version` is written whenever the target answered, including `VersionTooOld`.
 - A `Down` target is re-probed every 30s, a `Healthy` one every 2m (`VersionTooOld` included).
 - The version floor is 1.36, the `kubeVersion` of helm/target-chart.
+- `status.projectedCredentials` is the same information as the `ProjectedCredentials` condition, structured, written by
+  the same code so a consumer never parses the message: `{count, secrets: [{namespace, name, definitions: [{namespace, name}]}], truncated}`.
+  `count` is exact; `secrets` is sorted by namespace then name and capped at 100 (`truncated` says it was cut);
+  `definitions` are sorted too. It never carries a Secret's data or keys, and is absent when the condition is
+  `NoProjectedCredentials`. Under `ProjectedCredentialsUnknown` it holds the last list that could be read, so read the
+  condition's reason before it.
+- A target carries a second condition, `ProjectedCredentials`, whose reasons are the last four rows (connectionStatus
+  `-`: they do not move it). A target that has had a credential Secret projected onto it holds the finalizer
+  `core.krateo.io/projected-credentials`: its deletion is refused while copies are live or cannot be listed, unless it
+  is annotated `core.krateo.io/abandon-projected-credentials: "<reason>"`, which leaves the copies and records
+  that in the condition.
 
 | type | status | reason | connectionStatus | meaning |
 |---|---|---|---|---|
@@ -29,3 +40,7 @@ a target's `Ready` carries exactly one of these.
 | Ready | False | `AuthFailed` | Down | The target's API answered 401 or 403: the credential was read and sent, and the target refused it (an expired or revoked token, or an identity that may not read /version). |
 | Ready | False | `Unreachable` | Down | The call to the target's API failed for a reason other than 401 or 403: connection refused, DNS, timeout, TLS, or a 5xx answer. The message carries the underlying error. |
 | Ready | False | `VersionTooOld` | Healthy | The target is reachable and authenticated, but runs a Kubernetes version below 1.36, the floor for a target (the composition-version MutatingAdmissionPolicy is GA from 1.36 and cannot be served below it). status.version carries the version. The connection is Healthy: only the version is wrong. |
+| ProjectedCredentials | True | `NoProjectedCredentials` | - | No credential Secret that core-provider projected onto the target is there: the target can be deleted without leaving credentials behind. |
+| ProjectedCredentials | False | `ProjectedCredentialsLive` | - | Credential Secrets that core-provider projected onto the target are still there (the message lists each as namespace/name with the CompositionDefinitions using it, never a value). While any is, deleting the KubernetesTarget is refused: remove or retarget the definitions, or annotate the target core.krateo.io/abandon-projected-credentials with a reason to leave the copies behind. |
+| ProjectedCredentials | Unknown | `ProjectedCredentialsUnknown` | - | core-provider could not list the credential copies on the target (it is unreachable, or refused the read), so it cannot tell whether any are left. A deletion of the target is refused until it can, or until the abandon annotation is set. |
+| ProjectedCredentials | True | `ProjectedCredentialsAbandoned` | - | The target was deleted under the core.krateo.io/abandon-projected-credentials annotation: the message records the operator's reason and which copies (namespace/name) were left on the target, or that they could not be listed. |

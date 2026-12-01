@@ -24,7 +24,7 @@ func renderMarkdown() string {
 	b.WriteString(`---
 type: API
 title: core-provider — Ready reasons of a KubernetesTarget
-description: Every Ready reason the KubernetesTarget reachability controller writes, with its status, meaning and the status.connectionStatus it comes with. Generated from the code.
+description: Every condition reason the KubernetesTarget controller writes (Ready and ProjectedCredentials), with its status, meaning and the status.connectionStatus it comes with. Generated from the code.
 resource: oci://ghcr.io/krateo-platformops/charts/core-provider
 tags: [api, conditions, ready, kubernetestarget]
 timestamp: 2026-12-01T00:00:00Z
@@ -44,12 +44,27 @@ a target's ` + "`Ready`" + ` carries exactly one of these.
 - ` + "`status.version`" + ` is written whenever the target answered, including ` + "`VersionTooOld`" + `.
 - A ` + "`Down`" + ` target is re-probed every 30s, a ` + "`Healthy`" + ` one every 2m (` + "`VersionTooOld`" + ` included).
 - The version floor is 1.36, the ` + "`kubeVersion`" + ` of helm/target-chart.
+- ` + "`status.projectedCredentials`" + ` is the same information as the ` + "`ProjectedCredentials`" + ` condition, structured, written by
+  the same code so a consumer never parses the message: ` + "`{count, secrets: [{namespace, name, definitions: [{namespace, name}]}], truncated}`" + `.
+  ` + "`count`" + ` is exact; ` + "`secrets`" + ` is sorted by namespace then name and capped at 100 (` + "`truncated`" + ` says it was cut);
+  ` + "`definitions`" + ` are sorted too. It never carries a Secret's data or keys, and is absent when the condition is
+  ` + "`NoProjectedCredentials`" + `. Under ` + "`ProjectedCredentialsUnknown`" + ` it holds the last list that could be read, so read the
+  condition's reason before it.
+- A target carries a second condition, ` + "`ProjectedCredentials`" + `, whose reasons are the last four rows (connectionStatus
+  ` + "`-`" + `: they do not move it). A target that has had a credential Secret projected onto it holds the finalizer
+  ` + "`core.krateo.io/projected-credentials`" + `: its deletion is refused while copies are live or cannot be listed, unless it
+  is annotated ` + "`core.krateo.io/abandon-projected-credentials: \"<reason>\"`" + `, which leaves the copies and records
+  that in the condition.
 
 | type | status | reason | connectionStatus | meaning |
 |---|---|---|---|---|
 `)
 	for _, r := range Table() {
-		fmt.Fprintf(&b, "| Ready | %s | `%s` | %s | %s |\n", r.Status, r.Name, r.Connection, r.Meaning)
+		conn := r.Connection
+		if conn == "" {
+			conn = "-"
+		}
+		fmt.Fprintf(&b, "| %s | %s | `%s` | %s | %s |\n", r.TypeName(), r.Status, r.Name, conn, r.Meaning)
 	}
 	return b.String()
 }
@@ -79,7 +94,7 @@ func renderJSON(t *testing.T) string {
 			"Key on type, status and reason; the message is free text. The set is CLOSED. Renaming or removing a reason is a breaking change for consumers.",
 	}
 	for _, r := range Table() {
-		doc.Reasons = append(doc.Reasons, row{"Ready", string(r.Status), r.Name, r.Connection, r.Meaning, r.Since})
+		doc.Reasons = append(doc.Reasons, row{r.TypeName(), string(r.Status), r.Name, r.Connection, r.Meaning, r.Since})
 	}
 	out, err := json.MarshalIndent(doc, "", "  ")
 	if err != nil {
@@ -110,7 +125,8 @@ func TestKubernetesTargetReasonTableIsCurrent(t *testing.T) {
 }
 
 func TestTableIsWellFormed(t *testing.T) {
-	want := []string{"Available", "CredentialsUnreadable", "AuthFailed", "Unreachable", "VersionTooOld"}
+	want := []string{"Available", "CredentialsUnreadable", "AuthFailed", "Unreachable", "VersionTooOld",
+		"NoProjectedCredentials", "ProjectedCredentialsLive", "ProjectedCredentialsUnknown", "ProjectedCredentialsAbandoned"}
 	seen := map[string]bool{}
 	for i, r := range Table() {
 		if r.Name != want[i] {
@@ -123,12 +139,16 @@ func TestTableIsWellFormed(t *testing.T) {
 		if r.Meaning == "" || r.Since == "" {
 			t.Errorf("%s: Meaning and Since are required", r.Name)
 		}
-		if r.Connection != ConnectionHealthy && r.Connection != ConnectionDown {
-			t.Errorf("%s: connection %q", r.Name, r.Connection)
-		}
-		// Ready is True only for Available.
-		if (r.Status == "True") != (r.Name == "Available") {
-			t.Errorf("%s: status %s", r.Name, r.Status)
+		if r.TypeName() == "Ready" {
+			if r.Connection != ConnectionHealthy && r.Connection != ConnectionDown {
+				t.Errorf("%s: connection %q", r.Name, r.Connection)
+			}
+			// Ready is True only for Available.
+			if (r.Status == "True") != (r.Name == "Available") {
+				t.Errorf("%s: status %s", r.Name, r.Status)
+			}
+		} else if r.Connection != "" {
+			t.Errorf("%s: a %s reason does not move status.connectionStatus", r.Name, r.TypeName())
 		}
 		c := r.Condition("m")
 		if string(c.Reason) != r.Name || c.Status != r.Status || c.Message != "m" {
@@ -204,7 +224,7 @@ const releasedHeader = `# Every KubernetesTarget Ready reason a core-provider re
 
 var releaseTag = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+$`)
 
-func reasonKey(r Reason) string { return "Ready/" + string(r.Status) + "/" + r.Name }
+func reasonKey(r Reason) string { return r.TypeName() + "/" + string(r.Status) + "/" + r.Name }
 
 func readReleased(t *testing.T) (map[string]string, []string) {
 	t.Helper()

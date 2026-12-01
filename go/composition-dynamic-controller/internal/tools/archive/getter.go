@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/krateo-platformops/composition-dynamic-controller/internal/tools/pullsecret"
 	compositionMeta "github.com/krateo-platformops/composition-dynamic-controller/pkg/meta"
 
 	"github.com/krateo-platformops/plumbing/versionname"
@@ -279,6 +280,24 @@ func (g *dynamicGetter) get(uns *unstructured.Unstructured, withCredentials bool
 
 	username, passwordRef := chart.username, chart.passwordRef
 	var password string
+	if chart.pullSecretRef != nil && withCredentials {
+		if passwordRef != nil || username != "" {
+			// CEL refuses this at admission; an object that predates it is refused here too, never
+			// resolved with one form winning. (Locate reads no credential, so it is not blocked by it.)
+			return nil, errors.New("spec.chart.credentials sets pullSecretRef together with username/passwordRef: set one form")
+		}
+		// spec.chart.credentials.pullSecretRef: a dockerconfigjson Secret, matched by the exact registry
+		// host of the chart url. The error names the host, the Secret and the auths KEYS, never a
+		// value (pkg pullsecret), so it is safe to log and to carry into a condition.
+		cred, err := pullsecret.Resolve(context.Background(), g.dynamicClient,
+			pullsecret.Ref{Name: chart.pullSecretRef["name"], Namespace: chart.pullSecretRef["namespace"]},
+			compositionDefinition.GetNamespace(), packageUrl, chart.insecureSkipVerifyTLS)
+		if err != nil {
+			g.logger.Debug("Failed to resolve the chart pull secret", "error", err.Error(), "compositionDefinitionName", compositionDefinition.GetName(), "compositionDefinitionNamespace", compositionDefinition.GetNamespace())
+			return nil, err
+		}
+		username, password = cred.Username, cred.Password
+	}
 	if passwordRef != nil && withCredentials {
 		password, err = GetSecret(context.Background(), g.dynamicClient, SecretKeySelector{
 			Name:      passwordRef["name"],
@@ -519,6 +538,7 @@ var errNoChartForVersion = errors.New("the composition definition records no cha
 type resolvedChart struct {
 	url, version, repo, username string
 	passwordRef                  map[string]string
+	pullSecretRef                map[string]string
 	insecureSkipVerifyTLS        bool
 	source                       string // "spec.chart" or "status.managed.versionInfo[<version>].chart"
 }
@@ -591,6 +611,9 @@ func readChart(m map[string]any, source string) (resolvedChart, error) {
 	}
 	if c.passwordRef, _, err = unstructured.NestedStringMap(m, "credentials", "passwordRef"); err != nil {
 		return c, fmt.Errorf("%s.credentials.passwordRef: %w", source, err)
+	}
+	if c.pullSecretRef, _, err = unstructured.NestedStringMap(m, "credentials", "pullSecretRef"); err != nil {
+		return c, fmt.Errorf("%s.credentials.pullSecretRef: %w", source, err)
 	}
 	if c.insecureSkipVerifyTLS, _, err = unstructured.NestedBool(m, "insecureSkipVerifyTLS"); err != nil {
 		return c, fmt.Errorf("%s.insecureSkipVerifyTLS: %w", source, err)
