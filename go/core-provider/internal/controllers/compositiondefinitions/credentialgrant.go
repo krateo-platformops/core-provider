@@ -7,14 +7,15 @@ import (
 	"github.com/krateo-platformops/core-provider/internal/tools/clusterkube"
 	"github.com/krateo-platformops/core-provider/internal/tools/deploy"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
 // credentialGrantNeededElsewhere answers deploy.DeployOptions.CredentialGrantNeededElsewhere (#769): does a
 // definition other than cr still need the credentials Role and RoleBinding cr's opt-in no longer grants?
 //
 // Those objects are named per Kind+version in the Secret's namespace, so the definitions that share them
-// are the ones on cr's Kind+version and cr's placement (local, or the same KubernetesTarget: a remote definition
-// runs its own controller, so two of them may deploy to the same target). Another placement has its own objects. A
+// are the ones on cr's Kind+version and cr's placement (local, or the same target CLUSTER: a remote definition
+// runs its own controller, so two of them may deploy to the same cluster). Another placement has its own objects. A
 // sibling needs the grant when it names the same Secret and its own gate is not determinately denied
 // (deploy.SiblingNeedsCredentialGrant), so a Secret that cannot be read counts as needed. A definition
 // being deleted does not, and one that has not reconciled yet is matched on its spec like everywhere else
@@ -35,7 +36,7 @@ func (e *external) credentialGrantNeededElsewhere(cr *compositiondefinitionsv1al
 			if cd.GetName() == cr.GetName() && cd.GetNamespace() == cr.GetNamespace() {
 				continue
 			}
-			if cd.GetDeletionTimestamp() != nil || !samePlacement(cd, cr) {
+			if cd.GetDeletionTimestamp() != nil || !e.samePlacement(ctx, cd, cr) {
 				continue
 			}
 			if !targetsVersion(cd, gvk, chart) {
@@ -50,11 +51,13 @@ func (e *external) credentialGrantNeededElsewhere(cr *compositiondefinitionsv1al
 }
 
 // samePlacement reports whether a and b deploy to the same cluster, so that they share the credentials
-// Role. Two local definitions do. Two remote ones do only when they target the same KubernetesTarget: a
-// target is namespaced and resolved in the referencing definition's own namespace, so its identity is
-// (definition namespace, targetRef name), not the name alone. Different targets are different clusters
-// with their own Roles, and counting one as a sibling would keep the other's revoked grant forever.
-func samePlacement(a, b *compositiondefinitionsv1alpha1.CompositionDefinition) bool {
+// Role. Two local definitions do. Two remote ones do when their KubernetesTargets are the same object, or
+// report the same status.clusterID (the target cluster's kube-system Namespace UID): a KubernetesTarget is
+// namespaced and resolved in its definition's own namespace, so two objects in different namespaces can
+// point at one cluster, and one cluster has one Role. A cluster id that is not known on either side (no
+// status yet, the target unresolvable, the last probe could not read it) counts as sharing: "could not
+// determine" deletes nothing.
+func (e *external) samePlacement(ctx context.Context, a, b *compositiondefinitionsv1alpha1.CompositionDefinition) bool {
 	ra, rb := clusterkube.IsRemote(a.Spec.Deploy), clusterkube.IsRemote(b.Spec.Deploy)
 	if ra != rb {
 		return false
@@ -62,6 +65,23 @@ func samePlacement(a, b *compositiondefinitionsv1alpha1.CompositionDefinition) b
 	if !ra {
 		return true
 	}
-	return a.Namespace == b.Namespace && a.Spec.Deploy.TargetRef != nil && b.Spec.Deploy.TargetRef != nil &&
-		a.Spec.Deploy.TargetRef.Name == b.Spec.Deploy.TargetRef.Name
+	if a.Namespace == b.Namespace && a.Spec.Deploy.TargetRef.Name == b.Spec.Deploy.TargetRef.Name {
+		return true
+	}
+	ida, oka := e.targetClusterID(ctx, a)
+	idb, okb := e.targetClusterID(ctx, b)
+	if !oka || !okb {
+		return true
+	}
+	return ida == idb
+}
+
+// targetClusterID is the status.clusterID of the KubernetesTarget cd deploys to; false when it cannot be
+// read or the target has not recorded one.
+func (e *external) targetClusterID(ctx context.Context, cd *compositiondefinitionsv1alpha1.CompositionDefinition) (string, bool) {
+	kt := &compositiondefinitionsv1alpha1.KubernetesTarget{}
+	if err := e.mgmt.Get(ctx, client.ObjectKey{Namespace: cd.Namespace, Name: cd.Spec.Deploy.TargetRef.Name}, kt); err != nil {
+		return "", false
+	}
+	return kt.Status.ClusterID, kt.Status.ClusterID != ""
 }

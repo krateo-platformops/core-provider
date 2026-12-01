@@ -457,6 +457,16 @@ type KubernetesTargetStatus struct {
 	// +optional
 	LastProbeTime *metav1.Time `json:"lastProbeTime,omitempty"`
 
+	// ClusterID identifies the target CLUSTER, not this object: the UID of its kube-system Namespace,
+	// which exists in every cluster and is never recreated for the cluster's life. Two KubernetesTargets
+	// (in different namespaces, say) that report the same clusterID point at the same cluster. Written by
+	// the KubernetesTarget reconciler on every probe that reads it, and absent when the last probe could
+	// not (unreachable, unauthorised, no UID): a consumer must read absence as "unknown", never as "a
+	// different cluster". core-provider uses it to decide which definitions share a credentials Role on
+	// one target (#769). Not a secret, and not stable across a re-created cluster.
+	// +optional
+	ClusterID string `json:"clusterID,omitempty"`
+
 	// UsedBy names the CompositionDefinitions that target this cluster. It is computed by the
 	// KubernetesTarget reconciler, the only writer of this status (docs/design/placement-status.md,
 	// section 4). Absent until the first reconcile that computed it; once present, a definitionCount
