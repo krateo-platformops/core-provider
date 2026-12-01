@@ -1,0 +1,2 @@
+# #765: synthetic test fixture (registry.example, non-text auth), fixed forward in 92b4296 by building it at runtime; present only in commit 24ad3a9's history.
+24ad3a9a947f2d5900748369f5501447af548558:go/core-provider/internal/tools/deploy/remotepullsecret_764_test.go:generic-api-key:22
