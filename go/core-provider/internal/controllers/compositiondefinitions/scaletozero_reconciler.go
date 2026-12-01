@@ -4,7 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"reflect"
+	"slices"
 	"sort"
 	"sync"
 	"time"
@@ -267,13 +267,33 @@ func scaleToZeroPatch(st *compositiondefinitionsv1alpha1.ScaleToZeroStatus) any 
 	return m
 }
 
+// scaleToZeroStatusEqual says whether a and b are the same stored state: the four fields the patch
+// writes (lastSeen, replicas, reason, heldBy), compared by VALUE. reflect.DeepEqual is wrong here
+// (#684): a metav1.Time read back from the apiserver is decoded into the Local location, one built
+// from res.LastSeen.UTC() is not, so DeepEqual called the same instant different and every pass with
+// a lastSeen patched. lastSeen is compared with Time.Equal, and an empty heldBy equals an absent one
+// because scaleToZeroPatch writes both as null. Nothing here is stamped per pass, so there is no field
+// to exclude: lastSeen is the helper's own value, not an observation time.
+func scaleToZeroStatusEqual(a, b *compositiondefinitionsv1alpha1.ScaleToZeroStatus) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	if (a.LastSeen == nil) != (b.LastSeen == nil) || (a.LastSeen != nil && !a.LastSeen.Equal(b.LastSeen)) {
+		return false
+	}
+	if (a.Replicas == nil) != (b.Replicas == nil) || (a.Replicas != nil && *a.Replicas != *b.Replicas) {
+		return false
+	}
+	return a.Reason == b.Reason && slices.Equal(a.HeldBy, b.HeldBy)
+}
+
 // persist writes status.scaleToZero with a merge patch on that field only, and only when it
 // changed, so the reconciler adds no write while nothing changes. nil removes it. A patch it does
 // send also carries status.writtenBy (#669): it is a status write by this binary. The stamp is
 // decided after the no-change return, so it never causes a write.
 func (r *scaleToZeroReconciler) persist(ctx context.Context, cd *compositiondefinitionsv1alpha1.CompositionDefinition,
 	st *compositiondefinitionsv1alpha1.ScaleToZeroStatus) error {
-	if reflect.DeepEqual(cd.Status.ScaleToZero, st) {
+	if scaleToZeroStatusEqual(cd.Status.ScaleToZero, st) {
 		return nil
 	}
 	status := map[string]any{"scaleToZero": scaleToZeroPatch(st)}
