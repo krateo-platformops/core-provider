@@ -1,0 +1,247 @@
+package generation
+
+import (
+	"encoding/json"
+	"fmt"
+	"regexp"
+	"sort"
+	"strings"
+)
+
+// A values.schema.json field declared as a union of a number and a string (#776) is generated as an
+// untyped CRD field (normalizeIntOrStringUnions), which the apiserver accepts with ANY value. The
+// narrowing to "a number or a string" is a ValidatingAdmissionPolicy built from the paths this file
+// computes. The paths come from a walk over the same schema, with the same predicate
+// (isNumberOrStringUnion) that untypes the fields, so the policy and the CRD cannot name different
+// fields.
+
+// SegKind is one step of a NumberOrStringPath.
+type SegKind int
+
+const (
+	// SegProp is a named property of an object.
+	SegProp SegKind = iota
+	// SegItems is every element of an array.
+	SegItems
+	// SegValues is every value of a map (additionalProperties).
+	SegValues
+)
+
+// PathSeg is one step from the root of a composition object down to a number|string field.
+type PathSeg struct {
+	Kind SegKind
+	Name string // SegProp only
+}
+
+// NumberOrStringPath addresses a number|string field from the composition's root: the first step is
+// always the property "spec".
+type NumberOrStringPath []PathSeg
+
+// Display is the path as a reader writes it: spec.defaultAlerts.alerts[].threshold ("[]" is an
+// array's elements, ".*" a map's values).
+func (p NumberOrStringPath) Display() string {
+	var b strings.Builder
+	for i, s := range p {
+		switch s.Kind {
+		case SegProp:
+			if i > 0 {
+				b.WriteString(".")
+			}
+			b.WriteString(s.Name)
+		case SegItems:
+			b.WriteString("[]")
+		case SegValues:
+			b.WriteString(".*")
+		}
+	}
+	return b.String()
+}
+
+// NumberOrStringPaths returns where specSchema (the chart's values.schema.json spec schema, as
+// authored) declares a number|string union, below the composition's `spec`, sorted by Display. It
+// follows local $ref (#/...) and allOf members. A union under a property whose name cannot be written
+// in CEL is returned in skipped instead: the field is still untyped, and not policed.
+func NumberOrStringPaths(specSchema []byte) (paths []NumberOrStringPath, skipped []string) {
+	var root map[string]any
+	if err := json.Unmarshal(specSchema, &root); err != nil {
+		return nil, nil
+	}
+	seen := map[string]bool{}
+	var walk func(node map[string]any, at NumberOrStringPath, refs map[string]bool)
+	walk = func(node map[string]any, at NumberOrStringPath, refs map[string]bool) {
+		if ref, ok := node["$ref"].(string); ok {
+			target := resolveRef(root, ref)
+			if target == nil || refs[ref] {
+				return
+			}
+			next := map[string]bool{ref: true}
+			for k := range refs {
+				next[k] = true
+			}
+			walk(target, at, next)
+			return
+		}
+		for _, key := range []string{"oneOf", "anyOf"} {
+			if raw, ok := node[key]; ok && isNumberOrStringUnion(raw) {
+				d := at.Display()
+				if seen[d] {
+					return
+				}
+				seen[d] = true
+				if _, ok := celPath(at); ok {
+					paths = append(paths, at)
+				} else {
+					skipped = append(skipped, d)
+				}
+				return
+			}
+		}
+		if props, ok := node["properties"].(map[string]any); ok {
+			for name, c := range props {
+				if cm, ok := c.(map[string]any); ok {
+					walk(cm, append(append(NumberOrStringPath{}, at...), PathSeg{Kind: SegProp, Name: name}), refs)
+				}
+			}
+		}
+		if items, ok := node["items"].(map[string]any); ok {
+			walk(items, append(append(NumberOrStringPath{}, at...), PathSeg{Kind: SegItems}), refs)
+		}
+		if ap, ok := node["additionalProperties"].(map[string]any); ok {
+			walk(ap, append(append(NumberOrStringPath{}, at...), PathSeg{Kind: SegValues}), refs)
+		}
+		if all, ok := node["allOf"].([]any); ok {
+			for _, m := range all {
+				if mm, ok := m.(map[string]any); ok {
+					walk(mm, at, refs)
+				}
+			}
+		}
+	}
+	walk(root, NumberOrStringPath{{Kind: SegProp, Name: "spec"}}, map[string]bool{})
+	sort.Slice(paths, func(i, j int) bool { return paths[i].Display() < paths[j].Display() })
+	sort.Strings(skipped)
+	return paths, skipped
+}
+
+// resolveRef follows a local JSON pointer ("#/$defs/q") in root, nil when it does not resolve.
+func resolveRef(root map[string]any, ref string) map[string]any {
+	if !strings.HasPrefix(ref, "#/") {
+		return nil
+	}
+	var cur any = root
+	for _, part := range strings.Split(ref[2:], "/") {
+		part = strings.ReplaceAll(strings.ReplaceAll(part, "~1", "/"), "~0", "~")
+		m, ok := cur.(map[string]any)
+		if !ok {
+			return nil
+		}
+		cur = m[part]
+	}
+	out, _ := cur.(map[string]any)
+	return out
+}
+
+// isNumberOrStringAuthored reports whether an authored schema node is a number|string union.
+func isNumberOrStringAuthored(node map[string]any) bool {
+	for _, key := range []string{"oneOf", "anyOf"} {
+		if raw, ok := node[key]; ok && isNumberOrStringUnion(raw) {
+			return true
+		}
+	}
+	return false
+}
+
+// isNumberOrString reports whether a decoded JSON value is a number or a string.
+func isNumberOrString(v any) bool {
+	switch v.(type) {
+	case string, json.Number, float64, float32, int, int32, int64, uint, uint32, uint64:
+		return true
+	}
+	return false
+}
+
+var celIdent = regexp.MustCompile(`^[a-zA-Z_][a-zA-Z0-9_]*$`)
+
+// celReserved are the words Kubernetes CEL escapes as __word__ in a property name.
+var celReserved = map[string]bool{
+	"true": true, "false": true, "null": true, "in": true, "as": true, "break": true, "const": true,
+	"continue": true, "else": true, "for": true, "function": true, "if": true, "import": true,
+	"let": true, "loop": true, "package": true, "namespace": true, "return": true, "var": true,
+	"void": true, "while": true,
+}
+
+// celProp is how CEL names property name on an object (Kubernetes' escaping: __dash__, __dot__,
+// __slash__, __underscores__, __word__), ok false when no such spelling exists.
+func celProp(name string) (string, bool) {
+	if celReserved[name] {
+		return "__" + name + "__", true
+	}
+	if strings.Contains(name, "__") {
+		return "", false
+	}
+	r := strings.NewReplacer("-", "__dash__", ".", "__dot__", "/", "__slash__")
+	esc := r.Replace(name)
+	if !celIdent.MatchString(esc) {
+		return "", false
+	}
+	return esc, true
+}
+
+// celPath builds the check for one path: true when the field is absent or a number or a string, for
+// every element of every array and every value of every map on the way. ok is false when a property
+// name has no CEL spelling.
+func celPath(p NumberOrStringPath) (string, bool) {
+	var gen func(expr string, segs NumberOrStringPath, depth int) (string, bool)
+	gen = func(expr string, segs NumberOrStringPath, depth int) (string, bool) {
+		if len(segs) == 0 {
+			return fmt.Sprintf("(type(%[1]s) == int || type(%[1]s) == uint || type(%[1]s) == double || type(%[1]s) == string)", expr), true
+		}
+		switch s := segs[0]; s.Kind {
+		case SegProp:
+			name, ok := celProp(s.Name)
+			if !ok {
+				return "", false
+			}
+			child := expr + "." + name
+			inner, ok := gen(child, segs[1:], depth)
+			if !ok {
+				return "", false
+			}
+			return fmt.Sprintf("!has(%s) || %s", child, inner), true
+		case SegItems:
+			v := fmt.Sprintf("e%d", depth)
+			inner, ok := gen(v, segs[1:], depth+1)
+			if !ok {
+				return "", false
+			}
+			return fmt.Sprintf("%s.all(%s, %s)", expr, v, inner), true
+		default:
+			k := fmt.Sprintf("k%d", depth)
+			inner, ok := gen(fmt.Sprintf("%s[%s]", expr, k), segs[1:], depth+1)
+			if !ok {
+				return "", false
+			}
+			return fmt.Sprintf("%s.all(%s, %s)", expr, k, inner), true
+		}
+	}
+	return gen("object", p, 0)
+}
+
+// Validation is one rule of the generated admission policy.
+type Validation struct {
+	Expression string
+	Message    string
+}
+
+// NumberOrStringValidations is the admission policy's rules for paths, one per path, in order.
+func NumberOrStringValidations(paths []NumberOrStringPath) []Validation {
+	out := make([]Validation, 0, len(paths))
+	for _, p := range paths {
+		expr, ok := celPath(p)
+		if !ok {
+			continue
+		}
+		out = append(out, Validation{Expression: expr, Message: p.Display() + " must be a number or a string"})
+	}
+	return out
+}

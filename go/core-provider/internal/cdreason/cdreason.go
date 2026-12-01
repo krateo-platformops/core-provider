@@ -371,6 +371,12 @@ const (
 	// reports it. Absent until a migration has moved at least one instance. Ready is unaffected: the
 	// migration is not blocked or undone.
 	TypeMigratedValuesValid rtv1.ConditionType = "MigratedValuesValid"
+	// TypeNumberOrStringPolicyChecked: whether the ValidatingAdmissionPolicy that makes the chart's
+	// number|string fields accept only a number or a string (#776) exists, is current, and passed the
+	// apiserver's type check. Present only while the definition's schema has such a field (or had).
+	// With failurePolicy Fail a policy that does not type-check can refuse every write of the kind,
+	// which is why this is reported. Ready is unaffected.
+	TypeNumberOrStringPolicyChecked rtv1.ConditionType = "NumberOrStringPolicyChecked"
 )
 
 // The reasons of those types, each with the one status it is written with.
@@ -495,6 +501,19 @@ var (
 		Clearance{Steady, "while another definition generates the CRD"},
 		Doc{Since: "2.13.137", Action: "See the blueprint the message names: its schema is the one in use.", Actors: []Actor{ActorYou}, DetailFields: []string{"status.owner"}})
 
+	NumberOrStringPolicyChecked = on(TypeNumberOrStringPolicyChecked, "Checked", metav1.ConditionTrue, WriterCoreProvider,
+		"the admission policy for the schema's number|string fields exists, is current, and the apiserver's type check reported nothing; or the schema has none now",
+		Clearance{Steady, "the healthy end state"},
+		Doc{Since: Unreleased})
+	NumberOrStringPolicyTypeCheckFailed = on(TypeNumberOrStringPolicyChecked, "TypeCheckFailed", metav1.ConditionFalse, WriterCoreProvider,
+		"the apiserver's type checker reported a problem in the number|string admission policy; with failurePolicy Fail it may refuse writes of the kind; the message gives the policy and the warnings (recomputed on every Observe)",
+		Clearance{Indefinite, "until the policy type-checks; recomputed on every Observe"},
+		Doc{Since: Unreleased, Action: "Report it to the maintainers with the message: the policy is generated, not hand-written. As a stopgap set compositionTypePolicy.actions to Warn.", Actors: []Actor{ActorAdmin, ActorMaintainers}})
+	NumberOrStringPolicyNotChecked = on(TypeNumberOrStringPolicyChecked, "NotChecked", metav1.ConditionUnknown, WriterCoreProvider,
+		"the schema has number|string fields and the policy is missing or stale, or the apiserver has not type-checked it yet; it is written on the next Update",
+		Clearance{NextPass, "the next pass writes the policy; the apiserver type-checks it shortly after"},
+		Doc{Since: Unreleased, Action: "Wait: it clears on the next pass. If it lasts, the sync error says why."})
+
 	MigratedValuesAllValid = on(TypeMigratedValuesValid, "AllValid", metav1.ConditionTrue, WriterCoreProvider,
 		"every instance on the served version satisfies its schema and CEL rules, judged as an update that keeps its values without ratcheting, after the last migration; nothing reopens this until the next migration",
 		Clearance{Steady, "until the next migration"},
@@ -575,7 +594,8 @@ func nonReady() []Reason {
 	return append(out, AuthnDelegationRendered, AuthnDelegationUnsupported, AuthnMappingApplied, AuthnNotInstalled, AuthnMappingMissing, AuthnMappingNotObserved,
 		ValuesSchemaAuthored, ValuesSchemaInferred, ValuesSchemaOwnedElsewhere,
 		SchemaDefaultsAligned, SchemaDefaultsDiffer, SchemaDefaultsOwnedElsewhere,
-		MigratedValuesAllValid, MigratedValuesRefused, MigratedValuesUnchecked)
+		MigratedValuesAllValid, MigratedValuesRefused, MigratedValuesUnchecked,
+		NumberOrStringPolicyChecked, NumberOrStringPolicyTypeCheckFailed, NumberOrStringPolicyNotChecked)
 }
 
 // The reasons provider-runtime's managed reconciler writes on the same objects. Unexported: core-provider

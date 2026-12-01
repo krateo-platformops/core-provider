@@ -199,6 +199,16 @@ env:
 # references and helm does not own. A binding helm owns is never touched.
 danglingControllerRBAC:
   remove: false
+# compositionTypePolicy (#776): a chart's values.schema.json field declared as a number OR a string
+# (oneOf/anyOf of {type: number} and {type: string}) is an untyped field in the generated CRD, because
+# the apiserver cannot express that union there. core-provider generates one ValidatingAdmissionPolicy
+# (failurePolicy Fail) and binding per composition CRD version that has such fields, and the binding
+# refuses a boolean, an object or an array at those paths. It matches the main resource only, never
+# `status`. actions is the binding's validationActions: Deny (default), Warn, or Warn,Audit. To roll
+# out in observe mode, set Warn or Warn,Audit first, read the warnings and audit events, then Deny.
+# The chart maps this to the controller's COMPOSITION_TYPE_POLICY_ACTIONS.
+compositionTypePolicy:
+  actions: Deny
 # apiRefRBAC — auto-generate the RBAC that authorizes a CompositionDefinition's apiRef RESTAction
 # reads. When enabled, core-provider's pod gets a projected authn-audience token and an authn
 # allowlist mapping, and calls snowplow's /rbac (authenticated) to grant the per-composition group

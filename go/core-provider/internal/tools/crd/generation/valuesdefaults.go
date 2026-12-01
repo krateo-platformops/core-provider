@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"sort"
+	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	apiextensions "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions"
 	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
@@ -26,14 +28,62 @@ type DefaultDifference struct {
 	// Invalid is set when values.yaml has a value at Path that the schema's own constraints refuse,
 	// so it was NOT made a default (the apiserver would refuse the whole CRD).
 	Invalid bool
+	// SchemaType is the type the generated CRD schema has at Path, set with Invalid ("string",
+	// "integer", "int-or-string", or "untyped" for a node with no type), so a reader can see what
+	// the value was checked against.
+	SchemaType string
+}
+
+// DefaultKind is which of the three disagreements a DefaultDifference is.
+type DefaultKind string
+
+const (
+	// KindValueDiffers: the schema and values.yaml both give a value and they differ.
+	KindValueDiffers DefaultKind = "valueDiffers"
+	// KindSchemaDefaultWithoutValuesKey: the schema declares a default and values.yaml has no key.
+	KindSchemaDefaultWithoutValuesKey DefaultKind = "schemaDefaultWithoutValuesKey"
+	// KindValuesValueInvalid: values.yaml has a value the generated CRD schema refuses.
+	KindValuesValueInvalid DefaultKind = "valuesValueInvalid"
+)
+
+// Kind classifies d. The status list (status.schemaDefaults) and the condition message are both cut
+// from it, so they cannot disagree about what an entry is.
+func (d DefaultDifference) Kind() DefaultKind {
+	switch {
+	case d.Invalid:
+		return KindValuesValueInvalid
+	case d.Values == "":
+		return KindSchemaDefaultWithoutValuesKey
+	default:
+		return KindValueDiffers
+	}
+}
+
+// maxPrintedValue bounds a values.yaml value printed in a condition message: a chart can put a
+// whole document at a path, and the message is a status field.
+const maxPrintedValue = 80
+
+func truncateValue(v string) string {
+	if len(v) <= maxPrintedValue {
+		return v
+	}
+	cut := maxPrintedValue
+	for cut > 0 && !utf8.RuneStart(v[cut]) {
+		cut-- // never split a multi-byte character
+	}
+	return v[:cut] + "...(" + strconv.Itoa(len(v)) + " bytes)"
 }
 
 // String is the form the condition message uses.
 func (d DefaultDifference) String() string {
-	switch {
-	case d.Invalid:
-		return fmt.Sprintf("%s: values.yaml=%s is not valid against the schema, so it is not a default", d.Path, d.Values)
-	case d.Values == "":
+	switch d.Kind() {
+	case KindValuesValueInvalid:
+		typ := ""
+		if d.SchemaType != "" {
+			typ = ", whose generated type is " + d.SchemaType
+		}
+		return fmt.Sprintf("%s: values.yaml=%s is not valid against the CRD schema%s, so it is not a default", d.Path, truncateValue(d.Values), typ)
+	case KindSchemaDefaultWithoutValuesKey:
 		return d.Path + ": schema default, no values.yaml key"
 	default:
 		return fmt.Sprintf("%s: schema=%s values.yaml=%s", d.Path, d.Schema, d.Values)
@@ -147,8 +197,15 @@ func applyNode(n *apiextensionsv1.JSONSchemaProps, auth map[string]any, val any,
 	if !has {
 		return false
 	}
-	if err := validAgainst(n, val); err != nil {
-		*invalid = append(*invalid, DefaultDifference{Path: path, Values: jsonOf(val), Invalid: true})
+	err := validAgainst(n, val)
+	if err == nil && isNumberOrStringAuthored(auth) && !isNumberOrString(val) {
+		// The generated field is untyped (so it accepts a number or a string at all), and the
+		// admission policy for it (internal/tools/policy) refuses anything else. A default of
+		// another shape would make every composition refuse itself.
+		err = fmt.Errorf("must be a number or a string")
+	}
+	if err != nil {
+		*invalid = append(*invalid, DefaultDifference{Path: path, Values: jsonOf(val), Invalid: true, SchemaType: schemaTypeOf(n)})
 		return false
 	}
 	if !authDefault {
@@ -156,11 +213,23 @@ func applyNode(n *apiextensionsv1.JSONSchemaProps, auth map[string]any, val any,
 	}
 	raw, err := json.Marshal(val)
 	if err != nil {
-		*invalid = append(*invalid, DefaultDifference{Path: path, Values: jsonOf(val), Invalid: true})
+		*invalid = append(*invalid, DefaultDifference{Path: path, Values: jsonOf(val), Invalid: true, SchemaType: schemaTypeOf(n)})
 		return false
 	}
 	n.Default = &apiextensionsv1.JSON{Raw: raw}
 	return true
+}
+
+// schemaTypeOf names the type of a generated schema node for a message.
+func schemaTypeOf(n *apiextensionsv1.JSONSchemaProps) string {
+	switch {
+	case n.XIntOrString:
+		return "int-or-string"
+	case n.Type != "":
+		return n.Type
+	default:
+		return "untyped"
+	}
 }
 
 // stripDefaults removes every `default` below an items / additionalProperties schema.

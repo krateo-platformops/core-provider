@@ -833,6 +833,13 @@ func (e *external) pruneStaleServedVersions(ctx context.Context, cr *composition
 		return fmt.Errorf("applying pruned CRD: %w", err)
 	}
 	e.log.Info("Pruned stale served versions from CRD", "gvr", gvr.String(), "pruned", prunable)
+	// #776: the policy of a version that is gone matches nothing and must not outlive it. Best effort:
+	// the sweep in ensureNumberOrStringPolicy removes what this leaves.
+	for _, v := range prunable {
+		if err := policy.DeleteNumberOrStringVersion(ctx, e.kube, gvr.Resource+"."+gvr.Group, v); err != nil {
+			e.log.Info("Could not delete the number|string admission policy of a pruned version", "version", v, "error", err.Error())
+		}
+	}
 	return nil
 }
 
@@ -1307,6 +1314,18 @@ func (e *external) Observe(ctx context.Context, mg resource.Managed) (reconciler
 	if refresh {
 		log.Info("The generated spec schema is looser than the served one; refreshing it", "gvr", gvr.String(), "version", drift.Version)
 		markUpdatePending(cr, "the generated spec schema is looser than the served one")
+		return reconciler.ExternalObservation{
+			ResourceExists:   true,
+			ResourceUpToDate: false,
+		}, nil
+	}
+
+	// #776: the admission policy of the number|string fields. The condition is set on every pass; a
+	// missing or stale policy routes to Update, which writes it.
+	if needs, err := e.observeNumberOrStringPolicy(ctx, cr, specSchemaBytes, gvr); err != nil {
+		return reconciler.ExternalObservation{}, fmt.Errorf("observing the number|string admission policy: %w", err)
+	} else if needs {
+		markUpdatePending(cr, "the number|string admission policy is missing or out of date")
 		return reconciler.ExternalObservation{
 			ResourceExists:   true,
 			ResourceUpToDate: false,
@@ -1810,6 +1829,9 @@ func (e *external) Create(ctx context.Context, mg resource.Managed) error {
 	}
 
 	if err := e.ensureCompositionVersionPolicy(ctx); err != nil {
+		return err
+	}
+	if err := e.ensureNumberOrStringPolicy(ctx, specSchemaBytes, gvr); err != nil {
 		return err
 	}
 
@@ -2376,6 +2398,9 @@ func (e *external) deployController(ctx context.Context, cr *compositiondefiniti
 	if err := e.ensureCompositionVersionPolicy(ctx); err != nil {
 		return gvr, err
 	}
+	if err := e.ensureNumberOrStringPolicy(ctx, specSchemaBytes, gvr); err != nil {
+		return gvr, err
+	}
 
 	// Seed the remote target BEFORE deploying the cdc (namespace must exist for the cdc; shadow
 	// CompositionDefinition must exist for the cdc's package getter). No-op for local deployments.
@@ -2889,6 +2914,14 @@ func (e *external) Delete(ctx context.Context, mg resource.Managed) error {
 			}
 			return fmt.Errorf("error undeploying CompositionDefinition: %w", err)
 
+		}
+
+		// #776: this Delete removed the Kind's CRD, so its number|string policies go with it. Not when
+		// the CRD stays for another definition: a version that stays keeps its policy.
+		if !skipCRD {
+			if err := e.removeNumberOrStringPolicies(ctx, gvr); err != nil {
+				return fmt.Errorf("error removing the number|string admission policies: %w", err)
+			}
 		}
 
 		// #414: the bindings this definition's controllers leave behind. The sweep in Update reaches

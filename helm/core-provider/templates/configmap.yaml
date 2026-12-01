@@ -27,6 +27,8 @@ data:
   {{- include "core-provider.ownershipLeaseEnv" . | nindent 2 }}
   # #414: false is a dry run; core-provider logs the bindings it would remove.
   CORE_PROVIDER_REMOVE_DANGLING_CONTROLLER_RBAC: "{{ .Values.danglingControllerRBAC.remove }}"
+  # #776: the binding's validationActions of the number|string admission policies (values.schema.json enum).
+  COMPOSITION_TYPE_POLICY_ACTIONS: {{ (.Values.compositionTypePolicy | default dict).actions | default "Deny" | quote }}
   {{- range $key, $value := .Values.env }}
   {{ $key }}: {{ $value | quote }}
   {{- end }}

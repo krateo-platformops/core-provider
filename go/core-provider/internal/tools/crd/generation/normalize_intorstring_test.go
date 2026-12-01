@@ -41,15 +41,15 @@ func TestNormalizeIntOrStringUnions(t *testing.T) {
 	props := m["properties"].(map[string]interface{})
 	reqs := props["resources"].(map[string]interface{})["properties"].(map[string]interface{})["requests"].(map[string]interface{})["properties"].(map[string]interface{})
 
-	for _, key := range []string{"cpu", "memory"} {
-		node := reqs[key].(map[string]interface{})
-		if _, hasOneOf := node["oneOf"]; hasOneOf {
-			t.Errorf("%s: oneOf not stripped: %v", key, node)
-		}
-		// Collapsed to a plain string field (a Kubernetes quantity is written "128Mi"/"50m").
-		if node["type"] != "string" {
-			t.Errorf("%s: expected type:string, got %v", key, node)
-		}
+	// {number, string} (#776) is no longer collapsed to type: string: it is an untyped field, no rule.
+	cpu := reqs["cpu"].(map[string]interface{})
+	if _, hasOneOf := cpu["oneOf"]; hasOneOf || cpu["type"] != nil || cpu["x-kubernetes-preserve-unknown-fields"] != true || cpu["x-kubernetes-validations"] != nil || cpu["x-kubernetes-int-or-string"] != nil {
+		t.Errorf("cpu: want the union replaced by x-kubernetes-preserve-unknown-fields alone, got %v", cpu)
+	}
+	// {integer, string} is left for crdgen's native int-or-string.
+	memory := reqs["memory"].(map[string]interface{})
+	if _, hasOneOf := memory["oneOf"]; !hasOneOf || memory["type"] != nil {
+		t.Errorf("memory: an integer|string union must be left to crdgen, got %v", memory)
 	}
 
 	// A non-int-or-string union (two string members with formats) must be untouched.

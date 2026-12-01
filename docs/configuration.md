@@ -61,6 +61,29 @@ authn CRD is installed later in a platform bootstrap. Every reconcile of a defin
 an `apiRef` ensures it: until the CRD is there the definition reads
 `AuthnMappingApplied=False/AuthnNotInstalled`, and a mapping deleted later is written again.
 
+## `compositionTypePolicy.*` — number-or-string fields (#776)
+
+A `values.schema.json` field declared as `oneOf`/`anyOf` of `{type: number}` and `{type: string}`
+(a Kubernetes quantity, a threshold written `0.8` or `"80%"`) is an **untyped** field in the generated
+CRD: the apiserver cannot express "a number or a string" in a CRD (a CEL rule on an untyped node is
+refused, and one below an array's items or a map's values is over the cost budget). core-provider
+generates one `ValidatingAdmissionPolicy` (`failurePolicy: Fail`) and binding per composition CRD
+version that has such fields, named `krateo-nos-<crd>-<version>` and labelled
+`krateo.io/managed-by: core-provider-number-or-string`. They refuse a boolean, an object or an array
+at those paths on CREATE and UPDATE of the main resource, never on `status`. They are removed when the
+version is pruned or the definition is deleted. A `{integer, string}` union is a native
+`x-kubernetes-int-or-string` and needs no policy.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `compositionTypePolicy.actions` | `Deny` | The binding's `validationActions`: `Deny`, `Warn` or `Warn,Audit` (a typed enum; any other value fails the chart's schema). |
+
+To roll out in observe mode, install with `Warn` or `Warn,Audit`, read the warnings and audit events,
+then set `Deny`. The chart passes the value to the controller as `COMPOSITION_TYPE_POLICY_ACTIONS`;
+set the chart value, not the env key (the chart's `env` map is open, so a mistyped key there would be
+accepted and ignored). A policy whose CEL does not type-check is reported on the
+CompositionDefinition (condition `NumberOrStringPolicyChecked`).
+
 ## `chartInspector.*`
 
 Its own image (`krateo-platformops/chart-inspector`, tag tracks `appVersion`),
