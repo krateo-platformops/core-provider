@@ -374,7 +374,9 @@ func main() {
 	// and invalidate on any change, so newly-registered CRDs/versions (e.g. component CRDs
 	// generated mid-rollout, or the `inst.crdExists` Pass-B gate) are visible without a
 	// controller restart. Non-fatal: IsNamespaced still reactively resets on lookup miss.
-	if err := dynamic.WatchCRDsAndInvalidate(ctx, cfg, mapper, log); err != nil {
+	// The same watch's cache tells the health rollup which CRDs rest-dynamic-controller generated (#751).
+	crdIndex, err := dynamic.StartCRDWatch(ctx, cfg, mapper, log)
+	if err != nil {
 		log.Error(err, "Starting CustomResourceDefinition watch for discovery invalidation; continuing without it.")
 	}
 	apiRecorder := event.NewAPIRecorder(rec)
@@ -421,6 +423,7 @@ func main() {
 		PackageInfoGetter:       pig,
 		EventRecorder:           *apiRecorder,
 		Mapper:                  mapper,
+		CRDs:                    crdIndex,
 		ChartInspectorURL:       *urlChartInspector,
 		SAName:                  *saName,
 		SANamespace:             *saNamespace,

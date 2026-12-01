@@ -62,7 +62,7 @@ func TestCompositionDefinitionReasonsRollUpAsDeclared(t *testing.T) {
 				"type": "Ready", "status": status, "reason": reason,
 			}}},
 		}}
-		got := verdictWord(t, classifyChildEval("core.krateo.io", child).state)
+		got := verdictWord(t, classifyChildEval("core.krateo.io", child, false).state)
 		if got != want {
 			t.Errorf("Ready=%s/%s (%s): core-provider declares parent verdict %q, this rollup reads %q",
 				status, reason, cells[col["writer"]], want, got)
