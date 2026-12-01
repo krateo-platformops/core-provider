@@ -3,6 +3,7 @@ package compositionmirror
 import (
 	"context"
 	"fmt"
+	"strings"
 	"testing"
 
 	compositiondefinitionsv1alpha1 "github.com/krateo-platformops/core-provider/apis/compositiondefinitions/v1alpha1"
@@ -692,5 +693,182 @@ func TestReflectInstances_PropagatesDefinitionRefLabels(t *testing.T) {
 	}
 	if up.GetLabels()["spoke.local/added"] != "keep" {
 		t.Errorf("portal-upd mirror dropped the spoke-added label, has %v", up.GetLabels())
+	}
+}
+
+// withStatus stamps a rendered status onto a spoke instance.
+func withStatus(u *unstructured.Unstructured, status map[string]interface{}) *unstructured.Unstructured {
+	_ = unstructured.SetNestedMap(u.Object, status, "status")
+	return u
+}
+
+// rejectWrites makes the fake spoke refuse every create/update of the named instance, the way a spoke
+// whose admission rejects one hub spec does. It records every delete the spoke receives.
+func rejectWrites(spoke *dynamicfake.FakeDynamicClient, bad ...string) *[]string {
+	var deleted []string
+	isBad := func(obj runtime.Object) bool {
+		u, ok := obj.(*unstructured.Unstructured)
+		if !ok {
+			return false
+		}
+		for _, b := range bad {
+			if u.GetName() == b {
+				return true
+			}
+		}
+		return false
+	}
+	spoke.PrependReactor("*", "portals", func(a clienttesting.Action) (bool, runtime.Object, error) {
+		switch act := a.(type) {
+		case clienttesting.DeleteAction:
+			deleted = append(deleted, act.GetName())
+		case clienttesting.CreateAction:
+			if isBad(act.GetObject()) {
+				return true, nil, apierrors.NewBadRequest("spec rejected by the spoke")
+			}
+		case clienttesting.UpdateAction:
+			if isBad(act.GetObject()) {
+				return true, nil, apierrors.NewBadRequest("spec rejected by the spoke")
+			}
+		}
+		return false, nil, nil
+	})
+	return &deleted
+}
+
+func hubStatusReady(t *testing.T, hub dynamic.Interface, name string) bool {
+	t.Helper()
+	h, err := hub.Resource(testGVR).Namespace(testNamespace).Get(context.Background(), name, metav1.GetOptions{})
+	if err != nil {
+		t.Fatalf("hub get %s: %v", name, err)
+	}
+	ready, _, _ := unstructured.NestedBool(h.Object, "status", "ready")
+	return ready
+}
+
+func spokeReplicas(t *testing.T, spoke dynamic.Interface, name string) int64 {
+	t.Helper()
+	s, err := spoke.Resource(testGVR).Namespace(testNamespace).Get(context.Background(), name, metav1.GetOptions{})
+	if err != nil {
+		t.Fatalf("spoke get %s: %v", name, err)
+	}
+	r, _, _ := unstructured.NestedInt64(s.Object, "spec", "replicas")
+	return r
+}
+
+// core-provider#755: A, bad, C bound to one target; the spoke rejects "portal-bad". A and C must still
+// be mirrored down and statused up, the error must name the failing instance, and nothing may be deleted
+// (the failing instance is in desired, so its stale spoke copy is not an orphan).
+func TestReflectInstances_FailingInstanceDoesNotStarveLaterOnes(t *testing.T) {
+	ctx := context.Background()
+	hub := newFakeDyn(
+		portal("portal-a", map[string]interface{}{"replicas": int64(2)}, false),
+		portal("portal-bad", map[string]interface{}{"replicas": int64(3)}, false),
+		portal("portal-c", map[string]interface{}{"replicas": int64(4)}, false),
+	)
+	ready := map[string]interface{}{"ready": true}
+	spoke := newFakeDyn(
+		withStatus(portal("portal-a", map[string]interface{}{"replicas": int64(1)}, true), ready),
+		withStatus(portal("portal-bad", map[string]interface{}{"replicas": int64(1)}, true), ready),
+		withStatus(portal("portal-c", map[string]interface{}{"replicas": int64(1)}, true), ready),
+	)
+	deleted := rejectWrites(spoke, "portal-bad")
+
+	err := reflectInstances(ctx, reflectParams{
+		hub: hub, resolveSpoke: staticResolver(spoke), defaultTarget: "spoke",
+		gvr: testGVR, apiVersion: testAPIVersion, kind: testKind, namespace: testNamespace,
+		log: logging.NewNopLogger(),
+	})
+	if err == nil || !strings.Contains(err.Error(), "portal-bad") {
+		t.Fatalf("want an error naming portal-bad, got %v", err)
+	}
+	if r := spokeReplicas(t, spoke, "portal-a"); r != 2 {
+		t.Errorf("portal-a spoke replicas = %d, want 2 (mirrored down)", r)
+	}
+	if r := spokeReplicas(t, spoke, "portal-c"); r != 4 {
+		t.Errorf("portal-c spoke replicas = %d, want 4 (mirrored down after the failure)", r)
+	}
+	if !hubStatusReady(t, hub, "portal-a") || !hubStatusReady(t, hub, "portal-c") {
+		t.Errorf("portal-a and portal-c must be statused up")
+	}
+	if len(*deleted) != 0 {
+		t.Errorf("nothing may be deleted, got %v", *deleted)
+	}
+}
+
+// Two failing instances are both reported: the aggregate does not keep only the first.
+func TestReflectInstances_AggregatesEveryFailure(t *testing.T) {
+	ctx := context.Background()
+	hub := newFakeDyn(
+		portal("portal-bad1", map[string]interface{}{"replicas": int64(1)}, false),
+		portal("portal-bad2", map[string]interface{}{"replicas": int64(1)}, false),
+	)
+	spoke := newFakeDyn()
+	rejectWrites(spoke, "portal-bad1", "portal-bad2")
+	err := reflectInstances(ctx, reflectParams{
+		hub: hub, resolveSpoke: staticResolver(spoke), defaultTarget: "spoke",
+		gvr: testGVR, apiVersion: testAPIVersion, kind: testKind, namespace: testNamespace,
+		log: logging.NewNopLogger(),
+	})
+	if err == nil || !strings.Contains(err.Error(), "portal-bad1") || !strings.Contains(err.Error(), "portal-bad2") {
+		t.Fatalf("want both failures in the error, got %v", err)
+	}
+}
+
+// core-provider#755: T1 is unreachable and has instances; T2's instances must still be mirrored, and the
+// error must name T1. Run repeatedly because the visit order is map order.
+func TestReflectInstances_UnreachableTargetDoesNotStarveOthers(t *testing.T) {
+	for i := 0; i < 20; i++ {
+		ctx := context.Background()
+		hub := newFakeDyn(
+			withTarget(portal("portal-1", map[string]interface{}{"replicas": int64(1)}, false), "t1"),
+			withTarget(portal("portal-2", map[string]interface{}{"replicas": int64(2)}, false), "t2"),
+			withTarget(portal("portal-3", map[string]interface{}{"replicas": int64(3)}, false), "t2"),
+		)
+		t2 := newFakeDyn()
+		err := reflectInstances(ctx, reflectParams{
+			hub:           hub,
+			resolveSpoke:  mapResolver(map[string]dynamic.Interface{"t2": t2}), // t1 unresolvable
+			defaultTarget: "t2",
+			gvr:           testGVR, apiVersion: testAPIVersion, kind: testKind, namespace: testNamespace,
+			log: logging.NewNopLogger(),
+		})
+		if err == nil || !strings.Contains(err.Error(), `"t1"`) {
+			t.Fatalf("want an error naming t1, got %v", err)
+		}
+		for _, n := range []string{"portal-2", "portal-3"} {
+			if _, gerr := t2.Resource(testGVR).Namespace(testNamespace).Get(ctx, n, metav1.GetOptions{}); gerr != nil {
+				t.Fatalf("iteration %d: %s not mirrored to t2: %v", i, n, gerr)
+			}
+		}
+	}
+}
+
+// GC safety: a failed mirrorDown must not make GC delete a live mirror, while a genuine orphan on the
+// same target is still collected (GC ran; it was not skipped wholesale).
+func TestReflectInstances_FailedMirrorIsNotAnOrphan(t *testing.T) {
+	ctx := context.Background()
+	hub := newFakeDyn(portal("portal-bad", map[string]interface{}{"replicas": int64(3)}, false))
+	spoke := newFakeDyn(
+		portal("portal-bad", map[string]interface{}{"replicas": int64(1)}, true),
+		portal("portal-orphan", map[string]interface{}{}, true),
+	)
+	deleted := rejectWrites(spoke, "portal-bad")
+	err := reflectInstances(ctx, reflectParams{
+		hub: hub, resolveSpoke: staticResolver(spoke), defaultTarget: "spoke",
+		gvr: testGVR, apiVersion: testAPIVersion, kind: testKind, namespace: testNamespace,
+		log: logging.NewNopLogger(),
+	})
+	if err == nil {
+		t.Fatal("want the mirror failure returned")
+	}
+	if _, gerr := spoke.Resource(testGVR).Namespace(testNamespace).Get(ctx, "portal-bad", metav1.GetOptions{}); gerr != nil {
+		t.Errorf("live mirror portal-bad must survive GC, got %v", gerr)
+	}
+	if _, gerr := spoke.Resource(testGVR).Namespace(testNamespace).Get(ctx, "portal-orphan", metav1.GetOptions{}); !apierrors.IsNotFound(gerr) {
+		t.Errorf("genuine orphan should still be collected, got %v", gerr)
+	}
+	if len(*deleted) != 1 || (*deleted)[0] != "portal-orphan" {
+		t.Errorf("deletes = %v, want only portal-orphan", *deleted)
 	}
 }

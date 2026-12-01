@@ -22,6 +22,7 @@ package compositionmirror
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"github.com/krateo-platformops/core-provider/internal/tools/auditrec"
 	"github.com/krateo-platformops/plumbing/kubeutil/objectclient"
@@ -462,6 +463,14 @@ type reflectParams struct {
 //
 // Residual limit: an orphan on a spoke that is BOTH retargeted-away-from AND permanently unreachable is
 // not collected (its GC keeps being skipped best-effort); every reachable spoke is swept at resync.
+//
+// Failures do not stop the pass (core-provider#755): one hub Composition the spoke rejects, or one
+// unreachable target, used to return at once and starve every later instance and target on every pass.
+// Each failure is recorded, the rest of the pass still runs, and all of them are returned joined so the
+// reconcile still backs off and the log names each one. GC still runs on a target after an instance
+// failed to mirror: the instance is added to desired BEFORE its mirrorDown, so a failed write only
+// means its spoke copy may be stale and can never make a live mirror look like an orphan. A target
+// that could not be resolved, or whose spoke could not be listed, is never GC'd (nothing was read).
 func reflectInstances(ctx context.Context, p reflectParams) error {
 	hubRes := p.hub.Resource(p.gvr).Namespace(p.namespace)
 
@@ -489,6 +498,7 @@ func reflectInstances(ctx context.Context, p reflectParams) error {
 		}
 	}
 
+	var errs []error
 	for target := range sweepSet {
 		insts := groups[target] // nil for a sweep-only target
 		// Authoritative = this CD is actively mirroring to the target (it has instances, or it is the
@@ -498,7 +508,8 @@ func reflectInstances(ctx context.Context, p reflectParams) error {
 		spoke, err := p.resolveSpoke(ctx, target)
 		if err != nil {
 			if authoritative {
-				return fmt.Errorf("building spoke for target %q: %w", target, err)
+				errs = append(errs, fmt.Errorf("building spoke for target %q: %w", target, err))
+				continue
 			}
 			p.log.Debug("compositionmirror: sweep-only spoke unresolved, skipping", "target", target, "error", err)
 			continue
@@ -510,7 +521,8 @@ func reflectInstances(ctx context.Context, p reflectParams) error {
 			desired[inst.GetName()] = struct{}{}
 
 			if _, err := mirrorDown(ctx, spokeRes, p.gvr, auditrec.LabelsFrom(spoke), inst, p.apiVersion, p.kind, p.namespace); err != nil {
-				return fmt.Errorf("mirroring %s/%s to spoke %q: %w", p.namespace, inst.GetName(), target, err)
+				errs = append(errs, fmt.Errorf("mirroring %s/%s to spoke %q: %w", p.namespace, inst.GetName(), target, err))
+				continue
 			}
 
 			if err := mirrorStatusUp(ctx, hubRes, spokeRes, inst.GetName()); err != nil {
@@ -525,13 +537,14 @@ func reflectInstances(ctx context.Context, p reflectParams) error {
 		// removes every managed mirror on that spoke — exactly the orphan we are sweeping for.
 		if err := garbageCollect(ctx, spokeRes, p.gvr, auditrec.LabelsFrom(spoke), desired, p.log); err != nil {
 			if authoritative {
-				return fmt.Errorf("garbage-collecting spoke %q: %w", target, err)
+				errs = append(errs, fmt.Errorf("garbage-collecting spoke %q: %w", target, err))
+				continue
 			}
 			p.log.Debug("compositionmirror: sweep-only GC failed, skipping", "target", target, "error", err)
 		}
 	}
 
-	return nil
+	return errors.Join(errs...)
 }
 
 // targetOf reports the KubernetesTarget a hub Composition instance is mirrored to: its
