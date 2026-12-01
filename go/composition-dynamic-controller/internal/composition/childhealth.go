@@ -1077,6 +1077,16 @@ func pvcReady(obj *unstructured.Unstructured) childState {
 	}
 }
 
+// The two Ready=False reasons oasgen-provider 1.8.1 (tag commit 28b2302) emits for a spec edit that
+// was never applied. They replaced the single SpecChangeNotApplied, which is gone with no alias.
+// Defined at go/rest-dynamic-controller/internal/controllers/condition/condition.go:33 and :39 of
+// oasgen-provider at that tag; both are a cross-repo contract, pinned by
+// TestSpecChangeReasonsMatchOasgenPin.
+const (
+	reasonSpecChangeNoUpdateVerb        = "SpecChangeNoUpdateVerb"
+	reasonSpecChangeOutsideCompareScope = "SpecChangeOutsideCompareScope"
+)
+
 // krateoEval reads a Krateo child's own Ready condition. Only a Ready condition that is PRESENT
 // and not-True is evidence the child is unhealthy. The absence of a Ready condition is NOT such
 // evidence: many *.krateo.io CRs are leaf declarative resources that never carry conditions (e.g.
@@ -1342,22 +1352,27 @@ func krateoEval(obj *unstructured.Unstructured) childEval {
 			// Kept apart from oasgen #898 (a RestDefinition stuck at Creating on a fresh install): that is
 			// the generator's own object, not a REST child, and it reports Creating, which stays converging.
 			return childEval{state: childFailed, detail: "CreateRefusedPersistently"}
-		case stringField(cm, "status") == "False" && stringField(cm, "reason") == "SpecChangeNotApplied":
-			// MAPPED AHEAD OF ARRIVAL, as TerminalByDesign and NoCreateVerbDeclared were: unreachable
-			// until an oasgen release emits it (oasgen #1050, planned for oasgen-provider 1.8.1).
+		case stringField(cm, "status") == "False" && stringField(cm, "reason") == reasonSpecChangeNoUpdateVerb,
+			stringField(cm, "status") == "False" && stringField(cm, "reason") == reasonSpecChangeOutsideCompareScope:
+			// MAPPED AHEAD OF ARRIVAL, as TerminalByDesign and NoCreateVerbDeclared were (oasgen #1050).
+			// SHIPPED in oasgen-provider 1.8.1 (tag commit 28b2302), which SPLIT the single
+			// SpecChangeNotApplied reason this arm first mapped into two, with no alias:
+			// ReasonSpecChangeNoUpdateVerb and ReasonSpecChangeOutsideCompareScope
+			// (go/rest-dynamic-controller/internal/controllers/condition/condition.go:33 and :39).
 			// rest-dynamic-controller: a spec edit bumped the generation but no write was issued and
-			// none ever will be for that field, because the kind declares no update verb or its
-			// compareScope excludes the edited field. Type=Ready, Status=False, terminal=false: it
-			// clears when the spec is reverted or the definition changes.
+			// none ever will be for that field, because the kind declares no update verb
+			// (NoUpdateVerb) or its compareScope excludes the edited field (OutsideCompareScope).
+			// Type=Ready, Status=False, terminal=false: it clears when the spec is reverted or the
+			// definition changes.
 			//
 			// FAILED (Diego, 2026-12-01): the edit is dropped, so the parent must not read healthy
 			// or converging while the user's change silently goes nowhere. Distinct from
 			// UpdateNotDeclared, which stays healthy for a no-update kind with NO pending edit; this
 			// reason exists only when an edit is pending and unapplied. Named beside the child by its
-			// reason, as CreateRefusedPersistently is. The literal is pinned in
-			// specchangenotapplied_test.go; re-pin it to oasgen's exported constant or reason table
-			// (#1045) once released.
-			return childEval{state: childFailed, detail: "SpecChangeNotApplied"}
+			// reason, as CreateRefusedPersistently is: the two causes have different remedies and oasgen
+			// says a consumer picks the remedy by reason, never by parsing the message. The literals are
+			// pinned against oasgen 1.8.1 in testdata/oasgen-1.8.1-specchange-reasons.txt.
+			return childEval{state: childFailed, detail: stringField(cm, "reason")}
 		case stringField(cm, "status") == "False" && stringField(cm, "reason") == "DispatchedButNotObserved",
 			stringField(cm, "status") == "False" && stringField(cm, "reason") == "CorrelationTokenMissing":
 			// rest-dynamic-controller, SHIPPED TODAY in oasgen-provider 1.7.0 (not mapped ahead of

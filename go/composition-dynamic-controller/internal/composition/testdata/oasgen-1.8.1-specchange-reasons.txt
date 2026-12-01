@@ -1,0 +1,7 @@
+# Copied from oasgen-provider tag 1.8.1 (annotated tag object 9e6c4c0, commit 28b2302387eec681ad4f9110b6dac8fa99a95a1f),
+# go/rest-dynamic-controller/internal/controllers/condition/condition.go:33 (ReasonSpecChangeNoUpdateVerb)
+# and :39 (ReasonSpecChangeOutsideCompareScope). Both Ready=False. They replaced SpecChangeNotApplied,
+# which is removed at that tag with no alias.
+# If oasgen re-splits or renames these, this file and the arm in childhealth.go change together.
+SpecChangeNoUpdateVerb
+SpecChangeOutsideCompareScope
