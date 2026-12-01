@@ -39,8 +39,10 @@ const (
 	ActionRBACApply   = "rbac.apply"  // Role, RoleBinding, ClusterRole, ClusterRoleBinding, ServiceAccount
 	ActionRBACDelete  = "rbac.delete" // the same kinds, torn down
 	ActionSecretApply = "secret.apply"
-	// secret.delete is not declared: no core-provider site deletes a credential Secret, and a
-	// literal with no emit site would read as coverage that doesn't exist (snowplow, 2026-11-12).
+	// secret.delete: the chart credential copy projected onto a remote target, removed when the last
+	// definition using it on that target goes (#759). Declared with its one emit site,
+	// deploy.DeleteProjectedChartCredential.
+	ActionSecretDelete         = "secret.delete"
 	ActionAuthnMappingApply    = "authn.mapping.apply"
 	ActionCompositionMirror    = "composition.mirror"
 	ActionCompositionHubDelete = "composition.hub.delete"
