@@ -8,6 +8,7 @@ import (
 
 	xcontext "github.com/krateo-platformops/unstructured-runtime/pkg/context"
 	"github.com/krateo-platformops/unstructured-runtime/pkg/tools/unstructured/condition"
+	appsv1 "k8s.io/api/apps/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -874,7 +875,7 @@ func classifyChildEval(group string, obj *unstructured.Unstructured, restOwned b
 	// than be guessed at. That makes the NEXT such kind existence-is-health — fail-safe — instead of
 	// wedging its composition until somebody writes a case for it.
 	case group == "apps" && isWorkloadKind(obj.GetKind()):
-		return is(workloadReady(obj))
+		return workloadEval(obj)
 	case group == "batch" && obj.GetKind() == "CronJob":
 		return is(cronJobReady(obj))
 	case group == "batch" && obj.GetKind() == "Job":
@@ -1076,6 +1077,16 @@ func pvcReady(obj *unstructured.Unstructured) childState {
 		return childConverging // Pending
 	}
 }
+
+// The two Ready=False reasons oasgen-provider 1.8.1 (tag commit 28b2302) emits for a spec edit that
+// was never applied. They replaced the single SpecChangeNotApplied, which is gone with no alias.
+// Defined at go/rest-dynamic-controller/internal/controllers/condition/condition.go:33 and :39 of
+// oasgen-provider at that tag; both are a cross-repo contract, pinned by
+// TestSpecChangeReasonsMatchOasgenPin.
+const (
+	reasonSpecChangeNoUpdateVerb        = "SpecChangeNoUpdateVerb"
+	reasonSpecChangeOutsideCompareScope = "SpecChangeOutsideCompareScope"
+)
 
 // krateoEval reads a Krateo child's own Ready condition. Only a Ready condition that is PRESENT
 // and not-True is evidence the child is unhealthy. The absence of a Ready condition is NOT such
@@ -1342,22 +1353,27 @@ func krateoEval(obj *unstructured.Unstructured) childEval {
 			// Kept apart from oasgen #898 (a RestDefinition stuck at Creating on a fresh install): that is
 			// the generator's own object, not a REST child, and it reports Creating, which stays converging.
 			return childEval{state: childFailed, detail: "CreateRefusedPersistently"}
-		case stringField(cm, "status") == "False" && stringField(cm, "reason") == "SpecChangeNotApplied":
-			// MAPPED AHEAD OF ARRIVAL, as TerminalByDesign and NoCreateVerbDeclared were: unreachable
-			// until an oasgen release emits it (oasgen #1050, planned for oasgen-provider 1.8.1).
+		case stringField(cm, "status") == "False" && stringField(cm, "reason") == reasonSpecChangeNoUpdateVerb,
+			stringField(cm, "status") == "False" && stringField(cm, "reason") == reasonSpecChangeOutsideCompareScope:
+			// MAPPED AHEAD OF ARRIVAL, as TerminalByDesign and NoCreateVerbDeclared were (oasgen #1050).
+			// SHIPPED in oasgen-provider 1.8.1 (tag commit 28b2302), which SPLIT the single
+			// SpecChangeNotApplied reason this arm first mapped into two, with no alias:
+			// ReasonSpecChangeNoUpdateVerb and ReasonSpecChangeOutsideCompareScope
+			// (go/rest-dynamic-controller/internal/controllers/condition/condition.go:33 and :39).
 			// rest-dynamic-controller: a spec edit bumped the generation but no write was issued and
-			// none ever will be for that field, because the kind declares no update verb or its
-			// compareScope excludes the edited field. Type=Ready, Status=False, terminal=false: it
-			// clears when the spec is reverted or the definition changes.
+			// none ever will be for that field, because the kind declares no update verb
+			// (NoUpdateVerb) or its compareScope excludes the edited field (OutsideCompareScope).
+			// Type=Ready, Status=False, terminal=false: it clears when the spec is reverted or the
+			// definition changes.
 			//
 			// FAILED (Diego, 2026-12-01): the edit is dropped, so the parent must not read healthy
 			// or converging while the user's change silently goes nowhere. Distinct from
 			// UpdateNotDeclared, which stays healthy for a no-update kind with NO pending edit; this
 			// reason exists only when an edit is pending and unapplied. Named beside the child by its
-			// reason, as CreateRefusedPersistently is. The literal is pinned in
-			// specchangenotapplied_test.go; re-pin it to oasgen's exported constant or reason table
-			// (#1045) once released.
-			return childEval{state: childFailed, detail: "SpecChangeNotApplied"}
+			// reason, as CreateRefusedPersistently is: the two causes have different remedies and oasgen
+			// says a consumer picks the remedy by reason, never by parsing the message. The literals are
+			// pinned against oasgen 1.8.1 in testdata/oasgen-1.8.1-specchange-reasons.txt.
+			return childEval{state: childFailed, detail: stringField(cm, "reason")}
 		case stringField(cm, "status") == "False" && stringField(cm, "reason") == "DispatchedButNotObserved",
 			stringField(cm, "status") == "False" && stringField(cm, "reason") == "CorrelationTokenMissing":
 			// rest-dynamic-controller, SHIPPED TODAY in oasgen-provider 1.7.0 (not mapped ahead of
@@ -1525,6 +1541,49 @@ func isWorkloadKind(kind string) bool {
 		return true
 	}
 	return false
+}
+
+// reasonProgressDeadlineExceeded is the reason the Deployment controller puts on a Progressing=False
+// condition when a rollout made no progress within spec.progressDeadlineSeconds. k8s.io/api does not
+// export it (only DeploymentProgressing, the condition type); upstream it is TimedOutReason in
+// k8s.io/kubernetes/pkg/controller/deployment/util/deployment_util.go.
+const reasonProgressDeadlineExceeded = "ProgressDeadlineExceeded"
+
+// workloadEval is workloadReady plus the one failure signal a workload kind declares itself (#771).
+//
+// A Deployment that is not fully ready and whose Progressing condition is False with reason
+// ProgressDeadlineExceeded has been declared stalled by the Deployment controller itself, which is
+// an explicit statement and not an inference from replica counts. It is childFailed with detail
+// ProgressDeadlineExceeded. The #96 rule in workloadReady stays true: a CrashLoopBackOff pod INSIDE
+// the deadline holds Progressing=True and so remains converging.
+//
+// The kind is identified by obj.GetKind(), never by field presence. Exclusions: a fully ready
+// Deployment is healthy whatever stale condition it carries (readiness wins), and a paused
+// Deployment (spec.paused, or Progressing reason DeploymentPaused) is not failed by this rule.
+// StatefulSet, DaemonSet and ReplicaSet are unchanged: they have no progress deadline and no
+// equivalent condition, so they never reach the check.
+func workloadEval(obj *unstructured.Unstructured) childEval {
+	st := workloadReady(obj)
+	if st == childHealthy || obj.GetKind() != "Deployment" {
+		return is(st)
+	}
+	if paused, _, _ := unstructured.NestedBool(obj.Object, "spec", "paused"); paused {
+		return is(st)
+	}
+	conds, _, _ := unstructured.NestedSlice(obj.Object, "status", "conditions")
+	for _, c := range conds {
+		m, ok := c.(map[string]any)
+		if !ok || stringField(m, "type") != string(appsv1.DeploymentProgressing) {
+			continue
+		}
+		// One Progressing condition carries one reason, so a paused Deployment (reason
+		// DeploymentPaused) cannot also carry ProgressDeadlineExceeded: the spec.paused check above
+		// and this reason match exclude it without a separate arm.
+		if stringField(m, "status") == "False" && stringField(m, "reason") == reasonProgressDeadlineExceeded {
+			return childEval{state: childFailed, detail: reasonProgressDeadlineExceeded}
+		}
+	}
+	return is(st)
 }
 
 // workloadReady classifies an apps/v1 workload by its replica counts. It is reached only for the

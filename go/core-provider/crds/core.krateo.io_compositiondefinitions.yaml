@@ -659,6 +659,30 @@ spec:
                 required:
                 - version
                 type: object
+              chartFetch:
+                description: |-
+                  ChartFetch is the run of consecutive RETRYABLE chart-fetch failures the definition is holding its
+                  Ready through (core-provider#773): a timeout, a connection reset or refused, a DNS temporary
+                  failure, or an HTTP 5xx or 429 from the registry. While the run is shorter than 3 failures and
+                  younger than 2 minutes, Ready keeps the value it had; past either bound Ready is
+                  False/Unavailable, as for a chart that cannot be read. Kept on status so a controller restart
+                  does not restart the clock. ABSENT whenever the last chart read succeeded or failed with a
+                  non-retryable error (401, 403, 404, an invalid chart): absent is "no run in progress".
+                properties:
+                  consecutiveFailures:
+                    description: 'ConsecutiveFailures: how many retryable failures
+                      the run holds, the first included.'
+                    minimum: 1
+                    type: integer
+                  firstFailureAt:
+                    description: 'FirstFailureAt: when the first failure of the run
+                      happened.'
+                    format: date-time
+                    type: string
+                required:
+                - consecutiveFailures
+                - firstFailureAt
+                type: object
               conditions:
                 description: Conditions of the resource.
                 items:

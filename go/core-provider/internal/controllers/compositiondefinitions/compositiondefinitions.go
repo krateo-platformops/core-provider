@@ -466,6 +466,8 @@ func (c *connector) Connect(ctx context.Context, mg resource.Managed) (reconcile
 }
 
 type external struct {
+	// clock is the time source for the chart-fetch grace (#773); nil is time.Now.
+	clock func() time.Time
 	// planner: see connector.planner.
 	planner *apiRefPlanner
 	// audit records this reconcile's writes (core-provider#423); nil records nothing.
@@ -1035,6 +1037,9 @@ func (e *external) Observe(ctx context.Context, mg resource.Managed) (reconciler
 	if err != nil {
 		return e.observeWithoutChart(ctx, cr, fmt.Errorf("reading chart: %w", err), log)
 	}
+
+	// #773: both fetches succeeded, so a run of retryable failures is over.
+	e.clearChartFetch(cr)
 
 	chartGVK, err := chartfs.GroupVersionKind(pkg)
 	if err != nil {
@@ -2539,10 +2544,24 @@ func refusesUnreadableChart(cr *compositiondefinitionsv1alpha1.CompositionDefini
 // flight, is refused here (refusesUnreadableChart) because the runtime overwrites this Ready with
 // Creating on the failed Create, and Creating has no deadline.
 func (e *external) observeWithoutChart(ctx context.Context, cr *compositiondefinitionsv1alpha1.CompositionDefinition, cause error, log logging.Logger) (reconciler.ExternalObservation, error) {
+	gvr, ok := statusGVR(cr)
+
+	// #773: a retryable fetch failure (timeout, 5xx, 429, reset) keeps the Ready the definition has for a
+	// bounded grace, so one flaky registry call does not fail the rollup for the ~80 s to the next
+	// Observe. Answered "exists and up to date": the runtime then neither creates nor updates (both would
+	// read the chart again) and requeues at the interval the poll hook returns. Ready is KEPT, so
+	// observedGeneration is not recorded (it names the spec Ready was decided from). A CRD that is not
+	// there to vouch for it is no hold.
+	if e.holdsForChartFetch(cr, cause, ok, log) {
+		if crd, err := crdclient.Get(ctx, e.kube, gvr.GroupResource()); err == nil && crd != nil {
+			return reconciler.ExternalObservation{ResourceExists: true, ResourceUpToDate: true}, nil
+		}
+		e.requeue.set(client.ObjectKeyFromObject(cr), time.Time{})
+	}
+
 	cr.SetConditions(cdreason.Unavailable.
 		WithMessage(fmt.Sprintf("chart could not be read: %v", cause)))
 
-	gvr, ok := statusGVR(cr)
 	if !ok && refusesUnreadableChart(cr) {
 		// #713: never reconciled, and the runtime WOULD call Create. Create fails on the same chart and
 		// the runtime writes Ready=False/Creating with every Create outcome, over the Unavailable set
