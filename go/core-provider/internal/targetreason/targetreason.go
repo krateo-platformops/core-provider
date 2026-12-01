@@ -32,10 +32,17 @@ const (
 	MinMinor = 36
 )
 
-// Reason is one row of the table. Every Ready condition the controller writes is built from one of
-// the values below with Condition.
+// TypeProjectedCredentials is the type of the second condition a KubernetesTarget carries (besides
+// Ready): whether credential Secrets core-provider projected onto the target are still there. Its
+// reasons are separate from Ready's; the set of each type is closed.
+const TypeProjectedCredentials rtv1.ConditionType = "ProjectedCredentials"
+
+// Reason is one row of the table. Every condition the controller writes is built from one of the
+// values below with Condition.
 type Reason struct {
-	Name       string
+	Name string
+	// Type is the condition type the reason belongs to; empty is Ready.
+	Type       rtv1.ConditionType
 	Status     metav1.ConditionStatus
 	Connection string
 	Meaning    string
@@ -72,17 +79,57 @@ var (
 	}
 )
 
-// Table is every reason, in the order the docs list them.
+// The reasons of the ProjectedCredentials condition (docs/design: a KubernetesTarget's deletion is
+// refused while credential copies core-provider projected onto it are live). They do not touch
+// status.connectionStatus, which is why Connection is empty.
+var (
+	NoProjectedCredentials = Reason{
+		Name: "NoProjectedCredentials", Type: TypeProjectedCredentials, Status: metav1.ConditionTrue,
+		Meaning: "No credential Secret that core-provider projected onto the target is there: the target can be deleted without leaving credentials behind.",
+		Since:   Unreleased,
+	}
+	ProjectedCredentialsLive = Reason{
+		Name: "ProjectedCredentialsLive", Type: TypeProjectedCredentials, Status: metav1.ConditionFalse,
+		Meaning: "Credential Secrets that core-provider projected onto the target are still there (the message lists each as namespace/name with the CompositionDefinitions using it, never a value). While any is, deleting the KubernetesTarget is refused: remove or retarget the definitions, or annotate the target core.krateo.io/abandon-projected-credentials with a reason to leave the copies behind.",
+		Since:   Unreleased,
+	}
+	ProjectedCredentialsUnknown = Reason{
+		Name: "ProjectedCredentialsUnknown", Type: TypeProjectedCredentials, Status: metav1.ConditionUnknown,
+		Meaning: "core-provider could not list the credential copies on the target (it is unreachable, or refused the read), so it cannot tell whether any are left. A deletion of the target is refused until it can, or until the abandon annotation is set.",
+		Since:   Unreleased,
+	}
+	ProjectedCredentialsAbandoned = Reason{
+		Name: "ProjectedCredentialsAbandoned", Type: TypeProjectedCredentials, Status: metav1.ConditionTrue,
+		Meaning: "The target was deleted under the core.krateo.io/abandon-projected-credentials annotation: the message records the operator's reason and which copies (namespace/name) were left on the target, or that they could not be listed.",
+		Since:   Unreleased,
+	}
+)
+
+// Table is every reason, in the order the docs list them: the Ready reasons, then the
+// ProjectedCredentials reasons.
 func Table() []Reason {
-	return []Reason{Available, CredentialsUnreadable, AuthFailed, Unreachable, VersionTooOld}
+	return []Reason{Available, CredentialsUnreadable, AuthFailed, Unreachable, VersionTooOld,
+		NoProjectedCredentials, ProjectedCredentialsLive, ProjectedCredentialsUnknown, ProjectedCredentialsAbandoned}
+}
+
+// TypeName is the condition type the reason is written under.
+func (r Reason) TypeName() string {
+	if r.Type == "" {
+		return string(rtv1.TypeReady)
+	}
+	return string(r.Type)
 }
 
 func (r Reason) String() string { return r.Name }
 
 // Condition is the Ready condition carrying this reason, with msg as its message.
 func (r Reason) Condition(msg string) rtv1.Condition {
+	typ := r.Type
+	if typ == "" {
+		typ = rtv1.TypeReady
+	}
 	return rtv1.Condition{
-		Type:               rtv1.TypeReady,
+		Type:               typ,
 		Status:             r.Status,
 		LastTransitionTime: metav1.Now(),
 		Reason:             rtv1.ConditionReason(r.Name),

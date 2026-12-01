@@ -280,8 +280,8 @@ func (k keepReason) String() string {
 
 // chartGroupKind resolves a definition's chart to the Kind it generates, with the same two calls
 // Delete uses on cr's own chart.
-func (e *external) chartGroupKind(ctx context.Context, c *compositiondefinitionsv1alpha1.ChartInfo) (schema.GroupKind, error) {
-	pkg, dir, err := chart.ChartInfoFromSpec(ctx, e.mgmtDynamic, c)
+func (e *external) chartGroupKind(ctx context.Context, c *compositiondefinitionsv1alpha1.ChartInfo, cdNamespace string) (schema.GroupKind, error) {
+	pkg, dir, err := chart.ChartInfoFromSpec(ctx, e.mgmtDynamic, c, cdNamespace)
 	if err != nil {
 		return schema.GroupKind{}, err
 	}
@@ -294,7 +294,7 @@ func (e *external) chartGroupKind(ctx context.Context, c *compositiondefinitions
 
 // kindResolver maps a chart reference to the Kind it generates. Injected so the decision below is
 // a pure function of the definitions plus this one lookup.
-type kindResolver func(ctx context.Context, c *compositiondefinitionsv1alpha1.ChartInfo) (schema.GroupKind, error)
+type kindResolver func(ctx context.Context, c *compositiondefinitionsv1alpha1.ChartInfo, cdNamespace string) (schema.GroupKind, error)
 
 // referencesKind is the decision behind kindReferencedElsewhere, separated from the listing so it
 // can be exercised over a definition population directly. resolve is called only for a definition
@@ -335,7 +335,7 @@ func referencesKind(ctx context.Context, self *compositiondefinitionsv1alpha1.Co
 			return keepReason{keep: true, who: who, why: "spec"}, nil
 		}
 
-		cgk, err := resolve(ctx, cd.Spec.Chart)
+		cgk, err := resolve(ctx, cd.Spec.Chart, cd.GetNamespace())
 		if err != nil {
 			// Unreadable, and specOfKind above already said its chart is not one of gk's. gk
 			// always HAS a known chart — self's own, added above, since self generates gk — so

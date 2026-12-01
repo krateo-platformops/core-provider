@@ -151,6 +151,62 @@ spec:
                   checked.
                 format: date-time
                 type: string
+              projectedCredentials:
+                description: |-
+                  ProjectedCredentials lists the credential Secrets core-provider projected onto this target and the
+                  CompositionDefinitions using each, written by the same code that sets the ProjectedCredentials
+                  condition, so a consumer (the portal) never parses the condition's message. Absent when the
+                  condition is NoProjectedCredentials, and on a target that never had a credential projected.
+                  Never carries a Secret's data or its keys. When the condition is ProjectedCredentialsUnknown the
+                  copies could not be listed and this holds the last list that could be: read the condition's reason
+                  before this.
+                properties:
+                  count:
+                    description: Count is the number of projected credential Secrets
+                      on the target. It is exact, even when Secrets is capped.
+                    type: integer
+                  secrets:
+                    description: Secrets lists the copies sorted by namespace then
+                      name, capped at 100.
+                    items:
+                      description: ProjectedSecret is one credential Secret copied
+                        onto a target.
+                      properties:
+                        definitions:
+                          description: Definitions are the CompositionDefinitions
+                            using the copy, sorted by namespace then name.
+                          items:
+                            description: ProjectedSecretDefinition names a CompositionDefinition.
+                            properties:
+                              name:
+                                type: string
+                              namespace:
+                                type: string
+                            required:
+                            - name
+                            - namespace
+                            type: object
+                          type: array
+                        name:
+                          description: Name of the Secret on the target.
+                          type: string
+                        namespace:
+                          description: Namespace of the Secret on the target.
+                          type: string
+                      required:
+                      - name
+                      - namespace
+                      type: object
+                    maxItems: 100
+                    type: array
+                  truncated:
+                    description: Truncated is true when Secrets was capped and Count
+                      is larger than its length.
+                    type: boolean
+                required:
+                - count
+                - truncated
+                type: object
               usedBy:
                 description: |-
                   UsedBy names the CompositionDefinitions that target this cluster. It is computed by the

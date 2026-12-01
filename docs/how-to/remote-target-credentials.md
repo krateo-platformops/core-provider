@@ -243,3 +243,26 @@ TokenRequest renewal loop in core-provider. `kubeconfigRef.key` may stay `kubeco
 what triggers the token-form fallback). Rotation on either shape is picked up automatically (the
 Secret is re-read every reconcile and watched); `status.target.kubeconfigSecretResourceVersion`
 records which version the last successful probe used.
+
+## Chart credentials projected onto a target, and deleting the target
+
+A remote definition's chart credential Secret (`spec.chart.credentials.passwordRef`, or
+`pullSecretRef`) is copied to the target so the controller there can pull a private chart. The
+`KubernetesTarget` holds the finalizer `core.krateo.io/projected-credentials` from before the first
+copy is written, because its kubeconfig is the only way to remove the copies later.
+
+Deleting the target is therefore **refused** while copies are live (or cannot be listed because the
+target is unreachable). Its `ProjectedCredentials` condition says why: `ProjectedCredentialsLive`
+lists each copy as `namespace/name (used by <definition namespace>.<name>)`, never a value. Delete or
+retarget the definitions; once the copies are gone the deletion completes by itself.
+
+To delete the target anyway, for instance because the cluster is gone, annotate it with the reason:
+
+```
+kubectl annotate kubernetestarget -n <ns> <name> core.krateo.io/abandon-projected-credentials="cluster decommissioned"
+```
+
+The finalizer is then released, the copies are left on the target, and the `ProjectedCredentials`
+condition (reason `ProjectedCredentialsAbandoned`), a Warning event and the log record your reason and
+which copies were left behind. An empty reason does not count. The reasons are listed in
+[kubernetestarget-reasons.md](../kubernetestarget-reasons.md).
