@@ -504,6 +504,11 @@ type external struct {
 	// removeDanglingRBAC: see Options.RemoveDanglingRBAC.
 	removeDanglingRBAC bool
 
+	// remoteHooks replaces the steps of the remote seed and teardown that need a registry, the chart
+	// getter or the cdc ConfigMap template, so a test can drive seedRemoteTargetIfNeeded and
+	// teardownRemoteSeedIfNeeded. Production leaves it zero (every field then defaults to the real step).
+	remoteHooks remoteSeedHooks
+
 	leases  *leaseClock
 	requeue *memberRequeue
 	// leaseTimings: see Options.LeaseTimings. A controller leaving a pool is waited for by them.
@@ -1895,7 +1900,7 @@ func (e *external) seedRemoteTargetIfNeeded(ctx context.Context, cr *composition
 	if !clusterkube.IsRemote(cr.Spec.Deploy) {
 		return nil
 	}
-	pkgFS, err := chartfs.ForSpec(ctx, e.mgmtDynamic, cr.Spec.Chart)
+	pkgURL, err := e.remoteHooks.packageURLOf(ctx, e.mgmtDynamic, cr.Spec.Chart)
 	if err != nil {
 		return fmt.Errorf("loading chart for remote seed: %w", err)
 	}
@@ -1904,7 +1909,7 @@ func (e *external) seedRemoteTargetIfNeeded(ctx context.Context, cr *composition
 	// unchanged, so it must be reachable FROM the spoke. A cluster-local URL (a management-cluster
 	// Service DNS / localhost / private IP) resolves on the hub but not on the spoke, so the
 	// composition would silently fail. Surface it as a condition instead of projecting it.
-	if pkgURL := pkgFS.PackageURL(); deploy.IsClusterLocalChartURL(pkgURL) {
+	if deploy.IsClusterLocalChartURL(pkgURL) {
 		cond := cdreason.RemoteChartUnreachable.WithMessage(fmt.Sprintf(
 			"chart %q is cluster-local to the management cluster and unreachable from the remote target; "+
 				"publish it to a spoke-reachable registry (public OCI/HTTPS)", pkgURL))
@@ -1915,11 +1920,11 @@ func (e *external) seedRemoteTargetIfNeeded(ctx context.Context, cr *composition
 		return reconciler.ReadyAssessed(fmt.Errorf("remote chart %q is cluster-local and unreachable from the target", pkgURL))
 	}
 
-	if err := deploy.SeedRemoteTarget(ctx, e.kube, e.dynamic, deploy.RemoteSeedOptions{
+	if err := e.remoteHooks.seedTargetFn()(ctx, e.kube, e.dynamic, deploy.RemoteSeedOptions{
 		Namespace:  cr.Namespace,
 		CDName:     cr.Name,
 		Chart:      cr.Spec.Chart,
-		PackageURL: pkgFS.PackageURL(),
+		PackageURL: pkgURL,
 		APIVersion: gvr.GroupVersion().String(),
 		Kind:       gvk.Kind,
 		Resource:   gvr.Resource,
@@ -1931,19 +1936,15 @@ func (e *external) seedRemoteTargetIfNeeded(ctx context.Context, cr *composition
 	// #759 — the cdc on the spoke pulls the chart with spec.chart.credentials.passwordRef read on the
 	// SPOKE, so the credential Secret is projected there (and re-applied when it rotates on the hub:
 	// enqueueForReferencedSecret re-reconciles this definition, and this runs on every Observe).
-	if err := deploy.ProjectChartCredential(ctx, e.mgmtDynamic, e.dynamic, cr.Spec.Chart); err != nil {
+	if err := e.remoteHooks.projectCredentialFn()(ctx, e.mgmtDynamic, e.dynamic, cr.Spec.Chart); err != nil {
 		return fmt.Errorf("projecting chart credential to remote target: %w", err)
 	}
 
 	// Inc 2 — project the chart-inspector so the projected cdc's URL_CHART_INSPECTOR (a management-
 	// cluster Service DNS baked into its ConfigMap) resolves on the spoke. Coordinates come from the
 	// same cdc-configmap template core-provider uses to wire every cdc, so no new config is needed.
-	coords, err := deploy.ChartInspectorCoordsFromConfigmapTemplate(CDCtemplateConfigmapPath)
-	if err != nil {
-		return fmt.Errorf("resolving chart-inspector coordinates for remote seed: %w", err)
-	}
-	if err := deploy.ProjectChartInspector(ctx, e.mgmt, e.kube, e.dynamic, coords); err != nil {
-		return fmt.Errorf("projecting chart-inspector to remote target: %w", err)
+	if err := e.remoteHooks.doProjectInspector(ctx, e.mgmt, e.kube, e.dynamic); err != nil {
+		return err
 	}
 	return nil
 }
@@ -1956,17 +1957,81 @@ func (e *external) teardownRemoteSeedIfNeeded(ctx context.Context, cr *compositi
 	if !clusterkube.IsRemote(cr.Spec.Deploy) {
 		return nil
 	}
+	// #759 — before the own shadow goes: the credential is kept while another shadow still names it.
+	if err := e.remoteHooks.deleteCredentialFn()(ctx, e.dynamic, cr.Namespace, cr.Name, cr.Spec.Chart); err != nil {
+		return fmt.Errorf("removing projected chart credential: %w", err)
+	}
+	return e.remoteHooks.doTeardownSeed(ctx, e.kube, e.dynamic, cr.Namespace, cr.Name)
+}
+
+// remoteSeedHooks: see external.remoteHooks. A nil field is the real step.
+type remoteSeedHooks struct {
+	packageURL        func(ctx context.Context, hub dynamic.Interface, chart *compositiondefinitionsv1alpha1.ChartInfo) (string, error)
+	seedTarget        func(ctx context.Context, kube client.Client, dyn dynamic.Interface, opts deploy.RemoteSeedOptions) error
+	projectCredential func(ctx context.Context, hub, spoke dynamic.Interface, chart *compositiondefinitionsv1alpha1.ChartInfo) error
+	projectInspector  func(ctx context.Context, mgmt, kube client.Client, dyn dynamic.Interface) error
+	deleteCredential  func(ctx context.Context, spoke dynamic.Interface, namespace, cdName string, chart *compositiondefinitionsv1alpha1.ChartInfo) error
+	teardownSeed      func(ctx context.Context, kube client.Client, dyn dynamic.Interface, namespace, cdName string) error
+}
+
+func (h remoteSeedHooks) packageURLOf(ctx context.Context, hub dynamic.Interface, chart *compositiondefinitionsv1alpha1.ChartInfo) (string, error) {
+	if h.packageURL != nil {
+		return h.packageURL(ctx, hub, chart)
+	}
+	pkgFS, err := chartfs.ForSpec(ctx, hub, chart)
+	if err != nil {
+		return "", err
+	}
+	return pkgFS.PackageURL(), nil
+}
+
+func (h remoteSeedHooks) seedTargetFn() func(context.Context, client.Client, dynamic.Interface, deploy.RemoteSeedOptions) error {
+	if h.seedTarget != nil {
+		return h.seedTarget
+	}
+	return deploy.SeedRemoteTarget
+}
+
+func (h remoteSeedHooks) projectCredentialFn() func(context.Context, dynamic.Interface, dynamic.Interface, *compositiondefinitionsv1alpha1.ChartInfo) error {
+	if h.projectCredential != nil {
+		return h.projectCredential
+	}
+	return deploy.ProjectChartCredential
+}
+
+func (h remoteSeedHooks) deleteCredentialFn() func(context.Context, dynamic.Interface, string, string, *compositiondefinitionsv1alpha1.ChartInfo) error {
+	if h.deleteCredential != nil {
+		return h.deleteCredential
+	}
+	return deploy.DeleteProjectedChartCredential
+}
+
+func (h remoteSeedHooks) doProjectInspector(ctx context.Context, mgmt, kube client.Client, dyn dynamic.Interface) error {
+	if h.projectInspector != nil {
+		return h.projectInspector(ctx, mgmt, kube, dyn)
+	}
+	// Inc 2 coordinates come from the same cdc-configmap template core-provider uses to wire every cdc.
+	coords, err := deploy.ChartInspectorCoordsFromConfigmapTemplate(CDCtemplateConfigmapPath)
+	if err != nil {
+		return fmt.Errorf("resolving chart-inspector coordinates for remote seed: %w", err)
+	}
+	if err := deploy.ProjectChartInspector(ctx, mgmt, kube, dyn, coords); err != nil {
+		return fmt.Errorf("projecting chart-inspector to remote target: %w", err)
+	}
+	return nil
+}
+
+func (h remoteSeedHooks) doTeardownSeed(ctx context.Context, kube client.Client, dyn dynamic.Interface, namespace, cdName string) error {
+	if h.teardownSeed != nil {
+		return h.teardownSeed(ctx, kube, dyn, namespace, cdName)
+	}
 	coords, err := deploy.ChartInspectorCoordsFromConfigmapTemplate(CDCtemplateConfigmapPath)
 	if err != nil {
 		return fmt.Errorf("resolving chart-inspector coordinates for remote teardown: %w", err)
 	}
-	// #759 — before the own shadow goes: the credential is kept while another shadow still names it.
-	if err := deploy.DeleteProjectedChartCredential(ctx, e.dynamic, cr.Namespace, cr.Name, cr.Spec.Chart); err != nil {
-		return fmt.Errorf("removing projected chart credential: %w", err)
-	}
-	if err := deploy.TeardownRemoteSeed(ctx, e.kube, e.dynamic, deploy.RemoteSeedTeardownOptions{
-		Namespace:      cr.Namespace,
-		CDName:         cr.Name,
+	if err := deploy.TeardownRemoteSeed(ctx, kube, dyn, deploy.RemoteSeedTeardownOptions{
+		Namespace:      namespace,
+		CDName:         cdName,
 		ChartInspector: coords,
 	}); err != nil {
 		return fmt.Errorf("tearing down remote seed: %w", err)
