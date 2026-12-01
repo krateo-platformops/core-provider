@@ -94,9 +94,21 @@ strings are authn's and not listed one by one.
 |---|---|---|---|---|---|---|
 `)
 	for _, r := range conditionreason.Table() {
-		fmt.Fprintf(&b, "| %s | `%s` | %s | %s | %s | %s | %s |\n", r.Type(), r, r.Status(), r.Writer(), verdictOf(t, r), renderClearance(t, r), r.Meaning())
+		b.WriteString(mdRow(fmt.Sprint(r.Type()), "`"+r.String()+"`", fmt.Sprint(r.Status()), fmt.Sprint(r.Writer()), verdictOf(t, r), renderClearance(t, r), r.Meaning()))
 	}
 	return b.String()
+}
+
+// mdRow is one markdown table row. A `|` in a cell would end the cell, so it is written `\|` in EVERY
+// cell: a meaning like "number|string" otherwise gives the row one cell too many, which a parser that
+// checks the column count refuses for the whole table and GitHub renders broken (#776). The JSON
+// rendering is not affected and keeps the text as it is.
+func mdRow(cells ...string) string {
+	out := make([]string, len(cells))
+	for i, c := range cells {
+		out[i] = strings.ReplaceAll(c, "|", `\|`)
+	}
+	return "| " + strings.Join(out, " | ") + " |\n"
 }
 
 // verdictOf is the table's parent-verdict cell: the rollup's reading on a Ready row, "—" elsewhere

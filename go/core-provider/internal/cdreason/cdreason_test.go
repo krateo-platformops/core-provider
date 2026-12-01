@@ -65,9 +65,21 @@ written by the managed reconciler on the same objects. The set is CLOSED.
 |---|---|---|---|---|---|
 `)
 	for _, r := range Table() {
-		fmt.Fprintf(&b, "| %s | `%s` | %s | %s | %s | %s |\n", r.Type(), r, r.Status(), r.Writer(), r.ParentVerdict(), r.Meaning())
+		b.WriteString(mdRow(string(r.Type()), "`"+r.String()+"`", string(r.Status()), string(r.Writer()), string(r.ParentVerdict()), r.Meaning()))
 	}
 	return b.String()
+}
+
+// mdRow is one markdown table row. A `|` in a cell would end the cell, so it is written `\|` in EVERY
+// cell: a meaning like "number|string" otherwise gives the row one cell too many, which a parser that
+// checks the column count refuses for the whole table and GitHub renders broken (#776). The JSON
+// rendering is not affected and keeps the text as it is.
+func mdRow(cells ...string) string {
+	out := make([]string, len(cells))
+	for i, c := range cells {
+		out[i] = strings.ReplaceAll(c, "|", `\|`)
+	}
+	return "| " + strings.Join(out, " | ") + " |\n"
 }
 
 // The rendered table is committed, and stale is a failure: a reason added, removed, re-statused or
