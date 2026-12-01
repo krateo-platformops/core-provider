@@ -40,7 +40,7 @@ func TestUnevaluatedCauseOfEachPath(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			got := classifyChildEval(c.group, c.obj)
+			got := classifyChildEval(c.group, c.obj, false)
 			if got.state != c.wantState || got.cause != c.wantCause {
 				t.Fatalf("state=%d cause=%q, want state=%d cause=%q", got.state, got.cause, c.wantState, c.wantCause)
 			}

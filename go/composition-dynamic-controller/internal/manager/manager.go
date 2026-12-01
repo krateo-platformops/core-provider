@@ -26,6 +26,7 @@ import (
 	"github.com/krateo-platformops/composition-dynamic-controller/internal/metrics"
 	"github.com/krateo-platformops/composition-dynamic-controller/internal/ownership"
 	"github.com/krateo-platformops/composition-dynamic-controller/internal/tools/archive"
+	"github.com/krateo-platformops/composition-dynamic-controller/internal/tools/dynamic"
 	"github.com/krateo-platformops/composition-dynamic-controller/internal/writtenby"
 	"github.com/krateo-platformops/composition-dynamic-controller/pkg/meta"
 	"github.com/krateo-platformops/plumbing/kubeutil/event"
@@ -57,6 +58,8 @@ type Process struct {
 	PackageInfoGetter archive.Getter
 	EventRecorder     event.APIRecorder
 	Mapper            apimeta.RESTMapper
+	// CRDs is the CRD watch's cache (nil-safe): which CRDs rest-dynamic-controller generated (#751).
+	CRDs              *dynamic.CRDIndex
 	ChartInspectorURL string
 	SAName            string
 	SANamespace       string
@@ -154,6 +157,7 @@ func (p Process) handlerOptions(m Member, audit *auditrec.Recorder, mx *metrics.
 		SaNamespace:        p.SANamespace,
 		SafeReleaseName:    p.SafeReleaseName,
 		Mapper:             p.Mapper,
+		CRDs:               p.CRDs,
 		StatusDataTemplate: m.StatusDataTemplate,
 		APIResolver:        m.APIResolver,
 		Audit:              audit,

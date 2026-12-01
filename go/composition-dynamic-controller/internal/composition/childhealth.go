@@ -140,7 +140,7 @@ func thirdPartyKindReady(group string, obj *unstructured.Unstructured, conds []a
 
 // classifyChild is classifyChildEval's state.
 func classifyChild(group string, obj *unstructured.Unstructured) childState {
-	return classifyChildEval(group, obj).state
+	return classifyChildEval(group, obj, false).state
 }
 
 // childHealth is childEvalOf's state.
@@ -811,7 +811,7 @@ func (h *handler) childEvalOf(ctx context.Context, dyn dynamic.Interface, ref ma
 
 	if obj := reads.lookup(gvr, namespace, name); obj != nil {
 		reads.countReused()
-		return classifyChildEval(gv.Group, obj)
+		return classifyChildEval(gv.Group, obj, h.crds.OwnedByRestDefinition(gv.Group, resource))
 	}
 	reads.countGotten()
 
@@ -844,14 +844,19 @@ func (h *handler) childEvalOf(ctx context.Context, dyn dynamic.Interface, ref ma
 		xcontext.Logger(ctx).Debug("child health: unreadable, counting healthy", "child", childID(ref), "error", err.Error())
 		return is(childHealthy)
 	}
-	return classifyChildEval(gv.Group, obj)
+	return classifyChildEval(gv.Group, obj, h.crds.OwnedByRestDefinition(gv.Group, resource))
 }
 
 // classifyChildEval maps a live child to a health state with conservative, per-class predicates.
 // Anything not explicitly modeled is existence-only (present == healthy).
-func classifyChildEval(group string, obj *unstructured.Unstructured) childEval {
+//
+// restOwned is true when the child's CRD carries krateo.io/owned-by-restdefinition (#751): a kind
+// rest-dynamic-controller generated is a Krateo kind whatever its API group, because a
+// RestDefinition's spec.resourceGroup is free-form (two on krateo-057 are *.example.io) and the
+// suffix alone would send it to thirdPartyEval, skipping every Krateo reason arm.
+func classifyChildEval(group string, obj *unstructured.Unstructured, restOwned bool) childEval {
 	switch {
-	case strings.HasSuffix(group, "krateo.io"):
+	case strings.HasSuffix(group, "krateo.io") || restOwned:
 		return krateoEval(obj) // Krateo CRs (incl. child Compositions/CompositionDefinitions)
 	// Dispatch on group AND KIND, never on group alone (#256). Dispatching on group alone is how the
 	// CronJob wedge happened: batch/v1 sent a CronJob to jobReady, where both branches are
