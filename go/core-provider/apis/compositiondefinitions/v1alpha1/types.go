@@ -414,12 +414,49 @@ type KubernetesTargetStatus struct {
 	// LastProbeTime is when the target's reachability was last checked.
 	// +optional
 	LastProbeTime *metav1.Time `json:"lastProbeTime,omitempty"`
+
+	// UsedBy names the CompositionDefinitions that target this cluster. It is computed by the
+	// KubernetesTarget reconciler, the only writer of this status (docs/design/placement-status.md,
+	// section 4). Absent until the first reconcile that computed it; once present, a definitionCount
+	// of 0 means no CompositionDefinition in this namespace references the target.
+	// +optional
+	UsedBy *KubernetesTargetUsage `json:"usedBy,omitempty"`
+}
+
+// MaxUsedByDefinitions caps KubernetesTargetUsage.Definitions. The count stays exact past the cap.
+const MaxUsedByDefinitions = 100
+
+// KubernetesTargetUsage is the set of CompositionDefinitions whose spec.deploy.targetRef names a
+// KubernetesTarget. Compositions are not counted (docs/design/placement-status.md, Q4).
+type KubernetesTargetUsage struct {
+	// DefinitionCount is the number of CompositionDefinitions in the target's namespace whose
+	// spec.deploy.targetRef.name equals the target's name. It is exact, even when Definitions is capped.
+	DefinitionCount int `json:"definitionCount"`
+
+	// Definitions lists those CompositionDefinitions sorted by name, capped at 100. They are in the
+	// target's own namespace, because a targetRef resolves in the referencing object's namespace.
+	// +optional
+	// +kubebuilder:validation:MaxItems=100
+	Definitions []UsedByDefinition `json:"definitions,omitempty"`
+
+	// Truncated is true when Definitions was capped and DefinitionCount is larger than its length.
+	Truncated bool `json:"truncated"`
+
+	// ObservedAt is when the set was computed.
+	ObservedAt metav1.Time `json:"observedAt"`
+}
+
+// UsedByDefinition names one CompositionDefinition that targets a KubernetesTarget.
+type UsedByDefinition struct {
+	// Name of the CompositionDefinition, in the KubernetesTarget's namespace.
+	Name string `json:"name"`
 }
 
 //+kubebuilder:object:root=true
 //+kubebuilder:subresource:status
 //+kubebuilder:resource:scope=Namespaced,categories={krateo,core}
 //+kubebuilder:printcolumn:name="CONNECTION",type="string",JSONPath=".status.connectionStatus"
+//+kubebuilder:printcolumn:name="USED-BY",type="integer",JSONPath=".status.usedBy.definitionCount"
 //+kubebuilder:printcolumn:name="VERSION",type="string",JSONPath=".status.version"
 //+kubebuilder:printcolumn:name="AGE",type="date",JSONPath=".metadata.creationTimestamp"
 

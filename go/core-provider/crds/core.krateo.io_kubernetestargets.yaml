@@ -21,6 +21,9 @@ spec:
     - jsonPath: .status.connectionStatus
       name: CONNECTION
       type: string
+    - jsonPath: .status.usedBy.definitionCount
+      name: USED-BY
+      type: integer
     - jsonPath: .status.version
       name: VERSION
       type: string
@@ -148,6 +151,48 @@ spec:
                   checked.
                 format: date-time
                 type: string
+              usedBy:
+                description: |-
+                  UsedBy names the CompositionDefinitions that target this cluster. It is computed by the
+                  KubernetesTarget reconciler, the only writer of this status (docs/design/placement-status.md,
+                  section 4). Absent until the first reconcile that computed it; once present, a definitionCount
+                  of 0 means no CompositionDefinition in this namespace references the target.
+                properties:
+                  definitionCount:
+                    description: |-
+                      DefinitionCount is the number of CompositionDefinitions in the target's namespace whose
+                      spec.deploy.targetRef.name equals the target's name. It is exact, even when Definitions is capped.
+                    type: integer
+                  definitions:
+                    description: |-
+                      Definitions lists those CompositionDefinitions sorted by name, capped at 100. They are in the
+                      target's own namespace, because a targetRef resolves in the referencing object's namespace.
+                    items:
+                      description: UsedByDefinition names one CompositionDefinition
+                        that targets a KubernetesTarget.
+                      properties:
+                        name:
+                          description: Name of the CompositionDefinition, in the KubernetesTarget's
+                            namespace.
+                          type: string
+                      required:
+                      - name
+                      type: object
+                    maxItems: 100
+                    type: array
+                  observedAt:
+                    description: ObservedAt is when the set was computed.
+                    format: date-time
+                    type: string
+                  truncated:
+                    description: Truncated is true when Definitions was capped and
+                      DefinitionCount is larger than its length.
+                    type: boolean
+                required:
+                - definitionCount
+                - observedAt
+                - truncated
+                type: object
               version:
                 description: Version is the Kubernetes version reported by the target
                   cluster on the last successful probe.
