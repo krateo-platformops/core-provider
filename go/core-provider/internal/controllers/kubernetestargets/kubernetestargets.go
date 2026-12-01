@@ -177,6 +177,11 @@ func (r *Reconciler) Reconcile(ctx context.Context, req reconcile.Request) (reco
 		return r.finalize(ctx, kt)
 	}
 
+	// status.clusterID is the identity of the cluster this probe reached. It is cleared first, so a probe
+	// that cannot read it (a kubeconfig repointed at another cluster, an outage) never leaves the previous
+	// cluster's id on the object: absent means unknown (#769).
+	kt.Status.ClusterID = ""
+
 	// Probe: build remote clients from the target's kubeconfig Secret and query its discovery API.
 	// The KubernetesTarget is namespaced, so it resolves in its own namespace.
 	dt := &compositiondefinitionsv1alpha1.DeploymentTarget{
@@ -230,6 +235,7 @@ func (r *Reconciler) Reconcile(ctx context.Context, req reconcile.Request) (reco
 		r.ownershipUnknown(kt, "the target's kube-system Namespace has no UID", nil)
 		return r.record(ctx, kt, targetreason.Unreachable, "the target's kube-system Namespace has no UID, so it cannot be told from the hub", ver, clients.SecretResourceVersion)
 	}
+	kt.Status.ClusterID = string(ns.UID)
 	if string(ns.UID) == hubID {
 		r.ownershipUnknown(kt, "the target is the hub cluster, so nothing is seeded on it and ownership is not assessed", nil)
 		return r.record(ctx, kt, targetreason.TargetIsHub,

@@ -22,7 +22,6 @@ import (
 	deployment "github.com/krateo-platformops/core-provider/internal/tools/deployment"
 	kubecli "github.com/krateo-platformops/core-provider/internal/tools/kube"
 	"github.com/krateo-platformops/core-provider/internal/tools/objects"
-	"github.com/krateo-platformops/core-provider/pkg/pullsecret"
 	hasher "github.com/krateo-platformops/plumbing/kubeutil/hasher"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -189,6 +188,11 @@ type DeployOptions struct {
 	// a set-but-empty value as "", not as its default, so an empty value would leave it without an
 	// authn to call. The caller always resolves a default.
 	ControllerAuthnURL string
+	// CredentialGrantNeededElsewhere says whether ANOTHER definition still needs the credentials Role and
+	// RoleBinding this one's gate no longer grants (#769). Both are named per Kind+version, so a sibling
+	// on the same placement may share them. Nil, or an error, means "cannot determine", and then nothing
+	// is deleted.
+	CredentialGrantNeededElsewhere func(ctx context.Context) (bool, error)
 	// DryRunServer is used to determine if the deployment should be applied in dry-run mode. This is ignored in lookup mode
 	DryRunServer bool
 	// Controller carries this CompositionDefinition's per-Kind CDC tuning (spec.controller). Nil, or
@@ -502,7 +506,17 @@ func Deploy(ctx context.Context, kube client.Client, opts DeployOptions) (digest
 	credNS, credName, hasCred := opts.Spec.CredentialSecret()
 	// A pullSecretRef in another namespace is granted nothing until its Secret opts in (the same rule the pull
 	// applies): the Role would otherwise let the controller read a Secret the pull refuses to use.
-	hasCred = hasCred && pullSecretGrantAllowed(ctx, opts.hubDyn(), opts.Spec, opts.Namespace)
+	gate := grantAllowed
+	if hasCred {
+		gate = pullSecretGrant(ctx, opts.hubDyn(), opts.Spec, opts.Namespace)
+	}
+	// A denied gate also REMOVES a grant made while the opt-in stood (#769). A dry run only previews.
+	if hasCred && gate == grantDenied && !opts.DryRunServer {
+		if err = revokeCredentialGrant(ctx, opts, namespacedName, sa, credNS, credName); err != nil {
+			return "", err
+		}
+	}
+	hasCred = hasCred && gate == grantAllowed
 	if hasCred {
 		role := rbacv1.Role{}
 		err = objects.CreateK8sObject(&role,
@@ -991,7 +1005,24 @@ func Lookup(ctx context.Context, kube client.Client, opts DeployOptions) (digest
 	credNS, credName, hasCred := opts.Spec.CredentialSecret()
 	// A pullSecretRef in another namespace is granted nothing until its Secret opts in (the same rule the pull
 	// applies): the Role would otherwise let the controller read a Secret the pull refuses to use.
-	hasCred = hasCred && pullSecretGrantAllowed(ctx, opts.hubDyn(), opts.Spec, opts.Namespace)
+	gate := grantAllowed
+	if hasCred {
+		gate = pullSecretGrant(ctx, opts.hubDyn(), opts.Spec, opts.Namespace)
+	}
+	// Deploy (not a dry run) deletes a grant a denied gate leaves behind (#769), so one still standing is
+	// drift: it is hashed, where a revoked-and-removed grant is not, and Observe then runs Update.
+	if hasCred && gate == grantDenied {
+		stale, serr := staleCredentialGrant(ctx, opts, namespacedName, sa, credNS, credName)
+		if serr != nil {
+			return "", serr
+		}
+		for _, o := range stale {
+			if err = hsh.SumHash("stale-credential-grant", o.kind, o.obj.GetNamespace(), o.obj.GetName()); err != nil {
+				return "", fmt.Errorf("error hashing stale credential grant: %v", err)
+			}
+		}
+	}
+	hasCred = hasCred && gate == grantAllowed
 	if hasCred {
 		role := rbacv1.Role{}
 		err = objects.CreateK8sObject(&role, opts.GVR, getCDCrbacNN(types.NamespacedName{Namespace: credNS, Name: namespacedName.Name}), filepath.Join(opts.RBACFolderPath, "secret-role.yaml"), secretRoleValues(credName)...)
@@ -1334,24 +1365,4 @@ func (o DeployOptions) hubDyn() dynamic.Interface {
 		return o.HubDynClient
 	}
 	return o.DynClient
-}
-
-// pullSecretGrantAllowed reports whether the controller may be granted read of the credential Secret a
-// definition of cdNamespace names. Always true for passwordRef (unchanged, #762) and for a pullSecretRef
-// in the definition's own namespace. For a pullSecretRef in another namespace it is true only when the
-// Secret lists cdNamespace in pullsecret.AllowedNamespacesAnnotation; a Secret that cannot be read grants
-// nothing ("could not determine" never widens access).
-func pullSecretGrantAllowed(ctx context.Context, hub dynamic.Interface, spec *definitionsv1alpha1.ChartInfo, cdNamespace string) bool {
-	if spec == nil || spec.Credentials == nil || spec.Credentials.PullSecretRef == nil {
-		return true
-	}
-	r := spec.Credentials.PullSecretRef
-	if r.Namespace == cdNamespace {
-		return true
-	}
-	u, err := hub.Resource(secretGVR).Namespace(r.Namespace).Get(ctx, r.Name, metav1.GetOptions{})
-	if err != nil {
-		return false
-	}
-	return pullsecret.AllowedIn(r.Namespace, cdNamespace, u.GetAnnotations())
 }

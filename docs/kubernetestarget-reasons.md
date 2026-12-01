@@ -19,6 +19,10 @@ a target's `Ready` carries exactly one of these.
 - **connectionStatus** is the value `status.connectionStatus` takes with the reason. It means connectivity
   only: `Healthy` says the target's API answered, `Down` that it did not or refused the credential.
 - `status.version` is written whenever the target answered, including `VersionTooOld`.
+- `status.clusterID` is the target CLUSTER's identity (the UID of its kube-system Namespace), written by every probe
+  that reads it (including `TargetIsHub`) and cleared by a probe that does not: absent means unknown, never "another
+  cluster". Two targets, in whatever namespaces, with the same clusterID are the same cluster. core-provider reads it to
+  decide which remote definitions share the credentials Role on one cluster (#769). It moves no condition.
 - A `Down` target is re-probed every 30s, a `Healthy` one every 2m (`VersionTooOld` included).
 - The version floor is 1.36, the `kubeVersion` of helm/target-chart.
 - `status.projectedCredentials` is the same information as the `ProjectedCredentials` condition, structured, written by
