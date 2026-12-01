@@ -41,6 +41,9 @@ func baselineStatusWrites() map[string]any {
 		"installRecovery": map[string]any{"kind": "Retried", "lastAt": "2026-11-23T21:00:00Z", "count": int64(2), "reason": "Failed", "message": "the first install failed (revision 1)", "revision": int64(1)},
 		// The binary that made the last status write (#669): the cdc stamps it on every status write.
 		"writtenBy": map[string]any{"name": "composition-dynamic-controller", "version": "2.13.135", "commit": "0123abcd"},
+		// docs/design/placement-status.md: written by core-provider's compositionmirror, not the cdc, but
+		// it rides the same pruning rule: undeclared, the apiserver drops every write of it.
+		"placement": map[string]any{"mode": "Remote", "target": "spoke", "state": "Placed", "lastMirroredAt": "2026-12-01T10:00:00Z", "observedGeneration": int64(3)},
 	}
 }
 

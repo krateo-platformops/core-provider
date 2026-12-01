@@ -185,6 +185,41 @@
         }
       }
     },
+    "placement": {
+      "type": "object",
+      "description": "Where this composition runs and whether that is current, written ONLY by core-provider's compositionmirror as a merge patch of this key (docs/design/placement-status.md). Present on the hub Composition of a remote CompositionDefinition. Absent means no information (a CRD that predates this field prunes it, or no pass has run), never 'fine'. The mirror copies the spoke's status onto the hub but preserves this key, and a spoke status that carries one cannot overwrite it.",
+      "properties": {
+        "mode": {
+          "type": "string",
+          "enum": ["Local", "Remote"],
+          "description": "Where the CompositionDefinition deploys. Remote for every value written today."
+        },
+        "target": {
+          "type": "string",
+          "description": "The KubernetesTarget this composition resolved to: its krateo.io/target annotation, else the definition's default."
+        },
+        "state": {
+          "type": "string",
+          "enum": ["Placed", "Pending", "TargetNotSeeded", "TargetNotFound", "TargetUnreachable", "MirrorFailing", "AnnotationIgnored"],
+          "description": "Why the composition is or is not placed. Closed set: Placed (mirrored down and the spoke status read back), Pending (not yet mirrored), TargetNotSeeded (the spoke does not serve this Kind), TargetNotFound (the named KubernetesTarget does not exist), TargetUnreachable (no client for the target, or the spoke does not answer), MirrorFailing (the spoke answers but refuses or fails a read or write), AnnotationIgnored (a local definition's composition carries krateo.io/target, which nothing reads). Treat an unrecognised value as unknown, not healthy."
+        },
+        "message": {
+          "type": "string",
+          "maxLength": 512,
+          "description": "Human text for a state other than Placed: the error, truncated. Absent for Placed."
+        },
+        "lastMirroredAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "The last pass in which the composition was mirrored down and the spoke status read back successfully. Refreshed on a change and on a 5 minute heartbeat, so it lags by up to 5 minutes by construction; a Placed composition is stale after 15. Kept across a failing state, so it names when it last worked. Absent until the first success."
+        },
+        "observedGeneration": {
+          "type": "integer",
+          "format": "int64",
+          "description": "The metadata.generation of the composition this placement was computed for."
+        }
+      }
+    },
     "writtenBy": {
       "type": "object",
       "description": "The binary that made this composition's last status write (core-provider#669). name is composition-dynamic-controller, whose conditions are listed in docs/ready-reasons.json; version is the core-provider repository tag to read that table at (dev on a build that was not stamped). It names the LAST status write only: a condition that write did not rewrite can still carry an earlier binary's text. On a remote composition's hub copy it is the spoke controller's, copied with the rest of the status. NO DEFAULT: absent means the last status write came from a controller older than this field (or a CRD that predates it, which prunes it).",
