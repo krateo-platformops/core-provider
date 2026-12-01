@@ -39,7 +39,12 @@ see the history note in `helm/core-provider/values.yaml`).
    cd ../core-provider
    RELEASE_TAG=X.Y.Z UPDATE_READY_REASONS=1 go test -tags releasegate ./internal/cdreason/ -run '^TestReasonTablesAreReleaseReady$'
    UPDATE_READY_REASONS=1 go test ./internal/cdreason/ -run TestCDReadyReasonTableIsCurrent
+   RELEASE_TAG=X.Y.Z UPDATE_READY_REASONS=1 go test -tags releasegate ./internal/targetreason/ -run '^TestReasonTablesAreReleaseReady$'
+   UPDATE_READY_REASONS=1 go test ./internal/targetreason/ -run TestKubernetesTargetReasonTableIsCurrent
    ```
+
+   The last pair does the same for the KubernetesTarget reachability reasons
+   (`docs/kubernetestarget-reasons.{md,json}`, registry `internal/targetreason`).
 
    The first command of each pair rewrites every `Since: Unreleased` (and `RemovedIn:
    Unreleased`) in the registry to `X.Y.Z` and appends the newly released reasons to

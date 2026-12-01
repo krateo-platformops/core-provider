@@ -67,7 +67,7 @@ func TestEveryRESTActionCauseIsRegistered(t *testing.T) {
 // #568 child 5: a condition of any type is built only here, so the registered set is the whole set.
 // Outside internal/cdreason, a provider-runtime Condition composite literal with fields, or an
 // assignment to a condition's Reason, is refused. An empty Condition{} (a zero return) is allowed.
-// Scope as TestNoReadyConditionBuiltOutsideCdreason (kubernetestargets has its own kind). CONTROL:
+// Scope as TestNoReadyConditionBuiltOutsideCdreason (kubernetestargets has its own kind, registered in internal/targetreason, which is skipped too). CONTROL:
 // the detector must find this package's own constructions.
 func TestNoRegisteredConditionBuiltOutsideCdreason(t *testing.T) {
 	root := "../.."
@@ -82,7 +82,7 @@ func TestNoRegisteredConditionBuiltOutsideCdreason(t *testing.T) {
 		rel = filepath.ToSlash(rel)
 		if d.IsDir() {
 			if name := d.Name(); name == "vendor" || name == "testdata" || (strings.HasPrefix(name, ".") && path != root) ||
-				rel == "internal/controllers/kubernetestargets" {
+				rel == "internal/controllers/kubernetestargets" || rel == "internal/targetreason" {
 				return filepath.SkipDir
 			}
 			return nil
