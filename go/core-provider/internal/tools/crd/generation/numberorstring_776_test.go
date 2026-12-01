@@ -114,7 +114,11 @@ func TestNumberOrStringPaths(t *testing.T) {
 	  "int":{"oneOf":[{"type":"integer"},{"type":"string"}]},
 	  "three":{"oneOf":[{"type":"number"},{"type":"string"},{"type":"boolean"}]},
 	  "wide":{"oneOf":[{"type":"number","minimum":1},{"type":"string"}]},
-	  "9bad":{"oneOf":[{"type":"number"},{"type":"string"}]}
+	  "9bad":{"oneOf":[{"type":"number"},{"type":"string"}]},
+	  "a__b":{"oneOf":[{"type":"number"},{"type":"string"}]},
+	  "x.y/z":{"oneOf":[{"type":"number"},{"type":"string"}]},
+	  "in":{"oneOf":[{"type":"number"},{"type":"string"}]},
+	  "sp ace":{"oneOf":[{"type":"number"},{"type":"string"}]}
 	}}`
 	paths, skipped := NumberOrStringPaths([]byte(s))
 	var got []string
@@ -125,8 +129,10 @@ func TestNumberOrStringPaths(t *testing.T) {
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("paths\n got %v\nwant %v", got, want)
 	}
-	if !reflect.DeepEqual(skipped, []string{"spec.9bad"}) {
-		t.Errorf("skipped = %v, want [spec.9bad] (a name CEL cannot spell is untyped and not policed)", skipped)
+	// A name that needs escaping in CEL is not addressed: measured on a real apiserver, a policy built
+	// with the escaped name is accepted and never fires (see celProp). It is reported instead.
+	if !reflect.DeepEqual(skipped, []string{"spec.9bad", "spec.a__b", "spec.in", "spec.sp ace", "spec.x.y/z"}) {
+		t.Errorf("skipped = %v, want [spec.9bad spec.a__b spec.in spec.sp ace spec.x.y/z]", skipped)
 	}
 }
 
@@ -163,7 +169,6 @@ func TestNumberOrStringValidations_CEL(t *testing.T) {
 		"spec.t must be a number or a string":          "!has(object.spec) || !has(object.spec.t) || " + isNum("object.spec.t"),
 		"spec.alerts[].v must be a number or a string": "!has(object.spec) || !has(object.spec.alerts) || object.spec.alerts.all(e0, !has(e0.v) || " + isNum("e0.v") + ")",
 		"spec.m.* must be a number or a string":        "!has(object.spec) || !has(object.spec.m) || object.spec.m.all(k0, " + isNum("object.spec.m[k0]") + ")",
-		"spec.my-key must be a number or a string":     "!has(object.spec) || !has(object.spec.my__dash__key) || " + isNum("object.spec.my__dash__key"),
 	}
 	for msg, expr := range want {
 		v, ok := got[msg]

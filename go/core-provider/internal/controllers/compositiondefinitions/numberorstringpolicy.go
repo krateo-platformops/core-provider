@@ -20,12 +20,12 @@ import (
 // numberOrStringSpec is what the policy of gvr's version must be for specSchema, the chart's
 // authored spec schema. The paths come from crdutils.NumberOrStringPaths, the walk that goes with the
 // one that untypes the fields.
-func numberOrStringSpec(specSchema []byte, gvr schema.GroupVersionResource) (policy.NumberOrStringSpec, error) {
+func numberOrStringSpec(specSchema []byte, gvr schema.GroupVersionResource) (policy.NumberOrStringSpec, []string, error) {
 	actions, err := policy.ActionsFromEnv()
 	if err != nil {
-		return policy.NumberOrStringSpec{}, err
+		return policy.NumberOrStringSpec{}, nil, err
 	}
-	paths, _ := crdutils.NumberOrStringPaths(specSchema)
+	paths, skipped := crdutils.NumberOrStringPaths(specSchema)
 	return policy.NumberOrStringSpec{
 		CRDName:  gvr.Resource + "." + gvr.Group,
 		Group:    gvr.Group,
@@ -33,16 +33,30 @@ func numberOrStringSpec(specSchema []byte, gvr schema.GroupVersionResource) (pol
 		Resource: gvr.Resource,
 		Paths:    paths,
 		Actions:  actions,
-	}, nil
+	}, skipped, nil
+}
+
+// skippedNote says which number|string fields are untyped and not policed because their names cannot
+// be addressed in CEL, "" when there are none. Never silent: it goes into the condition's message and
+// the log.
+func skippedNote(skipped []string) string {
+	if len(skipped) == 0 {
+		return ""
+	}
+	return fmt.Sprintf("%d field(s) accept any value because their names cannot be addressed in CEL: %s",
+		len(skipped), strings.Join(skipped, ", "))
 }
 
 // ensureNumberOrStringPolicy creates, replaces or removes the policy of gvr's version, then removes
 // the policies of versions the live CRD no longer carries. It runs after the CRD is applied, in the
 // cluster the compositions live in (e.kube).
 func (e *external) ensureNumberOrStringPolicy(ctx context.Context, specSchema []byte, gvr schema.GroupVersionResource) error {
-	spec, err := numberOrStringSpec(specSchema, gvr)
+	spec, skipped, err := numberOrStringSpec(specSchema, gvr)
 	if err != nil {
 		return err
+	}
+	if note := skippedNote(skipped); note != "" {
+		e.log.Info("Some number|string fields are not policed", "crd", spec.CRDName, "version", spec.Version, "detail", note)
 	}
 	if err := policy.EnsureNumberOrString(ctx, e.kube, spec); err != nil {
 		return fmt.Errorf("number|string admission policy: %w", err)
@@ -70,17 +84,21 @@ func (e *external) removeNumberOrStringPolicies(ctx context.Context, gvr schema.
 // observeNumberOrStringPolicy sets the NumberOrStringPolicyChecked condition and reports whether the
 // policy needs writing. The condition is absent for a definition that never had such a field.
 func (e *external) observeNumberOrStringPolicy(ctx context.Context, cr *v1alpha1.CompositionDefinition, specSchema []byte, gvr schema.GroupVersionResource) (needsWrite bool, err error) {
-	spec, err := numberOrStringSpec(specSchema, gvr)
+	spec, skipped, err := numberOrStringSpec(specSchema, gvr)
 	if err != nil {
 		return false, err
 	}
+	note := skippedNote(skipped)
 	had := cr.GetCondition(cdreason.TypeNumberOrStringPolicyChecked).Reason != ""
 	if len(spec.Paths) == 0 {
 		inSync, err := policy.NumberOrStringInSync(ctx, e.kube, spec)
 		if err != nil {
 			return false, err
 		}
-		if had {
+		switch {
+		case note != "":
+			cr.SetConditions(cdreason.NumberOrStringPolicyChecked.WithMessage("no number|string field is policed; " + note))
+		case had:
 			cr.SetConditions(cdreason.NumberOrStringPolicyChecked.WithMessage("the schema has no number|string field"))
 		}
 		return !inSync, nil
@@ -89,11 +107,11 @@ func (e *external) observeNumberOrStringPolicy(ctx context.Context, cr *v1alpha1
 	if err != nil {
 		return false, err
 	}
-	cr.SetConditions(numberOrStringPolicyCondition(ctx, e, spec, inSync))
+	cr.SetConditions(numberOrStringPolicyCondition(ctx, e, spec, inSync, note))
 	return !inSync, nil
 }
 
-func numberOrStringPolicyCondition(ctx context.Context, e *external, spec policy.NumberOrStringSpec, inSync bool) rtv1.Condition {
+func numberOrStringPolicyCondition(ctx context.Context, e *external, spec policy.NumberOrStringSpec, inSync bool, note string) rtv1.Condition {
 	if !inSync {
 		return cdreason.NumberOrStringPolicyNotChecked.WithMessage(fmt.Sprintf(
 			"the admission policy %s is missing or out of date for the %d number|string field(s) of %s; it is written on the next Update",
@@ -108,7 +126,10 @@ func numberOrStringPolicyCondition(ctx context.Context, e *external, spec policy
 			"the apiserver's type check of %s reported: %s",
 			policy.NumberOrStringPolicyName(spec.CRDName, spec.Version), strings.Join(warnings, "; ")))
 	}
-	return cdreason.NumberOrStringPolicyChecked.WithMessage(fmt.Sprintf(
-		"%s checks %d number|string field(s) of %s (validationActions %s)",
-		policy.NumberOrStringPolicyName(spec.CRDName, spec.Version), len(spec.Paths), spec.Version, strings.Join(spec.Actions, ",")))
+	msg := fmt.Sprintf("%s checks %d number|string field(s) of %s (validationActions %s)",
+		policy.NumberOrStringPolicyName(spec.CRDName, spec.Version), len(spec.Paths), spec.Version, strings.Join(spec.Actions, ","))
+	if note != "" {
+		msg += "; " + note
+	}
+	return cdreason.NumberOrStringPolicyChecked.WithMessage(msg)
 }

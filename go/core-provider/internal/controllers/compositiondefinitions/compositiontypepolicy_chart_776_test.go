@@ -23,7 +23,7 @@ func renderCoreConfigMap(t *testing.T, extra map[string]any) (string, error) {
 	}
 	rendered, err := engine.Render(chrt, rv)
 	if err != nil {
-		t.Fatal(err)
+		return "", err // a template `fail`
 	}
 	for name, body := range rendered {
 		if strings.HasSuffix(name, "templates/configmap.yaml") {
@@ -65,5 +65,22 @@ func TestCompositionTypePolicyChartValue(t *testing.T) {
 		if _, err := renderCoreConfigMap(t, extra); err == nil {
 			t.Errorf("%s: the chart's schema accepted it", name)
 		}
+	}
+
+	// The open env map must not set the same key: the render fails and names the typed value.
+	for name, extra := range map[string]map[string]any{
+		"env alone":                  {"env": map[string]any{"COMPOSITION_TYPE_POLICY_ACTIONS": "Warn"}},
+		"env beside the typed value": {"env": map[string]any{"COMPOSITION_TYPE_POLICY_ACTIONS": "Warn"}, "compositionTypePolicy": map[string]any{"actions": "Deny"}},
+	} {
+		_, err := renderCoreConfigMap(t, extra)
+		if err == nil {
+			t.Errorf("%s: the render accepted a duplicate COMPOSITION_TYPE_POLICY_ACTIONS", name)
+		} else if !strings.Contains(err.Error(), "compositionTypePolicy.actions") {
+			t.Errorf("%s: the failure does not name the typed value: %v", name, err)
+		}
+	}
+	// Control: other env keys still render.
+	if body, err := renderCoreConfigMap(t, map[string]any{"env": map[string]any{"CORE_PROVIDER_DEBUG": "true"}}); err != nil || !strings.Contains(body, `CORE_PROVIDER_DEBUG: "true"`) {
+		t.Errorf("an unrelated env key stopped rendering: %v", err)
 	}
 }

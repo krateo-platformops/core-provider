@@ -3,9 +3,10 @@ package generation
 import (
 	"encoding/json"
 	"fmt"
-	"regexp"
 	"sort"
 	"strings"
+
+	apiservercel "k8s.io/apiserver/pkg/cel"
 )
 
 // A values.schema.json field declared as a union of a number and a string (#776) is generated as an
@@ -160,31 +161,19 @@ func isNumberOrString(v any) bool {
 	return false
 }
 
-var celIdent = regexp.MustCompile(`^[a-zA-Z_][a-zA-Z0-9_]*$`)
-
-// celReserved are the words Kubernetes CEL escapes as __word__ in a property name.
-var celReserved = map[string]bool{
-	"true": true, "false": true, "null": true, "in": true, "as": true, "break": true, "const": true,
-	"continue": true, "else": true, "for": true, "function": true, "if": true, "import": true,
-	"let": true, "loop": true, "package": true, "namespace": true, "return": true, "var": true,
-	"void": true, "while": true,
-}
-
-// celProp is how CEL names property name on an object (Kubernetes' escaping: __dash__, __dot__,
-// __slash__, __underscores__, __word__), ok false when no such spelling exists.
+// celProp is how CEL names property name on an object, ok false when it must not be addressed. Only a
+// name that needs no escaping is addressed. Kubernetes' escaping (__dash__, __underscores__, __dot__,
+// __slash__, __{keyword}__) is accepted by the apiserver in a policy, but MEASURED on 1.36 it does not
+// enforce: a bool at spec.my-key, spec.a__b and spec.in was admitted by a policy built with the escaped
+// names (the generated spec is an open object, whose keys CEL does not unescape). A rule that is
+// accepted and never fires is worse than a field reported as not policed, so those are skipped and
+// named (NumberOrStringPaths' skipped, the NumberOrStringPolicyChecked message).
 func celProp(name string) (string, bool) {
-	if celReserved[name] {
-		return "__" + name + "__", true
-	}
-	if strings.Contains(name, "__") {
+	esc, ok := apiservercel.Escape(name)
+	if !ok || esc != name {
 		return "", false
 	}
-	r := strings.NewReplacer("-", "__dash__", ".", "__dot__", "/", "__slash__")
-	esc := r.Replace(name)
-	if !celIdent.MatchString(esc) {
-		return "", false
-	}
-	return esc, true
+	return name, true
 }
 
 // celPath builds the check for one path: true when the field is absent or a number or a string, for

@@ -81,7 +81,12 @@ version is pruned or the definition is deleted. A `{integer, string}` union is a
 To roll out in observe mode, install with `Warn` or `Warn,Audit`, read the warnings and audit events,
 then set `Deny`. The chart passes the value to the controller as `COMPOSITION_TYPE_POLICY_ACTIONS`;
 set the chart value, not the env key (the chart's `env` map is open, so a mistyped key there would be
-accepted and ignored). A policy whose CEL does not type-check is reported on the
+accepted and ignored; setting `COMPOSITION_TYPE_POLICY_ACTIONS` in `env` fails the render). A
+number|string field whose property name needs CEL escaping (a `-`, `.`, `/`, `__`, a reserved word, a
+leading digit or any other character) is untyped and **not policed**: a policy built with the escaped
+name is accepted by the apiserver and never fires, so it is skipped instead, and the
+`NumberOrStringPolicyChecked` message names each such path ("N field(s) accept any value because their
+names cannot be addressed in CEL: ..."). A policy whose CEL does not type-check is reported on the
 CompositionDefinition (condition `NumberOrStringPolicyChecked`).
 
 ## `chartInspector.*`

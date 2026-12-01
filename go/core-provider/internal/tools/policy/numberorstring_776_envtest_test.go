@@ -47,7 +47,10 @@ const schema776 = `{
     }}}}},
     "limits": {"type": "object", "additionalProperties": {"anyOf": [{"type": "number"}, {"type": "string"}]}},
     "port": {"oneOf": [{"type": "integer"}, {"type": "string"}]},
-    "plain": {"type": "string"}
+    "plain": {"type": "string"},
+    "my-key": {"anyOf": [{"type": "number"}, {"type": "string"}]},
+    "a__b": {"anyOf": [{"type": "number"}, {"type": "string"}]},
+    "in": {"anyOf": [{"type": "number"}, {"type": "string"}]}
   }
 }`
 
@@ -136,7 +139,10 @@ func TestNumberOrStringPolicyOnARealApiserverEnvtest(t *testing.T) {
 	}
 
 	// The policy, from the same schema.
-	paths, _ := crdutils.NumberOrStringPaths([]byte(schema776))
+	paths, skipped := crdutils.NumberOrStringPaths([]byte(schema776))
+	if got := strings.Join(skipped, ","); got != "spec.a__b,spec.in,spec.my-key" {
+		t.Fatalf("skipped = %q, want the three names that need CEL escaping", got)
+	}
 	spec := NumberOrStringSpec{CRDName: crd.Name, Group: gvk.Group, Version: gvk.Version, Resource: crd.Spec.Names.Plural, Paths: paths}
 	if err := EnsureNumberOrString(ctx, cl, spec); err != nil {
 		t.Fatalf("the apiserver refused the generated policy: %v", err)
@@ -179,6 +185,13 @@ func TestNumberOrStringPolicyOnARealApiserverEnvtest(t *testing.T) {
 		{"alert threshold []", alert([]any{}), false, "spec.defaultAlerts.alerts[].threshold"},
 		{"map value 0.5 and string", map[string]any{"limits": map[string]any{"a": 0.5, "b": "1Gi"}}, true, ""},
 		{"map value true", map[string]any{"limits": map[string]any{"a": 1, "b": true}}, false, "spec.limits.*"},
+		// Names that need CEL escaping are NOT policed, and said so (skipped, below). MEASURED on this
+		// apiserver: a policy built with the escaped names (my__dash__key, a__underscores__b, __in__)
+		// was accepted and never fired, so addressing them would have been a silent gap; these admit a
+		// bool because nothing checks them, which the condition reports.
+		{"unpoliced (needs escaping) my-key true", map[string]any{"my-key": true}, true, ""},
+		{"unpoliced (needs escaping) a__b true", map[string]any{"a__b": true}, true, ""},
+		{"unpoliced (reserved word) in true", map[string]any{"in": true}, true, ""},
 		{"integer|string control: 8080", map[string]any{"port": int64(8080)}, true, ""},
 		{"integer|string control: 1.5 refused by the CRD", map[string]any{"port": 1.5}, false, ""},
 		{"plain string control: number refused by the CRD", map[string]any{"plain": int64(3)}, false, ""},
