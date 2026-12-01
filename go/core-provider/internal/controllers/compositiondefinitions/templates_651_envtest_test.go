@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	compositiondefinitionsv1alpha1 "github.com/krateo-platformops/core-provider/apis/compositiondefinitions/v1alpha1"
+	rtv1 "github.com/krateo-platformops/provider-runtime/apis/common/v1"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
@@ -103,7 +104,7 @@ func TestEnvtest_651_TeardownWithCredentials(t *testing.T) {
 	}
 	e.charts.add(t, "withcreds", "1.0.0", `{"type":"object"}`)
 	d := e.define(t, "withcreds", "withcreds", func(cd *compositiondefinitionsv1alpha1.CompositionDefinition) {
-		c := &compositiondefinitionsv1alpha1.Credentials{Username: "u"}
+		c := &compositiondefinitionsv1alpha1.Credentials{Username: "u", PasswordRef: &rtv1.SecretKeySelector{}}
 		c.PasswordRef.Namespace, c.PasswordRef.Name, c.PasswordRef.Key = self642CDNS, creds, "password"
 		cd.Spec.Chart.Credentials = c
 	})

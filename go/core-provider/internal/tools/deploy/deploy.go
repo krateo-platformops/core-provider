@@ -22,6 +22,7 @@ import (
 	deployment "github.com/krateo-platformops/core-provider/internal/tools/deployment"
 	kubecli "github.com/krateo-platformops/core-provider/internal/tools/kube"
 	"github.com/krateo-platformops/core-provider/internal/tools/objects"
+	"github.com/krateo-platformops/core-provider/pkg/pullsecret"
 	hasher "github.com/krateo-platformops/plumbing/kubeutil/hasher"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -498,13 +499,17 @@ func Deploy(ctx context.Context, kube client.Client, opts DeployOptions) (digest
 	}
 
 	hsh := hasher.NewFNVObjectHash()
-	if opts.Spec != nil && opts.Spec.Credentials != nil {
+	credNS, credName, hasCred := opts.Spec.CredentialSecret()
+	// A pullSecretRef in another namespace is granted nothing until its Secret opts in (the same rule the pull
+	// applies): the Role would otherwise let the controller read a Secret the pull refuses to use.
+	hasCred = hasCred && pullSecretGrantAllowed(ctx, opts.hubDyn(), opts.Spec, opts.Namespace)
+	if hasCred {
 		role := rbacv1.Role{}
 		err = objects.CreateK8sObject(&role,
 			opts.GVR,
-			getCDCrbacNN(types.NamespacedName{Namespace: opts.Spec.Credentials.PasswordRef.Namespace, Name: namespacedName.Name}),
+			getCDCrbacNN(types.NamespacedName{Namespace: credNS, Name: namespacedName.Name}),
 			filepath.Join(opts.RBACFolderPath, "secret-role.yaml"),
-			secretRoleValues(opts.Spec.Credentials.PasswordRef.Name)...)
+			secretRoleValues(credName)...)
 		if err != nil {
 			log.Error(err, "creating role")
 			return "", err
@@ -525,7 +530,7 @@ func Deploy(ctx context.Context, kube client.Client, opts DeployOptions) (digest
 		rolebinding := rbacv1.RoleBinding{}
 		err := objects.CreateK8sObject(&rolebinding,
 			opts.GVR,
-			getCDCrbacNN(types.NamespacedName{Namespace: opts.Spec.Credentials.PasswordRef.Namespace, Name: namespacedName.Name}),
+			getCDCrbacNN(types.NamespacedName{Namespace: credNS, Name: namespacedName.Name}),
 			filepath.Join(opts.RBACFolderPath, "secret-rolebinding.yaml"),
 			bindingValues(sa.Name, sa.Namespace)...)
 		if err != nil {
@@ -915,11 +920,12 @@ func Undeploy(ctx context.Context, kube client.Client, opts UndeployOptions) err
 	// The credentials Role/RoleBinding live in the Secret's namespace under the shared
 	// {resource}-{apiVersion} name; outside this definition's namespace another definition on the
 	// same version may be using them.
-	keepCredentialsRBAC := opts.keepShared() && opts.Spec != nil && opts.Spec.Credentials != nil &&
-		opts.Spec.Credentials.PasswordRef.Namespace != opts.Namespace
-	if opts.Spec != nil && opts.Spec.Credentials != nil && !keepCredentialsRBAC {
+	credNS, credName, hasCred := opts.Spec.CredentialSecret()
+	keepCredentialsRBAC := opts.keepShared() && hasCred &&
+		credNS != opts.Namespace
+	if hasCred && !keepCredentialsRBAC {
 		role := rbacv1.Role{}
-		err = objects.CreateK8sObject(&role, opts.GVR, getCDCrbacNN(types.NamespacedName{Namespace: opts.Spec.Credentials.PasswordRef.Namespace, Name: namespacedName.Name}), filepath.Join(opts.RBACFolderPath, "secret-role.yaml"), secretRoleValues(opts.Spec.Credentials.PasswordRef.Name)...)
+		err = objects.CreateK8sObject(&role, opts.GVR, getCDCrbacNN(types.NamespacedName{Namespace: credNS, Name: namespacedName.Name}), filepath.Join(opts.RBACFolderPath, "secret-role.yaml"), secretRoleValues(credName)...)
 		if err != nil {
 			log.Error(err, "creating role")
 			return err
@@ -933,7 +939,7 @@ func Undeploy(ctx context.Context, kube client.Client, opts UndeployOptions) err
 		log.Debug("Role successfully uninstalled", "gvr", opts.GVR.String(), "name", role.Name, "namespace", role.Namespace)
 
 		rolebinding := rbacv1.RoleBinding{}
-		err = objects.CreateK8sObject(&rolebinding, opts.GVR, getCDCrbacNN(types.NamespacedName{Namespace: opts.Spec.Credentials.PasswordRef.Namespace, Name: namespacedName.Name}), filepath.Join(opts.RBACFolderPath, "secret-rolebinding.yaml"), bindingValues(sa.Name, sa.Namespace)...)
+		err = objects.CreateK8sObject(&rolebinding, opts.GVR, getCDCrbacNN(types.NamespacedName{Namespace: credNS, Name: namespacedName.Name}), filepath.Join(opts.RBACFolderPath, "secret-rolebinding.yaml"), bindingValues(sa.Name, sa.Namespace)...)
 		if err != nil {
 			log.Error(err, "creating rolebinding")
 			return err
@@ -982,9 +988,13 @@ func Lookup(ctx context.Context, kube client.Client, opts DeployOptions) (digest
 	}
 
 	hsh := hasher.NewFNVObjectHash()
-	if opts.Spec != nil && opts.Spec.Credentials != nil {
+	credNS, credName, hasCred := opts.Spec.CredentialSecret()
+	// A pullSecretRef in another namespace is granted nothing until its Secret opts in (the same rule the pull
+	// applies): the Role would otherwise let the controller read a Secret the pull refuses to use.
+	hasCred = hasCred && pullSecretGrantAllowed(ctx, opts.hubDyn(), opts.Spec, opts.Namespace)
+	if hasCred {
 		role := rbacv1.Role{}
-		err = objects.CreateK8sObject(&role, opts.GVR, getCDCrbacNN(types.NamespacedName{Namespace: opts.Spec.Credentials.PasswordRef.Namespace, Name: namespacedName.Name}), filepath.Join(opts.RBACFolderPath, "secret-role.yaml"), secretRoleValues(opts.Spec.Credentials.PasswordRef.Name)...)
+		err = objects.CreateK8sObject(&role, opts.GVR, getCDCrbacNN(types.NamespacedName{Namespace: credNS, Name: namespacedName.Name}), filepath.Join(opts.RBACFolderPath, "secret-role.yaml"), secretRoleValues(credName)...)
 		if err != nil {
 			log.Error(err, "creating role")
 			return "", err
@@ -1002,7 +1012,7 @@ func Lookup(ctx context.Context, kube client.Client, opts DeployOptions) (digest
 		log.Debug("Role successfully fetched", "gvr", opts.GVR.String(), "name", role.Name, "namespace", role.Namespace, "digest", hsh.GetHash())
 
 		rolebinding := rbacv1.RoleBinding{}
-		err = objects.CreateK8sObject(&rolebinding, opts.GVR, getCDCrbacNN(types.NamespacedName{Namespace: opts.Spec.Credentials.PasswordRef.Namespace, Name: namespacedName.Name}), filepath.Join(opts.RBACFolderPath, "secret-rolebinding.yaml"), bindingValues(sa.Name, sa.Namespace)...)
+		err = objects.CreateK8sObject(&rolebinding, opts.GVR, getCDCrbacNN(types.NamespacedName{Namespace: credNS, Name: namespacedName.Name}), filepath.Join(opts.RBACFolderPath, "secret-rolebinding.yaml"), bindingValues(sa.Name, sa.Namespace)...)
 		if err != nil {
 			log.Error(err, "creating rolebinding")
 			return "", err
@@ -1316,3 +1326,32 @@ func controllerObjectName(controllerNamespace string, gvr schema.GroupVersionRes
 // keepShared reports whether Undeploy must leave the objects shared with another placement or
 // definition. Relocating implies it: a moving controller keeps every shared object.
 func (o UndeployOptions) keepShared() bool { return o.KeepShared || o.Relocating }
+
+// hubDyn is the management cluster's dynamic client: HubDynClient, or DynClient when the definition
+// is local (the two are then the same cluster).
+func (o DeployOptions) hubDyn() dynamic.Interface {
+	if o.HubDynClient != nil {
+		return o.HubDynClient
+	}
+	return o.DynClient
+}
+
+// pullSecretGrantAllowed reports whether the controller may be granted read of the credential Secret a
+// definition of cdNamespace names. Always true for passwordRef (unchanged, #762) and for a pullSecretRef
+// in the definition's own namespace. For a pullSecretRef in another namespace it is true only when the
+// Secret lists cdNamespace in pullsecret.AllowedNamespacesAnnotation; a Secret that cannot be read grants
+// nothing ("could not determine" never widens access).
+func pullSecretGrantAllowed(ctx context.Context, hub dynamic.Interface, spec *definitionsv1alpha1.ChartInfo, cdNamespace string) bool {
+	if spec == nil || spec.Credentials == nil || spec.Credentials.PullSecretRef == nil {
+		return true
+	}
+	r := spec.Credentials.PullSecretRef
+	if r.Namespace == cdNamespace {
+		return true
+	}
+	u, err := hub.Resource(secretGVR).Namespace(r.Namespace).Get(ctx, r.Name, metav1.GetOptions{})
+	if err != nil {
+		return false
+	}
+	return pullsecret.AllowedIn(r.Namespace, cdNamespace, u.GetAnnotations())
+}

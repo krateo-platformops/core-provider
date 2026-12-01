@@ -44,6 +44,7 @@ rules:
       - delete
   - apiGroups:
       - ""
+    # namespaces: also `get` on kube-system, read before any write to tell the target from the hub (#766).
     # namespaces: the seed ensures cr.Namespace (Inc 1) and the chart-inspector namespace (Inc 2)
     # exist on the target before projecting into them. secrets: a projected workload (e.g.
     # chart-inspector) may reference Secrets that Inc 2 projects alongside its ConfigMaps.

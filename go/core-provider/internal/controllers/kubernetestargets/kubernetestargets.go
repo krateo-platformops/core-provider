@@ -20,6 +20,8 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/version"
+	"k8s.io/client-go/dynamic"
+	"k8s.io/client-go/tools/record"
 	"k8s.io/client-go/util/workqueue"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/builder"
@@ -45,6 +47,9 @@ type Options struct {
 	ControllerOptions controller.Options
 	// PollInterval overrides how often a reachable target is re-probed (default 2m).
 	PollInterval time.Duration
+	// ChartInspector resolves where the projected chart-inspector lives (the SeedOwnership scan lists
+	// its objects). Production sets it; nil scans without the chart-inspector set.
+	ChartInspector func() (deploy.ChartInspectorCoords, error)
 }
 
 // Setup wires the reconciler into the manager.
@@ -54,10 +59,12 @@ func Setup(mgr ctrl.Manager, o Options) error {
 		poll = defaultPollInterval
 	}
 	r := &Reconciler{
-		client: mgr.GetClient(),
-		hub:    mgr.GetAPIReader(),
-		log:    o.ControllerOptions.Logger.WithValues("controller", "kubernetestarget"),
-		poll:   poll,
+		client:    mgr.GetClient(),
+		hub:       mgr.GetAPIReader(),
+		log:       o.ControllerOptions.Logger.WithValues("controller", "kubernetestarget"),
+		poll:      poll,
+		inspector: o.ChartInspector,
+		rec:       mgr.GetEventRecorderFor("kubernetestarget"),
 	}
 	return ctrl.NewControllerManagedBy(mgr).
 		For(&compositiondefinitionsv1alpha1.KubernetesTarget{}).
@@ -149,6 +156,13 @@ type Reconciler struct {
 	hub  client.Reader
 	log  logging.Logger
 	poll time.Duration
+	// rec records the event of an abandoned deletion; nil in tests that do not look at events.
+	rec record.EventRecorder
+	// inspector resolves the chart-inspector's coordinates for the SeedOwnership scan; nil scans the CRD
+	// and the shadow definitions only.
+	inspector func() (deploy.ChartInspectorCoords, error)
+	// listCopies lists the credential copies on the target; nil is deploy.ListProjectedCopies.
+	listCopies func(ctx context.Context, spoke dynamic.Interface) ([]deploy.ProjectedCopy, error)
 }
 
 // Reconcile probes the target cluster's API and records reachability, version and the credential
@@ -158,6 +172,9 @@ func (r *Reconciler) Reconcile(ctx context.Context, req reconcile.Request) (reco
 	kt := &compositiondefinitionsv1alpha1.KubernetesTarget{}
 	if err := r.client.Get(ctx, req.NamespacedName, kt); err != nil {
 		return reconcile.Result{}, client.IgnoreNotFound(err)
+	}
+	if kt.DeletionTimestamp != nil {
+		return r.finalize(ctx, kt)
 	}
 
 	// Probe: build remote clients from the target's kubeconfig Secret and query its discovery API.
@@ -170,6 +187,7 @@ func (r *Reconciler) Reconcile(ctx context.Context, req reconcile.Request) (reco
 		// Every error Remote returns is a failure to obtain usable credentials or a client for them
 		// (KubernetesTarget or Secret unreadable, key missing, kubeconfig unparseable, neither Secret
 		// shape present, client construction refused); none involves a call to the target.
+		r.credentialsUnknown(kt, fmt.Sprintf("cannot build target clients: %v", err))
 		return r.record(ctx, kt, targetreason.CredentialsUnreadable, fmt.Sprintf("cannot build target clients: %v", err), nil, "")
 	}
 	ver, err := clients.Clientset.Discovery().ServerVersion()
@@ -181,6 +199,7 @@ func (r *Reconciler) Reconcile(ctx context.Context, req reconcile.Request) (reco
 		if apierrors.IsUnauthorized(err) || apierrors.IsForbidden(err) {
 			reason = targetreason.AuthFailed
 		}
+		r.credentialsUnknown(kt, fmt.Sprintf("target discovery failed: %v", err))
 		return r.record(ctx, kt, reason, fmt.Sprintf("target discovery failed: %v", err), nil, clients.SecretResourceVersion)
 	}
 	// #766 — a target whose server is the hub cluster itself. The answer is read from the target's own
@@ -196,6 +215,7 @@ func (r *Reconciler) Reconcile(ctx context.Context, req reconcile.Request) (reco
 		if apierrors.IsUnauthorized(err) || apierrors.IsForbidden(err) {
 			reason = targetreason.AuthFailed
 		}
+		r.credentialsUnknown(kt, "cannot read the target's kube-system Namespace")
 		return r.record(ctx, kt, reason, fmt.Sprintf("cannot read the target's kube-system Namespace to tell it from the hub: %v", err), ver, clients.SecretResourceVersion)
 	}
 	if string(ns.UID) == "" {
@@ -206,6 +226,8 @@ func (r *Reconciler) Reconcile(ctx context.Context, req reconcile.Request) (reco
 			"the target's server is this hub cluster (same kube-system Namespace UID); remote deploy to the hub is not supported, use a local definition (no spec.deploy.targetRef)",
 			ver, clients.SecretResourceVersion)
 	}
+	r.recordCredentials(ctx, kt, clients.Dynamic)
+	r.recordSeedOwnership(ctx, kt, clients.Dynamic, hubID)
 	if targetreason.TooOld(*ver) {
 		return r.record(ctx, kt, targetreason.VersionTooOld,
 			fmt.Sprintf("target runs Kubernetes %s; a target needs %d.%d or newer", ver.GitVersion, targetreason.MinMajor, targetreason.MinMinor),

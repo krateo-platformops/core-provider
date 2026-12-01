@@ -32,10 +32,21 @@ const (
 	MinMinor = 36
 )
 
-// Reason is one row of the table. Every Ready condition the controller writes is built from one of
-// the values below with Condition.
+// TypeProjectedCredentials is the type of the second condition a KubernetesTarget carries (besides
+// Ready): whether credential Secrets core-provider projected onto the target are still there. Its
+// reasons are separate from Ready's; the set of each type is closed.
+const TypeProjectedCredentials rtv1.ConditionType = "ProjectedCredentials"
+
+// TypeSeedOwnership is the type of the third condition a KubernetesTarget carries: whether every
+// object the remote seed would write on the target is one this hub seeded (#766).
+const TypeSeedOwnership rtv1.ConditionType = "SeedOwnership"
+
+// Reason is one row of the table. Every condition the controller writes is built from one of the
+// values below with Condition.
 type Reason struct {
-	Name       string
+	Name string
+	// Type is the condition type the reason belongs to; empty is Ready.
+	Type       rtv1.ConditionType
 	Status     metav1.ConditionStatus
 	Connection string
 	Meaning    string
@@ -77,17 +88,79 @@ var (
 	}
 )
 
-// Table is every reason, in the order the docs list them.
+// The reasons of the ProjectedCredentials condition (docs/design: a KubernetesTarget's deletion is
+// refused while credential copies core-provider projected onto it are live). They do not touch
+// status.connectionStatus, which is why Connection is empty.
+var (
+	NoProjectedCredentials = Reason{
+		Name: "NoProjectedCredentials", Type: TypeProjectedCredentials, Status: metav1.ConditionTrue,
+		Meaning: "No credential Secret that core-provider projected onto the target is there: the target can be deleted without leaving credentials behind.",
+		Since:   Unreleased,
+	}
+	ProjectedCredentialsLive = Reason{
+		Name: "ProjectedCredentialsLive", Type: TypeProjectedCredentials, Status: metav1.ConditionFalse,
+		Meaning: "Credential Secrets that core-provider projected onto the target are still there (the message lists each as namespace/name with the CompositionDefinitions using it, never a value). While any is, deleting the KubernetesTarget is refused: remove or retarget the definitions, or annotate the target core.krateo.io/abandon-projected-credentials with a reason to leave the copies behind.",
+		Since:   Unreleased,
+	}
+	ProjectedCredentialsUnknown = Reason{
+		Name: "ProjectedCredentialsUnknown", Type: TypeProjectedCredentials, Status: metav1.ConditionUnknown,
+		Meaning: "core-provider could not list the credential copies on the target (it is unreachable, or refused the read), so it cannot tell whether any are left. A deletion of the target is refused until it can, or until the abandon annotation is set.",
+		Since:   Unreleased,
+	}
+	ProjectedCredentialsAbandoned = Reason{
+		Name: "ProjectedCredentialsAbandoned", Type: TypeProjectedCredentials, Status: metav1.ConditionTrue,
+		Meaning: "The target was deleted under the core.krateo.io/abandon-projected-credentials annotation: the message records the operator's reason and which copies (namespace/name) were left on the target, or that they could not be listed.",
+		Since:   Unreleased,
+	}
+)
+
+// The reasons of the SeedOwnership condition (#766). They do not touch status.connectionStatus.
+var (
+	SeedObjectsOwned = Reason{
+		Name: "SeedObjectsOwned", Type: TypeSeedOwnership, Status: metav1.ConditionTrue,
+		Meaning: "Every object the remote seed writes on the target (the compositiondefinitions CRD, the shadow CompositionDefinitions, the chart-inspector set) is either absent or carries core.krateo.io/seeded-by-hub with this hub's id, or no definition deploys to the target.",
+		Since:   Unreleased,
+	}
+	SeedObjectsNotOwned = Reason{
+		Name: "SeedObjectsNotOwned", Type: TypeSeedOwnership, Status: metav1.ConditionFalse,
+		Meaning: "Objects the remote seed would write on the target exist without core.krateo.io/seeded-by-hub set to this hub's id (the message lists each as kind and namespace/name). The seed leaves them as they are and never deletes them. A same-name CompositionDefinition is refused (ErrForeignShadowCD); a foreign compositiondefinitions CRD is used as it is when it can serve the shadow; foreign chart-inspector objects are not updated. An object that an older core-provider seeded is in this list: if you know it is a seed of this hub, adopt it with kubectl label (docs/kubernetestarget-reasons.md).",
+		Since:   Unreleased,
+	}
+)
+
+// SeedOwnershipUnknown is the third SeedOwnership reason: the scan could not run.
+var SeedOwnershipUnknown = Reason{
+	Name: "SeedOwnershipUnknown", Type: TypeSeedOwnership, Status: metav1.ConditionUnknown,
+	Meaning: "core-provider could not tell whether the objects the remote seed writes on the target are its own: it could not list the definitions using the target, resolve where the chart-inspector lives, or read the target's objects. The message says which step failed and why, never any object content. The previous verdict is not kept, because it may no longer be true.",
+	Since:   Unreleased,
+}
+
+// Table is every reason, in the order the docs list them: the Ready reasons, then the
+// ProjectedCredentials reasons.
 func Table() []Reason {
-	return []Reason{Available, CredentialsUnreadable, AuthFailed, Unreachable, VersionTooOld, TargetIsHub}
+	return []Reason{Available, CredentialsUnreadable, AuthFailed, Unreachable, VersionTooOld, TargetIsHub,
+		NoProjectedCredentials, ProjectedCredentialsLive, ProjectedCredentialsUnknown, ProjectedCredentialsAbandoned,
+		SeedObjectsOwned, SeedObjectsNotOwned, SeedOwnershipUnknown}
+}
+
+// TypeName is the condition type the reason is written under.
+func (r Reason) TypeName() string {
+	if r.Type == "" {
+		return string(rtv1.TypeReady)
+	}
+	return string(r.Type)
 }
 
 func (r Reason) String() string { return r.Name }
 
 // Condition is the Ready condition carrying this reason, with msg as its message.
 func (r Reason) Condition(msg string) rtv1.Condition {
+	typ := r.Type
+	if typ == "" {
+		typ = rtv1.TypeReady
+	}
 	return rtv1.Condition{
-		Type:               rtv1.TypeReady,
+		Type:               typ,
 		Status:             r.Status,
 		LastTransitionTime: metav1.Now(),
 		Reason:             rtv1.ConditionReason(r.Name),

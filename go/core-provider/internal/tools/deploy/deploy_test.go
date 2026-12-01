@@ -157,7 +157,7 @@ func TestDeploy(t *testing.T) {
 				Url:                   "https://charts.krateo.io",
 				Credentials: &v1alpha1.Credentials{
 					Username: "admin",
-					PasswordRef: rtv1.SecretKeySelector{
+					PasswordRef: &rtv1.SecretKeySelector{
 						Key: "password",
 						Reference: rtv1.Reference{
 							Name:      "test",
@@ -227,7 +227,7 @@ func TestLookup(t *testing.T) {
 				Url:                   "https://charts.krateo.io",
 				Credentials: &v1alpha1.Credentials{
 					Username: "admin",
-					PasswordRef: rtv1.SecretKeySelector{
+					PasswordRef: &rtv1.SecretKeySelector{
 						Key: "password",
 						Reference: rtv1.Reference{
 							Name:      "test-secret",

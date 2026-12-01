@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	coreprovv1 "github.com/krateo-platformops/core-provider/apis/compositiondefinitions/v1alpha1"
+	"github.com/krateo-platformops/core-provider/pkg/pullsecret"
 	rtv1 "github.com/krateo-platformops/provider-runtime/apis/common/v1"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/errors"
@@ -41,6 +42,15 @@ func (c *Client) GetCompositionDefinition(uid string, namespace string) (*corepr
 		Group:    CompositionDefinitionGroup,
 		Resource: CompositionDefinitionResource,
 	}, uid)
+}
+
+// GetPullSecretCredential resolves spec.chart.credentials.pullSecretRef of a definition living in
+// cdNamespace (exact registry host of chartURL, opt-in cross-namespace, no plain http, no insecure
+// TLS; see core-provider pkg/pullsecret). Its errors carry the host, the Secret and the auths KEYS,
+// never a value.
+func (c *Client) GetPullSecretCredential(ref coreprovv1.PullSecretReference, cdNamespace, chartURL string, insecureSkipVerifyTLS bool) (pullsecret.Credential, error) {
+	return pullsecret.Resolve(context.Background(), c.dynamic,
+		pullsecret.Ref{Name: ref.Name, Namespace: ref.Namespace}, cdNamespace, chartURL, insecureSkipVerifyTLS)
 }
 
 func (c *Client) GetSecret(selector rtv1.SecretKeySelector) (string, error) {

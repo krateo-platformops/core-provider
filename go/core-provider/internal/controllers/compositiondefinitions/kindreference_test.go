@@ -26,7 +26,7 @@ const (
 
 // resolverTo answers every chart with gk and records that it was asked.
 func resolverTo(gk schema.GroupKind, calls *int) kindResolver {
-	return func(context.Context, *compositiondefinitionsv1alpha1.ChartInfo) (schema.GroupKind, error) {
+	return func(context.Context, *compositiondefinitionsv1alpha1.ChartInfo, string) (schema.GroupKind, error) {
 		*calls++
 		return gk, nil
 	}
@@ -35,7 +35,7 @@ func resolverTo(gk schema.GroupKind, calls *int) kindResolver {
 // resolverFailing stands for a chart that cannot be fetched at all — a private registry, an
 // unreachable host, credentials that stopped working.
 func resolverFailing(calls *int) kindResolver {
-	return func(context.Context, *compositiondefinitionsv1alpha1.ChartInfo) (schema.GroupKind, error) {
+	return func(context.Context, *compositiondefinitionsv1alpha1.ChartInfo, string) (schema.GroupKind, error) {
 		*calls++
 		return schema.GroupKind{}, errors.New("pull " + privateURL + ": denied")
 	}
@@ -44,7 +44,7 @@ func resolverFailing(calls *int) kindResolver {
 // resolverForbidden fails the test if it is called at all. It is how the no-fetch guarantees are
 // asserted: the question is whether a fetch HAPPENED, which is behaviour, not a mock's call count.
 func resolverForbidden(t *testing.T) kindResolver {
-	return func(_ context.Context, c *compositiondefinitionsv1alpha1.ChartInfo) (schema.GroupKind, error) {
+	return func(_ context.Context, c *compositiondefinitionsv1alpha1.ChartInfo, _ string) (schema.GroupKind, error) {
 		t.Helper()
 		t.Fatalf("resolved a chart (%v) that should have been decided without a fetch", c)
 		return schema.GroupKind{}, nil

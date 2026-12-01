@@ -24,7 +24,7 @@ func renderMarkdown() string {
 	b.WriteString(`---
 type: API
 title: core-provider — Ready reasons of a KubernetesTarget
-description: Every Ready reason the KubernetesTarget reachability controller writes, with its status, meaning and the status.connectionStatus it comes with. Generated from the code.
+description: Every condition reason the KubernetesTarget controller writes (Ready, ProjectedCredentials and SeedOwnership), with its status, meaning and the status.connectionStatus it comes with. Generated from the code.
 resource: oci://ghcr.io/krateo-platformops/charts/core-provider
 tags: [api, conditions, ready, kubernetestarget]
 timestamp: 2026-12-01T00:00:00Z
@@ -44,12 +44,54 @@ a target's ` + "`Ready`" + ` carries exactly one of these.
 - ` + "`status.version`" + ` is written whenever the target answered, including ` + "`VersionTooOld`" + `.
 - A ` + "`Down`" + ` target is re-probed every 30s, a ` + "`Healthy`" + ` one every 2m (` + "`VersionTooOld`" + ` included).
 - The version floor is 1.36, the ` + "`kubeVersion`" + ` of helm/target-chart.
+- ` + "`status.projectedCredentials`" + ` is the same information as the ` + "`ProjectedCredentials`" + ` condition, structured, written by
+  the same code so a consumer never parses the message: ` + "`{count, secrets: [{namespace, name, definitions: [{namespace, name}]}], truncated}`" + `.
+  ` + "`count`" + ` is exact; ` + "`secrets`" + ` is sorted by namespace then name and capped at 100 (` + "`truncated`" + ` says it was cut);
+  ` + "`definitions`" + ` are sorted too. It never carries a Secret's data or keys, and is absent when the condition is
+  ` + "`NoProjectedCredentials`" + `. Under ` + "`ProjectedCredentialsUnknown`" + ` it holds the last list that could be read, so read the
+  condition's reason before it.
+- A target carries a second condition, ` + "`ProjectedCredentials`" + `, whose reasons are the four rows named *Projected* (connectionStatus
+  ` + "`-`" + `: they do not move it). A target that has had a credential Secret projected onto it holds the finalizer
+  ` + "`core.krateo.io/projected-credentials`" + `: its deletion is refused while copies are live or cannot be listed, unless it
+  is annotated ` + "`core.krateo.io/abandon-projected-credentials: \"<reason>\"`" + `, which leaves the copies and records
+  that in the condition.
+- A third condition, ` + "`SeedOwnership`" + `, says whether everything the remote seed would write on the target is
+  one this hub seeded (the last two rows). The seed labels what it creates with
+  ` + "`core.krateo.io/seeded-by-hub: <hub id>`" + `, where the hub id is the UID of the hub's ` + "`kube-system`" + ` Namespace, and
+  it only updates or deletes objects that carry that label with its own hub's id: the compositiondefinitions CRD, the
+  shadow CompositionDefinitions and the projected chart-inspector set. A same-name CompositionDefinition without the
+  label is refused (the seed names it and writes nothing). A CRD without it is used as it is when it serves
+  ` + "`v1alpha1`" + ` with the status fields the getter reads. Foreign chart-inspector objects are not updated. None of these
+  is ever deleted. A target Namespace without the label is never deleted either: the seed only ensures it exists.
+  Each skip is a log line (kind, namespace, name) and an entry in ` + "`SeedObjectsNotOwned`" + `'s message. The condition is
+  written while at least one definition deploys to the target.
+- **Adopting objects an older core-provider seeded.** Objects seeded before this label existed carry none and show up
+  in ` + "`SeedObjectsNotOwned`" + `. core-provider does not guess which are its own. For an object you know is a seed of this
+  hub, and only then, label it with the hub's id. Read the id on the hub, then label on the TARGET:
+
+  ` + "```" + `
+  kubectl get ns kube-system -o jsonpath='{.metadata.uid}'                      # on the hub
+  kubectl label <kind> <name> [-n <namespace>] core.krateo.io/seeded-by-hub=<hub kube-system UID>   # on the target
+  ` + "```" + `
+
+  for example ` + "`kubectl label crd compositiondefinitions.core.krateo.io core.krateo.io/seeded-by-hub=<uid>`" + `. The next
+  probe turns the condition ` + "`SeedObjectsOwned`" + `.
+- **A target needs ` + "`get`" + ` on ` + "`namespaces/kube-system`" + `.** The probe reads the target's ` + "`kube-system`" + ` Namespace UID to tell
+  the target from the hub (` + "`TargetIsHub`" + `), and the seed reads it before any write. A kubeconfig or token that could
+  read ` + "`/version`" + ` but not that Namespace goes ` + "`AuthFailed`" + ` (or ` + "`Unreachable`" + `). Grant ` + "`get`" + ` on the core ` + "`namespaces`" + `
+  resource, for example a ClusterRole rule ` + "`apiGroups: [''], resources: [namespaces], verbs: [get]`" + `.
+  On the hub, core-provider reads its own ` + "`kube-system`" + ` Namespace with the ` + "`get`" + ` on ` + "`namespaces`" + ` that its ClusterRole
+  already carries (helm/core-provider/templates/clusterrole.yaml).
 
 | type | status | reason | connectionStatus | meaning |
 |---|---|---|---|---|
 `)
 	for _, r := range Table() {
-		fmt.Fprintf(&b, "| Ready | %s | `%s` | %s | %s |\n", r.Status, r.Name, r.Connection, r.Meaning)
+		conn := r.Connection
+		if conn == "" {
+			conn = "-"
+		}
+		fmt.Fprintf(&b, "| %s | %s | `%s` | %s | %s |\n", r.TypeName(), r.Status, r.Name, conn, r.Meaning)
 	}
 	return b.String()
 }
@@ -79,7 +121,7 @@ func renderJSON(t *testing.T) string {
 			"Key on type, status and reason; the message is free text. The set is CLOSED. Renaming or removing a reason is a breaking change for consumers.",
 	}
 	for _, r := range Table() {
-		doc.Reasons = append(doc.Reasons, row{"Ready", string(r.Status), r.Name, r.Connection, r.Meaning, r.Since})
+		doc.Reasons = append(doc.Reasons, row{r.TypeName(), string(r.Status), r.Name, r.Connection, r.Meaning, r.Since})
 	}
 	out, err := json.MarshalIndent(doc, "", "  ")
 	if err != nil {
@@ -110,7 +152,9 @@ func TestKubernetesTargetReasonTableIsCurrent(t *testing.T) {
 }
 
 func TestTableIsWellFormed(t *testing.T) {
-	want := []string{"Available", "CredentialsUnreadable", "AuthFailed", "Unreachable", "VersionTooOld", "TargetIsHub"}
+	want := []string{"Available", "CredentialsUnreadable", "AuthFailed", "Unreachable", "VersionTooOld", "TargetIsHub",
+		"NoProjectedCredentials", "ProjectedCredentialsLive", "ProjectedCredentialsUnknown", "ProjectedCredentialsAbandoned",
+		"SeedObjectsOwned", "SeedObjectsNotOwned", "SeedOwnershipUnknown"}
 	seen := map[string]bool{}
 	for i, r := range Table() {
 		if r.Name != want[i] {
@@ -123,12 +167,16 @@ func TestTableIsWellFormed(t *testing.T) {
 		if r.Meaning == "" || r.Since == "" {
 			t.Errorf("%s: Meaning and Since are required", r.Name)
 		}
-		if r.Connection != ConnectionHealthy && r.Connection != ConnectionDown {
-			t.Errorf("%s: connection %q", r.Name, r.Connection)
-		}
-		// Ready is True only for Available.
-		if (r.Status == "True") != (r.Name == "Available") {
-			t.Errorf("%s: status %s", r.Name, r.Status)
+		if r.TypeName() == "Ready" {
+			if r.Connection != ConnectionHealthy && r.Connection != ConnectionDown {
+				t.Errorf("%s: connection %q", r.Name, r.Connection)
+			}
+			// Ready is True only for Available.
+			if (r.Status == "True") != (r.Name == "Available") {
+				t.Errorf("%s: status %s", r.Name, r.Status)
+			}
+		} else if r.Connection != "" {
+			t.Errorf("%s: a %s reason does not move status.connectionStatus", r.Name, r.TypeName())
 		}
 		c := r.Condition("m")
 		if string(c.Reason) != r.Name || c.Status != r.Status || c.Message != "m" {
@@ -208,7 +256,7 @@ const releasedHeader = `# Every KubernetesTarget Ready reason a core-provider re
 
 var releaseTag = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+$`)
 
-func reasonKey(r Reason) string { return "Ready/" + string(r.Status) + "/" + r.Name }
+func reasonKey(r Reason) string { return r.TypeName() + "/" + string(r.Status) + "/" + r.Name }
 
 func readReleased(t *testing.T) (map[string]string, []string) {
 	t.Helper()

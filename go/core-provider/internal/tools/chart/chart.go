@@ -39,7 +39,9 @@ const (
 var chartGetter = getter.Get
 var chartRetryWait = retry.Wait
 
-func ChartInfoFromSpec(ctx context.Context, dyn dynamic.Interface, nfo *v1alpha1.ChartInfo) (pkg fs.FS, rootDir string, err error) {
+// cdNamespace is the CompositionDefinition's own namespace: a pullSecretRef in another namespace is
+// usable only when that Secret lists it.
+func ChartInfoFromSpec(ctx context.Context, dyn dynamic.Interface, nfo *v1alpha1.ChartInfo, cdNamespace string) (pkg fs.FS, rootDir string, err error) {
 	log := contexttools.LoggerFromCtx(ctx, logging.NewNopLogger())
 
 	if nfo == nil {
@@ -50,13 +52,11 @@ func ChartInfoFromSpec(ctx context.Context, dyn dynamic.Interface, nfo *v1alpha1
 		getter.WithVersion(nfo.Version),
 		getter.WithInsecureSkipVerifyTLS(nfo.InsecureSkipVerifyTLS),
 	}
-	if nfo.Credentials != nil {
-		secret, err := resolvers.GetSecret(ctx, dyn, nfo.Credentials.PasswordRef)
-		if err != nil {
-			return nil, "", fmt.Errorf("failed to get secret: %w", err)
-		}
-		opts = append(opts, getter.WithCredentials(nfo.Credentials.Username, secret))
+	credOpts, err := resolvers.ChartCredentialOptions(ctx, dyn, nfo, cdNamespace)
+	if err != nil {
+		return nil, "", err
 	}
+	opts = append(opts, credOpts...)
 	bData, err := chartBytesFromSpecWithRetry(ctx, nfo.Url, opts, log)
 	if err != nil {
 		return nil, "", err

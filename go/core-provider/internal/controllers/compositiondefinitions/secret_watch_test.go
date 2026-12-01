@@ -8,8 +8,8 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
-func chartCredsSecret(name, namespace string) rtv1.SecretKeySelector {
-	sel := rtv1.SecretKeySelector{Key: "password"}
+func chartCredsSecret(name, namespace string) *rtv1.SecretKeySelector {
+	sel := &rtv1.SecretKeySelector{Key: "password"}
 	sel.Name = name
 	sel.Namespace = namespace
 	return sel

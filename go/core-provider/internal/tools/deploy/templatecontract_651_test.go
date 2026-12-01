@@ -17,6 +17,7 @@ import (
 	definitionsv1alpha1 "github.com/krateo-platformops/core-provider/apis/compositiondefinitions/v1alpha1"
 	contexttools "github.com/krateo-platformops/core-provider/internal/tools/context"
 	"github.com/krateo-platformops/core-provider/internal/tools/objects/templates"
+	rtv1 "github.com/krateo-platformops/provider-runtime/apis/common/v1"
 	"github.com/krateo-platformops/provider-runtime/pkg/logging"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
@@ -258,7 +259,7 @@ func contractCluster(objs ...runtime.Object) *dynamicfake.FakeDynamicClient {
 }
 
 func credentialsSpec() *definitionsv1alpha1.ChartInfo {
-	c := &definitionsv1alpha1.ChartInfo{Url: "oci://example/portal", Version: "1.8.127", Credentials: &definitionsv1alpha1.Credentials{Username: "u"}}
+	c := &definitionsv1alpha1.ChartInfo{Url: "oci://example/portal", Version: "1.8.127", Credentials: &definitionsv1alpha1.Credentials{Username: "u", PasswordRef: &rtv1.SecretKeySelector{}}}
 	c.Credentials.PasswordRef.Namespace, c.Credentials.PasswordRef.Name, c.Credentials.PasswordRef.Key = "creds", "chart-creds", "password"
 	return c
 }

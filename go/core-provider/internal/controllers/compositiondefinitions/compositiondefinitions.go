@@ -54,6 +54,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/discovery/cached/memory"
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
@@ -61,6 +62,7 @@ import (
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/builder"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 	"sigs.k8s.io/controller-runtime/pkg/handler"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 )
@@ -316,11 +318,8 @@ func enqueueForKubernetesTarget(cli client.Client) handler.MapFunc {
 // compositionReferencesChartSecret reports whether cd uses the Secret ns/name as its
 // chart repository credentials.
 func compositionReferencesChartSecret(cd *compositiondefinitionsv1alpha1.CompositionDefinition, ns, name string) bool {
-	c := cd.Spec.Chart
-	if c == nil || c.Credentials == nil {
-		return false
-	}
-	return c.Credentials.PasswordRef.Namespace == ns && c.Credentials.PasswordRef.Name == name
+	credNS, credName, ok := cd.Spec.Chart.CredentialSecret()
+	return ok && credNS == ns && credName == name
 }
 
 // targetKey identifies a KubernetesTarget by its namespace and name. targetRefs resolve
@@ -1027,12 +1026,12 @@ func (e *external) Observe(ctx context.Context, mg resource.Managed) (reconciler
 	// Every chart-read failure below answers from status instead of returning bare, so an
 	// unresolved create handshake can still be resolved by the runtime (#235). See
 	// observeWithoutChart.
-	pkgInfo, dir, err := chart.ChartInfoFromSpec(ctx, e.mgmtDynamic, cr.Spec.Chart)
+	pkgInfo, dir, err := chart.ChartInfoFromSpec(ctx, e.mgmtDynamic, cr.Spec.Chart, cr.Namespace)
 	if err != nil {
 		return e.observeWithoutChart(ctx, cr, fmt.Errorf("getting chart info: %w", err), log)
 	}
 
-	pkg, err := chartfs.ForSpec(ctx, e.mgmtDynamic, cr.Spec.Chart)
+	pkg, err := chartfs.ForSpec(ctx, e.mgmtDynamic, cr.Spec.Chart, cr.Namespace)
 	if err != nil {
 		return e.observeWithoutChart(ctx, cr, fmt.Errorf("reading chart: %w", err), log)
 	}
@@ -1763,7 +1762,7 @@ func (e *external) Create(ctx context.Context, mg resource.Managed) error {
 
 	log.Info("Creating CompositionDefinition")
 
-	pkg, dir, err := chart.ChartInfoFromSpec(ctx, e.mgmtDynamic, cr.Spec.Chart)
+	pkg, dir, err := chart.ChartInfoFromSpec(ctx, e.mgmtDynamic, cr.Spec.Chart, cr.Namespace)
 	if err != nil {
 		return err
 	}
@@ -1900,7 +1899,7 @@ func (e *external) seedRemoteTargetIfNeeded(ctx context.Context, cr *composition
 	if !clusterkube.IsRemote(cr.Spec.Deploy) {
 		return nil
 	}
-	pkgURL, err := e.remoteHooks.packageURLOf(ctx, e.mgmtDynamic, cr.Spec.Chart)
+	pkgURL, err := e.remoteHooks.packageURLOf(ctx, e.mgmtDynamic, cr.Spec.Chart, cr.Namespace)
 	if err != nil {
 		return fmt.Errorf("loading chart for remote seed: %w", err)
 	}
@@ -1926,6 +1925,14 @@ func (e *external) seedRemoteTargetIfNeeded(ctx context.Context, cr *composition
 	if err != nil {
 		return fmt.Errorf("identifying the hub for remote seed: %w", err)
 	}
+	// A KubernetesTarget that is about to hold a projected credential must not be deletable while the
+	// copy is live: the finalizer is put on it BEFORE the first copy is written, never after.
+	if _, _, named := cr.Spec.Chart.CredentialSecret(); named {
+		if err := e.remoteHooks.ensureTargetGuardFn()(ctx, e.mgmt, cr.Namespace, cr.Spec.Deploy.TargetRef.Name); err != nil {
+			return fmt.Errorf("guarding the remote target while it holds a projected credential: %w", err)
+		}
+	}
+
 	if err := e.remoteHooks.seedTargetFn()(ctx, e.kube, e.dynamic, deploy.RemoteSeedOptions{
 		HubID:      hubID,
 		Namespace:  cr.Namespace,
@@ -1945,6 +1952,10 @@ func (e *external) seedRemoteTargetIfNeeded(ctx context.Context, cr *composition
 	// enqueueForReferencedSecret re-reconciles this definition, and this runs on every Observe).
 	if err := e.remoteHooks.projectCredentialFn()(ctx, e.mgmtDynamic, e.dynamic, cr.Spec.Chart); err != nil {
 		return fmt.Errorf("projecting chart credential to remote target: %w", err)
+	}
+	// spec.chart.credentials.pullSecretRef: the cluster's dockerconfigjson Secret, copied as is.
+	if err := e.remoteHooks.projectPullSecretFn()(ctx, e.mgmtDynamic, e.dynamic, cr.Namespace, cr.Name, cr.Spec.Chart); err != nil {
+		return fmt.Errorf("projecting chart pull secret to remote target: %w", err)
 	}
 
 	// Inc 2 — project the chart-inspector so the projected cdc's URL_CHART_INSPECTOR (a management-
@@ -1972,17 +1983,25 @@ func (e *external) teardownRemoteSeedIfNeeded(ctx context.Context, cr *compositi
 	if err != nil {
 		return fmt.Errorf("identifying the hub for remote teardown: %w", err)
 	}
+	// The pull secret copy: this definition's label comes off it, and the copy goes with its last user.
+	// An unreachable target is an error here, so the teardown stays pending and is retried.
+	if err := e.remoteHooks.deletePullSecretFn()(ctx, e.dynamic, cr.Namespace, cr.Name, cr.Spec.Chart); err != nil {
+		return fmt.Errorf("removing projected chart pull secret: %w", err)
+	}
 	return e.remoteHooks.doTeardownSeed(ctx, e.kube, e.dynamic, cr.Namespace, cr.Name, hubID)
 }
 
 // remoteSeedHooks: see external.remoteHooks. A nil field is the real step.
 type remoteSeedHooks struct {
 	hubID             func(ctx context.Context, hub client.Reader) (string, error)
-	packageURL        func(ctx context.Context, hub dynamic.Interface, chart *compositiondefinitionsv1alpha1.ChartInfo) (string, error)
+	packageURL        func(ctx context.Context, hub dynamic.Interface, chart *compositiondefinitionsv1alpha1.ChartInfo, cdNamespace string) (string, error)
 	seedTarget        func(ctx context.Context, kube client.Client, dyn dynamic.Interface, opts deploy.RemoteSeedOptions) error
 	projectCredential func(ctx context.Context, hub, spoke dynamic.Interface, chart *compositiondefinitionsv1alpha1.ChartInfo) error
 	projectInspector  func(ctx context.Context, mgmt, kube client.Client, dyn dynamic.Interface) error
 	deleteCredential  func(ctx context.Context, spoke dynamic.Interface, namespace, cdName string, chart *compositiondefinitionsv1alpha1.ChartInfo) error
+	projectPullSecret func(ctx context.Context, hub, spoke dynamic.Interface, cdNamespace, cdName string, chart *compositiondefinitionsv1alpha1.ChartInfo) error
+	deletePullSecret  func(ctx context.Context, spoke dynamic.Interface, cdNamespace, cdName string, chart *compositiondefinitionsv1alpha1.ChartInfo) error
+	ensureTargetGuard func(ctx context.Context, hub client.Client, namespace, targetName string) error
 	teardownSeed      func(ctx context.Context, kube client.Client, dyn dynamic.Interface, namespace, cdName string) error
 }
 
@@ -1993,11 +2012,11 @@ func (h remoteSeedHooks) hubIDOf(ctx context.Context, hub client.Reader) (string
 	return deploy.HubClusterID(ctx, hub)
 }
 
-func (h remoteSeedHooks) packageURLOf(ctx context.Context, hub dynamic.Interface, chart *compositiondefinitionsv1alpha1.ChartInfo) (string, error) {
+func (h remoteSeedHooks) packageURLOf(ctx context.Context, hub dynamic.Interface, chart *compositiondefinitionsv1alpha1.ChartInfo, cdNamespace string) (string, error) {
 	if h.packageURL != nil {
-		return h.packageURL(ctx, hub, chart)
+		return h.packageURL(ctx, hub, chart, cdNamespace)
 	}
-	pkgFS, err := chartfs.ForSpec(ctx, hub, chart)
+	pkgFS, err := chartfs.ForSpec(ctx, hub, chart, cdNamespace)
 	if err != nil {
 		return "", err
 	}
@@ -2016,6 +2035,47 @@ func (h remoteSeedHooks) projectCredentialFn() func(context.Context, dynamic.Int
 		return h.projectCredential
 	}
 	return deploy.ProjectChartCredential
+}
+
+func (h remoteSeedHooks) projectPullSecretFn() func(context.Context, dynamic.Interface, dynamic.Interface, string, string, *compositiondefinitionsv1alpha1.ChartInfo) error {
+	if h.projectPullSecret != nil {
+		return h.projectPullSecret
+	}
+	return deploy.ProjectPullSecret
+}
+
+func (h remoteSeedHooks) deletePullSecretFn() func(context.Context, dynamic.Interface, string, string, *compositiondefinitionsv1alpha1.ChartInfo) error {
+	if h.deletePullSecret != nil {
+		return h.deletePullSecret
+	}
+	return deploy.DeleteProjectedPullSecret
+}
+
+func (h remoteSeedHooks) ensureTargetGuardFn() func(context.Context, client.Client, string, string) error {
+	if h.ensureTargetGuard != nil {
+		return h.ensureTargetGuard
+	}
+	return ensureTargetFinalizer
+}
+
+// ensureTargetFinalizer puts deploy.TargetFinalizer on the KubernetesTarget (the kubernetestargets
+// controller releases it once no projected credential is left on the target, or when the operator
+// abandons them). A target that cannot be read is an error: nothing may be projected onto a target
+// whose deletion cannot be refused.
+func ensureTargetFinalizer(ctx context.Context, hub client.Client, namespace, targetName string) error {
+	kt := &compositiondefinitionsv1alpha1.KubernetesTarget{}
+	if err := hub.Get(ctx, types.NamespacedName{Namespace: namespace, Name: targetName}, kt); err != nil {
+		return fmt.Errorf("reading KubernetesTarget %s/%s: %w", namespace, targetName, err)
+	}
+	if kt.DeletionTimestamp != nil || controllerutil.ContainsFinalizer(kt, deploy.TargetFinalizer) {
+		return nil
+	}
+	base := kt.DeepCopy()
+	controllerutil.AddFinalizer(kt, deploy.TargetFinalizer)
+	if err := hub.Patch(ctx, kt, client.MergeFrom(base)); err != nil {
+		return fmt.Errorf("adding finalizer %s to KubernetesTarget %s/%s: %w", deploy.TargetFinalizer, namespace, targetName, err)
+	}
+	return nil
 }
 
 func (h remoteSeedHooks) deleteCredentialFn() func(context.Context, dynamic.Interface, string, string, *compositiondefinitionsv1alpha1.ChartInfo) error {
@@ -2073,11 +2133,11 @@ func (e *external) Update(ctx context.Context, mg resource.Managed) error {
 
 	log.Info("Updating CompositionDefinition")
 
-	pkg, dir, err := chart.ChartInfoFromSpec(ctx, e.mgmtDynamic, cr.Spec.Chart)
+	pkg, dir, err := chart.ChartInfoFromSpec(ctx, e.mgmtDynamic, cr.Spec.Chart, cr.Namespace)
 	if err != nil {
 		return fmt.Errorf("error getting chart info: %w", err)
 	}
-	pkgFS, err := chartfs.ForSpec(ctx, e.mgmtDynamic, cr.Spec.Chart)
+	pkgFS, err := chartfs.ForSpec(ctx, e.mgmtDynamic, cr.Spec.Chart, cr.Namespace)
 	if err != nil {
 		return err
 	}
@@ -2594,7 +2654,7 @@ func (e *external) Delete(ctx context.Context, mg resource.Managed) error {
 	// authoritative reconstruction of the generated-CRD reference, and a third derivation here is
 	// exactly what that consolidated away.
 	var chartGVK schema.GroupVersionKind
-	pkg, dir, chartErr := chart.ChartInfoFromSpec(ctx, e.mgmtDynamic, cr.Spec.Chart)
+	pkg, dir, chartErr := chart.ChartInfoFromSpec(ctx, e.mgmtDynamic, cr.Spec.Chart, cr.Namespace)
 	if chartErr != nil {
 		chartErr = fmt.Errorf("error getting chart info: %w", chartErr)
 	} else if chartGVK, chartErr = chart.ChartGroupVersionKind(pkg, dir); chartErr != nil {

@@ -40,7 +40,7 @@ func TestChartInfoFromSpecRetriesTransientFailures(t *testing.T) {
 
 		pkg, rootDir, err := ChartInfoFromSpec(context.Background(), nil, &v1alpha1.ChartInfo{
 			Url: "oci://example.invalid/chart",
-		})
+		}, "")
 		if err != nil {
 			t.Fatalf("expected success, got error: %v", err)
 		}
@@ -68,7 +68,7 @@ func TestChartInfoFromSpecRetriesTransientFailures(t *testing.T) {
 
 		pkg, rootDir, err := ChartInfoFromSpec(context.Background(), nil, &v1alpha1.ChartInfo{
 			Url: "oci://example.invalid/chart",
-		})
+		}, "")
 		if err != nil {
 			t.Fatalf("expected success, got error: %v", err)
 		}
@@ -96,7 +96,7 @@ func TestChartInfoFromSpecRetriesTransientFailures(t *testing.T) {
 
 		pkg, rootDir, err := ChartInfoFromSpec(context.Background(), nil, &v1alpha1.ChartInfo{
 			Url: "oci://example.invalid/chart",
-		})
+		}, "")
 		if err != nil {
 			t.Fatalf("expected success, got error: %v", err)
 		}
@@ -129,7 +129,7 @@ func TestChartInfoFromSpecFailsFastOnDenylistedError(t *testing.T) {
 
 	_, _, err := ChartInfoFromSpec(context.Background(), nil, &v1alpha1.ChartInfo{
 		Url: "oci://example.invalid/chart",
-	})
+	}, "")
 	if err == nil {
 		t.Fatal("expected error, got nil")
 	}

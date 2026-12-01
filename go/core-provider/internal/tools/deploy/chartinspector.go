@@ -203,6 +203,7 @@ func applyOwned(ctx context.Context, dyn dynamic.Interface, gvr schema.GroupVers
 	case err != nil:
 		return fmt.Errorf("reading %s %q on target to see who owns it: %w", gvr.Resource, obj.GetName(), err)
 	case !ownedByHub(live.GetLabels(), hubID):
+		seedLog(ctx).Info("not updating an object on the target that this hub did not seed", "kind", obj.GetObjectKind().GroupVersionKind().Kind, "namespace", obj.GetNamespace(), "name", obj.GetName())
 		return nil
 	}
 	labels := obj.GetLabels()
@@ -359,6 +360,7 @@ func DeleteProjectedChartInspector(ctx context.Context, spoke client.Client, coo
 			return fmt.Errorf("reading chart-inspector %s to see who owns it: %w", what, err)
 		}
 		if !ownedByHub(live.GetLabels(), hubID) {
+			seedLog(ctx).Info("not deleting an object on the target that this hub did not seed", "kind", what, "namespace", obj.GetNamespace(), "name", obj.GetName())
 			return nil
 		}
 		err := spoke.Delete(ctx, obj)

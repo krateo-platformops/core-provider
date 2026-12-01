@@ -33,7 +33,7 @@ func chartCredentialRef(chart *compositiondefinitionsv1alpha1.ChartInfo) (ns, na
 		return "", "", "", false
 	}
 	r := chart.Credentials.PasswordRef
-	if r.Name == "" || r.Namespace == "" || r.Key == "" {
+	if r == nil || r.Name == "" || r.Namespace == "" || r.Key == "" {
 		return "", "", "", false
 	}
 	return r.Namespace, r.Name, r.Key, true

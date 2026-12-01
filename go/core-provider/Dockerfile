@@ -21,6 +21,8 @@ RUN go mod download
 COPY main.go main.go
 COPY apis/ apis/
 COPY internal/ internal/
+# pkg/pullsecret is imported by internal/tools/resolvers (and by chart-inspector across modules).
+COPY pkg/ pkg/
 
 # Build
 # Build stamp (#105). These come from build_args in release-{tag,pullrequest}.yaml; an unset ARG

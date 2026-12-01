@@ -241,11 +241,28 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Retrieve credentials from secret if specified
-	if compositionDefinition.Spec.Chart != nil && compositionDefinition.Spec.Chart.Credentials != nil {
+	if cr := compositionDefinition.Spec.Chart; cr != nil && cr.Credentials != nil && cr.Credentials.PullSecretRef != nil {
+		// spec.chart.credentials.pullSecretRef: the cluster's dockerconfigjson pull secret. The
+		// credential is never logged here; the error names the host, the Secret and the auths keys.
+		if cr.Credentials.PasswordRef != nil || cr.Credentials.Username != "" {
+			err := errors.New("spec.chart.credentials sets pullSecretRef together with username/passwordRef: set one form")
+			log.ErrorContext(ctx, "invalid chart credentials", slog.Any("err", err))
+			response.InternalError(w, err)
+			return
+		}
+		cred, err := k8scli.GetPullSecretCredential(*cr.Credentials.PullSecretRef, compositionDefinition.Namespace, cr.Url, cr.InsecureSkipVerifyTLS)
+		if err != nil {
+			log.ErrorContext(ctx, "unable to resolve the chart pull secret", slog.Any("err", err))
+			response.InternalError(w, err)
+			return
+		}
+		installCfg.ActionConfig.Username = cred.Username
+		installCfg.ActionConfig.Password = cred.Password
+	} else if compositionDefinition.Spec.Chart != nil && compositionDefinition.Spec.Chart.Credentials != nil && compositionDefinition.Spec.Chart.Credentials.PasswordRef != nil {
 		installCfg.ActionConfig.Username = compositionDefinition.Spec.Chart.Credentials.Username
 
 		// Retrieve password from secret
-		passwd, err := k8scli.GetSecret(compositionDefinition.Spec.Chart.Credentials.PasswordRef)
+		passwd, err := k8scli.GetSecret(*compositionDefinition.Spec.Chart.Credentials.PasswordRef)
 		if err != nil {
 			log.ErrorContext(ctx, "unable to get secret",
 				slog.Any("err", err),
