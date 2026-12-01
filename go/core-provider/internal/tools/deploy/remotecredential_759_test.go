@@ -21,7 +21,7 @@ func credChart(ns, name, key string) *compositiondefinitionsv1alpha1.ChartInfo {
 		Url: "oci://registry.example/charts/app", Version: "1.0.0",
 		Credentials: &compositiondefinitionsv1alpha1.Credentials{
 			Username:    "u",
-			PasswordRef: rtv1.SecretKeySelector{Reference: rtv1.Reference{Namespace: ns, Name: name}, Key: key},
+			PasswordRef: &rtv1.SecretKeySelector{Reference: rtv1.Reference{Namespace: ns, Name: name}, Key: key},
 		},
 	}
 }

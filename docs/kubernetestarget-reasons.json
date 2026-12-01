@@ -43,6 +43,38 @@
       "connectionStatus": "Healthy",
       "meaning": "The target is reachable and authenticated, but runs a Kubernetes version below 1.36, the floor for a target (the composition-version MutatingAdmissionPolicy is GA from 1.36 and cannot be served below it). status.version carries the version. The connection is Healthy: only the version is wrong.",
       "sinceVersion": "unreleased"
+    },
+    {
+      "type": "ProjectedCredentials",
+      "status": "True",
+      "reason": "NoProjectedCredentials",
+      "connectionStatus": "",
+      "meaning": "No credential Secret that core-provider projected onto the target is there: the target can be deleted without leaving credentials behind.",
+      "sinceVersion": "unreleased"
+    },
+    {
+      "type": "ProjectedCredentials",
+      "status": "False",
+      "reason": "ProjectedCredentialsLive",
+      "connectionStatus": "",
+      "meaning": "Credential Secrets that core-provider projected onto the target are still there (the message lists each as namespace/name with the CompositionDefinitions using it, never a value). While any is, deleting the KubernetesTarget is refused: remove or retarget the definitions, or annotate the target core.krateo.io/abandon-projected-credentials with a reason to leave the copies behind.",
+      "sinceVersion": "unreleased"
+    },
+    {
+      "type": "ProjectedCredentials",
+      "status": "Unknown",
+      "reason": "ProjectedCredentialsUnknown",
+      "connectionStatus": "",
+      "meaning": "core-provider could not list the credential copies on the target (it is unreachable, or refused the read), so it cannot tell whether any are left. A deletion of the target is refused until it can, or until the abandon annotation is set.",
+      "sinceVersion": "unreleased"
+    },
+    {
+      "type": "ProjectedCredentials",
+      "status": "True",
+      "reason": "ProjectedCredentialsAbandoned",
+      "connectionStatus": "",
+      "meaning": "The target was deleted under the core.krateo.io/abandon-projected-credentials annotation: the message records the operator's reason and which copies (namespace/name) were left on the target, or that they could not be listed.",
+      "sinceVersion": "unreleased"
     }
   ]
 }

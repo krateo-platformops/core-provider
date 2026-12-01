@@ -1,0 +1,408 @@
+package deploy
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"fmt"
+	"sort"
+	"strings"
+
+	compositiondefinitionsv1alpha1 "github.com/krateo-platformops/core-provider/apis/compositiondefinitions/v1alpha1"
+	"github.com/krateo-platformops/core-provider/internal/tools/auditrec"
+	kubecli "github.com/krateo-platformops/core-provider/internal/tools/kube"
+	"github.com/krateo-platformops/core-provider/pkg/pullsecret"
+	"github.com/krateo-platformops/plumbing/kubeutil/objectclient"
+	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/meta"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/util/validation"
+	"k8s.io/client-go/dynamic"
+	"k8s.io/client-go/util/retry"
+)
+
+// Projected pull secrets (spec.chart.credentials.pullSecretRef on a remote definition).
+//
+// The Secret is copied to the target AS IS (type kubernetes.io/dockerconfigjson, every key), so the
+// cdc on the target reads the same Secret it would read on the hub. Who needs the copy is recorded ON
+// the copy, one label per referencing CompositionDefinition (ProjectedForLabelPrefix + a hash of its
+// namespace/name, value ns.name): never a list in one value, because two definitions adding
+// themselves to one value would rewrite each other on every reconcile. A definition adds and removes
+// only its own label, and the copy goes when the last one does (and no shadow definition on the
+// target still names it).
+const (
+	// ProjectedFromLabel names the hub Secret the copy came from: "<namespace>.<name>".
+	ProjectedFromLabel = "krateo.io/projected-from"
+	// ProjectedForLabelPrefix + hex(sha256(cdNamespace/cdName))[:16] marks "this CompositionDefinition
+	// uses the copy"; the value is "<cdNamespace>.<cdName>".
+	ProjectedForLabelPrefix = "projected-for.krateo.io/"
+
+	// TargetFinalizer is held by a KubernetesTarget from the first credential projected onto it, so the
+	// target cannot be deleted (and the means to remove the copies lost) while copies are live.
+	TargetFinalizer = "core.krateo.io/projected-credentials"
+	// AbandonProjectedCredentialsAnnotation on a KubernetesTarget releases TargetFinalizer even though
+	// copies are live; the value is the operator's reason. The copies are left on the target.
+	AbandonProjectedCredentialsAnnotation = "core.krateo.io/abandon-projected-credentials"
+)
+
+func projectedForLabel(cdNamespace, cdName string) (key, value string) {
+	sum := sha256.Sum256([]byte(cdNamespace + "/" + cdName))
+	return ProjectedForLabelPrefix + hex.EncodeToString(sum[:])[:16], labelValue(cdNamespace + "." + cdName)
+}
+
+// labelValue is s when it is a valid label value, else a stable digest of it.
+func labelValue(s string) string {
+	if len(validation.IsValidLabelValue(s)) == 0 {
+		return s
+	}
+	sum := sha256.Sum256([]byte(s))
+	return "sha256-" + hex.EncodeToString(sum[:])[:20]
+}
+
+func pullSecretRefOf(chart *compositiondefinitionsv1alpha1.ChartInfo) (ns, name string, ok bool) {
+	if chart == nil || chart.Credentials == nil || chart.Credentials.PullSecretRef == nil {
+		return "", "", false
+	}
+	r := chart.Credentials.PullSecretRef
+	return r.Namespace, r.Name, r.Namespace != "" && r.Name != ""
+}
+
+func forLabels(labels map[string]string) map[string]string {
+	out := map[string]string{}
+	for k, v := range labels {
+		if strings.HasPrefix(k, ProjectedForLabelPrefix) {
+			out[k] = v
+		}
+	}
+	return out
+}
+
+// ProjectPullSecret copies the pull secret a remote definition (cdNamespace/cdName) names onto its
+// target, and records the definition as a user of the copy.
+//
+// Refusals, none of which write anything: the hub Secret cannot be read, is not a dockerconfigjson
+// Secret, or is in a namespace other than the definition's without listing it in
+// pullsecret.AllowedNamespacesAnnotation (the same rule the pull applies, so a Secret the pull would
+// refuse never travels either). A Secret already on the target WITHOUT ProjectedByLabel is the
+// operator's own: left alone. One WITH it but of another type (a passwordRef projection of the same
+// Secret) is a conflict, named, never overwritten.
+//
+// A definition that no longer names a pull secret (or names another) is removed from the copies it
+// used to use, so a changed reference does not leave the old copy held.
+func ProjectPullSecret(ctx context.Context, hubDynamic, spokeDynamic dynamic.Interface, cdNamespace, cdName string, chart *compositiondefinitionsv1alpha1.ChartInfo) error {
+	ns, name, ok := pullSecretRefOf(chart)
+	if err := releaseStalePullSecrets(ctx, spokeDynamic, cdNamespace, cdName, ns, name, ok); err != nil {
+		return err
+	}
+	if !ok {
+		return nil
+	}
+
+	hub, err := hubDynamic.Resource(secretGVR).Namespace(ns).Get(ctx, name, metav1.GetOptions{})
+	if err != nil {
+		return fmt.Errorf("reading pull secret %s/%s from the hub: %w", ns, name, err)
+	}
+	src := &corev1.Secret{}
+	if err := runtime.DefaultUnstructuredConverter.FromUnstructured(hub.Object, src); err != nil {
+		return fmt.Errorf("decoding pull secret %s/%s", ns, name)
+	}
+	if string(src.Type) != pullsecret.SecretType {
+		return fmt.Errorf("pull secret %s/%s has type %q, want %q", ns, name, src.Type, pullsecret.SecretType)
+	}
+	if !pullsecret.AllowedIn(ns, cdNamespace, src.Annotations) {
+		return fmt.Errorf("pull secret %s/%s is in another namespace than the CompositionDefinition (%s) and does not list it in the annotation %s: not projected",
+			ns, name, cdNamespace, pullsecret.AllowedNamespacesAnnotation)
+	}
+
+	nsObj := &corev1.Namespace{
+		TypeMeta:   metav1.TypeMeta{APIVersion: "v1", Kind: "Namespace"},
+		ObjectMeta: metav1.ObjectMeta{Name: ns},
+	}
+	if _, err := kubecli.Apply(ctx, spokeDynamic, namespaceGVR, nsObj, kubecli.ApplyOptions{}); err != nil {
+		return fmt.Errorf("ensuring pull secret namespace %q on target: %w", ns, err)
+	}
+
+	forKey, forVal := projectedForLabel(cdNamespace, cdName)
+	t := auditrec.Target{GVR: secretGVR, Kind: "Secret", Namespace: ns, Name: name, Namespaces: auditrec.LabelsFrom(spokeDynamic)}
+
+	return retry.RetryOnConflict(retry.DefaultRetry, func() error {
+		live, err := spokeDynamic.Resource(secretGVR).Namespace(ns).Get(ctx, name, metav1.GetOptions{})
+		switch {
+		case apierrors.IsNotFound(err):
+			obj, err := projectedPullSecretObject(src, nil, forKey, forVal)
+			if err != nil {
+				return err
+			}
+			created, err := spokeDynamic.Resource(secretGVR).Namespace(ns).Create(ctx, obj, metav1.CreateOptions{})
+			auditrec.RecordApply(ctx, auditrec.ActionSecretApply, t, objectclient.ApplyResult{Op: objectclient.ApplyCreated, After: created}, err)
+			if err != nil {
+				return fmt.Errorf("projecting pull secret %s/%s to target: %w", ns, name, err)
+			}
+			return nil
+		case err != nil:
+			return fmt.Errorf("reading pull secret %s/%s on target: %w", ns, name, err)
+		}
+
+		if live.GetLabels()[ProjectedByLabel] != ProjectedByValue {
+			return nil // the operator's own Secret on the target: not ours to overwrite
+		}
+		if typ, _, _ := unstructured.NestedString(live.Object, "type"); typ != pullsecret.SecretType {
+			return fmt.Errorf("the projected copy of %s/%s on the target is of type %q, from another credential form naming the same Secret: use one form per Secret", ns, name, typ)
+		}
+		want, err := projectedPullSecretObject(src, live.GetLabels(), forKey, forVal)
+		if err != nil {
+			return err
+		}
+		if sameProjection(live, want) {
+			return nil // unchanged: no write
+		}
+		want.SetResourceVersion(live.GetResourceVersion())
+		updated, err := spokeDynamic.Resource(secretGVR).Namespace(ns).Update(ctx, want, metav1.UpdateOptions{})
+		auditrec.RecordUpdate(ctx, auditrec.ActionSecretApply, t, live, updated, err, true)
+		if apierrors.IsConflict(err) {
+			return err // retried against the fresh copy, so another definition's label is not lost
+		}
+		if err != nil {
+			return fmt.Errorf("projecting pull secret %s/%s to target: %w", ns, name, err)
+		}
+		return nil
+	})
+}
+
+// projectedPullSecretObject is the copy: the hub Secret's type and data as is, its allowed-namespaces
+// annotation (so the cdc on the target applies the same opt-in), and the labels: the projection
+// markers, the labels of the live copy's other users, and this definition's.
+func projectedPullSecretObject(src *corev1.Secret, liveLabels map[string]string, forKey, forVal string) (*unstructured.Unstructured, error) {
+	labels := forLabels(liveLabels)
+	labels[ProjectedByLabel] = ProjectedByValue
+	labels[ProjectedFromLabel] = labelValue(src.Namespace + "." + src.Name)
+	labels[forKey] = forVal
+	dst := &corev1.Secret{
+		TypeMeta:   metav1.TypeMeta{APIVersion: "v1", Kind: "Secret"},
+		ObjectMeta: metav1.ObjectMeta{Namespace: src.Namespace, Name: src.Name, Labels: labels},
+		Type:       src.Type,
+		Data:       src.Data,
+	}
+	if v, ok := src.Annotations[pullsecret.AllowedNamespacesAnnotation]; ok {
+		dst.Annotations = map[string]string{pullsecret.AllowedNamespacesAnnotation: v}
+	}
+	raw, err := runtime.DefaultUnstructuredConverter.ToUnstructured(dst)
+	if err != nil {
+		return nil, err
+	}
+	return &unstructured.Unstructured{Object: raw}, nil
+}
+
+func sameProjection(live, want *unstructured.Unstructured) bool {
+	cur, desired := &corev1.Secret{}, &corev1.Secret{}
+	if runtime.DefaultUnstructuredConverter.FromUnstructured(live.Object, cur) != nil ||
+		runtime.DefaultUnstructuredConverter.FromUnstructured(want.Object, desired) != nil {
+		return false
+	}
+	if len(cur.Data) != len(desired.Data) {
+		return false
+	}
+	for k, v := range desired.Data {
+		if string(cur.Data[k]) != string(v) {
+			return false
+		}
+	}
+	for k, v := range desired.Labels {
+		if cur.Labels[k] != v {
+			return false
+		}
+	}
+	return cur.Annotations[pullsecret.AllowedNamespacesAnnotation] == desired.Annotations[pullsecret.AllowedNamespacesAnnotation]
+}
+
+// releaseStalePullSecrets removes (cdNamespace/cdName) from every copy on the target except the one it
+// currently names (keepNS/keepName when keep).
+func releaseStalePullSecrets(ctx context.Context, spoke dynamic.Interface, cdNamespace, cdName, keepNS, keepName string, keep bool) error {
+	key, _ := projectedForLabel(cdNamespace, cdName)
+	list, err := spoke.Resource(secretGVR).Namespace(metav1.NamespaceAll).List(ctx, metav1.ListOptions{LabelSelector: key})
+	if err != nil {
+		return fmt.Errorf("listing projected pull secrets on target: %w", err)
+	}
+	for i := range list.Items {
+		it := &list.Items[i]
+		if keep && it.GetNamespace() == keepNS && it.GetName() == keepName {
+			continue
+		}
+		if err := releasePullSecret(ctx, spoke, cdNamespace, cdName, it.GetNamespace(), it.GetName()); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// DeleteProjectedPullSecret removes a definition from the copy it used when the definition goes away.
+// The copy is deleted with its last user: no per-definition label left, and no other non-terminating
+// shadow definition on the target naming it (a label lost to a conflicting write must not delete a
+// Secret a definition still pulls with).
+//
+// "Could not determine" never deletes and is an error: an unreachable target fails the call, so the
+// definition's teardown stays pending and is retried, not dropped.
+func DeleteProjectedPullSecret(ctx context.Context, spokeDynamic dynamic.Interface, cdNamespace, cdName string, chart *compositiondefinitionsv1alpha1.ChartInfo) error {
+	ns, name, ok := pullSecretRefOf(chart)
+	if !ok {
+		return releaseStalePullSecrets(ctx, spokeDynamic, cdNamespace, cdName, "", "", false)
+	}
+	if err := releasePullSecret(ctx, spokeDynamic, cdNamespace, cdName, ns, name); err != nil {
+		return err
+	}
+	return releaseStalePullSecrets(ctx, spokeDynamic, cdNamespace, cdName, "", "", false)
+}
+
+// releasePullSecret takes (cdNamespace/cdName)'s label off ns/name and deletes the copy when that was
+// the last user.
+func releasePullSecret(ctx context.Context, spoke dynamic.Interface, cdNamespace, cdName, ns, name string) error {
+	forKey, _ := projectedForLabel(cdNamespace, cdName)
+	t := auditrec.Target{GVR: secretGVR, Kind: "Secret", Namespace: ns, Name: name, Namespaces: auditrec.LabelsFrom(spoke)}
+	return retry.RetryOnConflict(retry.DefaultRetry, func() error {
+		live, err := spoke.Resource(secretGVR).Namespace(ns).Get(ctx, name, metav1.GetOptions{})
+		if apierrors.IsNotFound(err) {
+			return nil
+		}
+		if err != nil {
+			return fmt.Errorf("reading projected pull secret %s/%s on target: %w", ns, name, err)
+		}
+		if live.GetLabels()[ProjectedByLabel] != ProjectedByValue {
+			return nil // the operator's own Secret: never ours to touch
+		}
+		labels := live.GetLabels()
+		_, had := labels[forKey]
+		delete(labels, forKey)
+
+		if len(forLabels(labels)) == 0 {
+			used, err := namedByOtherShadow(ctx, spoke, cdNamespace, cdName, ns, name)
+			if err != nil {
+				return err
+			}
+			if !used {
+				sec := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Namespace: ns, Name: name, UID: live.GetUID()}}
+				if _, err := uninstallRecorded(ctx, spoke, secretGVR, "Secret", auditrec.ActionSecretDelete, sec, kubecli.UninstallOptions{}); err != nil {
+					return fmt.Errorf("deleting projected pull secret %s/%s on target: %w", ns, name, err)
+				}
+				return nil
+			}
+		}
+		if !had {
+			return nil
+		}
+		live.SetLabels(labels)
+		updated, err := spoke.Resource(secretGVR).Namespace(ns).Update(ctx, live, metav1.UpdateOptions{})
+		auditrec.RecordUpdate(ctx, auditrec.ActionSecretApply, t, nil, updated, err, true)
+		if apierrors.IsConflict(err) {
+			return err
+		}
+		if err != nil {
+			return fmt.Errorf("releasing projected pull secret %s/%s on target: %w", ns, name, err)
+		}
+		return nil
+	})
+}
+
+// shadowsOnTarget lists the shadow CompositionDefinitions on the target. A missing CRD means there are
+// none; any other failure is an error.
+func shadowsOnTarget(ctx context.Context, spoke dynamic.Interface) ([]unstructured.Unstructured, error) {
+	list, err := spoke.Resource(compositionDefinitionGVR).Namespace(metav1.NamespaceAll).List(ctx, metav1.ListOptions{})
+	if err != nil {
+		if apierrors.IsNotFound(err) || meta.IsNoMatchError(err) {
+			return nil, nil
+		}
+		return nil, fmt.Errorf("listing shadow CompositionDefinitions on target: %w", err)
+	}
+	return list.Items, nil
+}
+
+func shadowCredentialSecret(it *unstructured.Unstructured) (ns, name string) {
+	for _, form := range []string{"pullSecretRef", "passwordRef"} {
+		n, _, _ := unstructured.NestedString(it.Object, "spec", "chart", "credentials", form, "name")
+		s, _, _ := unstructured.NestedString(it.Object, "spec", "chart", "credentials", form, "namespace")
+		if n != "" && s != "" {
+			return s, n
+		}
+	}
+	return "", ""
+}
+
+func namedByOtherShadow(ctx context.Context, spoke dynamic.Interface, cdNamespace, cdName, ns, name string) (bool, error) {
+	items, err := shadowsOnTarget(ctx, spoke)
+	if err != nil {
+		return false, err
+	}
+	for i := range items {
+		it := &items[i]
+		if (it.GetNamespace() == cdNamespace && it.GetName() == cdName) || it.GetDeletionTimestamp() != nil {
+			continue
+		}
+		if sns, sname := shadowCredentialSecret(it); sns == ns && sname == name {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// ProjectedCopy is one credential Secret core-provider projected onto a target, and who uses it.
+// Never a value.
+type ProjectedCopy struct {
+	Namespace   string
+	Name        string
+	Definitions []string
+}
+
+func (c ProjectedCopy) String() string {
+	if len(c.Definitions) == 0 {
+		return c.Namespace + "/" + c.Name
+	}
+	return fmt.Sprintf("%s/%s (used by %s)", c.Namespace, c.Name, strings.Join(c.Definitions, ", "))
+}
+
+// ListProjectedCopies lists the credential copies on a target: every Secret labelled ProjectedByLabel,
+// whichever credential form put it there, with the definitions using it (the per-definition labels
+// and the shadow definitions naming it). An error is returned for anything it could not read: an
+// empty list must mean "no copies", never "could not look".
+func ListProjectedCopies(ctx context.Context, spoke dynamic.Interface) ([]ProjectedCopy, error) {
+	list, err := spoke.Resource(secretGVR).Namespace(metav1.NamespaceAll).List(ctx, metav1.ListOptions{
+		LabelSelector: ProjectedByLabel + "=" + ProjectedByValue,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("listing projected credentials on target: %w", err)
+	}
+	if len(list.Items) == 0 {
+		return nil, nil
+	}
+	shadows, err := shadowsOnTarget(ctx, spoke)
+	if err != nil {
+		return nil, err
+	}
+	var out []ProjectedCopy
+	for i := range list.Items {
+		it := &list.Items[i]
+		set := map[string]bool{}
+		for _, v := range forLabels(it.GetLabels()) {
+			set[v] = true
+		}
+		for j := range shadows {
+			if sns, sname := shadowCredentialSecret(&shadows[j]); sns == it.GetNamespace() && sname == it.GetName() {
+				set[shadows[j].GetNamespace()+"."+shadows[j].GetName()] = true
+			}
+		}
+		defs := make([]string, 0, len(set))
+		for d := range set {
+			defs = append(defs, d)
+		}
+		sort.Strings(defs)
+		out = append(out, ProjectedCopy{Namespace: it.GetNamespace(), Name: it.GetName(), Definitions: defs})
+	}
+	sort.Slice(out, func(a, b int) bool {
+		if out[a].Namespace != out[b].Namespace {
+			return out[a].Namespace < out[b].Namespace
+		}
+		return out[a].Name < out[b].Name
+	})
+	return out, nil
+}

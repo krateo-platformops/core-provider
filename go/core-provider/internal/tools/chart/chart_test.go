@@ -117,7 +117,7 @@ func TestJsonSchemaFromOCI(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		pkg, rootdir, err := ChartInfoFromSpec(context.TODO(), dyn, &nfo)
+		pkg, rootdir, err := ChartInfoFromSpec(context.TODO(), dyn, &nfo, "")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -143,7 +143,7 @@ func TestCRDGenFromOCI(t *testing.T) {
 		Version: "18.0.1",
 	}
 
-	pkg, dir, err := ChartInfoFromSpec(context.TODO(), nil, &nfo)
+	pkg, dir, err := ChartInfoFromSpec(context.TODO(), nil, &nfo, "")
 	if err != nil {
 		t.Fatal(err)
 	}

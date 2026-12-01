@@ -42,7 +42,9 @@ func FromReader(in io.Reader, pkgurl string) (*ChartFS, error) {
 	}, nil
 }
 
-func ForSpec(ctx context.Context, dyn dynamic.Interface, nfo *v1alpha1.ChartInfo) (*ChartFS, error) {
+// ForSpec fetches the chart nfo names. cdNamespace is the CompositionDefinition's own namespace (see
+// chart.ChartInfoFromSpec).
+func ForSpec(ctx context.Context, dyn dynamic.Interface, nfo *v1alpha1.ChartInfo, cdNamespace string) (*ChartFS, error) {
 	if nfo == nil {
 		return nil, fmt.Errorf("chart infos cannot be nil")
 	}
@@ -52,13 +54,11 @@ func ForSpec(ctx context.Context, dyn dynamic.Interface, nfo *v1alpha1.ChartInfo
 		getter.WithVersion(nfo.Version),
 		getter.WithInsecureSkipVerifyTLS(nfo.InsecureSkipVerifyTLS),
 	}
-	if nfo.Credentials != nil {
-		secret, err := resolvers.GetSecret(ctx, dyn, nfo.Credentials.PasswordRef)
-		if err != nil {
-			return nil, fmt.Errorf("failed to get secret: %w", err)
-		}
-		opts = append(opts, getter.WithCredentials(nfo.Credentials.Username, secret))
+	credOpts, err := resolvers.ChartCredentialOptions(ctx, dyn, nfo, cdNamespace)
+	if err != nil {
+		return nil, err
 	}
+	opts = append(opts, credOpts...)
 	dat, url, err := getter.Get(ctx, nfo.Url,
 		opts...,
 	)

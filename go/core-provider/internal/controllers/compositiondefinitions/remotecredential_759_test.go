@@ -62,7 +62,7 @@ func wiringCD(remote, withCredential bool) *compositiondefinitionsv1alpha1.Compo
 	if withCredential {
 		cd.Spec.Chart.Credentials = &compositiondefinitionsv1alpha1.Credentials{
 			Username:    "u",
-			PasswordRef: rtv1.SecretKeySelector{Reference: rtv1.Reference{Namespace: "creds", Name: "chart-pw"}, Key: "token"},
+			PasswordRef: &rtv1.SecretKeySelector{Reference: rtv1.Reference{Namespace: "creds", Name: "chart-pw"}, Key: "token"},
 		}
 	}
 	if remote {
@@ -73,12 +73,14 @@ func wiringCD(remote, withCredential bool) *compositiondefinitionsv1alpha1.Compo
 
 func wiringHooks() remoteSeedHooks {
 	return remoteSeedHooks{
-		packageURL: func(context.Context, dynamic.Interface, *compositiondefinitionsv1alpha1.ChartInfo) (string, error) {
+		packageURL: func(context.Context, dynamic.Interface, *compositiondefinitionsv1alpha1.ChartInfo, string) (string, error) {
 			return "oci://registry.example/charts/app:1.0.0", nil
 		},
 		seedTarget:       func(context.Context, client.Client, dynamic.Interface, deploy.RemoteSeedOptions) error { return nil },
 		projectInspector: func(context.Context, client.Client, client.Client, dynamic.Interface) error { return nil },
-		teardownSeed:     func(context.Context, client.Client, dynamic.Interface, string, string) error { return nil },
+		// #764: the finalizer step needs a KubernetesTarget on the hub; the tests that look at it set the real step.
+		ensureTargetGuard: func(context.Context, client.Client, string, string) error { return nil },
+		teardownSeed:      func(context.Context, client.Client, dynamic.Interface, string, string) error { return nil },
 	}
 }
 

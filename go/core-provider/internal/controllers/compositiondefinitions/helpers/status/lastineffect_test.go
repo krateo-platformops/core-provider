@@ -1,6 +1,7 @@
 package status
 
 import (
+	"reflect"
 	"testing"
 
 	rtv1 "github.com/krateo-platformops/provider-runtime/apis/common/v1"
@@ -20,7 +21,7 @@ func TestUpdateVersionInfo_609_LastInEffect(t *testing.T) {
 		return schema.GroupVersionResource{Group: "composition.krateo.io", Version: v, Resource: "widgets"}
 	}
 	creds := &v1alpha1.Credentials{Username: "u",
-		PasswordRef: rtv1.SecretKeySelector{Key: "k", Reference: rtv1.Reference{Name: "s", Namespace: "n"}}}
+		PasswordRef: &rtv1.SecretKeySelector{Key: "k", Reference: rtv1.Reference{Name: "s", Namespace: "n"}}}
 	cd := func(url string, c *v1alpha1.Credentials, entries ...v1alpha1.VersionDetail) *v1alpha1.CompositionDefinition {
 		return &v1alpha1.CompositionDefinition{
 			Spec: v1alpha1.CompositionDefinitionSpec{Chart: &v1alpha1.ChartInfo{
@@ -86,7 +87,7 @@ func TestUpdateVersionInfo_609_LastInEffect(t *testing.T) {
 		cr := cd("oci://NEW/w", creds, entry("v2-0-0", "oci://OLD/w"))
 		UpdateVersionInfo(cr, crd, gvr("v2-0-0"))
 		c := chartOf(t, cr, "v2-0-0")
-		if c.Credentials == nil || *c.Credentials != *creds {
+		if c.Credentials == nil || !reflect.DeepEqual(*c.Credentials, *creds) {
 			t.Fatalf("credentials must be copied, got %+v", c.Credentials)
 		}
 		if c.Credentials == cr.Spec.Chart.Credentials {

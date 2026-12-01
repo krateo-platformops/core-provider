@@ -25,9 +25,49 @@ func (l *CompositionDefinitionList) GetItems() []resource.Managed {
 	return items
 }
 
+// PullSecretReference names a kubernetes.io/dockerconfigjson Secret (the cluster's image pull secret).
+type PullSecretReference struct {
+	// Name of the Secret.
+	// +kubebuilder:validation:MinLength=1
+	Name string `json:"name"`
+	// Namespace of the Secret. A Secret in the CompositionDefinition's own namespace is usable as is;
+	// a Secret in another namespace is usable only when it carries the annotation
+	// core.krateo.io/chart-credential-allowed-namespaces listing the CompositionDefinition's namespace.
+	// +kubebuilder:validation:MinLength=1
+	Namespace string `json:"namespace"`
+}
+
+// Credentials is the chart registry credential: EITHER username + passwordRef OR pullSecretRef.
+//
+// +kubebuilder:validation:XValidation:rule="!has(self.pullSecretRef) || (!has(self.username) && !has(self.passwordRef))",message="credentials.pullSecretRef is mutually exclusive with username and passwordRef: set one form"
+// +kubebuilder:validation:XValidation:rule="has(self.pullSecretRef) || (has(self.username) && has(self.passwordRef))",message="credentials needs either pullSecretRef, or both username and passwordRef"
 type Credentials struct {
-	// Username: username for private repo
-	Username string `json:"username"`
+	// Username: username for private repo (with passwordRef; not with pullSecretRef)
+	// +optional
+	Username string `json:"username,omitempty"`
+	// PullSecretRef: the chart credential is read from a kubernetes.io/dockerconfigjson Secret, so a
+	// chart and the images it deploys can share the cluster's one pull secret. Mutually exclusive with
+	// username and passwordRef (refused at admission when mixed within one definition; different
+	// definitions may use different forms).
+	//
+	// MATCHING IS BY HOST ONLY. The registry host of spec.chart.url (oci://HOST/... or https://HOST/...)
+	// must EXACTLY equal an `auths` key, after the key's scheme and trailing slash are dropped
+	// (`https://ghcr.io/` and `ghcr.io` both mean `ghcr.io`). There is no wildcard, suffix match,
+	// default entry or docker.io alias. A key that carries a PATH (`ghcr.io/some-org`) does not match:
+	// its credential was scoped to a path and is never widened to the whole host. To separate
+	// repositories on ONE host, use username + passwordRef.
+	//
+	// Only oci:// and https:// charts are served, and spec.chart.insecureSkipVerifyTLS must be false:
+	// the credential is never sent over plain HTTP or to an unverified endpoint. The credential is
+	// not forwarded across a redirect to another host.
+	//
+	// The Secret must be type kubernetes.io/dockerconfigjson. It is read in its own namespace; a
+	// namespace other than the CompositionDefinition's own works only if the Secret carries
+	// core.krateo.io/chart-credential-allowed-namespaces: "<ns>[,<ns>...]" naming the definition's
+	// namespace (no wildcard). For a remote definition (spec.deploy.targetRef) the Secret is copied
+	// to the target as is.
+	// +optional
+	PullSecretRef *PullSecretReference `json:"pullSecretRef,omitempty"`
 	// PasswordRef: reference to secret containing password for private repo.
 	//
 	// PRIVILEGE BOUNDARY, stated here because this is where someone writing a
@@ -57,7 +97,8 @@ type Credentials struct {
 	// credentialed fetch refuses link-local (including the cloud metadata service at
 	// 169.254.169.254), unspecified and multicast addresses, checked at dial time on the resolved
 	// address (plumbing dialguard, snowplow#1131).
-	PasswordRef rtv1.SecretKeySelector `json:"passwordRef"`
+	// +optional
+	PasswordRef *rtv1.SecretKeySelector `json:"passwordRef,omitempty"`
 }
 
 // +kubebuilder:validation:XValidation:rule="!has(oldSelf.version) || has(self.version)", message="Version is required once set"

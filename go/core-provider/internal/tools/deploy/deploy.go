@@ -498,13 +498,14 @@ func Deploy(ctx context.Context, kube client.Client, opts DeployOptions) (digest
 	}
 
 	hsh := hasher.NewFNVObjectHash()
-	if opts.Spec != nil && opts.Spec.Credentials != nil {
+	credNS, credName, hasCred := opts.Spec.CredentialSecret()
+	if hasCred {
 		role := rbacv1.Role{}
 		err = objects.CreateK8sObject(&role,
 			opts.GVR,
-			getCDCrbacNN(types.NamespacedName{Namespace: opts.Spec.Credentials.PasswordRef.Namespace, Name: namespacedName.Name}),
+			getCDCrbacNN(types.NamespacedName{Namespace: credNS, Name: namespacedName.Name}),
 			filepath.Join(opts.RBACFolderPath, "secret-role.yaml"),
-			secretRoleValues(opts.Spec.Credentials.PasswordRef.Name)...)
+			secretRoleValues(credName)...)
 		if err != nil {
 			log.Error(err, "creating role")
 			return "", err
@@ -525,7 +526,7 @@ func Deploy(ctx context.Context, kube client.Client, opts DeployOptions) (digest
 		rolebinding := rbacv1.RoleBinding{}
 		err := objects.CreateK8sObject(&rolebinding,
 			opts.GVR,
-			getCDCrbacNN(types.NamespacedName{Namespace: opts.Spec.Credentials.PasswordRef.Namespace, Name: namespacedName.Name}),
+			getCDCrbacNN(types.NamespacedName{Namespace: credNS, Name: namespacedName.Name}),
 			filepath.Join(opts.RBACFolderPath, "secret-rolebinding.yaml"),
 			bindingValues(sa.Name, sa.Namespace)...)
 		if err != nil {
@@ -915,11 +916,12 @@ func Undeploy(ctx context.Context, kube client.Client, opts UndeployOptions) err
 	// The credentials Role/RoleBinding live in the Secret's namespace under the shared
 	// {resource}-{apiVersion} name; outside this definition's namespace another definition on the
 	// same version may be using them.
-	keepCredentialsRBAC := opts.keepShared() && opts.Spec != nil && opts.Spec.Credentials != nil &&
-		opts.Spec.Credentials.PasswordRef.Namespace != opts.Namespace
-	if opts.Spec != nil && opts.Spec.Credentials != nil && !keepCredentialsRBAC {
+	credNS, credName, hasCred := opts.Spec.CredentialSecret()
+	keepCredentialsRBAC := opts.keepShared() && hasCred &&
+		credNS != opts.Namespace
+	if hasCred && !keepCredentialsRBAC {
 		role := rbacv1.Role{}
-		err = objects.CreateK8sObject(&role, opts.GVR, getCDCrbacNN(types.NamespacedName{Namespace: opts.Spec.Credentials.PasswordRef.Namespace, Name: namespacedName.Name}), filepath.Join(opts.RBACFolderPath, "secret-role.yaml"), secretRoleValues(opts.Spec.Credentials.PasswordRef.Name)...)
+		err = objects.CreateK8sObject(&role, opts.GVR, getCDCrbacNN(types.NamespacedName{Namespace: credNS, Name: namespacedName.Name}), filepath.Join(opts.RBACFolderPath, "secret-role.yaml"), secretRoleValues(credName)...)
 		if err != nil {
 			log.Error(err, "creating role")
 			return err
@@ -933,7 +935,7 @@ func Undeploy(ctx context.Context, kube client.Client, opts UndeployOptions) err
 		log.Debug("Role successfully uninstalled", "gvr", opts.GVR.String(), "name", role.Name, "namespace", role.Namespace)
 
 		rolebinding := rbacv1.RoleBinding{}
-		err = objects.CreateK8sObject(&rolebinding, opts.GVR, getCDCrbacNN(types.NamespacedName{Namespace: opts.Spec.Credentials.PasswordRef.Namespace, Name: namespacedName.Name}), filepath.Join(opts.RBACFolderPath, "secret-rolebinding.yaml"), bindingValues(sa.Name, sa.Namespace)...)
+		err = objects.CreateK8sObject(&rolebinding, opts.GVR, getCDCrbacNN(types.NamespacedName{Namespace: credNS, Name: namespacedName.Name}), filepath.Join(opts.RBACFolderPath, "secret-rolebinding.yaml"), bindingValues(sa.Name, sa.Namespace)...)
 		if err != nil {
 			log.Error(err, "creating rolebinding")
 			return err
@@ -982,9 +984,10 @@ func Lookup(ctx context.Context, kube client.Client, opts DeployOptions) (digest
 	}
 
 	hsh := hasher.NewFNVObjectHash()
-	if opts.Spec != nil && opts.Spec.Credentials != nil {
+	credNS, credName, hasCred := opts.Spec.CredentialSecret()
+	if hasCred {
 		role := rbacv1.Role{}
-		err = objects.CreateK8sObject(&role, opts.GVR, getCDCrbacNN(types.NamespacedName{Namespace: opts.Spec.Credentials.PasswordRef.Namespace, Name: namespacedName.Name}), filepath.Join(opts.RBACFolderPath, "secret-role.yaml"), secretRoleValues(opts.Spec.Credentials.PasswordRef.Name)...)
+		err = objects.CreateK8sObject(&role, opts.GVR, getCDCrbacNN(types.NamespacedName{Namespace: credNS, Name: namespacedName.Name}), filepath.Join(opts.RBACFolderPath, "secret-role.yaml"), secretRoleValues(credName)...)
 		if err != nil {
 			log.Error(err, "creating role")
 			return "", err
@@ -1002,7 +1005,7 @@ func Lookup(ctx context.Context, kube client.Client, opts DeployOptions) (digest
 		log.Debug("Role successfully fetched", "gvr", opts.GVR.String(), "name", role.Name, "namespace", role.Namespace, "digest", hsh.GetHash())
 
 		rolebinding := rbacv1.RoleBinding{}
-		err = objects.CreateK8sObject(&rolebinding, opts.GVR, getCDCrbacNN(types.NamespacedName{Namespace: opts.Spec.Credentials.PasswordRef.Namespace, Name: namespacedName.Name}), filepath.Join(opts.RBACFolderPath, "secret-rolebinding.yaml"), bindingValues(sa.Name, sa.Namespace)...)
+		err = objects.CreateK8sObject(&rolebinding, opts.GVR, getCDCrbacNN(types.NamespacedName{Namespace: credNS, Name: namespacedName.Name}), filepath.Join(opts.RBACFolderPath, "secret-rolebinding.yaml"), bindingValues(sa.Name, sa.Namespace)...)
 		if err != nil {
 			log.Error(err, "creating rolebinding")
 			return "", err
