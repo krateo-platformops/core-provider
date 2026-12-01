@@ -3,11 +3,14 @@ package deploy
 import (
 	"context"
 	_ "embed"
+	"errors"
 	"fmt"
 	"time"
 
 	compositiondefinitionsv1alpha1 "github.com/krateo-platformops/core-provider/apis/compositiondefinitions/v1alpha1"
+	contexttools "github.com/krateo-platformops/core-provider/internal/tools/context"
 	kubecli "github.com/krateo-platformops/core-provider/internal/tools/kube"
+	"github.com/krateo-platformops/provider-runtime/pkg/logging"
 	corev1 "k8s.io/api/core/v1"
 	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -33,11 +36,82 @@ var compositionDefinitionGVR = schema.GroupVersionResource{
 	Resource: "compositiondefinitions",
 }
 
+// SeededByHubLabel marks an object the remote seed CREATED on a target. Its value is the hub's id
+// (HubClusterID). The seed overwrites, and the teardown deletes, the compositiondefinitions CRD and
+// the projected chart-inspector set only when they carry this label with THIS hub's id (#766): an
+// object without it, or with another hub's, belongs to someone else (a Helm-installed
+// core-provider-crds, a target's own core-provider, another hub) and is left as it is.
+const SeededByHubLabel = "core.krateo.io/seeded-by-hub"
+
+// ErrTargetIsHub is returned, before any write, when a remote target's server is the hub cluster
+// itself. It is the same fact the KubernetesTarget reports as Ready=False/TargetIsHub.
+var ErrTargetIsHub = errors.New("TargetIsHub: the target's server is this hub cluster and remote deploy to the hub is not supported; use a local definition (no spec.deploy.targetRef)")
+
+// ErrForeignCRDUnusable is returned when the target already has a compositiondefinitions CRD the seed
+// did not create and that cannot serve the shadow CompositionDefinition.
+var ErrForeignCRDUnusable = errors.New("the target's compositiondefinitions.core.krateo.io CRD is not managed by this hub and cannot serve the shadow CompositionDefinition")
+
+// ErrForeignShadowCD is returned when the target already has a CompositionDefinition with the shadow's
+// namespace and name that the seed did not create. The seed neither updates nor deletes it.
+var ErrForeignShadowCD = errors.New("the target already has a CompositionDefinition with this namespace and name that this hub did not seed")
+
+// seedLog is the logger of the reconcile the seed runs in.
+func seedLog(ctx context.Context) logging.Logger {
+	return contexttools.LoggerFromCtx(ctx, logging.NewNopLogger())
+}
+
+// clusterIDNamespace is the Namespace whose UID identifies a cluster: it exists in every cluster and
+// is never recreated for the cluster's life.
+const clusterIDNamespace = "kube-system"
+
+// HubClusterID is the hub's id: the UID of its kube-system Namespace. An unreadable or empty UID is an
+// error, never an empty id, because an empty id would match every unlabelled object.
+func HubClusterID(ctx context.Context, hub client.Reader) (string, error) {
+	ns := &corev1.Namespace{}
+	if err := hub.Get(ctx, client.ObjectKey{Name: clusterIDNamespace}, ns); err != nil {
+		return "", fmt.Errorf("reading the hub's %s Namespace to identify the hub: %w", clusterIDNamespace, err)
+	}
+	if ns.UID == "" {
+		return "", fmt.Errorf("the hub's %s Namespace has no UID", clusterIDNamespace)
+	}
+	return string(ns.UID), nil
+}
+
+// TargetClusterID is the target's id, read through the spoke-swapped dynamic client (a read, never a
+// write): the UID of the target's kube-system Namespace.
+func TargetClusterID(ctx context.Context, dyn dynamic.Interface) (string, error) {
+	u, err := dyn.Resource(namespaceGVR).Get(ctx, clusterIDNamespace, metav1.GetOptions{})
+	if err != nil {
+		return "", fmt.Errorf("reading the target's %s Namespace to identify the target: %w", clusterIDNamespace, err)
+	}
+	if u.GetUID() == "" {
+		return "", fmt.Errorf("the target's %s Namespace has no UID", clusterIDNamespace)
+	}
+	return string(u.GetUID()), nil
+}
+
+// TargetIsHub says whether the target behind dyn is the hub cluster identified by hubID.
+func TargetIsHub(ctx context.Context, dyn dynamic.Interface, hubID string) (bool, error) {
+	id, err := TargetClusterID(ctx, dyn)
+	if err != nil {
+		return false, err
+	}
+	return id == hubID, nil
+}
+
+// ownedByHub says whether labels carry the seed's ownership label for this hub.
+func ownedByHub(labels map[string]string, hubID string) bool {
+	return hubID != "" && labels[SeededByHubLabel] == hubID
+}
+
 // RemoteSeedOptions is what a spoke needs so a projected cdc can resolve a package locally. The
 // composition coordinates (APIVersion/Kind/Resource) are the GENERATED composition's (e.g.
 // composition.krateo.io/v0-1-0, DemoApp, demoapps) — the same values RefreshCompositionDefinitionStatus
 // records on the hub CR.
 type RemoteSeedOptions struct {
+	// HubID is the hub's id (HubClusterID). Required: it is compared with the target's, and it is the
+	// value of the ownership label on what the seed creates.
+	HubID      string
 	Namespace  string
 	CDName     string
 	Chart      *compositiondefinitionsv1alpha1.ChartInfo
@@ -59,10 +133,33 @@ type RemoteSeedOptions struct {
 //	(C) install the compositiondefinitions CRD, then create a status-only "shadow"
 //	    CompositionDefinition carrying exactly what the getter reads.
 //
-// Idempotent; applied through the spoke-swapped clients. The shadow is bait for the getter — no
-// controller reconciles it on the spoke, so its status persists. Deliberately NOT part of the
-// composition deploy digest (it is target infrastructure, not per-composition state).
+// Idempotent; applied through the spoke-swapped clients. The shadow is bait for the getter — on a
+// spoke without its own core-provider no controller reconciles it, so its status persists (a spoke
+// that runs core-provider would reconcile it, which is why that CRD is never taken over, below).
+// Deliberately NOT part of the composition deploy digest (it is target infrastructure, not
+// per-composition state).
+//
+// Ownership (#766). Before any write the target's kube-system Namespace UID is compared with the
+// hub's: equal means the target IS the hub, and the seed refuses (ErrTargetIsHub). The CRD is created
+// with SeededByHubLabel; a CRD that already exists without the label for this hub is not applied over,
+// it is used if it can serve the shadow and refused with ErrForeignCRDUnusable otherwise.
 func SeedRemoteTarget(ctx context.Context, kube client.Client, dyn dynamic.Interface, opts RemoteSeedOptions) error {
+	if opts.HubID == "" {
+		return errors.New("remote seed needs the hub's id (RemoteSeedOptions.HubID)")
+	}
+	isHub, err := TargetIsHub(ctx, dyn, opts.HubID)
+	if err != nil {
+		return err
+	}
+	if isHub {
+		return ErrTargetIsHub
+	}
+
+	// A same-name CompositionDefinition this hub did not seed is a refusal before the first write.
+	if _, err := ownedShadow(ctx, dyn, opts.Namespace, opts.CDName, opts.HubID); err != nil {
+		return err
+	}
+
 	// B — target namespace. TypeMeta is set explicitly: kubecli.Apply reads the GVK off the object,
 	// and a struct-literal typed object carries none.
 	ns := &corev1.Namespace{
@@ -78,8 +175,8 @@ func SeedRemoteTarget(ctx context.Context, kube client.Client, dyn dynamic.Inter
 	if err := yaml.Unmarshal(compositionDefinitionCRDBytes, crd); err != nil {
 		return fmt.Errorf("decoding embedded compositiondefinitions CRD: %w", err)
 	}
-	if _, err := kubecli.Apply(ctx, dyn, crdGVR, crd, kubecli.ApplyOptions{}); err != nil {
-		return fmt.Errorf("installing compositiondefinitions CRD on target: %w", err)
+	if err := ensureSeedCRD(ctx, dyn, crd, opts.HubID); err != nil {
+		return err
 	}
 	if err := waitCRDServed(ctx, dyn, compositionDefinitionGVR, 30*time.Second); err != nil {
 		return fmt.Errorf("waiting for compositiondefinitions CRD to be served on target: %w", err)
@@ -100,6 +197,7 @@ func SeedRemoteTarget(ctx context.Context, kube client.Client, dyn dynamic.Inter
 		shadow.SetKind("CompositionDefinition")
 		shadow.SetNamespace(opts.Namespace)
 		shadow.SetName(opts.CDName)
+		shadow.SetLabels(map[string]string{SeededByHubLabel: opts.HubID})
 		if err := unstructured.SetNestedMap(shadow.Object, chartMap, "spec", "chart"); err != nil {
 			return fmt.Errorf("building shadow CompositionDefinition spec: %w", err)
 		}
@@ -109,6 +207,10 @@ func SeedRemoteTarget(ctx context.Context, kube client.Client, dyn dynamic.Inter
 	} else if err != nil {
 		return fmt.Errorf("reading shadow CompositionDefinition: %w", err)
 	} else {
+		// The same check as the one before the first write: one function decides ownership.
+		if _, err := ownedShadow(ctx, dyn, opts.Namespace, opts.CDName, opts.HubID); err != nil {
+			return err
+		}
 		if err := unstructured.SetNestedMap(live.Object, chartMap, "spec", "chart"); err != nil {
 			return fmt.Errorf("updating shadow CompositionDefinition spec: %w", err)
 		}
@@ -131,9 +233,92 @@ func SeedRemoteTarget(ctx context.Context, kube client.Client, dyn dynamic.Inter
 	return nil
 }
 
+// ensureSeedCRD creates or refreshes the compositiondefinitions CRD on the target only when the seed
+// owns it. Absent: created with the ownership label. Present and labelled for this hub: applied as
+// before. Present otherwise: untouched (no write at all), and checked for being usable.
+func ensureSeedCRD(ctx context.Context, dyn dynamic.Interface, crd *apiextensionsv1.CustomResourceDefinition, hubID string) error {
+	live, err := dyn.Resource(crdGVR).Get(ctx, crd.Name, metav1.GetOptions{})
+	switch {
+	case apierrors.IsNotFound(err):
+		// create, labelled below
+	case err != nil:
+		return fmt.Errorf("reading compositiondefinitions CRD on target: %w", err)
+	case !ownedByHub(live.GetLabels(), hubID):
+		err := foreignCRDUsable(live)
+		if err == nil {
+			seedLog(ctx).Info("using a compositiondefinitions CRD on the target that this hub did not seed, and leaving it as it is", "kind", "CustomResourceDefinition", "name", crd.Name)
+		}
+		return err
+	}
+	if crd.Labels == nil {
+		crd.Labels = map[string]string{}
+	}
+	crd.Labels[SeededByHubLabel] = hubID
+	if _, err := kubecli.Apply(ctx, dyn, crdGVR, crd, kubecli.ApplyOptions{}); err != nil {
+		return fmt.Errorf("installing compositiondefinitions CRD on target: %w", err)
+	}
+	return nil
+}
+
+// ownedShadow reads the shadow CompositionDefinition ns/name on the target. Absent (the CRD may not be
+// there yet) is (nil, nil); present and seeded by this hub is (live, nil); present otherwise is
+// ErrForeignShadowCD, naming it.
+func ownedShadow(ctx context.Context, dyn dynamic.Interface, ns, name, hubID string) (*unstructured.Unstructured, error) {
+	live, err := dyn.Resource(compositionDefinitionGVR).Namespace(ns).Get(ctx, name, metav1.GetOptions{})
+	switch {
+	case apierrors.IsNotFound(err) || meta.IsNoMatchError(err):
+		return nil, nil
+	case err != nil:
+		return nil, fmt.Errorf("reading shadow CompositionDefinition: %w", err)
+	case !ownedByHub(live.GetLabels(), hubID):
+		seedLog(ctx).Info("a CompositionDefinition on the target has the shadow's name and this hub did not seed it: not touching it", "kind", "CompositionDefinition", "namespace", ns, "name", name)
+		return nil, fmt.Errorf("%w: %s/%s", ErrForeignShadowCD, ns, name)
+	}
+	return live, nil
+}
+
+// shadowStatusFields are the status fields the cdc getter reads from the shadow.
+var shadowStatusFields = []string{"packageUrl", "apiVersion", "kind", "resource"}
+
+// foreignCRDUsable accepts a CRD the seed does not own when it serves v1alpha1 and its status schema
+// declares every field the getter reads (an apiserver prunes undeclared status fields). It names what
+// is missing otherwise.
+func foreignCRDUsable(live *unstructured.Unstructured) error {
+	crd := &apiextensionsv1.CustomResourceDefinition{}
+	if err := runtime.DefaultUnstructuredConverter.FromUnstructured(live.Object, crd); err != nil {
+		return fmt.Errorf("%w: cannot decode it: %v", ErrForeignCRDUnusable, err)
+	}
+	for _, v := range crd.Spec.Versions {
+		if v.Name != compositionDefinitionGVR.Version {
+			continue
+		}
+		if !v.Served {
+			return fmt.Errorf("%w: version %s is not served", ErrForeignCRDUnusable, v.Name)
+		}
+		var status map[string]apiextensionsv1.JSONSchemaProps
+		if v.Schema != nil && v.Schema.OpenAPIV3Schema != nil {
+			status = v.Schema.OpenAPIV3Schema.Properties["status"].Properties
+		}
+		var missing []string
+		for _, f := range shadowStatusFields {
+			if _, ok := status[f]; !ok {
+				missing = append(missing, f)
+			}
+		}
+		if len(missing) > 0 {
+			return fmt.Errorf("%w: its %s status schema lacks %v", ErrForeignCRDUnusable, v.Name, missing)
+		}
+		return nil
+	}
+	return fmt.Errorf("%w: it does not serve %s", ErrForeignCRDUnusable, compositionDefinitionGVR.Version)
+}
+
 // RemoteSeedTeardownOptions is what a spoke teardown needs: which shadow CompositionDefinition to
 // remove, and where the shared chart-inspector lives so it can be removed once no shadow CDs remain.
 type RemoteSeedTeardownOptions struct {
+	// HubID is the hub's id (HubClusterID). Required: the CRD and the chart-inspector set are deleted
+	// only when they carry SeededByHubLabel with this value.
+	HubID          string
 	Namespace      string
 	CDName         string
 	ChartInspector ChartInspectorCoords
@@ -146,15 +331,43 @@ type RemoteSeedTeardownOptions struct {
 // NotFound (incl. the CRD already gone) is treated as success. Applied through the spoke-swapped
 // clients.
 func TeardownRemoteSeed(ctx context.Context, kube client.Client, dyn dynamic.Interface, opts RemoteSeedTeardownOptions) error {
+	if opts.HubID == "" {
+		return errors.New("remote teardown needs the hub's id (RemoteSeedTeardownOptions.HubID)")
+	}
+	// A target that is the hub was never seeded (SeedRemoteTarget refuses it): delete nothing. The
+	// ownership checks below are not enough on their own, because an operator who runs the adoption
+	// step (kubectl label ... seeded-by-hub=<UID>) on the hub with the hub's own UID makes the hub's
+	// objects look owned.
+	if isHub, err := TargetIsHub(ctx, dyn, opts.HubID); err != nil || isHub {
+		return err
+	}
 	res := dyn.Resource(compositionDefinitionGVR)
 
-	// 1 — this CD's shadow CompositionDefinition.
-	err := res.Namespace(opts.Namespace).Delete(ctx, opts.CDName, metav1.DeleteOptions{})
-	if err != nil && !apierrors.IsNotFound(err) {
-		if meta.IsNoMatchError(err) {
-			return nil // the CRD is already gone, so nothing to tear down
+	// 1 — this CD's shadow CompositionDefinition, only if this hub seeded it (#766): a same-name
+	// definition that is the spoke's own is not ours to delete, and then it is not "gone" below.
+	ownShadowGone := true
+	owned, err := ownedShadow(ctx, dyn, opts.Namespace, opts.CDName, opts.HubID)
+	switch {
+	case errors.Is(err, ErrForeignShadowCD):
+		ownShadowGone = false
+	case err != nil:
+		return err
+	case owned != nil:
+		// The UID of the object that proved ownership is the delete's precondition: a same-name
+		// definition created between the read and the delete is not the one that was read.
+		uid := owned.GetUID()
+		err := res.Namespace(opts.Namespace).Delete(ctx, opts.CDName, metav1.DeleteOptions{Preconditions: &metav1.Preconditions{UID: &uid}})
+		switch {
+		case apierrors.IsConflict(err):
+			// Replaced since the read: not ours, left alone (and so not "gone" for the count below).
+			seedLog(ctx).Info("not deleting a CompositionDefinition on the target that was replaced while tearing down", "kind", "CompositionDefinition", "namespace", opts.Namespace, "name", opts.CDName)
+			ownShadowGone = false
+		case err != nil && !apierrors.IsNotFound(err):
+			if meta.IsNoMatchError(err) {
+				return nil // the CRD is already gone, so nothing to tear down
+			}
+			return fmt.Errorf("deleting shadow CompositionDefinition %q: %w", opts.CDName, err)
 		}
-		return fmt.Errorf("deleting shadow CompositionDefinition %q: %w", opts.CDName, err)
 	}
 
 	// 2 — ref-count. The chart-inspector + CD CRD stay while ANY OTHER remote composition still has a
@@ -169,28 +382,58 @@ func TeardownRemoteSeed(ctx context.Context, kube client.Client, dyn dynamic.Int
 		}
 		return fmt.Errorf("listing shadow CompositionDefinitions on target: %w", err)
 	}
+	// Accepted risk: the list above and the CRD delete below are not atomic. A definition created on the
+	// target between them is deleted with the CRD. That window predates this change; counting every
+	// definition on the CRD (anyLeft) narrows it to what is created in those few calls, and no
+	// precondition can close it, because a CRD delete takes its CRs with it by design.
+	// Two counts (#766). The chart-inspector set serves only shadows this hub seeded, so only those
+	// keep it. The CRD is deleted only when it is owned AND no CompositionDefinition at all remains:
+	// deleting a CRD cascades to every CR of its kind, so an owned CRD that still holds the spoke's own
+	// definitions must not go, however few shadows are left.
+	var ownedLeft, anyLeft int
 	for i := range list.Items {
 		it := &list.Items[i]
-		if it.GetNamespace() == opts.Namespace && it.GetName() == opts.CDName {
+		if ownShadowGone && it.GetNamespace() == opts.Namespace && it.GetName() == opts.CDName {
 			continue // this CD's own shadow (the delete above may not be visible yet)
 		}
 		if it.GetDeletionTimestamp() != nil {
 			continue // already terminating
 		}
+		anyLeft++
+		if ownedByHub(it.GetLabels(), opts.HubID) {
+			ownedLeft++
+		}
+	}
+	if ownedLeft > 0 {
 		return nil // another remote composition still needs the chart-inspector + CD CRD
 	}
 
-	// 3 — last one out: remove the shared chart-inspector set and the compositiondefinitions CRD.
-	if err := DeleteProjectedChartInspector(ctx, kube, opts.ChartInspector); err != nil {
+	// 3 — last one out: remove the shared chart-inspector set and the compositiondefinitions CRD,
+	// each only if the seed created it (#766). Deleting a CRD cascades to every CR of its kind, so a
+	// CRD this hub did not create is never deleted, and neither is one that still holds a definition
+	// this hub did not seed; only this CD's shadow (step 1) is removed.
+	if err := DeleteProjectedChartInspector(ctx, kube, opts.ChartInspector, opts.HubID); err != nil {
 		return err
 	}
-	crd := &apiextensionsv1.CustomResourceDefinition{
-		TypeMeta: metav1.TypeMeta{APIVersion: "apiextensions.k8s.io/v1", Kind: "CustomResourceDefinition"},
-		ObjectMeta: metav1.ObjectMeta{
-			Name: compositionDefinitionGVR.Resource + "." + compositionDefinitionGVR.Group,
-		},
+	if anyLeft > 0 {
+		return nil
 	}
-	if err := kube.Delete(ctx, crd); err != nil && !apierrors.IsNotFound(err) {
+	crd := &apiextensionsv1.CustomResourceDefinition{}
+	err = kube.Get(ctx, client.ObjectKey{Name: compositionDefinitionGVR.Resource + "." + compositionDefinitionGVR.Group}, crd)
+	if apierrors.IsNotFound(err) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("reading compositiondefinitions CRD on target: %w", err)
+	}
+	if !ownedByHub(crd.Labels, opts.HubID) {
+		return nil
+	}
+	var del []client.DeleteOption
+	if uid := crd.GetUID(); uid != "" {
+		del = append(del, client.Preconditions{UID: &uid}) // the CRD that was read, not a same-name one made since
+	}
+	if err := kube.Delete(ctx, crd, del...); err != nil && !apierrors.IsNotFound(err) && !apierrors.IsConflict(err) {
 		return fmt.Errorf("deleting compositiondefinitions CRD on target: %w", err)
 	}
 	return nil

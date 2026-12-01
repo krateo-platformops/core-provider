@@ -37,6 +37,10 @@ const (
 // reasons are separate from Ready's; the set of each type is closed.
 const TypeProjectedCredentials rtv1.ConditionType = "ProjectedCredentials"
 
+// TypeSeedOwnership is the type of the third condition a KubernetesTarget carries: whether every
+// object the remote seed would write on the target is one this hub seeded (#766).
+const TypeSeedOwnership rtv1.ConditionType = "SeedOwnership"
+
 // Reason is one row of the table. Every condition the controller writes is built from one of the
 // values below with Condition.
 type Reason struct {
@@ -77,6 +81,11 @@ var (
 		Meaning: "The target is reachable and authenticated, but runs a Kubernetes version below 1.36, the floor for a target (the composition-version MutatingAdmissionPolicy is GA from 1.36 and cannot be served below it). status.version carries the version. The connection is Healthy: only the version is wrong.",
 		Since:   "2.13.155",
 	}
+	TargetIsHub = Reason{
+		Name: "TargetIsHub", Status: metav1.ConditionFalse, Connection: ConnectionHealthy,
+		Meaning: "The target's API answered, and its kube-system Namespace has the same UID as the hub's: the target's server is this hub cluster. Remote deploy to the hub is not supported, because the seed would write a shadow CompositionDefinition into the hub's own API, over the real one when namespace and name match. Use a local definition (no spec.deploy.targetRef). The connection is Healthy: only the choice of target is wrong. Nothing is written to the target.",
+		Since:   Unreleased,
+	}
 )
 
 // The reasons of the ProjectedCredentials condition (docs/design: a KubernetesTarget's deletion is
@@ -105,11 +114,33 @@ var (
 	}
 )
 
+// The reasons of the SeedOwnership condition (#766). They do not touch status.connectionStatus.
+var (
+	SeedObjectsOwned = Reason{
+		Name: "SeedObjectsOwned", Type: TypeSeedOwnership, Status: metav1.ConditionTrue,
+		Meaning: "Every object the remote seed writes on the target (the compositiondefinitions CRD, the shadow CompositionDefinitions, the chart-inspector set) is either absent or carries core.krateo.io/seeded-by-hub with this hub's id, or no definition deploys to the target.",
+		Since:   Unreleased,
+	}
+	SeedObjectsNotOwned = Reason{
+		Name: "SeedObjectsNotOwned", Type: TypeSeedOwnership, Status: metav1.ConditionFalse,
+		Meaning: "Objects the remote seed would write on the target exist without core.krateo.io/seeded-by-hub set to this hub's id (the message lists each as kind and namespace/name). The seed leaves them as they are and never deletes them. A same-name CompositionDefinition is refused (ErrForeignShadowCD); a foreign compositiondefinitions CRD is used as it is when it can serve the shadow; foreign chart-inspector objects are not updated. An object that an older core-provider seeded is in this list: if you know it is a seed of this hub, adopt it with kubectl label (docs/kubernetestarget-reasons.md).",
+		Since:   Unreleased,
+	}
+)
+
+// SeedOwnershipUnknown is the third SeedOwnership reason: the scan could not run.
+var SeedOwnershipUnknown = Reason{
+	Name: "SeedOwnershipUnknown", Type: TypeSeedOwnership, Status: metav1.ConditionUnknown,
+	Meaning: "core-provider could not tell whether the objects the remote seed writes on the target are its own: it could not list the definitions using the target, resolve where the chart-inspector lives, or read the target's objects. The message says which step failed and why, never any object content. The previous verdict is not kept, because it may no longer be true.",
+	Since:   Unreleased,
+}
+
 // Table is every reason, in the order the docs list them: the Ready reasons, then the
 // ProjectedCredentials reasons.
 func Table() []Reason {
-	return []Reason{Available, CredentialsUnreadable, AuthFailed, Unreachable, VersionTooOld,
-		NoProjectedCredentials, ProjectedCredentialsLive, ProjectedCredentialsUnknown, ProjectedCredentialsAbandoned}
+	return []Reason{Available, CredentialsUnreadable, AuthFailed, Unreachable, VersionTooOld, TargetIsHub,
+		NoProjectedCredentials, ProjectedCredentialsLive, ProjectedCredentialsUnknown, ProjectedCredentialsAbandoned,
+		SeedObjectsOwned, SeedObjectsNotOwned, SeedOwnershipUnknown}
 }
 
 // TypeName is the condition type the reason is written under.

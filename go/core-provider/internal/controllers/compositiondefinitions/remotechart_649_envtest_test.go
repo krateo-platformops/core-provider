@@ -19,6 +19,7 @@ import (
 	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/envtest"
 
 	"github.com/krateo-platformops/core-provider/internal/tools/deploy"
 )
@@ -98,10 +99,22 @@ func (e *env644) publicURL(name, version string) string {
 func (e *env644) remote(t *testing.T) {
 	t.Helper()
 	resolvePublicHost(t)
-	e.spokeIsThisCluster(t, "")
+	// The remote is a second apiserver, distinct from the hub: the seed refuses a target that is the hub
+	// (TargetIsHub), so a remote definition is only deployable to a cluster of its own.
+	spokeEnv := &envtest.Environment{}
+	spokeCfg, err := spokeEnv.Start()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = spokeEnv.Stop() })
+	spoke, err := client.New(spokeCfg, client.Options{Scheme: e.c.cl.Scheme()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.spokeAt(t, spokeCfg, "")
 	stop := make(chan struct{})
 	t.Cleanup(func() { close(stop) })
-	go markAvailable(context.Background(), e.c.cl, self642CDNS, stop)
+	go markAvailable(context.Background(), spoke, self642CDNS, stop)
 	coords, err := deploy.ChartInspectorCoordsFromConfigmapTemplate(CDCtemplateConfigmapPath)
 	if err != nil {
 		t.Fatal(err)

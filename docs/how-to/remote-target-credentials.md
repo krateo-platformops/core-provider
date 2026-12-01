@@ -69,6 +69,14 @@ exceed the identity's own is rejected. For this reason a fully-static least-priv
 role is not achievable in the general case; `cluster-admin` is the simplest equivalent,
 and the provided `ClusterRole` is the tightest practical alternative.
 
+The identity must also be able to `get` the core `namespaces` resource (the manifest above grants it):
+core-provider reads the target's `kube-system` Namespace UID to tell the target from the hub cluster
+(`TargetIsHub`) before any write. A credential that can read `/version` but not that Namespace turns the
+target `AuthFailed`. It also reads (`get`, `list`) the objects it would seed, to report which are not its own
+(the `SeedOwnership` condition, see [kubernetestarget-reasons.md](../kubernetestarget-reasons.md)), and it
+only updates or deletes what carries `core.krateo.io/seeded-by-hub` for its own hub. A target Namespace
+without that label is never deleted.
+
 Bind it to the target ServiceAccount referenced by your kubeconfig:
 
 ```bash

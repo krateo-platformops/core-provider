@@ -45,6 +45,14 @@
       "sinceVersion": "2.13.155"
     },
     {
+      "type": "Ready",
+      "status": "False",
+      "reason": "TargetIsHub",
+      "connectionStatus": "Healthy",
+      "meaning": "The target's API answered, and its kube-system Namespace has the same UID as the hub's: the target's server is this hub cluster. Remote deploy to the hub is not supported, because the seed would write a shadow CompositionDefinition into the hub's own API, over the real one when namespace and name match. Use a local definition (no spec.deploy.targetRef). The connection is Healthy: only the choice of target is wrong. Nothing is written to the target.",
+      "sinceVersion": "unreleased"
+    },
+    {
       "type": "ProjectedCredentials",
       "status": "True",
       "reason": "NoProjectedCredentials",
@@ -74,6 +82,30 @@
       "reason": "ProjectedCredentialsAbandoned",
       "connectionStatus": "",
       "meaning": "The target was deleted under the core.krateo.io/abandon-projected-credentials annotation: the message records the operator's reason and which copies (namespace/name) were left on the target, or that they could not be listed.",
+      "sinceVersion": "unreleased"
+    },
+    {
+      "type": "SeedOwnership",
+      "status": "True",
+      "reason": "SeedObjectsOwned",
+      "connectionStatus": "",
+      "meaning": "Every object the remote seed writes on the target (the compositiondefinitions CRD, the shadow CompositionDefinitions, the chart-inspector set) is either absent or carries core.krateo.io/seeded-by-hub with this hub's id, or no definition deploys to the target.",
+      "sinceVersion": "unreleased"
+    },
+    {
+      "type": "SeedOwnership",
+      "status": "False",
+      "reason": "SeedObjectsNotOwned",
+      "connectionStatus": "",
+      "meaning": "Objects the remote seed would write on the target exist without core.krateo.io/seeded-by-hub set to this hub's id (the message lists each as kind and namespace/name). The seed leaves them as they are and never deletes them. A same-name CompositionDefinition is refused (ErrForeignShadowCD); a foreign compositiondefinitions CRD is used as it is when it can serve the shadow; foreign chart-inspector objects are not updated. An object that an older core-provider seeded is in this list: if you know it is a seed of this hub, adopt it with kubectl label (docs/kubernetestarget-reasons.md).",
+      "sinceVersion": "unreleased"
+    },
+    {
+      "type": "SeedOwnership",
+      "status": "Unknown",
+      "reason": "SeedOwnershipUnknown",
+      "connectionStatus": "",
+      "meaning": "core-provider could not tell whether the objects the remote seed writes on the target are its own: it could not list the definitions using the target, resolve where the chart-inspector lives, or read the target's objects. The message says which step failed and why, never any object content. The previous verdict is not kept, because it may no longer be true.",
       "sinceVersion": "unreleased"
     }
   ]
