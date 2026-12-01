@@ -9,3 +9,11 @@ Ready/False/AuthFailed	2.13.155
 Ready/False/CredentialsUnreadable	2.13.155
 Ready/False/Unreachable	2.13.155
 Ready/False/VersionTooOld	2.13.155
+ProjectedCredentials/False/ProjectedCredentialsLive	2.13.156
+ProjectedCredentials/True/NoProjectedCredentials	2.13.156
+ProjectedCredentials/True/ProjectedCredentialsAbandoned	2.13.156
+ProjectedCredentials/Unknown/ProjectedCredentialsUnknown	2.13.156
+Ready/False/TargetIsHub	2.13.156
+SeedOwnership/False/SeedObjectsNotOwned	2.13.156
+SeedOwnership/True/SeedObjectsOwned	2.13.156
+SeedOwnership/Unknown/SeedOwnershipUnknown	2.13.156
