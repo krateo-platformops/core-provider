@@ -498,8 +498,7 @@ type ProjectedSecret struct {
 	Namespace string `json:"namespace"`
 	// Name of the Secret on the target.
 	Name string `json:"name"`
-	// Definitions are the CompositionDefinitions using the copy, sorted by namespace then name. A
-	// definition whose name is too long for a label value is not listed here (it still keeps the copy).
+	// Definitions are the CompositionDefinitions using the copy, sorted by namespace then name.
 	// +optional
 	Definitions []ProjectedSecretDefinition `json:"definitions,omitempty"`
 }

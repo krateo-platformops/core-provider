@@ -71,6 +71,20 @@ func pullSecretRefOf(chart *compositiondefinitionsv1alpha1.ChartInfo) (ns, name 
 	return r.Namespace, r.Name, r.Namespace != "" && r.Name != ""
 }
 
+// forAnnotations are the per-definition identity annotations: the same key as the label, valued
+// "<namespace>/<name>". The label value is a label value (63 characters, hashed when longer), so it
+// selects and counts but cannot be trusted to name a definition; the annotation, which has no such
+// limit, is where the identity is read from.
+func forAnnotations(annotations map[string]string) map[string]string {
+	out := map[string]string{}
+	for k, v := range annotations {
+		if strings.HasPrefix(k, ProjectedForLabelPrefix) {
+			out[k] = v
+		}
+	}
+	return out
+}
+
 func forLabels(labels map[string]string) map[string]string {
 	out := map[string]string{}
 	for k, v := range labels {
@@ -153,7 +167,7 @@ func ProjectPullSecret(ctx context.Context, hubDynamic, spokeDynamic dynamic.Int
 		live, err := spokeDynamic.Resource(secretGVR).Namespace(ns).Get(ctx, name, metav1.GetOptions{})
 		switch {
 		case apierrors.IsNotFound(err):
-			obj, err := projectedPullSecretObject(src, nil, forKey, forVal)
+			obj, err := projectedPullSecretObject(src, nil, nil, forKey, forVal, cdNamespace+"/"+cdName)
 			if err != nil {
 				return err
 			}
@@ -173,7 +187,7 @@ func ProjectPullSecret(ctx context.Context, hubDynamic, spokeDynamic dynamic.Int
 		if typ, _, _ := unstructured.NestedString(live.Object, "type"); typ != pullsecret.SecretType {
 			return fmt.Errorf("the projected copy of %s/%s on the target is of type %q, from another credential form naming the same Secret: use one form per Secret", ns, name, typ)
 		}
-		want, err := projectedPullSecretObject(src, live.GetLabels(), forKey, forVal)
+		want, err := projectedPullSecretObject(src, live.GetLabels(), live.GetAnnotations(), forKey, forVal, cdNamespace+"/"+cdName)
 		if err != nil {
 			return err
 		}
@@ -196,7 +210,7 @@ func ProjectPullSecret(ctx context.Context, hubDynamic, spokeDynamic dynamic.Int
 // projectedPullSecretObject is the copy: the hub Secret's type and data as is, its allowed-namespaces
 // annotation (so the cdc on the target applies the same opt-in), and the labels: the projection
 // markers, the labels of the live copy's other users, and this definition's.
-func projectedPullSecretObject(src *corev1.Secret, liveLabels map[string]string, forKey, forVal string) (*unstructured.Unstructured, error) {
+func projectedPullSecretObject(src *corev1.Secret, liveLabels, liveAnnotations map[string]string, forKey, forVal, forID string) (*unstructured.Unstructured, error) {
 	labels := forLabels(liveLabels)
 	labels[ProjectedByLabel] = ProjectedByValue
 	labels[ProjectedFromLabel] = labelValue(src.Namespace + "." + src.Name)
@@ -207,8 +221,12 @@ func projectedPullSecretObject(src *corev1.Secret, liveLabels map[string]string,
 		Type:       src.Type,
 		Data:       src.Data,
 	}
+	// Each definition's identity rides on the copy as an annotation under its label's key. A copy written
+	// before the annotation existed gets it on the next projection pass (sameProjection sees it missing).
+	dst.Annotations = forAnnotations(liveAnnotations)
+	dst.Annotations[forKey] = forID
 	if v, ok := src.Annotations[pullsecret.AllowedNamespacesAnnotation]; ok {
-		dst.Annotations = map[string]string{pullsecret.AllowedNamespacesAnnotation: v}
+		dst.Annotations[pullsecret.AllowedNamespacesAnnotation] = v
 	}
 	raw, err := runtime.DefaultUnstructuredConverter.ToUnstructured(dst)
 	if err != nil {
@@ -233,6 +251,11 @@ func sameProjection(live, want *unstructured.Unstructured) bool {
 	}
 	for k, v := range desired.Labels {
 		if cur.Labels[k] != v {
+			return false
+		}
+	}
+	for k, v := range forAnnotations(desired.Annotations) {
+		if cur.Annotations[k] != v {
 			return false
 		}
 	}
@@ -295,6 +318,11 @@ func releasePullSecret(ctx context.Context, spoke dynamic.Interface, cdNamespace
 		}
 		labels := live.GetLabels()
 		_, had := labels[forKey]
+		annotations := live.GetAnnotations()
+		if _, ok := annotations[forKey]; ok {
+			had = true
+			delete(annotations, forKey)
+		}
 		delete(labels, forKey)
 
 		if len(forLabels(labels)) == 0 {
@@ -314,6 +342,7 @@ func releasePullSecret(ctx context.Context, spoke dynamic.Interface, cdNamespace
 			return nil
 		}
 		live.SetLabels(labels)
+		live.SetAnnotations(annotations)
 		updated, err := spoke.Resource(secretGVR).Namespace(ns).Update(ctx, live, metav1.UpdateOptions{})
 		auditrec.RecordUpdate(ctx, auditrec.ActionSecretApply, t, nil, updated, err, true)
 		if apierrors.IsConflict(err) {
@@ -413,10 +442,20 @@ func ListProjectedCopies(ctx context.Context, spoke dynamic.Interface) ([]Projec
 	for i := range list.Items {
 		it := &list.Items[i]
 		set := map[DefinitionRef]bool{}
-		for _, v := range forLabels(it.GetLabels()) {
-			// "<namespace>.<name>": a namespace is a DNS label and has no dot, so the first dot splits it
-			// exactly. A hashed value (a name too long for a label) cannot be split and is not listed.
-			if ns, name, ok := strings.Cut(v, "."); ok && ns != "" && name != "" {
+		// The identity is read from the annotation ("<namespace>/<name>", no length limit). A label
+		// value is a label value: hashed when long, so it cannot name the definition.
+		for _, v := range forAnnotations(it.GetAnnotations()) {
+			if ns, name, ok := strings.Cut(v, "/"); ok && ns != "" && name != "" {
+				set[DefinitionRef{ns, name}] = true
+			}
+		}
+		// A copy not yet migrated (label only): its short label values still name their definition; the
+		// next projection pass writes the annotation. A hashed value cannot be read and is skipped.
+		for k, v := range forLabels(it.GetLabels()) {
+			if _, annotated := it.GetAnnotations()[k]; annotated {
+				continue
+			}
+			if ns, name, ok := strings.Cut(v, "."); ok && ns != "" && name != "" && !strings.HasPrefix(v, "sha256-") {
 				set[DefinitionRef{ns, name}] = true
 			}
 		}
