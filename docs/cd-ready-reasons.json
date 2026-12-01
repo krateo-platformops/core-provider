@@ -135,7 +135,7 @@
       "cases": [
         {
           "writer": "core-provider",
-          "meaning": "Observe: the chart cannot be read, the controller has 0 replicas without opting into scale-to-zero, the controller Deployment gave up its rollout (ProgressDeadlineExceeded) or lost availability after a completed one, a pool member's controller is not running in its pool (its ownership Lease not held by the pool for G or more, #653), or adding the served version is refused (a held version, no room); the message says which, and for lost availability ends with the first not-ready pod's cause, e.g. \"; pod <name>: restarting (last exit: Error)\" (#559)",
+          "meaning": "Observe: the chart cannot be read (a non-retryable failure at once: 401, 403, 404, an invalid chart, anything unclassified; a retryable one, a timeout, connection reset or refused, DNS temporary failure, registry 5xx or 429, only after 3 in a row or 2 minutes since the first, while Ready keeps its value, #773), the controller has 0 replicas without opting into scale-to-zero, the controller Deployment gave up its rollout (ProgressDeadlineExceeded) or lost availability after a completed one, a pool member's controller is not running in its pool (its ownership Lease not held by the pool for G or more, #653), or adding the served version is refused (a held version, no room); the message says which, and for lost availability ends with the first not-ready pod's cause, e.g. \"; pod <name>: restarting (last exit: Error)\" (#559)",
           "clearance": {
             "kind": "indefinite",
             "detail": "until the cause the message names is fixed"

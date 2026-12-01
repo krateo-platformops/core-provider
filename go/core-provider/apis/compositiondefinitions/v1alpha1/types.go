@@ -846,6 +846,16 @@ type CompositionDefinitionStatus struct {
 	// +optional
 	ServedVersionsHeld []HeldVersion `json:"servedVersionsHeld,omitempty"`
 
+	// ChartFetch is the run of consecutive RETRYABLE chart-fetch failures the definition is holding its
+	// Ready through (core-provider#773): a timeout, a connection reset or refused, a DNS temporary
+	// failure, or an HTTP 5xx or 429 from the registry. While the run is shorter than 3 failures and
+	// younger than 2 minutes, Ready keeps the value it had; past either bound Ready is
+	// False/Unavailable, as for a chart that cannot be read. Kept on status so a controller restart
+	// does not restart the clock. ABSENT whenever the last chart read succeeded or failed with a
+	// non-retryable error (401, 403, 404, an invalid chart): absent is "no run in progress".
+	// +optional
+	ChartFetch *ChartFetchStatus `json:"chartFetch,omitempty"`
+
 	// WrittenBy: the binary that made this definition's last status write (core-provider#669). Its
 	// name is "core-provider", whose conditions are listed in docs/cd-ready-reasons.json, and its
 	// version is the core-provider repository tag to read that table at. It names the LAST status
@@ -1147,4 +1157,14 @@ type SchemaDefaultDifference struct {
 	// Kind is valueDiffers, schemaDefaultWithoutValuesKey or valuesValueInvalid.
 	// +kubebuilder:validation:Enum=valueDiffers;schemaDefaultWithoutValuesKey;valuesValueInvalid
 	Kind SchemaDefaultKind `json:"kind"`
+}
+
+// ChartFetchStatus is the run of consecutive retryable chart-fetch failures (core-provider#773).
+type ChartFetchStatus struct {
+	// FirstFailureAt: when the first failure of the run happened.
+	FirstFailureAt metav1.Time `json:"firstFailureAt"`
+
+	// ConsecutiveFailures: how many retryable failures the run holds, the first included.
+	// +kubebuilder:validation:Minimum=1
+	ConsecutiveFailures int `json:"consecutiveFailures"`
 }

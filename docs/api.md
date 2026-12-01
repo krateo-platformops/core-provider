@@ -136,6 +136,13 @@ was, so ignore it while `deletionTimestamp` is set. `kubectl get -o wide` shows 
 (`GENERATION`, `OBSERVED`). `kubectl wait` reads it: see
 [gotchas](./internals/gotchas.md#kubectl-wait-on-a-definition-waits-for-its-current-spec).
 
+**`status.chartFetch` is a run of retryable chart-fetch failures the definition is holding its `Ready`
+through (#773).** `firstFailureAt` and `consecutiveFailures`. A timeout, a connection reset or refused, a
+DNS temporary failure or a registry 5xx/429 leaves a reconciled definition's `Ready` as it was and is
+retried within 15 s; at the third failure in a row, or 2 minutes after the first, `Ready` goes
+`False/Unavailable` as for any chart that cannot be read. A 401, 403, 404, an invalid chart or any
+unclassified error is `Unavailable` at once. Absent means no run is in progress.
+
 <a id="migratedvaluesvalid"></a>
 **`MigratedValuesValid` says whether every instance on the served version still satisfies that
 version's schema after a version migration (#614).** A migration rewrites only an instance's
