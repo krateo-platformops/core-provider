@@ -1,0 +1,7 @@
+# Every KubernetesTarget Ready reason a core-provider release carried, one per line:
+# type/status/reason, a tab, and the release that first carried it (the reason's Since).
+# Read by TestReleasedReasonsAreStillListed. A line is never removed: consumers key on the reason string.
+# The release that ships an unreleased reason replaces its Since with the tag and appends it here:
+# RELEASE_TAG=X.Y.Z UPDATE_READY_REASONS=1 go test -tags releasegate ./internal/targetreason/ -run '^TestReasonTablesAreReleaseReady$'
+# (docs/release.md). release-tag.yaml refuses a tag while any reason is unreleased or missing here.
+Ready/True/Available	2.12.0

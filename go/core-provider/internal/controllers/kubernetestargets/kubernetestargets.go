@@ -10,19 +10,21 @@ import (
 	"time"
 
 	compositiondefinitionsv1alpha1 "github.com/krateo-platformops/core-provider/apis/compositiondefinitions/v1alpha1"
+	"github.com/krateo-platformops/core-provider/internal/targetreason"
 	"github.com/krateo-platformops/core-provider/internal/tools/clusterkube"
-	rtv1 "github.com/krateo-platformops/provider-runtime/apis/common/v1"
 	"github.com/krateo-platformops/provider-runtime/pkg/controller"
 	"github.com/krateo-platformops/provider-runtime/pkg/logging"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/version"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 )
 
 const (
-	connHealthy = "Healthy"
-	connDown    = "Down"
+	connHealthy = targetreason.ConnectionHealthy
+	connDown    = targetreason.ConnectionDown
 
 	// defaultPollInterval is how often a target is re-probed when its status was last observed.
 	defaultPollInterval = 2 * time.Minute
@@ -77,34 +79,52 @@ func (r *Reconciler) Reconcile(ctx context.Context, req reconcile.Request) (reco
 	}
 	clients, err := clusterkube.Remote(ctx, r.client, kt.Namespace, dt)
 	if err != nil {
-		return r.markDown(ctx, kt, fmt.Sprintf("cannot build target clients: %v", err))
+		// Every error Remote returns is a failure to obtain usable credentials or a client for them
+		// (KubernetesTarget or Secret unreadable, key missing, kubeconfig unparseable, neither Secret
+		// shape present, client construction refused); none involves a call to the target.
+		return r.record(ctx, kt, targetreason.CredentialsUnreadable, fmt.Sprintf("cannot build target clients: %v", err), nil, "")
 	}
 	ver, err := clients.Clientset.Discovery().ServerVersion()
 	if err != nil {
-		return r.markDown(ctx, kt, fmt.Sprintf("target discovery failed: %v", err))
+		// A non-2xx answer surfaces as a *apierrors.StatusError, possibly wrapped; IsUnauthorized and
+		// IsForbidden look through wrapping (errors.As). Anything else (dial, DNS, timeout, TLS, 5xx) is
+		// Unreachable.
+		reason := targetreason.Unreachable
+		if apierrors.IsUnauthorized(err) || apierrors.IsForbidden(err) {
+			reason = targetreason.AuthFailed
+		}
+		return r.record(ctx, kt, reason, fmt.Sprintf("target discovery failed: %v", err), nil, clients.SecretResourceVersion)
 	}
-
-	now := metav1.Now()
-	kt.Status.ConnectionStatus = connHealthy
-	kt.Status.Version = ver.GitVersion
-	kt.Status.KubeconfigSecretResourceVersion = clients.SecretResourceVersion
-	kt.Status.LastProbeTime = &now
-	kt.Status.SetConditions(rtv1.Available())
-	if err := r.client.Status().Update(ctx, kt); err != nil {
-		return reconcile.Result{}, err
+	if targetreason.TooOld(*ver) {
+		return r.record(ctx, kt, targetreason.VersionTooOld,
+			fmt.Sprintf("target runs Kubernetes %s; a target needs %d.%d or newer", ver.GitVersion, targetreason.MinMajor, targetreason.MinMinor),
+			ver, clients.SecretResourceVersion)
 	}
-	r.log.Debug("target healthy", "name", kt.Name, "version", ver.GitVersion)
-	return reconcile.Result{RequeueAfter: r.poll}, nil
+	return r.record(ctx, kt, targetreason.Available, "", ver, clients.SecretResourceVersion)
 }
 
-func (r *Reconciler) markDown(ctx context.Context, kt *compositiondefinitionsv1alpha1.KubernetesTarget, msg string) (reconcile.Result, error) {
+// record writes the probe's verdict. The requeue follows the connection, not the reason: a Down
+// target is re-probed every downRetryInterval so recovery surfaces quickly; a Healthy one every poll,
+// VersionTooOld included. A target below the floor is connected, and what fixes it is upgrading the
+// cluster, which takes far longer than 30s, so a tighter loop would only add API calls to a state
+// that cannot change on that timescale.
+func (r *Reconciler) record(ctx context.Context, kt *compositiondefinitionsv1alpha1.KubernetesTarget, reason targetreason.Reason, msg string, ver *version.Info, secretRV string) (reconcile.Result, error) {
 	now := metav1.Now()
-	kt.Status.ConnectionStatus = connDown
+	kt.Status.ConnectionStatus = reason.Connection
 	kt.Status.LastProbeTime = &now
-	kt.Status.SetConditions(rtv1.Unavailable().WithMessage(msg))
+	if ver != nil {
+		kt.Status.Version = ver.GitVersion
+	}
+	if secretRV != "" {
+		kt.Status.KubeconfigSecretResourceVersion = secretRV
+	}
+	kt.Status.SetConditions(reason.Condition(msg))
 	if err := r.client.Status().Update(ctx, kt); err != nil {
 		return reconcile.Result{}, err
 	}
-	r.log.Debug("target down", "name", kt.Name, "reason", msg)
-	return reconcile.Result{RequeueAfter: downRetryInterval}, nil
+	r.log.Debug("target probed", "name", kt.Name, "reason", reason.Name, "message", msg)
+	if reason.Connection == targetreason.ConnectionDown {
+		return reconcile.Result{RequeueAfter: downRetryInterval}, nil
+	}
+	return reconcile.Result{RequeueAfter: r.poll}, nil
 }

@@ -386,7 +386,7 @@ func TestNoReadyConditionBuiltOutsideCdreason(t *testing.T) {
 		rel = filepath.ToSlash(rel)
 		if d.IsDir() {
 			if name := d.Name(); name == "vendor" || name == "testdata" || (strings.HasPrefix(name, ".") && path != root) ||
-				rel == "internal/controllers/kubernetestargets" {
+				rel == "internal/controllers/kubernetestargets" || rel == "internal/targetreason" {
 				return filepath.SkipDir
 			}
 			return nil
