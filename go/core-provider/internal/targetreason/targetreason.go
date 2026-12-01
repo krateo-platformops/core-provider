@@ -84,7 +84,7 @@ var (
 	TargetIsHub = Reason{
 		Name: "TargetIsHub", Status: metav1.ConditionFalse, Connection: ConnectionHealthy,
 		Meaning: "The target's API answered, and its kube-system Namespace has the same UID as the hub's: the target's server is this hub cluster. Remote deploy to the hub is not supported, because the seed would write a shadow CompositionDefinition into the hub's own API, over the real one when namespace and name match. Use a local definition (no spec.deploy.targetRef). The connection is Healthy: only the choice of target is wrong. Nothing is written to the target.",
-		Since:   Unreleased,
+		Since:   "2.13.156",
 	}
 )
 
@@ -95,22 +95,22 @@ var (
 	NoProjectedCredentials = Reason{
 		Name: "NoProjectedCredentials", Type: TypeProjectedCredentials, Status: metav1.ConditionTrue,
 		Meaning: "No credential Secret that core-provider projected onto the target is there: the target can be deleted without leaving credentials behind.",
-		Since:   Unreleased,
+		Since:   "2.13.156",
 	}
 	ProjectedCredentialsLive = Reason{
 		Name: "ProjectedCredentialsLive", Type: TypeProjectedCredentials, Status: metav1.ConditionFalse,
 		Meaning: "Credential Secrets that core-provider projected onto the target are still there (the message lists each as namespace/name with the CompositionDefinitions using it, never a value). While any is, deleting the KubernetesTarget is refused: remove or retarget the definitions, or annotate the target core.krateo.io/abandon-projected-credentials with a reason to leave the copies behind.",
-		Since:   Unreleased,
+		Since:   "2.13.156",
 	}
 	ProjectedCredentialsUnknown = Reason{
 		Name: "ProjectedCredentialsUnknown", Type: TypeProjectedCredentials, Status: metav1.ConditionUnknown,
 		Meaning: "core-provider could not list the credential copies on the target (it is unreachable, or refused the read), so it cannot tell whether any are left. A deletion of the target is refused until it can, or until the abandon annotation is set.",
-		Since:   Unreleased,
+		Since:   "2.13.156",
 	}
 	ProjectedCredentialsAbandoned = Reason{
 		Name: "ProjectedCredentialsAbandoned", Type: TypeProjectedCredentials, Status: metav1.ConditionTrue,
 		Meaning: "The target was deleted under the core.krateo.io/abandon-projected-credentials annotation: the message records the operator's reason and which copies (namespace/name) were left on the target, or that they could not be listed.",
-		Since:   Unreleased,
+		Since:   "2.13.156",
 	}
 )
 
@@ -119,12 +119,12 @@ var (
 	SeedObjectsOwned = Reason{
 		Name: "SeedObjectsOwned", Type: TypeSeedOwnership, Status: metav1.ConditionTrue,
 		Meaning: "Every object the remote seed writes on the target (the compositiondefinitions CRD, the shadow CompositionDefinitions, the chart-inspector set) is either absent or carries core.krateo.io/seeded-by-hub with this hub's id, or no definition deploys to the target.",
-		Since:   Unreleased,
+		Since:   "2.13.156",
 	}
 	SeedObjectsNotOwned = Reason{
 		Name: "SeedObjectsNotOwned", Type: TypeSeedOwnership, Status: metav1.ConditionFalse,
 		Meaning: "Objects the remote seed would write on the target exist without core.krateo.io/seeded-by-hub set to this hub's id (the message lists each as kind and namespace/name). The seed leaves them as they are and never deletes them. A same-name CompositionDefinition is refused (ErrForeignShadowCD); a foreign compositiondefinitions CRD is used as it is when it can serve the shadow; foreign chart-inspector objects are not updated. An object that an older core-provider seeded is in this list: if you know it is a seed of this hub, adopt it with kubectl label (docs/kubernetestarget-reasons.md).",
-		Since:   Unreleased,
+		Since:   "2.13.156",
 	}
 )
 
@@ -132,7 +132,7 @@ var (
 var SeedOwnershipUnknown = Reason{
 	Name: "SeedOwnershipUnknown", Type: TypeSeedOwnership, Status: metav1.ConditionUnknown,
 	Meaning: "core-provider could not tell whether the objects the remote seed writes on the target are its own: it could not list the definitions using the target, resolve where the chart-inspector lives, or read the target's objects. The message says which step failed and why, never any object content. The previous verdict is not kept, because it may no longer be true.",
-	Since:   Unreleased,
+	Since:   "2.13.156",
 }
 
 // Table is every reason, in the order the docs list them: the Ready reasons, then the
