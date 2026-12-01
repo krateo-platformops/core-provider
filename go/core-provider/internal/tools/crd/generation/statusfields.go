@@ -79,6 +79,9 @@ var reservedStatusFields = map[string]struct{}{
 	// #669: the binary that made the last status write. Reserved because the controller rewrites it on
 	// every status write; a blueprint mapping of the same name would be overwritten.
 	"writtenBy": {},
+	// docs/design/placement-status.md: written only by core-provider's compositionmirror, as a merge
+	// patch of this key. Reserved because a blueprint forPath of the same name would be overwritten.
+	"placement": {},
 }
 
 // ValidateStatusFields checks the declared status fields: non-empty forPath, no collision

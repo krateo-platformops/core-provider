@@ -27,6 +27,7 @@ import (
 	"github.com/krateo-platformops/core-provider/internal/tools/auditrec"
 	"github.com/krateo-platformops/plumbing/kubeutil/objectclient"
 	"reflect"
+	"sync"
 	"time"
 
 	compositiondefinitionsv1alpha1 "github.com/krateo-platformops/core-provider/apis/compositiondefinitions/v1alpha1"
@@ -38,6 +39,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/client-go/discovery"
 	"k8s.io/client-go/dynamic"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -118,6 +120,13 @@ type Reconciler struct {
 	// it to return per-target fakes so the engine can be exercised across several spokes without a real
 	// cluster.
 	newSpoke func(ctx context.Context, mgmt client.Client, ns, target string) (dynamic.Interface, error)
+	// newDiscovery builds a spoke's discovery client from a target name. It is used only on the 404 path,
+	// to tell a Kind the spoke does not serve (TargetNotSeeded) from an object it does not have. Production
+	// leaves it nil and servedCheckerFor defaults to clusterkube.Remote; tests inject a fake.
+	newDiscovery func(ctx context.Context, mgmt client.Client, ns, target string) (discovery.DiscoveryInterface, error)
+	// placement writes status.placement on the hub Compositions; built on first use.
+	placement     *placementWriter
+	placementOnce sync.Once
 	// cfgWatch and ctrl back the dynamic per-Kind watches. Because composition Kinds are generated at
 	// runtime, the reflector registers a watch for each Kind the first time it reconciles that Kind's
 	// CompositionDefinition (see ensureWatch); cfgWatch (plumbing/kubeutil/dynamicwatch.Registry) dedupes
@@ -208,6 +217,8 @@ func (r *Reconciler) Reconcile(ctx context.Context, req reconcile.Request) (reco
 		resolveSpoke:  r.spokeResolverFor(cd.Namespace),
 		defaultTarget: cd.Spec.Deploy.TargetRef.Name,
 		sweepTargets:  sweepTargets,
+		placement:     r.placementWriter(),
+		served:        r.servedCheckerFor(cd.Namespace),
 		gvr:           gvr,
 		apiVersion:    cd.Status.ApiVersion,
 		kind:          cd.Status.Kind,
@@ -218,6 +229,44 @@ func (r *Reconciler) Reconcile(ctx context.Context, req reconcile.Request) (reco
 	}
 
 	return reconcile.Result{RequeueAfter: requeueInterval}, nil
+}
+
+// placementWriter returns the Reconciler's status.placement writer, building it on first use.
+func (r *Reconciler) placementWriter() *placementWriter {
+	r.placementOnce.Do(func() {
+		if r.placement == nil {
+			r.placement = newPlacementWriter(r.log)
+		}
+	})
+	return r.placement
+}
+
+// servedCheckerFor returns the servedChecker for targets in namespace ns: it builds the target's
+// discovery client (re-reading the KubernetesTarget and its Secret, which is acceptable because it runs
+// only after a 404) and asks whether the resource is served.
+func (r *Reconciler) servedCheckerFor(ns string) servedChecker {
+	build := r.newDiscovery
+	if build == nil {
+		build = remoteSpokeDiscovery
+	}
+	return func(ctx context.Context, target string, gvr schema.GroupVersionResource) (bool, error) {
+		disc, err := build(ctx, r.hub, ns, target)
+		if err != nil {
+			return false, err
+		}
+		return spokeServes(disc, gvr)
+	}
+}
+
+// remoteSpokeDiscovery builds a spoke's discovery client for a target name via clusterkube.Remote.
+func remoteSpokeDiscovery(ctx context.Context, mgmt client.Client, ns, target string) (discovery.DiscoveryInterface, error) {
+	clients, err := clusterkube.Remote(ctx, mgmt, ns, &compositiondefinitionsv1alpha1.DeploymentTarget{
+		TargetRef: &compositiondefinitionsv1alpha1.TargetReference{Name: target},
+	})
+	if err != nil {
+		return nil, err
+	}
+	return clients.Clientset.Discovery(), nil
 }
 
 // reconcileDelete tears down a deleted CompositionDefinition: it clears the managed spoke mirrors on
@@ -441,11 +490,17 @@ type reflectParams struct {
 	// retargeted away from still gets its stale mirror collected. Best-effort: a sweep-only target that
 	// won't resolve or GC does not fail the reconcile (it isn't one this CD is actively mirroring to).
 	sweepTargets []string
-	gvr          schema.GroupVersionResource
-	apiVersion   string
-	kind         string
-	namespace    string
-	log          logging.Logger
+	// placement writes status.placement on each instance after its pass; nil writes none (unit tests of
+	// the engine that do not exercise placement).
+	placement *placementWriter
+	// served answers whether a spoke serves a resource, on the 404 path only; nil means unknown, so a 404
+	// classifies as MirrorFailing rather than TargetNotSeeded.
+	served     servedChecker
+	gvr        schema.GroupVersionResource
+	apiVersion string
+	kind       string
+	namespace  string
+	log        logging.Logger
 }
 
 // reflectInstances mirrors the hub Composition instances of one Kind (in a single namespace) onto their
@@ -509,6 +564,10 @@ func reflectInstances(ctx context.Context, p reflectParams) error {
 		if err != nil {
 			if authoritative {
 				errs = append(errs, fmt.Errorf("building spoke for target %q: %w", target, err))
+				state, msg := classifyResolve(err)
+				for _, inst := range insts {
+					p.placement.record(ctx, hubRes, p.gvr, inst, target, state, msg)
+				}
 				continue
 			}
 			p.log.Debug("compositionmirror: sweep-only spoke unresolved, skipping", "target", target, "error", err)
@@ -522,15 +581,23 @@ func reflectInstances(ctx context.Context, p reflectParams) error {
 
 			if _, err := mirrorDown(ctx, spokeRes, p.gvr, auditrec.LabelsFrom(spoke), inst, p.apiVersion, p.kind, p.namespace); err != nil {
 				errs = append(errs, fmt.Errorf("mirroring %s/%s to spoke %q: %w", p.namespace, inst.GetName(), target, err))
+				state, msg := classify(ctx, err, target, p.gvr, p.served)
+				p.placement.record(ctx, hubRes, p.gvr, inst, target, state, msg)
 				continue
 			}
 
 			if err := mirrorStatusUp(ctx, hubRes, spokeRes, inst.GetName()); err != nil {
 				// Status readback is best-effort: a spoke instance not yet rendered has no status, and a
 				// composition CRD without a status subresource cannot accept one. Neither is fatal to the
-				// desired-state mirror, which is the reflector's primary job.
-				p.log.Debug("compositionmirror: status readback skipped", "name", inst.GetName(), "target", target, "error", err)
+				// desired-state mirror, which is the reflector's primary job, so it does not fail the
+				// pass; but it is no longer only a Debug line: the instance is MirrorFailing, with the
+				// error on status.placement.message (placement-status.md 3.4).
+				p.log.Info("compositionmirror: status readback failed", "name", inst.GetName(), "target", target, "error", err)
+				state, msg := classify(ctx, err, target, p.gvr, p.served)
+				p.placement.record(ctx, hubRes, p.gvr, inst, target, state, "reading back the spoke status: "+msg)
+				continue
 			}
+			p.placement.record(ctx, hubRes, p.gvr, inst, target, PlacementPlaced, "")
 		}
 
 		// desired may be empty (sweep-only target, or the default with no instances): garbageCollect then
@@ -727,11 +794,21 @@ func mirrorStatusUp(ctx context.Context, hubRes, spokeRes dynamic.ResourceInterf
 	if err != nil {
 		return fmt.Errorf("re-reading hub composition: %w", err)
 	}
+	// status.placement belongs to core-provider (placement-status.md 3.4 item 3): a spoke that carries
+	// one cannot overwrite the hub's, the equality guard below ignores it on both sides, and the copy
+	// carries the hub's own back, because the write replaces the whole status map.
+	delete(status, placementKey)
+	curStatus, _, _ := unstructured.NestedMap(cur.Object, "status")
+	curPlacement, hasPlacement := curStatus[placementKey]
+	delete(curStatus, placementKey)
 	// Skip the write when the hub status already equals the spoke's. Besides avoiding a needless write
 	// every resync, this is a second guard against a watch loop: an unconditional UpdateStatus bumps
 	// the hub Composition's resourceVersion, which would re-fire the watch even if nothing changed.
-	if curStatus, _, _ := unstructured.NestedMap(cur.Object, "status"); reflect.DeepEqual(curStatus, status) {
+	if reflect.DeepEqual(curStatus, status) {
 		return nil
+	}
+	if hasPlacement {
+		status[placementKey] = curPlacement
 	}
 	if err := unstructured.SetNestedMap(cur.Object, status, "status"); err != nil {
 		return fmt.Errorf("setting hub status: %w", err)

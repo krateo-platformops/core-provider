@@ -82,6 +82,27 @@ spec:
             type: object
           status:
             properties:
+              placement:
+                type: object
+                description: 'core-provider placement status (docs/design/placement-status.md); written only by core-provider.'
+                properties:
+                  mode:
+                    type: string
+                    enum: [Local, Remote]
+                  target:
+                    type: string
+                  state:
+                    type: string
+                    enum: [Placed, Pending, TargetNotSeeded, TargetNotFound, TargetUnreachable, MirrorFailing, AnnotationIgnored]
+                  message:
+                    type: string
+                    maxLength: 512
+                  lastMirroredAt:
+                    type: string
+                    format: date-time
+                  observedGeneration:
+                    type: integer
+                    format: int64
               writtenBy:
                 type: object
                 description: 'The binary that made the last status write (#669).'
