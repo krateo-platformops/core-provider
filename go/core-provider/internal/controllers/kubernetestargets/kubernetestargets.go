@@ -188,6 +188,7 @@ func (r *Reconciler) Reconcile(ctx context.Context, req reconcile.Request) (reco
 		// (KubernetesTarget or Secret unreadable, key missing, kubeconfig unparseable, neither Secret
 		// shape present, client construction refused); none involves a call to the target.
 		r.credentialsUnknown(kt, fmt.Sprintf("cannot build target clients: %v", err))
+		r.ownershipUnknown(kt, "cannot build target clients", err)
 		return r.record(ctx, kt, targetreason.CredentialsUnreadable, fmt.Sprintf("cannot build target clients: %v", err), nil, "")
 	}
 	ver, err := clients.Clientset.Discovery().ServerVersion()
@@ -200,13 +201,19 @@ func (r *Reconciler) Reconcile(ctx context.Context, req reconcile.Request) (reco
 			reason = targetreason.AuthFailed
 		}
 		r.credentialsUnknown(kt, fmt.Sprintf("target discovery failed: %v", err))
+		r.ownershipUnknown(kt, "target discovery failed", err)
 		return r.record(ctx, kt, reason, fmt.Sprintf("target discovery failed: %v", err), nil, clients.SecretResourceVersion)
 	}
 	// #766 — a target whose server is the hub cluster itself. The answer is read from the target's own
 	// kube-system Namespace UID and the hub's; neither read failing is read as "not the hub".
 	hubID, err := deploy.HubClusterID(ctx, r.hub)
 	if err != nil {
-		// About the hub, not the target: nothing is recorded as the target's state, and the reconcile retries.
+		// About the hub, not the target: nothing is recorded as the target's state, and the reconcile
+		// retries. The SeedOwnership verdict of an earlier probe is not kept: it is written now.
+		r.ownershipUnknown(kt, "cannot identify the hub", err)
+		if uerr := r.client.Status().Update(ctx, kt); uerr != nil {
+			return reconcile.Result{}, uerr
+		}
 		return reconcile.Result{}, err
 	}
 	ns, err := clients.Clientset.CoreV1().Namespaces().Get(ctx, "kube-system", metav1.GetOptions{})
@@ -216,12 +223,15 @@ func (r *Reconciler) Reconcile(ctx context.Context, req reconcile.Request) (reco
 			reason = targetreason.AuthFailed
 		}
 		r.credentialsUnknown(kt, "cannot read the target's kube-system Namespace")
+		r.ownershipUnknown(kt, "cannot read the target's kube-system Namespace", err)
 		return r.record(ctx, kt, reason, fmt.Sprintf("cannot read the target's kube-system Namespace to tell it from the hub: %v", err), ver, clients.SecretResourceVersion)
 	}
 	if string(ns.UID) == "" {
+		r.ownershipUnknown(kt, "the target's kube-system Namespace has no UID", nil)
 		return r.record(ctx, kt, targetreason.Unreachable, "the target's kube-system Namespace has no UID, so it cannot be told from the hub", ver, clients.SecretResourceVersion)
 	}
 	if string(ns.UID) == hubID {
+		r.ownershipUnknown(kt, "the target is the hub cluster, so nothing is seeded on it and ownership is not assessed", nil)
 		return r.record(ctx, kt, targetreason.TargetIsHub,
 			"the target's server is this hub cluster (same kube-system Namespace UID); remote deploy to the hub is not supported, use a local definition (no spec.deploy.targetRef)",
 			ver, clients.SecretResourceVersion)

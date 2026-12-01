@@ -363,9 +363,19 @@ func DeleteProjectedChartInspector(ctx context.Context, spoke client.Client, coo
 			seedLog(ctx).Info("not deleting an object on the target that this hub did not seed", "kind", what, "namespace", obj.GetNamespace(), "name", obj.GetName())
 			return nil
 		}
-		err := spoke.Delete(ctx, obj)
+		// The UID of the object that proved ownership is the precondition: a same-name object created
+		// since the read is not the one that was read. A conflict is "not ours now": left alone.
+		var opts []client.DeleteOption
+		if uid := live.GetUID(); uid != "" {
+			opts = append(opts, client.Preconditions{UID: &uid})
+		}
+		err := spoke.Delete(ctx, obj, opts...)
 		if gvr, ok := rbacGVR[what]; ok {
 			auditrec.RecordDeleteSent(ctx, auditrec.ActionRBACDelete, auditrec.Target{GVR: gvr, Kind: what, Namespace: obj.GetNamespace(), Name: obj.GetName(), Namespaces: auditrec.LabelsFromClient(spoke)}, string(obj.GetUID()), err)
+		}
+		if apierrors.IsConflict(err) {
+			seedLog(ctx).Info("not deleting an object on the target that was replaced while tearing down", "kind", what, "namespace", obj.GetNamespace(), "name", obj.GetName())
+			return nil
 		}
 		if err != nil && !apierrors.IsNotFound(err) {
 			return fmt.Errorf("deleting chart-inspector %s: %w", what, err)

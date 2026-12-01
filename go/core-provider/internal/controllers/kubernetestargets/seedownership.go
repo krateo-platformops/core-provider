@@ -15,8 +15,12 @@ import (
 // ownershipUnknown records that the scan could not run. The message names the step and the error, which
 // is an API error and carries no object content.
 func (r *Reconciler) ownershipUnknown(kt *compositiondefinitionsv1alpha1.KubernetesTarget, step string, err error) {
-	r.log.Info("SeedOwnership could not be assessed", "target", kt.Name, "step", step, "error", err.Error())
-	kt.Status.SetConditions(targetreason.SeedOwnershipUnknown.Condition(step + ": " + err.Error()))
+	msg := step
+	if err != nil {
+		msg = step + ": " + err.Error()
+	}
+	r.log.Info("SeedOwnership could not be assessed", "target", kt.Name, "detail", msg)
+	kt.Status.SetConditions(targetreason.SeedOwnershipUnknown.Condition(msg))
 }
 
 // maxListedUnowned caps how many objects the SeedOwnership message names.
@@ -31,6 +35,11 @@ func (r *Reconciler) recordSeedOwnership(ctx context.Context, kt *compositiondef
 	list := &compositiondefinitionsv1alpha1.CompositionDefinitionList{}
 	if err := r.client.List(ctx, list, client.InNamespace(kt.Namespace)); err != nil {
 		r.ownershipUnknown(kt, "cannot list the definitions using the target", err)
+		// The same list fails in record, which then returns before it writes status: persist the verdict
+		// here, or the earlier one stands.
+		if uerr := r.client.Status().Update(ctx, kt); uerr != nil {
+			r.log.Info("cannot persist SeedOwnership", "target", kt.Name, "error", uerr.Error())
+		}
 		return
 	}
 	var shadows []types.NamespacedName

@@ -76,6 +76,9 @@ a target's ` + "`Ready`" + ` carries exactly one of these.
 
   for example ` + "`kubectl label crd compositiondefinitions.core.krateo.io core.krateo.io/seeded-by-hub=<uid>`" + `. The next
   probe turns the condition ` + "`SeedObjectsOwned`" + `.
+
+  Run it with the TARGET cluster's kubeconfig. core-provider never seeds or tears down the hub cluster itself
+  (` + "`TargetIsHub`" + `), so a label applied on the hub has no effect.
 - **A target needs ` + "`get`" + ` on ` + "`namespaces/kube-system`" + `.** The probe reads the target's ` + "`kube-system`" + ` Namespace UID to tell
   the target from the hub (` + "`TargetIsHub`" + `), and the seed reads it before any write. A kubeconfig or token that could
   read ` + "`/version`" + ` but not that Namespace goes ` + "`AuthFailed`" + ` (or ` + "`Unreachable`" + `). Grant ` + "`get`" + ` on the core ` + "`namespaces`" + `

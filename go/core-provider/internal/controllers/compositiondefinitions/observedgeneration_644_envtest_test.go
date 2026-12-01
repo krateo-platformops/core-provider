@@ -32,6 +32,7 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/watch"
 	"k8s.io/client-go/discovery"
+	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/clientcmd"
 	clientcmdapi "k8s.io/client-go/tools/clientcmd/api"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -425,9 +426,15 @@ func (w *watch644) holds() (equalAndTrue, behindAndTrue int) {
 // spokeIsThisCluster creates a KubernetesTarget "spoke" whose kubeconfig is this very apiserver's.
 func (e *env644) spokeIsThisCluster(t *testing.T, authnURL string) {
 	t.Helper()
+	e.spokeAt(t, e.c.cfg, authnURL)
+}
+
+// spokeAt creates a KubernetesTarget "spoke" whose kubeconfig is cfg's apiserver.
+func (e *env644) spokeAt(t *testing.T, cfg *rest.Config, authnURL string) {
+	t.Helper()
 	kc, err := clientcmd.Write(clientcmdapi.Config{
-		Clusters:  map[string]*clientcmdapi.Cluster{"c": {Server: e.c.cfg.Host, CertificateAuthorityData: e.c.cfg.CAData}},
-		AuthInfos: map[string]*clientcmdapi.AuthInfo{"u": {ClientCertificateData: e.c.cfg.CertData, ClientKeyData: e.c.cfg.KeyData, Token: e.c.cfg.BearerToken}},
+		Clusters:  map[string]*clientcmdapi.Cluster{"c": {Server: cfg.Host, CertificateAuthorityData: cfg.CAData}},
+		AuthInfos: map[string]*clientcmdapi.AuthInfo{"u": {ClientCertificateData: cfg.CertData, ClientKeyData: cfg.KeyData, Token: cfg.BearerToken}},
 		Contexts:  map[string]*clientcmdapi.Context{"x": {Cluster: "c", AuthInfo: "u"}}, CurrentContext: "x",
 	})
 	if err != nil {

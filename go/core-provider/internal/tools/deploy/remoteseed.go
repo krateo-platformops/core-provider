@@ -334,9 +334,13 @@ func TeardownRemoteSeed(ctx context.Context, kube client.Client, dyn dynamic.Int
 	if opts.HubID == "" {
 		return errors.New("remote teardown needs the hub's id (RemoteSeedTeardownOptions.HubID)")
 	}
-	// A target that is the hub was never seeded (SeedRemoteTarget refuses it). Nothing on it carries
-	// SeededByHubLabel, so the ownership checks below delete nothing there, the hub's own
-	// CompositionDefinition of the shadow's name included.
+	// A target that is the hub was never seeded (SeedRemoteTarget refuses it): delete nothing. The
+	// ownership checks below are not enough on their own, because an operator who runs the adoption
+	// step (kubectl label ... seeded-by-hub=<UID>) on the hub with the hub's own UID makes the hub's
+	// objects look owned.
+	if isHub, err := TargetIsHub(ctx, dyn, opts.HubID); err != nil || isHub {
+		return err
+	}
 	res := dyn.Resource(compositionDefinitionGVR)
 
 	// 1 — this CD's shadow CompositionDefinition, only if this hub seeded it (#766): a same-name
@@ -349,8 +353,16 @@ func TeardownRemoteSeed(ctx context.Context, kube client.Client, dyn dynamic.Int
 	case err != nil:
 		return err
 	case owned != nil:
-		err := res.Namespace(opts.Namespace).Delete(ctx, opts.CDName, metav1.DeleteOptions{})
-		if err != nil && !apierrors.IsNotFound(err) {
+		// The UID of the object that proved ownership is the delete's precondition: a same-name
+		// definition created between the read and the delete is not the one that was read.
+		uid := owned.GetUID()
+		err := res.Namespace(opts.Namespace).Delete(ctx, opts.CDName, metav1.DeleteOptions{Preconditions: &metav1.Preconditions{UID: &uid}})
+		switch {
+		case apierrors.IsConflict(err):
+			// Replaced since the read: not ours, left alone (and so not "gone" for the count below).
+			seedLog(ctx).Info("not deleting a CompositionDefinition on the target that was replaced while tearing down", "kind", "CompositionDefinition", "namespace", opts.Namespace, "name", opts.CDName)
+			ownShadowGone = false
+		case err != nil && !apierrors.IsNotFound(err):
 			if meta.IsNoMatchError(err) {
 				return nil // the CRD is already gone, so nothing to tear down
 			}
@@ -370,6 +382,10 @@ func TeardownRemoteSeed(ctx context.Context, kube client.Client, dyn dynamic.Int
 		}
 		return fmt.Errorf("listing shadow CompositionDefinitions on target: %w", err)
 	}
+	// Accepted risk: the list above and the CRD delete below are not atomic. A definition created on the
+	// target between them is deleted with the CRD. That window predates this change; counting every
+	// definition on the CRD (anyLeft) narrows it to what is created in those few calls, and no
+	// precondition can close it, because a CRD delete takes its CRs with it by design.
 	// Two counts (#766). The chart-inspector set serves only shadows this hub seeded, so only those
 	// keep it. The CRD is deleted only when it is owned AND no CompositionDefinition at all remains:
 	// deleting a CRD cascades to every CR of its kind, so an owned CRD that still holds the spoke's own
@@ -413,7 +429,11 @@ func TeardownRemoteSeed(ctx context.Context, kube client.Client, dyn dynamic.Int
 	if !ownedByHub(crd.Labels, opts.HubID) {
 		return nil
 	}
-	if err := kube.Delete(ctx, crd); err != nil && !apierrors.IsNotFound(err) {
+	var del []client.DeleteOption
+	if uid := crd.GetUID(); uid != "" {
+		del = append(del, client.Preconditions{UID: &uid}) // the CRD that was read, not a same-name one made since
+	}
+	if err := kube.Delete(ctx, crd, del...); err != nil && !apierrors.IsNotFound(err) && !apierrors.IsConflict(err) {
 		return fmt.Errorf("deleting compositiondefinitions CRD on target: %w", err)
 	}
 	return nil
