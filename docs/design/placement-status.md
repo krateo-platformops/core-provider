@@ -4,15 +4,28 @@ title: "Design: placement status on hub Compositions and a used-by count on Kube
 description: A core-provider-owned status.placement subtree on each hub Composition (where it runs, how fresh, why it is not placed), and status.usedBy on KubernetesTarget.
 resource: compositiondefinitions.core.krateo.io
 tags: [design, multicluster, mirror, status]
-status: proposed
+status: accepted
 timestamp: 2026-12-01T00:00:00Z
 ---
 
-> **Status: proposed (2026-12-01).** Approved in principle by Diego, relayed through the portal
+> **Status: accepted (2026-12-01).** Approved in principle by Diego, relayed through the portal
 > team, 2026-12-01: the portal will show, for each hub Composition of a remote CompositionDefinition
 > (CD), where it runs and whether that information is fresh, and will explain failure cases that are
 > silent today. This note is a design only; no code ships with it. Every claim cites a file and line
 > at `kp/main` (10ffbdd) or the module cache; "not verified" marks what I could not check.
+
+## Decisions (Diego, 2026-12-01)
+
+- **Q1, state set:** keep SEPARATE states: `TargetNotFound`, `TargetNotSeeded`, `TargetUnreachable`,
+  `MirrorFailing`, plus the rest of the enum as proposed (`Placed`, `Pending`, `AnnotationIgnored`).
+- **Q2, freshness:** a 5 min heartbeat for `lastMirroredAt`; the portal calls `Placed` stale after 15 min.
+- **Q4, usedBy:** `usedBy` counts CompositionDefinitions only in v1; no composition count.
+- **Q3, TargetNotSeeded detection (core-provider owner's decision):** discovery on the 404 path (is the
+  resource served for that GVR on the spoke). It is proven by an envtest or kind test that distinguishes a
+  missing Kind from a missing object. No parsing of `StatusError` messages.
+- **Q5, metadata-only watch:** supported, no plumbing prerequisite. See 3.4.
+- **Q6, per-instance continuation:** lands FIRST as its own bug-fix PR, before any placement code.
+- **Q7, local without annotation:** a local composition without the annotation carries no `placement`.
 
 ## 1. Problem
 
@@ -32,7 +45,7 @@ unless stated.
    Create. The error is returned from `reflectInstances` (line 513) and `Reconcile` returns it wrapped, so
    controller-runtime backs off and logs.
    Nothing is written to the hub Composition. Not verified: the exact `StatusError` shape of a
-   missing-resource 404 from the dynamic client (see Open question 3), which decides how this case is
+   missing-resource 404 from the dynamic client (resolved by decision Q3: discovery on the 404 path), which decides how this case is
    told apart from "object absent".
 3. **Mirror failing.** An unreachable or forbidden spoke fails `resolveSpoke` or `mirrorDown`
    (lines 497-513) and is likewise only returned. A `mirrorStatusUp` failure is worse: it is logged
@@ -155,7 +168,7 @@ The portal's four cases map to `lastMirroredAt` (freshness), `TargetNotSeeded`, 
 `AnnotationIgnored`. I added `TargetNotFound` and `TargetUnreachable` because the existing code
 already distinguishes them (`resolveSpoke` failing at line 497 versus a spoke operation failing at
 line 513) and collapsing them would reproduce the "cannot distinguish two states" defect on a new
-surface. Open question 2 asks whether to keep the split.
+surface. Decision Q1 keeps the split.
 
 ### 3.4 Who writes it, and when
 
@@ -174,7 +187,8 @@ resolved target, the `mirrorDown` outcome and the `mirrorStatusUp` outcome. Requ
    test must use something that separates "Kind not served" from "object absent": Get on a missing
    resource and Get on a missing object are both 404 on the spoke, so on a 404 the classifier asks the
    spoke's discovery for the group-version (error path only, so the happy path pays nothing).
-   Not verified that this beats parsing the `StatusError`; Open question 3.
+   Decision Q3: discovery, never `StatusError` message parsing. The envtest or kind test in section 7
+   must show a missing Kind and a missing object classify differently.
 3. **`mirrorStatusUp` must preserve `placement`.** It must set every spoke status key onto `cur`
    instead of replacing the map, or at minimum carry `cur`'s `placement` into the map it writes. And
    the equality guard (line 720) must compare with `placement` removed from both sides; otherwise the
@@ -205,10 +219,16 @@ compositions in core-provider. The mirror's dynamic watch is registered only on 
   `AnnotationIgnored` once, and clears it (a merge patch `{"status":{"placement":null}}`) when the
   annotation goes. The cost is an informer per local Kind in core-provider. A full informer would
   cache every local Composition of every Kind in the process, duplicating what each cdc caches; a
-  metadata-only informer keeps only `PartialObjectMetadata`. **Not verified:** that
-  `plumbing/kubeutil/dynamicwatch.Registry` (used at line 94) can register a metadata-only source; if
-  it cannot, that capability has to be added there first (per the standing rule: fix the missing
-  capability rather than code around it).
+  metadata-only informer keeps only `PartialObjectMetadata`. **Verified (plumbing v1.119.0, the
+  version in `go/core-provider/go.mod:15`):** `dynamicwatch.Registry` already supports it.
+  `EnsureMetadataWatch` (`kubeutil/dynamicwatch/dynamicwatch.go:64`) registers a source whose informer
+  caches `PartialObjectMetadata` (doc comment lines 59-63; `watchObject` builds
+  `*metav1.PartialObjectMetadata` at lines 85-91), the map function receives a
+  `*metav1.PartialObjectMetadata`, and dedupe is separate from full watches (`WatchingMetadata`,
+  line 105; `metadata_test.go:31`). So no plumbing PR is a prerequisite for `AnnotationIgnored`
+  detection. Not verified: behaviour of that source against a real apiserver through the manager's
+  cache (the plumbing tests use a fake controller); the test plan covers it. Plumbing is maintained
+  by authn, so any later change there goes through a PR to authn.
 - The write is rare (annotation present, state changed), so the cdc 409 cost in 2.3 is one extra pass
   at most, only on those objects.
 
@@ -318,8 +338,21 @@ rather than the annotation.
 
 ## 5. Consumer contract
 
-Exact names the portal reads. Shipping version: **TBD** (not tagged; to be filled in at merge of the
-implementing PR, with the pullable artifact checked per the release rule).
+Exact names the portal reads. Shipping version: **2.13.155 or later (to be confirmed at tag)**; confirm
+by fetching the pullable artifact, not by the tag alone.
+
+| Object | Path | Type | Notes |
+|---|---|---|---|
+| hub Composition | `status.placement.mode` | string `Local`/`Remote` | |
+| hub Composition | `status.placement.target` | string | resolved KubernetesTarget; the annotation value for `AnnotationIgnored` |
+| hub Composition | `status.placement.state` | string enum | `Placed`, `Pending`, `TargetNotSeeded`, `TargetNotFound`, `TargetUnreachable`, `MirrorFailing`, `AnnotationIgnored` |
+| hub Composition | `status.placement.message` | string | empty for `Placed` |
+| hub Composition | `status.placement.lastMirroredAt` | date-time | stale after 15 min when `Placed` |
+| hub Composition | `status.placement.observedGeneration` | int64 | |
+| KubernetesTarget | `status.usedBy.definitionCount` | integer | |
+| KubernetesTarget | `status.usedBy.definitions[].name` | string | capped at 100 |
+| KubernetesTarget | `status.usedBy.truncated` | boolean | |
+| KubernetesTarget | `status.usedBy.observedAt` | date-time | |
 
 - Hub Composition (every generated Kind, `status` subresource):
   - `status.placement.mode`, `status.placement.target`, `status.placement.state`,
@@ -411,28 +444,22 @@ Interaction with the cdc (the guard for the unverified half of 2.3), in the cdc 
 - A conflicting `placement` patch between the cdc's read and PUT yields `ErrStatusConflict` and a
   requeue, not a lost `placement` (use the fake dynamic client's reactor).
 
+Real-apiserver tests (envtest or kind):
+
+- A missing Kind and a missing object on the spoke classify as `TargetNotSeeded` and as a normal
+  create respectively, via discovery on the 404 path.
+- A metadata-only watch on a local Kind fires for a composition annotated `krateo.io/target`, and
+  `AnnotationIgnored` is written then cleared when the annotation is removed.
+
+Ordering: the per-instance continuation in `reflectInstances` (3.4 item 1) ships first as its own
+bug-fix PR; the placement tests above assume it.
+
 Bench (not run): N remote compositions on kind, measure patch rate with the 5 min heartbeat and
 confirm the calculation in 3.4.
 
-## 8. Open questions for Diego
+## 8. Open questions
 
-1. **State set.** Keep `TargetNotFound` and `TargetUnreachable` separate from `MirrorFailing`, or fold
-   them into one (the portal asked for four cases)? I propose the split because the code already
-   separates them (3.3).
-2. **Heartbeat.** 5 min with a 15 min stale threshold is my default. A tighter heartbeat costs a patch
-   per composition per period (3.4); a looser one makes `lastMirroredAt` blur the freshness the portal
-   wants to show. Which?
-3. **`TargetNotSeeded` detection.** Discovery on the 404 error path (my proposal), or parse the
-   `StatusError`? I have not verified what the dynamic client returns for a missing resource versus a
-   missing object. I would settle it with a kind test before coding.
-4. **Composition count on KubernetesTarget.** CDs only in v1 (recommended), or add an optional
-   `status.usedBy.compositions` now, computed by the kubernetestargets controller at the cost of a
-   metadata list per remote Kind per probe?
-5. **Metadata-only watch on local Kinds** for `AnnotationIgnored`. Does `dynamicwatch.Registry`
-   support it (not verified)? If not, extend it in plumbing (a plumbing change, and authn maintains
-   plumbing), or defer `AnnotationIgnored` (the other states ship without it)?
-6. **Per-instance continuation** in `reflectInstances` changes today's fail-fast semantics (3.4 item 1).
-   OK to bundle with the placement change, or land it first as its own PR?
-7. **Local compositions without the annotation** carry no `placement`. Acceptable for the portal
-   (derive local from the CD), or should `Local` be written for every local composition despite the
-   write cost?
+All seven questions of the proposal were decided on 2026-12-01 (see "Decisions" at the top). The one
+residual item is verification, not a decision: the metadata-only source of `dynamicwatch.Registry` has
+only been exercised against a fake controller in plumbing's own tests (3.4); the test plan below
+includes a run against a real apiserver.
