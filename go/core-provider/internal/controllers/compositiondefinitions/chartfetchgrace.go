@@ -9,6 +9,7 @@ import (
 	"time"
 
 	compositiondefinitionsv1alpha1 "github.com/krateo-platformops/core-provider/apis/compositiondefinitions/v1alpha1"
+	"github.com/krateo-platformops/plumbing/helm/getter"
 	"github.com/krateo-platformops/provider-runtime/pkg/logging"
 	"github.com/krateo-platformops/provider-runtime/pkg/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -41,17 +42,15 @@ const (
 //   - an oras errcode.ErrorResponse (every OCI registry answer, plumbing helm/getter/oci.go) carries
 //     the HTTP status: 5xx and 429 retry, every other status (401, 403, 404, ...) does not. It decides
 //     alone, because the transport error below can wrap it.
+//   - a *getter.HTTPStatusError (plumbing >= v1.120.0: the plain-https chart .tgz, index.yaml and .prov
+//     getter, for any non-200 answer) carries the HTTP status too: 5xx and 429 retry, every other status
+//     does not. It decides alone, like the registry answer above.
 //   - context.DeadlineExceeded, which the getter's http.Client timeout and the caller's deadline both
 //     satisfy through errors.Is.
 //   - a net.Error that reports Timeout (this covers a *net.DNSError that timed out and a *url.Error
 //     whose Timeout is true).
 //   - a *net.DNSError that IsTemporary (SERVFAIL); a name that does not exist is not.
 //   - syscall.ECONNREFUSED and syscall.ECONNRESET through errors.Is.
-//
-// NOT covered: plumbing's plain-HTTP and index.yaml getters (helm/getter/getter.go fetch) report a bad
-// status only as text ("failed to fetch URL : 503 Service Unavailable"), with no typed error and no
-// status field. A 5xx there reads as unknown and is therefore not retryable. Fixing it means a typed
-// error in plumbing, not parsing that text here.
 func retryableChartFetch(err error) bool {
 	if err == nil || errors.Is(err, context.Canceled) {
 		return false
@@ -62,6 +61,10 @@ func retryableChartFetch(err error) bool {
 	}
 	if errors.Is(err, context.DeadlineExceeded) {
 		return true
+	}
+	var httpErr *getter.HTTPStatusError
+	if errors.As(err, &httpErr) {
+		return httpErr.StatusCode == http.StatusTooManyRequests || httpErr.StatusCode >= http.StatusInternalServerError
 	}
 	var netErr net.Error
 	if errors.As(err, &netErr) && netErr.Timeout() {
