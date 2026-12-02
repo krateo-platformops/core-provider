@@ -1,10 +1,20 @@
-# Tightest practical ClusterRole for the identity core-provider uses to deploy a
-# CompositionDefinition (spec.deploy.targetRef -> a KubernetesTarget) into a target cluster.
+# The ClusterRole for the identity core-provider uses to deploy a CompositionDefinition
+# (spec.deploy.targetRef -> a KubernetesTarget) into a target (spoke) cluster: exactly the calls
+# core-provider sends to a spoke, no more.
 #
 # It installs the generated CRD, the composition-dynamic-controller workload
 # (Deployment/Service/ConfigMap/ServiceAccount), the RBAC that controller runs as, the
-# composition-version MutatingAdmissionPolicy (+ binding) core-provider projects, and cleans
-# up composition instances on delete.
+# composition-version MutatingAdmissionPolicy (+ binding) and the number|string type-check policy
+# core-provider projects, MIRRORS each hub Composition onto the spoke (create/update/delete: the
+# compositionmirror writes there), and seeds the spoke with a shadow CompositionDefinition.
+#
+# This file is held to the code by tests (internal/tools/spokerbac and the envtests that import
+# it). The compositionmirror (create, update, status read-back, garbage collection, teardown), the remote
+# seed and teardown, and the credential and pull-secret projections run against a real apiserver as an
+# identity bound to this very role; removing a verb those paths use makes the path fail. The remaining
+# calls (Deploy, Undeploy, the chart-inspector projection, the CRD prune, the admission policies) are
+# listed in a table that must match this file verb for verb, which is a weaker check: it is kept by
+# hand. A new spoke call this role does not grant should fail a test, not an acceptance run.
 #
 # Note the `bind` and `escalate` verbs on rbac.authorization.k8s.io: the Roles/ClusterRoles
 # this identity creates carry permissions derived from each chart, and Kubernetes
@@ -16,7 +26,8 @@ kind: ClusterRole
 metadata:
   name: core-provider-remote-target
 rules:
-  # The generated CompositionDefinition CRD.
+  # The generated composition CRD, the compositiondefinitions CRD the seed installs (created, updated,
+  # removed when the last remote definition goes) and the wait for each to be Established.
   - apiGroups:
       - apiextensions.k8s.io
     resources:
@@ -24,12 +35,18 @@ rules:
     verbs:
       - create
       - get
-      - list
-      - watch
       - update
-      - patch
       - delete
-  # The composition-dynamic-controller workload.
+      - watch
+  # Trimming a CRD's stored versions after a version is pruned writes the status subresource.
+  - apiGroups:
+      - apiextensions.k8s.io
+    resources:
+      - customresourcedefinitions/status
+    verbs:
+      - update
+  # The composition-dynamic-controller workload; list is the leaked-controller scan, watch the
+  # wait for the Deployment to be ready.
   - apiGroups:
       - apps
     resources:
@@ -38,30 +55,52 @@ rules:
       - create
       - get
       - list
-      - watch
       - update
-      - patch
       - delete
+      - watch
+  # namespaces: get on kube-system is read before any write, to tell the target from the hub (#766);
+  # the seed creates cr.Namespace and the chart-inspector namespace when absent and never writes one
+  # that exists (#768).
   - apiGroups:
       - ""
-    # namespaces: also `get` on kube-system, read before any write to tell the target from the hub (#766).
-    # namespaces: the seed ensures cr.Namespace (Inc 1) and the chart-inspector namespace (Inc 2)
-    # exist on the target before projecting into them. secrets: a projected workload (e.g.
-    # chart-inspector) may reference Secrets that Inc 2 projects alongside its ConfigMaps.
     resources:
       - namespaces
+    verbs:
+      - get
+      - create
+  # The controller's ServiceAccount, its ConfigMaps and its Service; the chart-inspector's ConfigMaps
+  # are projected alongside them.
+  - apiGroups:
+      - ""
+    resources:
       - serviceaccounts
       - configmaps
-      - secrets
       - services
     verbs:
       - create
       - get
-      - list
-      - watch
       - update
-      - patch
       - delete
+  # Projected chart credential and pull Secret (create/get/update/delete), and the scans for helm
+  # release Secrets and for projected copies (list).
+  - apiGroups:
+      - ""
+    resources:
+      - secrets
+    verbs:
+      - create
+      - get
+      - list
+      - update
+      - delete
+  # Undeploy waits for the retiring controller's pods to be gone before it revokes the controller's
+  # identity. Without list the revocation is skipped and the identity is left behind.
+  - apiGroups:
+      - ""
+    resources:
+      - pods
+    verbs:
+      - list
   # RBAC the controller runs as. bind + escalate are required because the granted
   # permissions are chart-derived and may exceed this identity's own permissions.
   - apiGroups:
@@ -75,9 +114,7 @@ rules:
       - create
       - get
       - list
-      - watch
       - update
-      - patch
       - delete
       - bind
       - escalate
@@ -91,23 +128,65 @@ rules:
     resources:
       - mutatingadmissionpolicies
       - mutatingadmissionpolicybindings
+    verbs:
+      - create
+      - get
+      - update
+  # The number|string type-check policy: ensure, in-sync check, sweep and delete.
+  - apiGroups:
+      - admissionregistration.k8s.io
+    resources:
       - validatingadmissionpolicies
       - validatingadmissionpolicybindings
     verbs:
       - create
       - get
       - list
-      - watch
       - update
-      - patch
       - delete
-  # Composition instances managed by the CDC, cleaned up on delete.
+  # The compositionmirror WRITES each hub Composition onto the spoke: create when absent, update
+  # when its labels or spec differ, get/list/delete for the status read-back and for garbage
+  # collection and teardown of the mirrors it owns. `*` because the generated Kind (and so the
+  # resource name) is not known in advance. A role without create/update here fails the first mirror
+  # with:
+  #   <kind>.composition.krateo.io is forbidden: User "system:serviceaccount:..." cannot create resource
   - apiGroups:
       - composition.krateo.io
     resources:
       - "*"
     verbs:
+      - create
       - get
       - list
-      - watch
+      - update
+      - delete
+  # The remote seed's shadow CompositionDefinition (spec mirrors the chart; status carries what the
+  # spoke's controller reads), listed across namespaces to ref-count what the spoke still needs.
+  - apiGroups:
+      - core.krateo.io
+    resources:
+      - compositiondefinitions
+    verbs:
+      - create
+      - get
+      - list
+      - update
+      - delete
+  - apiGroups:
+      - core.krateo.io
+    resources:
+      - compositiondefinitions/status
+    verbs:
+      - update
+  # ONLY when the spoke runs krateo authn (its serviceaccounts.serviceaccount.authn.krateo.io CRD
+  # exists): the controller's ServiceAccount mapping. Not needed, and not exercised by the tests,
+  # on a spoke without authn.
+  - apiGroups:
+      - serviceaccount.authn.krateo.io
+    resources:
+      - serviceaccounts
+    verbs:
+      - create
+      - get
+      - update
       - delete

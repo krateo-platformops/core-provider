@@ -1,0 +1,113 @@
+# Tightest practical ClusterRole for the identity core-provider uses to deploy a
+# CompositionDefinition (spec.deploy.targetRef -> a KubernetesTarget) into a target cluster.
+#
+# It installs the generated CRD, the composition-dynamic-controller workload
+# (Deployment/Service/ConfigMap/ServiceAccount), the RBAC that controller runs as, the
+# composition-version MutatingAdmissionPolicy (+ binding) core-provider projects, and cleans
+# up composition instances on delete.
+#
+# Note the `bind` and `escalate` verbs on rbac.authorization.k8s.io: the Roles/ClusterRoles
+# this identity creates carry permissions derived from each chart, and Kubernetes
+# privilege-escalation prevention requires the granter to hold `bind`+`escalate` to create
+# them. A fully-static least-privilege role is therefore not achievable in general;
+# cluster-admin is the simpler equivalent of this manifest.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: core-provider-remote-target
+rules:
+  # The generated CompositionDefinition CRD.
+  - apiGroups:
+      - apiextensions.k8s.io
+    resources:
+      - customresourcedefinitions
+    verbs:
+      - create
+      - get
+      - list
+      - watch
+      - update
+      - patch
+      - delete
+  # The composition-dynamic-controller workload.
+  - apiGroups:
+      - apps
+    resources:
+      - deployments
+    verbs:
+      - create
+      - get
+      - list
+      - watch
+      - update
+      - patch
+      - delete
+  - apiGroups:
+      - ""
+    # namespaces: also `get` on kube-system, read before any write to tell the target from the hub (#766).
+    # namespaces: the seed ensures cr.Namespace (Inc 1) and the chart-inspector namespace (Inc 2)
+    # exist on the target before projecting into them. secrets: a projected workload (e.g.
+    # chart-inspector) may reference Secrets that Inc 2 projects alongside its ConfigMaps.
+    resources:
+      - namespaces
+      - serviceaccounts
+      - configmaps
+      - secrets
+      - services
+    verbs:
+      - create
+      - get
+      - list
+      - watch
+      - update
+      - patch
+      - delete
+  # RBAC the controller runs as. bind + escalate are required because the granted
+  # permissions are chart-derived and may exceed this identity's own permissions.
+  - apiGroups:
+      - rbac.authorization.k8s.io
+    resources:
+      - roles
+      - clusterroles
+      - rolebindings
+      - clusterrolebindings
+    verbs:
+      - create
+      - get
+      - list
+      - watch
+      - update
+      - patch
+      - delete
+      - bind
+      - escalate
+  # The composition-version policy core-provider projects onto the target. core-provider
+  # (>= 2.5.0) is de-webhooked onto MutatingAdmissionPolicy (GA in k8s 1.36), so the target
+  # identity must be allowed to manage these cluster-scoped policy objects -- otherwise the
+  # very first projection fails with:
+  #   mutatingadmissionpolicies.admissionregistration.k8s.io is forbidden
+  - apiGroups:
+      - admissionregistration.k8s.io
+    resources:
+      - mutatingadmissionpolicies
+      - mutatingadmissionpolicybindings
+      - validatingadmissionpolicies
+      - validatingadmissionpolicybindings
+    verbs:
+      - create
+      - get
+      - list
+      - watch
+      - update
+      - patch
+      - delete
+  # Composition instances managed by the CDC, cleaned up on delete.
+  - apiGroups:
+      - composition.krateo.io
+    resources:
+      - "*"
+    verbs:
+      - get
+      - list
+      - watch
+      - delete
