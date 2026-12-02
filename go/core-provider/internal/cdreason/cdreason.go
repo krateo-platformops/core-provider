@@ -518,7 +518,7 @@ var (
 		Clearance{Steady, "the healthy end state"},
 		Doc{Since: "2.13.157"})
 	NumberOrStringPolicyTypeCheckFailed = on(TypeNumberOrStringPolicyChecked, "TypeCheckFailed", metav1.ConditionFalse, WriterCoreProvider,
-		"the apiserver's type checker reported a problem in the number|string admission policy; with failurePolicy Fail it may refuse writes of the kind; the message gives the policy and the warnings (recomputed on every Observe)",
+		"the apiserver's type checker reported a problem in the number|string admission policy (the message gives the policy and the warnings, recomputed on every Observe). On apiserver 1.36 admission still evaluates correctly on the unstructured object; a future apiserver that enforces type checking at admission could refuse writes of the kind",
 		Clearance{Indefinite, "until the policy type-checks; recomputed on every Observe"},
 		Doc{Since: "2.13.157", Action: "Report it to the maintainers with the message: the policy is generated, not hand-written. As a stopgap set compositionTypePolicy.actions to Warn.", Actors: []Actor{ActorAdmin, ActorMaintainers}})
 	NumberOrStringPolicyNotChecked = on(TypeNumberOrStringPolicyChecked, "NotChecked", metav1.ConditionUnknown, WriterCoreProvider,

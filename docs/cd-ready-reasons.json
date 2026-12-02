@@ -2057,7 +2057,7 @@
       "cases": [
         {
           "writer": "core-provider",
-          "meaning": "the apiserver's type checker reported a problem in the number|string admission policy; with failurePolicy Fail it may refuse writes of the kind; the message gives the policy and the warnings (recomputed on every Observe)",
+          "meaning": "the apiserver's type checker reported a problem in the number|string admission policy (the message gives the policy and the warnings, recomputed on every Observe). On apiserver 1.36 admission still evaluates correctly on the unstructured object; a future apiserver that enforces type checking at admission could refuse writes of the kind",
           "clearance": {
             "kind": "indefinite",
             "detail": "until the policy type-checks; recomputed on every Observe"
