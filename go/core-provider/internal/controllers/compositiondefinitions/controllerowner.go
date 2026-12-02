@@ -258,7 +258,7 @@ func (e *external) kindReferencedElsewhere(ctx context.Context, cr *compositiond
 	if err != nil {
 		return keepReason{}, err
 	}
-	return referencesKind(ctx, cr, cds, gk, e.chartGroupKind)
+	return referencesKind(ctx, cr, cds, gk, e.chartGroupKind, localScope)
 }
 
 // keepReason says whether the CRD is held and why, as a fixed token rather than prose so a caller
@@ -296,10 +296,40 @@ func (e *external) chartGroupKind(ctx context.Context, c *compositiondefinitions
 // a pure function of the definitions plus this one lookup.
 type kindResolver func(ctx context.Context, c *compositiondefinitionsv1alpha1.ChartInfo, cdNamespace string) (schema.GroupKind, error)
 
+// kindScope says which definitions referencesKind judges. The zero value is the LOCAL rule: only local
+// definitions count, because a local CRD is the hub's. A remote definition's CRD is on its spoke, so
+// the remote rule (#802) counts only remote definitions, and only those on the same spoke as self.
+type kindScope struct {
+	remote bool
+	// sameSpoke says whether cd deploys to the same cluster as self. It is asked only for a definition
+	// already judged to generate the Kind, so a target nobody shares a Kind with is never identified. An
+	// error means it could not tell; referencesKind returns it rather than answer, because "could not
+	// determine" must never resolve to delete a CRD. Nil for the local scope.
+	sameSpoke func(cd *compositiondefinitionsv1alpha1.CompositionDefinition) (bool, error)
+}
+
+var localScope = kindScope{}
+
+// confirm turns "cd generates the Kind" into the verdict: the reason when cd is in scope (done), the
+// error when that could not be told (done), and not done when cd is on another spoke.
+func (s kindScope) confirm(cd *compositiondefinitionsv1alpha1.CompositionDefinition, r keepReason) (keepReason, bool, error) {
+	if s.sameSpoke == nil {
+		return r, true, nil
+	}
+	same, err := s.sameSpoke(cd)
+	if err != nil {
+		return keepReason{}, true, err
+	}
+	if !same {
+		return keepReason{}, false, nil
+	}
+	return r, true, nil
+}
+
 // referencesKind is the decision behind kindReferencedElsewhere, separated from the listing so it
 // can be exercised over a definition population directly. resolve is called only for a definition
 // with no status GVK whose chart is not already known to generate gk.
-func referencesKind(ctx context.Context, self *compositiondefinitionsv1alpha1.CompositionDefinition, cds []compositiondefinitionsv1alpha1.CompositionDefinition, gk schema.GroupKind, resolve kindResolver) (keepReason, error) {
+func referencesKind(ctx context.Context, self *compositiondefinitionsv1alpha1.CompositionDefinition, cds []compositiondefinitionsv1alpha1.CompositionDefinition, gk schema.GroupKind, resolve kindResolver, scope kindScope) (keepReason, error) {
 	// Built over every definition, self included: self is being deleted but it does generate gk,
 	// so its own chart belongs in the Kind's identity — that is what recognises an unreconciled
 	// sibling carrying the same chart at another version.
@@ -315,16 +345,19 @@ func referencesKind(ctx context.Context, self *compositiondefinitionsv1alpha1.Co
 		}
 		// A definition already terminating is going away too, so it is not a reason to keep the
 		// Kind — the same exclusion oldestLiveLocalSibling makes, and for the same reason: two
-		// definitions deleted together must not each cite the other and leak the CRD. A remote
-		// definition has its own projected CRD on its spoke and never shares this one.
-		if cd.GetDeletionTimestamp() != nil || clusterkube.IsRemote(cd.Spec.Deploy) {
+		// definitions deleted together must not each cite the other and leak the CRD. A definition of
+		// the other deployment kind is never in scope: a local CRD is the hub's, a remote one is on a
+		// spoke, and they are different CRDs (kindScope).
+		if cd.GetDeletionTimestamp() != nil || clusterkube.IsRemote(cd.Spec.Deploy) != scope.remote {
 			continue
 		}
 		who := cd.GetNamespace() + "/" + cd.GetName()
 
 		if sgvk := cd.Status.CurrentGVK(); sgvk.Kind != "" {
 			if sgvk.GroupKind() == gk {
-				return keepReason{keep: true, who: who, why: "status"}, nil
+				if r, done, err := scope.confirm(cd, keepReason{keep: true, who: who, why: "status"}); done {
+					return r, err
+				}
 			}
 			continue
 		}
@@ -332,7 +365,10 @@ func referencesKind(ctx context.Context, self *compositiondefinitionsv1alpha1.Co
 		// No status. Its spec naming a chart already known to generate gk settles it without a
 		// fetch, and keeps working when that chart cannot be read at all.
 		if specOfKind(cd, known) {
-			return keepReason{keep: true, who: who, why: "spec"}, nil
+			if r, done, err := scope.confirm(cd, keepReason{keep: true, who: who, why: "spec"}); done {
+				return r, err
+			}
+			continue
 		}
 
 		cgk, err := resolve(ctx, cd.Spec.Chart, cd.GetNamespace())
@@ -360,7 +396,9 @@ func referencesKind(ctx context.Context, self *compositiondefinitionsv1alpha1.Co
 			continue
 		}
 		if cgk == gk {
-			return keepReason{keep: true, who: who, why: "chart"}, nil
+			if r, done, err := scope.confirm(cd, keepReason{keep: true, who: who, why: "chart"}); done {
+				return r, err
+			}
 		}
 	}
 	return keepReason{}, nil
@@ -502,7 +540,12 @@ func (e *external) handOverController(ctx context.Context, cr *compositiondefini
 // are genuinely its own and must actually be removed first.
 func definitionGone(remote, hasVersionSuccessor, successorSharesNamespace, kindHeldByAnother, ownControllerPresent bool) bool {
 	if remote {
-		return false // a remote target's CRD and cdc are its own, on its spoke; they always go
+		// A remote definition has no version successor (that is a hub controller's hand-over). Its CRD
+		// and cdc are on its spoke and go with it, unless another remote definition of the Kind uses
+		// the same spoke (#802): then Delete keeps the CRD, and Observe must report gone once this
+		// definition's own controller is removed, or Delete would repeat for ever (#205, #719). With
+		// nothing else holding the Kind the teardown runs, whatever the hub's accounting says.
+		return kindHeldByAnother && !ownControllerPresent
 	}
 	if hasVersionSuccessor {
 		if successorSharesNamespace {
@@ -521,16 +564,25 @@ func definitionGone(remote, hasVersionSuccessor, successorSharesNamespace, kindH
 //
 // Asks the same question Delete asks, at both granularities — see definitionGone.
 func (e *external) handedOver(ctx context.Context, cr *compositiondefinitionsv1alpha1.CompositionDefinition, gvk schema.GroupVersionKind, gvr schema.GroupVersionResource) (bool, error) {
-	if clusterkube.IsRemote(cr.Spec.Deploy) {
-		return false, nil
-	}
-	successor, err := e.controllerSuccessor(ctx, cr, gvk, chartRefOf(cr.Spec.Chart))
-	if err != nil {
-		return false, err
+	remote := clusterkube.IsRemote(cr.Spec.Deploy)
+	var successor *compositiondefinitionsv1alpha1.CompositionDefinition
+	var err error
+	if !remote {
+		if successor, err = e.controllerSuccessor(ctx, cr, gvk, chartRefOf(cr.Spec.Chart)); err != nil {
+			return false, err
+		}
 	}
 
 	kindHeld := false
-	if successor == nil {
+	if remote {
+		// #802: the spoke's CRD stays for another remote definition of the Kind on the same cluster,
+		// and Delete's gate is this one. "Could not determine" is an error, never "gone".
+		keep, kerr := e.remoteKindSharedOnSpoke(ctx, cr, gvk.GroupKind())
+		if kerr != nil {
+			return false, kerr
+		}
+		kindHeld = keep.keep
+	} else if successor == nil {
 		// No successor on this exact version. The CRD may still be standing for another version of
 		// the same Kind, in which case it is not this definition's to wait on.
 		keep, kerr := e.kindReferencedElsewhere(ctx, cr, gvk.GroupKind())

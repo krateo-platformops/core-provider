@@ -126,7 +126,9 @@ set-difference GC of orphaned spoke instances. Per-instance fan-out via the
 `krateo.io/target` annotation; falls back to the definition's `targetRef`. A definition mirrors and
 tears down only the compositions it **owns** (core-provider#795): owner labels if present, else the
 composition's target (or the Kind's only definition), stamped once; an unattributable one is neither
-mirrored nor deleted. Design: [remote-composition-mirror](../design/remote-composition-mirror.md).
+mirrored nor deleted. A remote definition's delete keeps the spoke's CRD while another remote definition of the
+same Kind deploys to the same cluster (by recorded `status.clusterID`, core-provider#802), and removes only its own
+spoke instances. Design: [remote-composition-mirror](../design/remote-composition-mirror.md).
 
 ## The key flows (the `internal/tools/*` packages)
 

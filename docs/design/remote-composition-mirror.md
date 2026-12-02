@@ -208,6 +208,23 @@ and the spoke cdc are all unchanged.
    deletes the compositions the definition owns at a version it generated, and removes only the spoke
    mirrors of those; the one-definition case behaves as before.
 
+   **The spoke's CRD is shared too (#802).** The generated CRD on a spoke is not dedicated to one
+   definition: two remote definitions that generate one Kind and deploy to the same cluster share it,
+   and removing it removes every instance of the Kind there. Deleting a remote definition therefore
+   applies the rule a local delete applies on the hub (`kindReferencedElsewhere`): the whole CRD stays
+   while another live, non-terminating remote definition of the same Kind (group and kind, any version,
+   any namespace) deploys to the same cluster, and no version is removed from it. "The same cluster" is
+   the cluster identity the KubernetesTarget reconciler records, `status.clusterID` (the UID of the
+   cluster's kube-system Namespace), never the target's name: two KubernetesTargets with different names
+   or namespaces that record one id are one spoke. The same target (namespace and name) is the same
+   cluster without a lookup. A target that cannot be read, or has recorded no id, is not "a different
+   cluster": the delete returns an error and the finalizer stays, with nothing deleted. While the CRD
+   stays, the delete removes only the spoke instances it owns, by the rule the reflector's teardown uses
+   for mirrors (a mirror of a hub composition it owns, or one carrying its owner labels); an instance
+   that is another definition's, or whose owner cannot be told, stays. With nothing else of the Kind on
+   the spoke it removes every instance, as before, because the CRD goes with them. No Ready reason is
+   involved: the existing `TeardownAwaitingDecision` for an unreachable target is unchanged.
+
 2. **Mirror-CR vs direct-render.** *Recommended: mirror-CR* — reflect hub → a spoke `Composition`,
    let the spoke cdc render it. It reuses the entire projection stack and keeps the spoke
    self-healing. The alternative, *direct-render* (a hub reconciler renders the Helm release straight

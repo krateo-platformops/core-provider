@@ -112,6 +112,7 @@ func (e *env644) remote(t *testing.T) {
 		t.Fatal(err)
 	}
 	e.spokeAt(t, spokeCfg, "")
+	e.spoke, e.spokeCfg = spoke, spokeCfg
 	stop := make(chan struct{})
 	t.Cleanup(func() { close(stop) })
 	go markAvailable(context.Background(), spoke, self642CDNS, stop)

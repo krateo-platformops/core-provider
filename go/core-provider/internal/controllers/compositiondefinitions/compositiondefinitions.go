@@ -2783,12 +2783,12 @@ func (e *external) Delete(ctx context.Context, mg resource.Managed) error {
 		if err != nil {
 			return fmt.Errorf("error getting CompositionDefinitions: %w", err)
 		}
-		// A remote target's generated CRD and cdc are DEDICATED to this CompositionDefinition (each
-		// remote CD gets its own projected CRD/cdc on the spoke), so its compositions must always be
-		// removed and its CRD always deleted. The len==1 / skipCRD gates below exist for a LOCAL
-		// shared CRD (multiple definitions on one version) and are additionally unreliable for a
-		// remote CD whose status GVK the management-cluster counting may not see during termination —
-		// which left the spoke's instance and generated CRD orphaned. Force the cleanup when remote.
+		// A remote definition's compositions are always removed, and its CRD is removed unless another
+		// remote definition of the Kind deploys to the same spoke (#802). The len==1 / skipCRD gates
+		// below exist for a LOCAL shared CRD and are additionally unreliable for a remote CD whose status
+		// GVK the management-cluster counting may not see during termination, which left the spoke's
+		// instance and generated CRD orphaned. The spoke CRD is NOT dedicated to one definition: two
+		// definitions of one Kind on one cluster share it, so remoteKeep decides, below.
 		remote := clusterkube.IsRemote(cr.Spec.Deploy)
 
 		// NOTE: adopter (below) and successor answer different questions. successor is about the
@@ -2821,14 +2821,33 @@ func (e *external) Delete(ctx context.Context, mg resource.Managed) error {
 			return fmt.Errorf("error checking whether %s compositions will be adopted: %w", gvr.String(), err)
 		}
 
+		// #802: whether another remote definition of this Kind deploys to the same spoke. Decided before
+		// anything is deleted, because it also says whose instances may go. "Could not determine" is an
+		// error and the finalizer stays.
+		var remoteKeep keepReason
+		var ownsOnSpoke func(*unstructured.Unstructured) bool
+		if remote {
+			remoteKeep, err = e.remoteKindSharedOnSpoke(ctx, cr, gvk.GroupKind())
+			if err != nil {
+				return fmt.Errorf("error checking whether %s is still used by another definition on this target: %w", gvk.GroupKind().String(), err)
+			}
+			if remoteKeep.keep {
+				ownsOnSpoke, err = e.ownedOnSpoke(ctx, cr, gvr, gvk.GroupKind())
+				if err != nil {
+					return fmt.Errorf("error determining which %s compositions on the target belong to this definition: %w", gvr.String(), err)
+				}
+			}
+		}
+
 		if deletesInstances(successor, adopter, remote, len(lst)) {
-			log.Debug("Deleting Compositions of this version", "gvk", gvk.String(), "remote", remote)
+			log.Debug("Deleting Compositions of this version", "gvk", gvk.String(), "remote", remote, "sharedSpoke", remoteKeep.keep)
 
 			// Delete compositions of this version manually
 			ul, err := getters.GetCompositions(ctx, e.dynamic, gvr)
 			if err != nil {
 				return fmt.Errorf("error getting compositions: %w", err)
 			}
+			ul = spokeScope(ul, ownsOnSpoke)
 
 			for i := range ul.Items {
 				log.Debug("Deleting composition", "name", ul.Items[i].GetName(), "namespace", ul.Items[i].GetNamespace())
@@ -2842,6 +2861,7 @@ func (e *external) Delete(ctx context.Context, mg resource.Managed) error {
 			if err != nil {
 				return fmt.Errorf("error getting compositions: %w", err)
 			}
+			ul = spokeScope(ul, ownsOnSpoke)
 			if len(ul.Items) > 0 {
 				// Retry until the cdc (still running — Undeploy runs only after this passes) finalizes
 				// the instances, so a composition is never orphaned by removing its cdc first.
@@ -2849,10 +2869,12 @@ func (e *external) Delete(ctx context.Context, mg resource.Managed) error {
 			}
 		}
 
-		// Keep the shared CRD while any other live local definition still needs this Kind — on ANY
-		// version, judged from the spec when a sibling has no status yet (#214). A remote target's
-		// CRD is dedicated to this definition on its spoke, so it always goes.
-		var keep keepReason
+		// Keep the shared CRD while any other live definition on the same cluster still needs this Kind,
+		// on ANY version, judged from the spec when a sibling has no status yet (#214). A local
+		// definition's siblings are the local ones; a remote one's are the remote definitions that deploy
+		// to the same spoke (remoteKeep, #802). The whole CRD stays, as it does locally: a delete never
+		// removes one version from a CRD another definition still uses.
+		keep := remoteKeep
 		if !remote {
 			keep, err = e.kindReferencedElsewhere(ctx, cr, gvk.GroupKind())
 			if err != nil {
