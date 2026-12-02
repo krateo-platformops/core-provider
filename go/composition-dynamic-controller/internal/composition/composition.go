@@ -240,6 +240,11 @@ type handler struct {
 	// derivedRBAC is what the last chart-inspector answer for each composition was and what it was
 	// computed under (#697). nil: every Observe asks chart-inspector, as before.
 	derivedRBAC *derivedRBACCache
+	// lookupGrace is how long each (composition, kind) has been failing a chart lookup on a kind the
+	// apiserver is adding or pruning (#797). In memory: a restart restarts the grace.
+	lookupGrace lookupGrace
+	// lookupDiscoveryOverride replaces the fresh discovery client of the re-check; tests only.
+	lookupDiscoveryOverride groupVersionDiscovery
 	// audit records every helm child write (core-provider#423); nil records nothing.
 	audit *auditrec.Recorder
 	// metrics is HandlerOptions.Metrics; withPassContext puts it in each entry point's ctx.
@@ -836,9 +841,16 @@ func (h *handler) Observe(ctx context.Context, mg *unstructured.Unstructured) (o
 		// Recorded on both outcomes: a partial apply returns its verdicts with the error (#276).
 		h.audit.Record(ctx, auditrec.FromReconcile(auditrec.ActionReconcile, reconcileRes, childrenLeft(reconcileRelease(reconcileRes), err)), mg)
 		if err != nil {
+			// #797: a lookup on a kind the apiserver is adding or pruning under the render is
+			// transient. Nothing is recorded and the runtime asks again soon; see lookupunserved.go for
+			// the bound after which this is reported as the failure it then is.
+			if deferred, ok := h.deferOnTransientLookup(log, mg.GetUID(), err); ok {
+				return controller.ExternalObservation{}, deferred
+			}
 			return controller.ExternalObservation{}, failObserveWithFinding(ctx, mg, fmt.Errorf("reconciling helm chart: %w", err), updateOpts)
 		}
 	}
+	h.lookupGrace.clear(mg.GetUID()) // a render succeeded: the next lookup failure starts a new grace (#797)
 	installHooksSkipped := recovered.installHooksSkipped || failed.plan == planUpgradeUnverified
 	mg = h.clearHooksUnverifiedAfter(ctx, mg, reconcileRes, err, installHooksSkipped, updateOpts, log, "Observe")
 	if updateWithheld && withheld == "" {
