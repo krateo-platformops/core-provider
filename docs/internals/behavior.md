@@ -83,13 +83,13 @@ Two passes record nothing: one over a definition being deleted, and one whose cl
 **A chart that cannot be read** is `Ready=False/Unavailable` (#649), with one exception for a failure a
 retry cures (#773, `chartfetchgrace.go`). A *retryable* fetch error, read from the error chain (a
 `context.DeadlineExceeded` or a `net.Error` that times out, `ECONNREFUSED`/`ECONNRESET`, a DNS temporary
-failure, a registry answer of 5xx or 429 from oras' `errcode.ErrorResponse`), leaves a reconciled
+failure, a registry answer of 5xx or 429 from oras' `errcode.ErrorResponse`, or a plain-https chart repo's
+5xx or 429 from plumbing's `getter.HTTPStatusError`), leaves a reconciled
 definition's `Ready` as it was, answers "exists, up to date" and is observed again within 15 s. The run is
 recorded on `status.chartFetch` (`firstFailureAt`, `consecutiveFailures`), so a restart does not restart
 the clock. At the third consecutive failure, or 2 minutes after the first, `Ready` goes `Unavailable`
 as before. Every other error is `Unavailable` at once and ends the run: 401, 403, 404, an invalid chart, and
-any error nobody classified. A plain-HTTP chart repo reports a bad status only as text, which is not
-classified, so a 5xx there is `Unavailable` at once. A definition that never reconciled (the #713
+any error nobody classified. A definition that never reconciled (the #713
 refusal), one being deleted, and one with a create handshake in flight are never held. A chart read that
 succeeds clears `status.chartFetch`. No new reason: it is the same `Unavailable`, later.
 
