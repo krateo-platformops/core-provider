@@ -23,7 +23,6 @@ import (
 	"github.com/krateo-platformops/composition-dynamic-controller/internal/authn"
 	"github.com/krateo-platformops/composition-dynamic-controller/internal/chartinspector"
 	"github.com/krateo-platformops/composition-dynamic-controller/internal/composition"
-	"github.com/krateo-platformops/composition-dynamic-controller/internal/eventnote"
 	"github.com/krateo-platformops/composition-dynamic-controller/internal/health"
 	"github.com/krateo-platformops/composition-dynamic-controller/internal/manager"
 	"github.com/krateo-platformops/composition-dynamic-controller/internal/metrics"
@@ -34,6 +33,7 @@ import (
 	"github.com/krateo-platformops/composition-dynamic-controller/internal/writtenby"
 	"github.com/krateo-platformops/plumbing/env"
 	"github.com/krateo-platformops/plumbing/kubeutil/event"
+	"github.com/krateo-platformops/plumbing/kubeutil/eventrecorder"
 	"github.com/krateo-platformops/plumbing/ptr"
 
 	"github.com/krateo-platformops/unstructured-runtime/pkg/logging"
@@ -262,7 +262,7 @@ func main() {
 	}...)
 	defer cancel()
 
-	rec, err := eventnote.Create(ctx, cfg, "composition-dynamic-controller")
+	rec, err := eventrecorder.Create(ctx, cfg, "composition-dynamic-controller", nil)
 	if err != nil {
 		log.Error(err, "Creating event recorder.")
 		os.Exit(1)

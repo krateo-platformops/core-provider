@@ -16,8 +16,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/krateo-platformops/core-provider/internal/tools/eventnote"
 	"github.com/krateo-platformops/plumbing/kubeutil/event"
+	"github.com/krateo-platformops/plumbing/kubeutil/eventrecorder"
 
 	compositiondefinitionsv1alpha1 "github.com/krateo-platformops/core-provider/apis/compositiondefinitions/v1alpha1"
 	"github.com/krateo-platformops/core-provider/internal/controllers/compositiondefinitions/helpers/getters"
@@ -58,6 +58,7 @@ import (
 	"k8s.io/client-go/discovery/cached/memory"
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
+	"k8s.io/client-go/rest"
 	record "k8s.io/client-go/tools/events"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/builder"
@@ -144,6 +145,22 @@ type Options struct {
 	LeaseTimings deploy.OwnershipLeaseTimings
 }
 
+// newEventRecorders builds the controller's two events.k8s.io recorders (the throttled one and the plain
+// one). Split out of Setup so a test reaches the real constructors: plumbing's Create and
+// CreateWithThrottle cap a note at 1024 bytes (plumbing#259, core-provider#793); a recorder built any
+// other way would lose a longer note to the apiserver.
+func newEventRecorders(ctx context.Context, cfg *rest.Config, name string) (throttled, plain record.EventRecorder, err error) {
+	throttled, err = eventrecorder.CreateWithThrottle(ctx, cfg, name, nil)
+	if err != nil {
+		return nil, nil, fmt.Errorf("error creating event recorder: %w", err)
+	}
+	plain, err = eventrecorder.Create(ctx, cfg, name, nil)
+	if err != nil {
+		return nil, nil, fmt.Errorf("error creating event recorder: %w", err)
+	}
+	return throttled, plain, nil
+}
+
 func Setup(mgr ctrl.Manager, o Options) error {
 	if ManagementNamespace == "" {
 		return errNoManagementNamespace
@@ -155,14 +172,9 @@ func Setup(mgr ctrl.Manager, o Options) error {
 
 	l := o.ControllerOptions.Logger.WithValues("controller", name)
 
-	throttledRecorder, err := eventnote.CreateWithThrottle(context.Background(), mgr.GetConfig(), name)
+	throttledRecorder, recorder, err := newEventRecorders(context.Background(), mgr.GetConfig(), name)
 	if err != nil {
-		return fmt.Errorf("error creating event recorder: %w", err)
-	}
-
-	recorder, err := eventnote.Create(context.Background(), mgr.GetConfig(), name)
-	if err != nil {
-		return fmt.Errorf("error creating event recorder: %w", err)
+		return err
 	}
 
 	cli := mgr.GetClient()
