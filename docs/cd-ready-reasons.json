@@ -355,7 +355,7 @@
         "kind": "indefinite",
         "detail": "until the target is reachable again, or an admin annotates the definition core.krateo.io/abandon-remote-seed with a reason"
       },
-      "sinceVersion": "unreleased",
+      "sinceVersion": "2.13.158",
       "action": "Bring the target back. If it is gone for good, an admin can release the blueprint by recording a reason for leaving the target as it is: nothing on it is deleted. The message says how.",
       "actors": [
         "admin"
@@ -369,7 +369,7 @@
             "kind": "indefinite",
             "detail": "until the target is reachable again, or an admin annotates the definition core.krateo.io/abandon-remote-seed with a reason"
           },
-          "sinceVersion": "unreleased",
+          "sinceVersion": "2.13.158",
           "action": "Bring the target back. If it is gone for good, an admin can release the blueprint by recording a reason for leaving the target as it is: nothing on it is deleted. The message says how.",
           "actors": [
             "admin"

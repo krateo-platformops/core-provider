@@ -341,7 +341,7 @@ var (
 	TeardownAwaitingDecision = ready(ReasonTeardownAwaitingDecision, metav1.ConditionFalse, WriterCoreProvider, Failed,
 		"Observe, only on a definition being deleted (metadata.deletionTimestamp set): its remote target cannot be reached, identified, or its credentials read (the KubernetesTarget or its kubeconfig Secret is gone or unreadable, or the read of the target's kube-system Namespace failed), so the teardown cannot tell what on the target is safe to delete and deletes nothing; the finalizer is held and the message names the cause. Terminal until a human acts: it clears by itself only if the target becomes reachable, and otherwise only when the definition is annotated core.krateo.io/abandon-remote-seed with a non-empty reason, which releases the finalizer and deletes nothing on the target (an empty value does not count; if the target is reachable the annotation has no effect and the ownership-checked teardown runs) (#779)",
 		Clearance{Indefinite, "until the target is reachable again, or an admin annotates the definition core.krateo.io/abandon-remote-seed with a reason"},
-		Doc{Since: Unreleased, Action: "Bring the target back. If it is gone for good, an admin can release the blueprint by recording a reason for leaving the target as it is: nothing on it is deleted. The message says how.", Actors: []Actor{ActorAdmin}})
+		Doc{Since: "2.13.158", Action: "Bring the target back. If it is gone for good, an admin can release the blueprint by recording a reason for leaving the target as it is: nothing on it is deleted. The message says how.", Actors: []Actor{ActorAdmin}})
 )
 
 // The condition types a CompositionDefinition carries besides Ready and Synced (#568 child 5). The
