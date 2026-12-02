@@ -1980,7 +1980,7 @@ func (e *external) seedRemoteTargetIfNeeded(ctx context.Context, cr *composition
 
 	// #766 — the hub's id: the ownership label on what the seed creates, and the value the target's own
 	// id is compared with before any write.
-	hubID, err := e.remoteHooks.hubIDOf(ctx, e.mgmt)
+	hubID, err := e.remoteHooks.hubIDOf(ctx, e.apiReader)
 	if err != nil {
 		return fmt.Errorf("identifying the hub for remote seed: %w", err)
 	}
@@ -2038,7 +2038,7 @@ func (e *external) teardownRemoteSeedIfNeeded(ctx context.Context, cr *compositi
 	if err := e.remoteHooks.deleteCredentialFn()(ctx, e.dynamic, cr.Namespace, cr.Name, cr.Spec.Chart); err != nil {
 		return fmt.Errorf("removing projected chart credential: %w", err)
 	}
-	hubID, err := e.remoteHooks.hubIDOf(ctx, e.mgmt)
+	hubID, err := e.remoteHooks.hubIDOf(ctx, e.apiReader)
 	if err != nil {
 		return fmt.Errorf("identifying the hub for remote teardown: %w", err)
 	}
@@ -2066,6 +2066,10 @@ type remoteSeedHooks struct {
 	targetID func(ctx context.Context, dyn dynamic.Interface) (string, error)
 }
 
+// hubIDOf reads the hub's id through hub, which MUST be the manager's uncached API reader, never its
+// cached client (#798): a cached Get of a kind with no informer starts a cluster-wide informer, which
+// needs list and watch, and the chart grants the Namespace kind get only. The informer never syncs, the
+// Get times out, and health.CacheSynced (the readiness probe) fails for the whole pod.
 func (h remoteSeedHooks) hubIDOf(ctx context.Context, hub client.Reader) (string, error) {
 	if h.hubID != nil {
 		return h.hubID(ctx, hub)
