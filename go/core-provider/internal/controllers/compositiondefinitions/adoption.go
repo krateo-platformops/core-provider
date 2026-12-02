@@ -314,8 +314,8 @@ func adopterOfServed(cds []compositiondefinitionsv1alpha1.CompositionDefinition,
 //   - adopter: will another live definition INHERIT these instances once this one is gone? A move
 //     that also bumps the chart leaves nothing targeting the old version, so the version-specific
 //     terms both say "last definition" while the instances have a successor waiting (#218).
-//   - remote: a remote target's CRD, cdc and instances are dedicated to this definition on its
-//     spoke, so they always go, whatever the management cluster's counting says.
+//   - remote: a remote target's instances always go, whatever the management cluster's counting says.
+//     Which of the spoke's they are, and whether the CRD stays, is decided apart (#802).
 //   - sameVersionDefinitions: how many definitions report this exact Kind+version on their status.
 //
 // Note what is NOT here: nothing Kind-wide. Keeping the CRD is a separate decision with a separate

@@ -55,11 +55,24 @@ func TestDefinitionGone_TruthTable(t *testing.T) {
 				"different path. Reporting gone HERE would drop the finalizer before teardown",
 		},
 		{
-			name:   "remote target, everything else says gone",
-			remote: true, hasVersionSuccessor: true, kindHeldByAnother: true, ownControllerPresent: false,
+			name:   "remote target, nothing else of the Kind on its spoke, the hub says a successor holds it",
+			remote: true, hasVersionSuccessor: true, kindHeldByAnother: false, ownControllerPresent: false,
 			want: false,
-			why: "a remote target's CRD and cdc are dedicated to it on its spoke and always go; the " +
-				"management cluster's accounting must not shortcut that teardown",
+			why: "a remote target's CRD and cdc are on its spoke and go with it; the management " +
+				"cluster's accounting must not shortcut that teardown",
+		},
+		{
+			name:   "#802: remote target, another definition of the Kind on the same spoke, own controller removed",
+			remote: true, kindHeldByAnother: true, ownControllerPresent: false,
+			want: true,
+			why: "Delete keeps the spoke's CRD for the other definition, so without this the finalizer " +
+				"never drops and Delete repeats for ever",
+		},
+		{
+			name:   "#802: remote target, another definition on the same spoke, own controller still up",
+			remote: true, kindHeldByAnother: true, ownControllerPresent: true,
+			want: false,
+			why:  "ordering: the first Observe of a deletion must report exists so Delete runs and removes the controller",
 		},
 		{
 			name:                "sibling holds the Kind AND a version successor exists",

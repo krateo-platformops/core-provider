@@ -183,6 +183,9 @@ type env644 struct {
 	kube   *kube644
 	reader *reader644
 	base   *bench642
+	// spoke is the remote's apiserver, set by remote (remotechart_649_envtest_test.go).
+	spoke    client.Client
+	spokeCfg *rest.Config
 }
 
 func start644(t *testing.T) *env644 {

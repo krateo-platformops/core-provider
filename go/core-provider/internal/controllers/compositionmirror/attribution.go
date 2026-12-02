@@ -17,6 +17,7 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/client-go/dynamic"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
@@ -263,4 +264,31 @@ func ownershipOf(cd *compositiondefinitionsv1alpha1.CompositionDefinition, curre
 		versions = append(versions, vi.Version)
 	}
 	return ownership{owner: getters.DefinitionRef{Name: cd.Name, Namespace: cd.Namespace}, versions: versions, defs: defs}
+}
+
+// OwnsSpokeInstance returns the predicate that says which instances of gvr on a spoke are cd's to remove
+// when cd is deleted while another definition of the same Kind shares that spoke (#802). It is the rule
+// the reflector's own teardown applies to cd's mirrors (ownsMirror): an instance that mirrors one of the
+// hub compositions cd owns (by name), or that carries cd's owner labels. The owned hub compositions are
+// selected by teardownInstances, the rule #795 gave the hub teardown, so the hub and the spoke cannot
+// disagree about whose an instance is. An instance neither names cd nor is mirrored from cd's is another
+// definition's, or its owner cannot be told, and stays.
+//
+// An error (the hub cannot be listed) is returned, never an empty predicate: an empty one would say
+// nothing is owned, and the caller would then keep everything or, worse, be tempted to take everything.
+func OwnsSpokeInstance(ctx context.Context, hub client.Client, hubDyn dynamic.Interface, cd *compositiondefinitionsv1alpha1.CompositionDefinition, gvr schema.GroupVersionResource, gk schema.GroupKind) (func(*unstructured.Unstructured) bool, error) {
+	defs, err := remoteDefinitionsOfKind(ctx, hub, cd.Namespace, kindID{group: gk.Group, kind: gk.Kind})
+	if err != nil {
+		return nil, err
+	}
+	own := ownershipOf(cd, gvr.Version, defs)
+	set, err := teardownInstances(ctx, hubDyn, gvr, cd.Namespace, own)
+	if err != nil {
+		return nil, err
+	}
+	names := make(map[string]struct{}, len(set.owned))
+	for i := range set.owned {
+		names[set.owned[i].GetName()] = struct{}{}
+	}
+	return ownsMirror(own.owner, names), nil
 }

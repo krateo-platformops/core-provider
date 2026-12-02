@@ -111,7 +111,7 @@ func TestReferencesKind_UnreconciledSiblingOnAnotherVersionKeepsTheCRD(t *testin
 
 	// No fetch: oldCD's chart is already known to generate refGK and newCD names the same chart,
 	// so specOfKind settles it. This is also why the fix survives newCD's chart being unreadable.
-	keep, err := referencesKind(context.Background(), &oldCD, cds, refGK, resolverForbidden(t))
+	keep, err := referencesKind(context.Background(), &oldCD, cds, refGK, resolverForbidden(t), localScope)
 	if err != nil {
 		t.Fatalf("referencesKind: %v", err)
 	}
@@ -132,7 +132,7 @@ func TestReferencesKind_UnreconciledSiblingOnAMirrorIsResolved(t *testing.T) {
 	cds := []compositiondefinitionsv1alpha1.CompositionDefinition{oldCD, mirrored}
 
 	calls := 0
-	keep, err := referencesKind(context.Background(), &oldCD, cds, refGK, resolverTo(refGK, &calls))
+	keep, err := referencesKind(context.Background(), &oldCD, cds, refGK, resolverTo(refGK, &calls), localScope)
 	if err != nil {
 		t.Fatalf("referencesKind: %v", err)
 	}
@@ -161,7 +161,7 @@ func TestReferencesKind_UnreadableChartDoesNotHoldAnUnrelatedKind(t *testing.T) 
 	cds := []compositiondefinitionsv1alpha1.CompositionDefinition{self, broken}
 
 	calls := 0
-	keep, err := referencesKind(context.Background(), &self, cds, refGK, resolverFailing(&calls))
+	keep, err := referencesKind(context.Background(), &self, cds, refGK, resolverFailing(&calls), localScope)
 	if err != nil {
 		t.Fatalf("an unreadable chart must not fail the delete: %v", err)
 	}
@@ -184,7 +184,7 @@ func TestReferencesKind_UnreadableChartOfThisKindStillHolds(t *testing.T) {
 	incoming := chartedCD("selfservice", "selfservice-krateo", 1, refURL, "2.0.0")
 	cds := []compositiondefinitionsv1alpha1.CompositionDefinition{self, incoming}
 
-	keep, err := referencesKind(context.Background(), &self, cds, refGK, resolverForbidden(t))
+	keep, err := referencesKind(context.Background(), &self, cds, refGK, resolverForbidden(t), localScope)
 	if err != nil {
 		t.Fatalf("referencesKind: %v", err)
 	}
@@ -206,7 +206,7 @@ func TestReferencesKind_SelfsChartCountsTowardTheKindsIdentity(t *testing.T) {
 	incoming := chartedCD("selfservice", "selfservice-krateo", 1, refURL, "2.0.0")
 	cds := []compositiondefinitionsv1alpha1.CompositionDefinition{self, incoming}
 
-	keep, err := referencesKind(context.Background(), &self, cds, refGK, resolverForbidden(t))
+	keep, err := referencesKind(context.Background(), &self, cds, refGK, resolverForbidden(t), localScope)
 	if err != nil {
 		t.Fatalf("referencesKind: %v", err)
 	}
@@ -223,7 +223,7 @@ func TestReferencesKind_LastDefinitionStillDeletesTheCRD(t *testing.T) {
 	elsewhere := reconciledOn("other", "fireworks", 1, otherGK, otherURL, "1.0.0")
 	cds := []compositiondefinitionsv1alpha1.CompositionDefinition{self, elsewhere}
 
-	keep, err := referencesKind(context.Background(), &self, cds, refGK, resolverForbidden(t))
+	keep, err := referencesKind(context.Background(), &self, cds, refGK, resolverForbidden(t), localScope)
 	if err != nil {
 		t.Fatalf("referencesKind: %v", err)
 	}
@@ -244,7 +244,7 @@ func TestReferencesKind_ReconciledSiblingOnAnotherKindIsNotFetched(t *testing.T)
 		cds = append(cds, reconciledOn("ns", fmt.Sprintf("other-%d", i), i+1, otherGK, otherURL, "1.0.0"))
 	}
 
-	keep, err := referencesKind(context.Background(), &self, cds, refGK, resolverForbidden(t))
+	keep, err := referencesKind(context.Background(), &self, cds, refGK, resolverForbidden(t), localScope)
 	if err != nil {
 		t.Fatalf("referencesKind: %v", err)
 	}
@@ -273,7 +273,7 @@ func TestReferencesKind_TerminatingAndRemoteSiblingsDoNotKeepIt(t *testing.T) {
 			cds := []compositiondefinitionsv1alpha1.CompositionDefinition{self, tc.sibling}
 			// Forbidden for the excluded sibling too: an excluded definition should be skipped
 			// before its chart is ever considered.
-			keep, err := referencesKind(context.Background(), &self, cds, refGK, resolverForbidden(t))
+			keep, err := referencesKind(context.Background(), &self, cds, refGK, resolverForbidden(t), localScope)
 			if err != nil {
 				t.Fatalf("referencesKind: %v", err)
 			}
@@ -296,7 +296,7 @@ func TestReferencesKind_ReconciledSiblingOnAnotherVersionKeepsTheCRD(t *testing.
 		t.Fatal("control arm: the old count should already have kept the CRD in this case")
 	}
 
-	keep, err := referencesKind(context.Background(), &self, cds, refGK, resolverForbidden(t))
+	keep, err := referencesKind(context.Background(), &self, cds, refGK, resolverForbidden(t), localScope)
 	if err != nil {
 		t.Fatalf("referencesKind: %v", err)
 	}
