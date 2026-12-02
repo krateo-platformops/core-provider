@@ -11,8 +11,32 @@ import (
 	crdutils "github.com/krateo-platformops/core-provider/internal/tools/crd/generation"
 	"github.com/krateo-platformops/core-provider/internal/tools/policy"
 	rtv1 "github.com/krateo-platformops/provider-runtime/apis/common/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/meta"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 )
+
+// policyAPIUnavailable reports whether err says the ValidatingAdmissionPolicy API cannot be used from
+// here: core-provider is not allowed to (an older chart's ClusterRole, or a remote target's RBAC), or
+// the cluster does not serve it. The policy is a separate enforcement layer: that must never stop a
+// definition from being generated, deployed or Ready, so it is reported (the condition, a log line)
+// and not returned as a reconcile failure.
+func policyAPIUnavailable(err error) bool {
+	return apierrors.IsForbidden(err) || apierrors.IsUnauthorized(err) || apierrors.IsNotFound(err) || meta.IsNoMatchError(err)
+}
+
+// policyAPINeeds names the permission, the way an operator reads it.
+const policyAPINeeds = "get, list, watch, create, update and delete on validatingadmissionpolicies and validatingadmissionpolicybindings in admissionregistration.k8s.io"
+
+// unreachableMessage is the NotChecked message when the policy API cannot be read.
+func unreachableMessage(err error, spec policy.NumberOrStringSpec, fields int) string {
+	if fields == 0 {
+		return fmt.Sprintf("the schema has no number|string field, but core-provider could not check for a stale admission policy %s (it needs %s): %v",
+			policy.NumberOrStringPolicyName(spec.CRDName, spec.Version), policyAPINeeds, err)
+	}
+	return fmt.Sprintf("core-provider cannot use the ValidatingAdmissionPolicy API (it needs %s), so the admission policy for the %d number|string field(s) of %s is not checked and those fields accept any value until it can: %v",
+		policyAPINeeds, fields, spec.Version, err)
+}
 
 // The ValidatingAdmissionPolicy of a CRD version's number|string fields (#776), and what the
 // CompositionDefinition says about it. The mechanism is internal/tools/policy/numberorstring.go.
@@ -59,18 +83,32 @@ func (e *external) ensureNumberOrStringPolicy(ctx context.Context, specSchema []
 		e.log.Info("Some number|string fields are not policed", "crd", spec.CRDName, "version", spec.Version, "detail", note)
 	}
 	if err := policy.EnsureNumberOrString(ctx, e.kube, spec); err != nil {
+		// The policy is a separate layer from the CRD. A policy API this core-provider may not use
+		// (an older chart's ClusterRole) or the cluster does not serve must not fail a definition that
+		// has no number|string field, nor one that has: the next Observe says so on its condition.
+		if policyAPIUnavailable(err) {
+			e.log.Info("The number|string admission policy was not written", "crd", spec.CRDName, "version", spec.Version,
+				"needs", policyAPINeeds, "error", err.Error())
+			return nil
+		}
+		if len(spec.Paths) == 0 {
+			// Only a stale-policy cleanup failed: retried on the next pass, never fatal.
+			e.log.Info("The stale number|string admission policy was not removed", "crd", spec.CRDName, "version", spec.Version, "error", err.Error())
+			return nil
+		}
 		return fmt.Errorf("number|string admission policy: %w", err)
 	}
 	live, err := crdclient.Get(ctx, e.kube, gvr.GroupResource())
 	if err != nil || live == nil {
-		return err // a CRD that cannot be read is not evidence that its versions are gone
+		return nil // a CRD that cannot be read is not evidence that its versions are gone
 	}
 	keep := map[string]bool{}
 	for _, v := range live.Spec.Versions {
 		keep[v.Name] = true
 	}
 	if err := policy.SweepNumberOrString(ctx, e.kube, spec.CRDName, keep); err != nil {
-		return fmt.Errorf("number|string admission policy sweep: %w", err)
+		// Best effort, retried on every Update: a leftover policy of a version that is gone matches nothing.
+		e.log.Info("The number|string admission policy sweep failed", "crd", spec.CRDName, "error", err.Error())
 	}
 	return nil
 }
@@ -78,7 +116,14 @@ func (e *external) ensureNumberOrStringPolicy(ctx context.Context, specSchema []
 // removeNumberOrStringPolicies deletes every policy of gvr's CRD, for a definition whose delete
 // removed the CRD.
 func (e *external) removeNumberOrStringPolicies(ctx context.Context, gvr schema.GroupVersionResource) error {
-	return policy.DeleteNumberOrStringCRD(ctx, e.kube, gvr.Resource+"."+gvr.Group)
+	err := policy.DeleteNumberOrStringCRD(ctx, e.kube, gvr.Resource+"."+gvr.Group)
+	if err != nil && policyAPIUnavailable(err) {
+		// An older chart's ClusterRole (no verbs on the policy API) must not make a definition undeletable.
+		e.log.Info("The number|string admission policies were not removed", "crd", gvr.Resource+"."+gvr.Group,
+			"needs", policyAPINeeds, "error", err.Error())
+		return nil
+	}
+	return err
 }
 
 // observeNumberOrStringPolicy sets the NumberOrStringPolicyChecked condition and reports whether the
@@ -90,11 +135,20 @@ func (e *external) observeNumberOrStringPolicy(ctx context.Context, cr *v1alpha1
 	}
 	note := skippedNote(skipped)
 	had := cr.GetCondition(cdreason.TypeNumberOrStringPolicyChecked).Reason != ""
-	if len(spec.Paths) == 0 {
-		inSync, err := policy.NumberOrStringInSync(ctx, e.kube, spec)
-		if err != nil {
-			return false, err
+	inSync, err := policy.NumberOrStringInSync(ctx, e.kube, spec)
+	if err != nil {
+		// NEVER an Observe failure: the policy is a separate enforcement layer and Ready is governed by the
+		// CRD. A definition with no number|string field says nothing unless it already carries the
+		// condition or has fields it cannot police; one with fields says what is missing, on its
+		// condition, and asks for no write it could not make.
+		e.log.Info("Could not read the number|string admission policy", "crd", spec.CRDName, "version", spec.Version,
+			"fields", len(spec.Paths), "needs", policyAPINeeds, "error", err.Error())
+		if len(spec.Paths) > 0 || had || note != "" {
+			cr.SetConditions(cdreason.NumberOrStringPolicyNotChecked.WithMessage(unreachableMessage(err, spec, len(spec.Paths))))
 		}
+		return false, nil
+	}
+	if len(spec.Paths) == 0 {
 		switch {
 		case note != "":
 			cr.SetConditions(cdreason.NumberOrStringPolicyChecked.WithMessage("no number|string field is policed; " + note))
@@ -102,10 +156,6 @@ func (e *external) observeNumberOrStringPolicy(ctx context.Context, cr *v1alpha1
 			cr.SetConditions(cdreason.NumberOrStringPolicyChecked.WithMessage("the schema has no number|string field"))
 		}
 		return !inSync, nil
-	}
-	inSync, err := policy.NumberOrStringInSync(ctx, e.kube, spec)
-	if err != nil {
-		return false, err
 	}
 	cr.SetConditions(numberOrStringPolicyCondition(ctx, e, spec, inSync, note))
 	return !inSync, nil
