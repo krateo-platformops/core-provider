@@ -235,7 +235,10 @@ value that does not parse acts as `observe` only. Measured on envtest (`TestEnvt
   how long it has been pending, and a parent counts it failed. It lasts until a human recovers the
   release, or the policy allows update. Within the grace, `PendingHelmOperation` is unchanged.
 - `krateo.io/deletion-policy: orphan` keeps the release on delete, whatever the management policy
-  allows; so does a deletion-policy value that is neither `delete` nor `orphan`.
+  allows; so does a deletion-policy value that is neither `delete` nor `orphan`. On a **remote**
+  definition it also keeps every hub composition and every spoke mirror (and so the spoke's Helm
+  releases): the hub-side teardown is released without deleting anything and without contacting the
+  spoke (#803).
 
 ## A first install that was interrupted or failed
 
