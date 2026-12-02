@@ -87,3 +87,19 @@ func emitSchemaEvents(rec events.EventRecorder, obj runtime.Object, warnings []c
 			len(notes), capJoin(notes, maxWarningsInConditionMessage))
 	}
 }
+
+// narrowedWarnings are crdgen's AcceptanceNarrowed warnings of the render: the generated CRD REFUSES
+// a value the chart's schema accepts (a union reduced to its first member, an enum value it could not
+// carry). They are not in SchemaFullyEnforced, which counts the opposite loss, and the Event that
+// carries them calls them notes, so the controller log is where a narrowing is findable (#784). Sorted,
+// so an unchanged render logs unchanged text.
+func narrowedWarnings(warnings []crdgen.Warning) []string {
+	var out []string
+	for _, w := range warnings {
+		if w.Kind == crdgen.KindAcceptanceNarrowed {
+			out = append(out, w.String())
+		}
+	}
+	sort.Strings(out)
+	return out
+}

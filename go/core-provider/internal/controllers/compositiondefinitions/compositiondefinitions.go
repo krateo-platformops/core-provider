@@ -1277,6 +1277,11 @@ func (e *external) Observe(ctx context.Context, mg resource.Managed) (reconciler
 	cr.SetConditions(schemaDefaultsCond)
 	cr.Status.SchemaDefaults = schemaDefaults
 	emitSchemaEvents(e.rec, cr, generated.Warnings, generated.Fresh)
+	// #784: a narrowing (the CRD refuses what the schema accepts) is logged when the render ran, so
+	// a union crdgen cannot carry is never silent.
+	if narrowed := narrowedWarnings(generated.Warnings); generated.Fresh && len(narrowed) > 0 {
+		log.Info("The generated CRD refuses values the chart's values schema accepts", "crd", cr.Name, "narrowed", capJoin(narrowed, maxWarningsInConditionMessage))
+	}
 	// #614: while instances are reported holding values the served version refuses (or unchecked),
 	// re-validate them, so the condition clears once they are fixed or gone.
 	e.recheckMigratedValues(ctx, cr, gvr, log)
