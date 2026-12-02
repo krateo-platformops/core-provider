@@ -1,0 +1,161 @@
+{{/*
+#812 stage 1: bound what a composition-dynamic-controller (cdc) may WRITE on RBAC kinds.
+
+A cdc installs a chart under its own ServiceAccount, and today its static ClusterRole grants it `*` on
+rbac.authorization.k8s.io and composition.krateo.io, so it can mint a role holding anything and bind it to
+anyone. Kubernetes RBAC cannot bound what a role it creates may contain (escalate/bind are not
+name-scopable on create), so this ValidatingAdmissionPolicy does it at admission. Two policies, one
+binding each, one shared parameter ConfigMap:
+
+  <fullname>-cdc-rbac-roles     Role, ClusterRole                  (CREATE, UPDATE)
+  <fullname>-cdc-rbac-bindings  RoleBinding, ClusterRoleBinding    (CREATE, UPDATE)
+
+WHO IT APPLIES TO. Only a request whose username is a cdc ServiceAccount:
+  system:serviceaccount:<release namespace>:<resource>-<version>-controller   (a dedicated controller)
+  system:serviceaccount:<release namespace>:cdc-pool-<pool>                   (a pool)
+The name shape is deploy.go resourceNamer + controllerResourceSuffix (serviceaccount.yaml named through
+getCDCrbacNN) and pool.go poolPrefix. The namespace is the management namespace core-provider places
+controllers in (CDC_NAMESPACE = the release namespace, #313), read from the parameter. core-provider's own
+ServiceAccount is neither shape, so it is never matched.
+
+WHAT IT DENIES. See each validation's message. Unknown denies: a field the expression cannot read makes
+the expression error, and failurePolicy: Fail turns an error into a denial (a warning, in Warn mode).
+
+WHAT CEL CANNOT SEE. A binding's roleRef names a role the request does not carry, so a binding to a
+ClusterRole whose rules are dangerous is caught only for the built-ins by name (cluster-admin, admin, edit);
+any other ClusterRole is judged when the cdc WRITES it (the roles policy), not when it is bound. A
+ClusterRole's aggregationRule pulls in rules from other roles at runtime and is not inspected.
+
+THE PARAMETER IS LOAD-BEARING. parameterNotFoundAction is Deny, so a missing or unreadable parameter
+ConfigMap refuses the write. The apiserver resolves the parameter BEFORE it evaluates matchConditions
+(measured, envtest 1.36), so in Deny mode a missing ConfigMap refuses EVERY write to roles, clusterroles,
+rolebindings and clusterrolebindings, by any identity, until it is recreated (helm upgrade does). In Warn
+mode it only warns. That is the cost of "unknown denies", and the reason the chart owns the ConfigMap.
+
+ENFORCEMENT. cdcRBACPolicy.actions (default Warn,Audit: nothing is refused, every violation is a warning to
+the client and an audit annotation). Set Deny once the warnings are understood. Exceptions are the
+cdcRBACPolicy.exceptions list, rendered into the parameter ConfigMap: see values.yaml.
+*/}}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "core-provider.fullname" . }}-cdc-rbac-policy-params
+  labels:
+    {{- include "core-provider.labels" . | nindent 4 }}
+data:
+  cdcNamespace: {{ .Release.Namespace | quote }}
+  exceptions: {{ join "\n" .Values.cdcRBACPolicy.exceptions | quote }}
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: {{ include "core-provider.fullname" . }}-cdc-rbac-roles
+  labels:
+    {{- include "core-provider.labels" . | nindent 4 }}
+spec:
+  failurePolicy: Fail
+  paramKind:
+    apiVersion: v1
+    kind: ConfigMap
+  matchConstraints:
+    resourceRules:
+    - apiGroups: ["rbac.authorization.k8s.io"]
+      apiVersions: ["*"]
+      operations: ["CREATE", "UPDATE"]
+      resources: ["roles", "clusterroles"]
+  matchConditions:
+    - name: cdc-service-account-shape
+      expression: >-
+        request.userInfo.username.matches('^system:serviceaccount:[a-z0-9]([-a-z0-9.]*[a-z0-9])?:([a-z0-9]([-a-z0-9.]*[a-z0-9])?-v[0-9][a-z0-9-]*-controller|cdc-pool-[a-z0-9-]+)$')
+  variables:
+    - name: inScope
+      expression: >-
+        request.userInfo.username.startsWith('system:serviceaccount:' + params.data.cdcNamespace + ':')
+    - name: exempt
+      expression: >-
+        (has(object.metadata.annotations) && 'meta.helm.sh/release-name' in object.metadata.annotations && has(object.metadata.name))
+        ? params.data.exceptions.split('\n').map(l, l.trim()).exists(l, l ==
+        request.kind.kind + '/' + (has(object.metadata.namespace) ? object.metadata.namespace : '') + '/' + object.metadata.name + '/' + object.metadata.annotations['meta.helm.sh/release-name'])
+        : false
+    - name: rules
+      expression: "has(object.rules) ? object.rules : []"
+  validations:
+    - expression: "params.data.cdcNamespace.matches('^[a-z0-9]([-a-z0-9]*[a-z0-9])?$')"
+      message: "krateo cdc RBAC policy: the parameter ConfigMap has no usable cdcNamespace, so a cdc ServiceAccount cannot be told from any other and its RBAC writes are refused."
+    - expression: "!variables.inScope || variables.exempt || !variables.rules.exists(r, has(r.verbs) && r.verbs.exists(v, v in ['escalate', 'bind', 'impersonate']))"
+      message: "krateo cdc RBAC policy: a composition controller may not write a role whose rules carry the verbs escalate, bind or impersonate."
+    - expression: "!variables.inScope || variables.exempt || !variables.rules.exists(r, has(r.apiGroups) && r.apiGroups.exists(g, g in ['rbac.authorization.k8s.io', 'composition.krateo.io']) && ((has(r.resources) && ('*' in r.resources)) || (has(r.verbs) && ('*' in r.verbs))))"
+      message: "krateo cdc RBAC policy: a composition controller may not write a role with * resources or * verbs on rbac.authorization.k8s.io or composition.krateo.io."
+    - expression: "!variables.inScope || variables.exempt || !variables.rules.exists(r, has(r.apiGroups) && ('*' in r.apiGroups))"
+      message: "krateo cdc RBAC policy: a composition controller may not write a role with apiGroups *."
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: {{ include "core-provider.fullname" . }}-cdc-rbac-bindings
+  labels:
+    {{- include "core-provider.labels" . | nindent 4 }}
+spec:
+  failurePolicy: Fail
+  paramKind:
+    apiVersion: v1
+    kind: ConfigMap
+  matchConstraints:
+    resourceRules:
+    - apiGroups: ["rbac.authorization.k8s.io"]
+      apiVersions: ["*"]
+      operations: ["CREATE", "UPDATE"]
+      resources: ["rolebindings", "clusterrolebindings"]
+  matchConditions:
+    - name: cdc-service-account-shape
+      expression: >-
+        request.userInfo.username.matches('^system:serviceaccount:[a-z0-9]([-a-z0-9.]*[a-z0-9])?:([a-z0-9]([-a-z0-9.]*[a-z0-9])?-v[0-9][a-z0-9-]*-controller|cdc-pool-[a-z0-9-]+)$')
+  variables:
+    - name: inScope
+      expression: >-
+        request.userInfo.username.startsWith('system:serviceaccount:' + params.data.cdcNamespace + ':')
+    - name: exempt
+      expression: >-
+        (has(object.metadata.annotations) && 'meta.helm.sh/release-name' in object.metadata.annotations && has(object.metadata.name))
+        ? params.data.exceptions.split('\n').map(l, l.trim()).exists(l, l ==
+        request.kind.kind + '/' + (has(object.metadata.namespace) ? object.metadata.namespace : '') + '/' + object.metadata.name + '/' + object.metadata.annotations['meta.helm.sh/release-name'])
+        : false
+  validations:
+    - expression: "params.data.cdcNamespace.matches('^[a-z0-9]([-a-z0-9]*[a-z0-9])?$')"
+      message: "krateo cdc RBAC policy: the parameter ConfigMap has no usable cdcNamespace, so a cdc ServiceAccount cannot be told from any other and its RBAC writes are refused."
+    - expression: "!variables.inScope || variables.exempt || (has(object.roleRef) && has(object.roleRef.kind) && has(object.roleRef.name) && !(object.roleRef.kind == 'ClusterRole' && object.roleRef.name in ['cluster-admin', 'admin', 'edit']))"
+      message: "krateo cdc RBAC policy: a composition controller may not write a binding to the ClusterRole cluster-admin, admin or edit (a binding with no readable roleRef is refused too)."
+    - expression: >-
+        !variables.inScope || variables.exempt || !has(object.subjects) ||
+        object.subjects.all(s, s.kind == 'ServiceAccount'
+        ? (has(s.namespace) && s.namespace.size() > 0 && !(s.namespace in ['kube-system', 'kube-public', 'kube-node-lease']))
+        : (s.kind in ['Group', 'User'] ? !(s.name.startsWith('system:') && s.name != 'system:authenticated') : false))
+      message: "krateo cdc RBAC policy: a composition controller may not bind a subject that is a system: principal other than system:authenticated, a ServiceAccount of kube-system, kube-public or kube-node-lease, a ServiceAccount without a namespace, or a subject of an unknown kind."
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: {{ include "core-provider.fullname" . }}-cdc-rbac-roles
+  labels:
+    {{- include "core-provider.labels" . | nindent 4 }}
+spec:
+  policyName: {{ include "core-provider.fullname" . }}-cdc-rbac-roles
+  validationActions: {{ splitList "," .Values.cdcRBACPolicy.actions | toJson }}
+  paramRef:
+    name: {{ include "core-provider.fullname" . }}-cdc-rbac-policy-params
+    namespace: {{ .Release.Namespace | quote }}
+    parameterNotFoundAction: Deny
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: {{ include "core-provider.fullname" . }}-cdc-rbac-bindings
+  labels:
+    {{- include "core-provider.labels" . | nindent 4 }}
+spec:
+  policyName: {{ include "core-provider.fullname" . }}-cdc-rbac-bindings
+  validationActions: {{ splitList "," .Values.cdcRBACPolicy.actions | toJson }}
+  paramRef:
+    name: {{ include "core-provider.fullname" . }}-cdc-rbac-policy-params
+    namespace: {{ .Release.Namespace | quote }}
+    parameterNotFoundAction: Deny
