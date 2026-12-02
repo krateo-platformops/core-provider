@@ -389,7 +389,15 @@ func TestE2E_RemoteCompositionMirrorTeardown(t *testing.T) {
 
 	hubRes := hubDyn.Resource(tdGVR).Namespace(e2eNamespace)
 	spokeRes := spokeDyn.Resource(tdGVR).Namespace(e2eNamespace)
-	if _, err := hubRes.Create(ctx, e2ePortalIn(tdAPIVersion, e2eKind, "portal-x", map[string]interface{}{"tenant": "acme"}, false), metav1.CreateOptions{}); err != nil {
+	// #795: teardown deletes only the instances that name this definition as owner at its version, which
+	// is what the cdc and the version admission policy stamp on a real instance.
+	hubPortal := e2ePortalIn(tdAPIVersion, e2eKind, "portal-x", map[string]interface{}{"tenant": "acme"}, false)
+	hubPortal.SetLabels(map[string]string{
+		"krateo.io/composition-definition-name":      "e2e-portal-cd",
+		"krateo.io/composition-definition-namespace": e2eNamespace,
+		"krateo.io/composition-version":              e2eVersion,
+	})
+	if _, err := hubRes.Create(ctx, hubPortal, metav1.CreateOptions{}); err != nil {
 		t.Fatalf("creating hub Composition: %v", err)
 	}
 

@@ -99,6 +99,7 @@ Action literals (`internal/tools/auditrec`):
 | `authn.mapping.apply` | the per-definition and core-provider's own `serviceaccount.authn.krateo.io` mapping |
 | `composition.mirror` | the spoke mirror's create, update and garbage-collect delete |
 | `composition.hub.delete` | hub composition deletes on CompositionDefinition teardown |
+| `composition.owner.stamp` | the reflector's one-time stamp of the owner labels on a hub composition of a remote definition (#795): an `update` of the composition. The audit schema's action set does not list it yet |
 | `composition.migrate` | the migration's rewrite of each composition through the target version |
 | `composition.remote.abandon` | a remote CompositionDefinition's finalizer released under `core.krateo.io/abandon-remote-seed` without reaching its target (#779): recorded as an `update` of the definition; nothing on the target is written. The audit schema's action set does not list it yet |
 

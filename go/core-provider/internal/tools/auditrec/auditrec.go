@@ -47,6 +47,9 @@ const (
 	ActionCompositionMirror    = "composition.mirror"
 	ActionCompositionHubDelete = "composition.hub.delete"
 	ActionCompositionMigrate   = "composition.migrate"
+	// composition.owner.stamp: the reflector's one-time stamp of the owner labels on a hub composition
+	// of a remote definition, once it is attributed to exactly one definition (#795).
+	ActionCompositionOwnerStamp = "composition.owner.stamp"
 	// composition.remote.abandon: a remote CompositionDefinition's finalizer released under
 	// core.krateo.io/abandon-remote-seed without reaching its target (#779). The object is the
 	// definition; nothing on the target is written.

@@ -83,6 +83,15 @@ func GetCompositionsByVersionLabel(ctx context.Context, dyn dynamic.Interface, g
 // Owner scoping matters because one CRD/Kind can be shared by multiple CompositionDefinitions at
 // different versions; migration must only ever touch its own definition's instances.
 func GetOwnedCompositionsByVersionLabel(ctx context.Context, dyn dynamic.Interface, gvr schema.GroupVersionResource, versionLabel string, owner DefinitionRef) (*unstructured.UnstructuredList, error) {
+	return GetOwnedCompositionsInNamespace(ctx, dyn, gvr, metav1.NamespaceAll, versionLabel, owner)
+}
+
+// GetOwnedCompositionsInNamespace is GetOwnedCompositionsByVersionLabel restricted to one namespace
+// (metav1.NamespaceAll lists every namespace). It is the ONE selection rule for "the instances this
+// definition owns at this version": the compositionmirror teardown (#795) uses it so a remote
+// definition's delete takes exactly what the definition's own version migration would take, and no
+// other definition's instances of a shared Kind.
+func GetOwnedCompositionsInNamespace(ctx context.Context, dyn dynamic.Interface, gvr schema.GroupVersionResource, namespace, versionLabel string, owner DefinitionRef) (*unstructured.UnstructuredList, error) {
 	log := contexttools.LoggerFromCtx(ctx, logging.NewNopLogger())
 
 	selector, err := compositionSelector(versionLabel, owner)
@@ -91,7 +100,7 @@ func GetOwnedCompositionsByVersionLabel(ctx context.Context, dyn dynamic.Interfa
 		return nil, fmt.Errorf("error creating label selector: %w", err)
 	}
 
-	ul, err := dyn.Resource(gvr).Namespace(metav1.NamespaceAll).List(ctx, metav1.ListOptions{
+	ul, err := dyn.Resource(gvr).Namespace(namespace).List(ctx, metav1.ListOptions{
 		LabelSelector: selector,
 	})
 	if err != nil {
