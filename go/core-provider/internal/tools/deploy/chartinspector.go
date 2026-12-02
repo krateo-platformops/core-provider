@@ -371,7 +371,7 @@ func DeleteProjectedChartInspector(ctx context.Context, spoke client.Client, coo
 		}
 		err := spoke.Delete(ctx, obj, opts...)
 		if gvr, ok := rbacGVR[what]; ok {
-			auditrec.RecordDeleteSent(ctx, auditrec.ActionRBACDelete, auditrec.Target{GVR: gvr, Kind: what, Namespace: obj.GetNamespace(), Name: obj.GetName(), Namespaces: auditrec.LabelsFromClient(spoke)}, string(obj.GetUID()), err)
+			auditrec.RecordDeleteSent(ctx, auditrec.ActionRBACDelete, auditrec.Target{GVR: gvr, Kind: what, Namespace: obj.GetNamespace(), Name: obj.GetName(), Namespaces: auditrec.LabelsFromClient(spoke)}, string(live.GetUID()), err)
 		}
 		if apierrors.IsConflict(err) {
 			seedLog(ctx).Info("not deleting an object on the target that was replaced while tearing down", "kind", what, "namespace", obj.GetNamespace(), "name", obj.GetName())

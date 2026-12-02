@@ -1032,6 +1032,12 @@ func (e *external) Observe(ctx context.Context, mg resource.Managed) (reconciler
 	//
 	seedReadyIfAbsent(cr)
 
+	// #779: a remote definition being deleted whose target cannot be identified is held, or released
+	// under core.krateo.io/abandon-remote-seed, before any teardown step reaches the target.
+	if proceed, obs, err := e.remoteDeleteGate(ctx, cr); !proceed {
+		return obs, err
+	}
+
 	// Every chart-read failure below answers from status instead of returning bare, so an
 	// unresolved create handshake can still be resolved by the runtime (#235). See
 	// observeWithoutChart.
@@ -2032,6 +2038,8 @@ type remoteSeedHooks struct {
 	deletePullSecret  func(ctx context.Context, spoke dynamic.Interface, cdNamespace, cdName string, chart *compositiondefinitionsv1alpha1.ChartInfo) error
 	ensureTargetGuard func(ctx context.Context, hub client.Client, namespace, targetName string) error
 	teardownSeed      func(ctx context.Context, kube client.Client, dyn dynamic.Interface, namespace, cdName string) error
+	// targetID identifies the target for remoteDeleteGate (#779); nil is deploy.TargetClusterID.
+	targetID func(ctx context.Context, dyn dynamic.Interface) (string, error)
 }
 
 func (h remoteSeedHooks) hubIDOf(ctx context.Context, hub client.Reader) (string, error) {

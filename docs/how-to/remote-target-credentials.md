@@ -274,3 +274,22 @@ The finalizer is then released, the copies are left on the target, and the `Proj
 condition (reason `ProjectedCredentialsAbandoned`), a Warning event and the log record your reason and
 which copies were left behind. An empty reason does not count. The reasons are listed in
 [kubernetestarget-reasons.md](../kubernetestarget-reasons.md).
+
+## Deleting a remote definition whose target cannot be reached
+
+Deleting a remote `CompositionDefinition` removes what core-provider seeded on its target, and only what
+it seeded: it first identifies the target (the UID of its `kube-system` Namespace) so it never deletes on
+a cluster it cannot tell from the hub. When the target cannot be reached or identified, nothing is
+deleted, the finalizer is held, and the definition's `Ready` condition reads `False` with reason
+`TeardownAwaitingDecision`. It is terminal until a person acts: restore the target and the deletion
+completes by itself, or annotate the definition with a reason to release it:
+
+```
+kubectl annotate compositiondefinition -n <ns> <name> core.krateo.io/abandon-remote-seed="cluster decommissioned"
+```
+
+The finalizer is then released and **nothing is deleted on the target**: whatever core-provider seeded
+there stays. An audit record (`composition.remote.abandon`, on the definition) records the release, and a Warning event records your reason. An
+empty reason does not count, and the condition's message says one is required. The annotation skips only
+this wait: when the target can be reached, the ownership-checked teardown runs exactly as without it. The
+reasons are listed in [cd-ready-reasons.md](../cd-ready-reasons.md).

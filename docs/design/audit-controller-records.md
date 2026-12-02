@@ -100,6 +100,7 @@ Action literals (`internal/tools/auditrec`):
 | `composition.mirror` | the spoke mirror's create, update and garbage-collect delete |
 | `composition.hub.delete` | hub composition deletes on CompositionDefinition teardown |
 | `composition.migrate` | the migration's rewrite of each composition through the target version |
+| `composition.remote.abandon` | a remote CompositionDefinition's finalizer released under `core.krateo.io/abandon-remote-seed` without reaching its target (#779): recorded as an `update` of the definition; nothing on the target is written. The audit schema's action set does not list it yet |
 
 There is no `secret.delete`: no site deletes a credential Secret.
 
