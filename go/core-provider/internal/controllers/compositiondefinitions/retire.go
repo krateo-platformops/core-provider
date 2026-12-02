@@ -165,6 +165,7 @@ func (e *external) retiredUndeployOptions(cr *compositiondefinitionsv1alpha1.Com
 		GVR:                    retired,
 		KubeClient:             e.kube,
 		Namespace:              cr.Namespace,
+		DefinitionName:         cr.Name,
 		ControllerNamespace:    controllerNS,
 		SkipCRD:                true,
 		AuthnNamespace:         AuthnNamespace,

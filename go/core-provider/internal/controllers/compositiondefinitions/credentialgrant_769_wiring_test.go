@@ -10,7 +10,8 @@ import (
 )
 
 // #769: every DeployOptions this package builds carries the sibling answer. deploy treats a missing one as
-// "cannot determine" and deletes nothing, so a site that forgets it silently keeps the stale grant.
+// "cannot determine" and deletes nothing, so a site that forgets it silently keeps the stale grant. #778:
+// and carries the callback that makes a deferred cleanup visible as an Event.
 func TestEveryDeployOptionsCarriesTheCredentialGrantAnswer(t *testing.T) {
 	files, err := filepath.Glob("*.go")
 	if err != nil {
@@ -35,14 +36,19 @@ func TestEveryDeployOptionsCarriesTheCredentialGrantAnswer(t *testing.T) {
 				return true
 			}
 			literals++
+			set := map[string]bool{}
 			for _, el := range lit.Elts {
 				if kv, ok := el.(*ast.KeyValueExpr); ok {
-					if id, ok := kv.Key.(*ast.Ident); ok && id.Name == "CredentialGrantNeededElsewhere" {
-						return true
+					if id, ok := kv.Key.(*ast.Ident); ok {
+						set[id.Name] = true
 					}
 				}
 			}
-			t.Errorf("%s: a deploy.DeployOptions literal does not set CredentialGrantNeededElsewhere", f)
+			for _, want := range []string{"CredentialGrantNeededElsewhere", "CredentialGrantCleanupDeferred"} {
+				if !set[want] {
+					t.Errorf("%s: a deploy.DeployOptions literal does not set %s", f, want)
+				}
+			}
 			return true
 		})
 	}

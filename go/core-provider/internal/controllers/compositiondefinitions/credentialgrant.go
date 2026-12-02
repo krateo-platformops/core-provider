@@ -6,6 +6,7 @@ import (
 	compositiondefinitionsv1alpha1 "github.com/krateo-platformops/core-provider/apis/compositiondefinitions/v1alpha1"
 	"github.com/krateo-platformops/core-provider/internal/tools/clusterkube"
 	"github.com/krateo-platformops/core-provider/internal/tools/deploy"
+	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
@@ -19,13 +20,10 @@ import (
 // sibling needs the grant when it names the same Secret and its own gate is not determinately denied
 // (deploy.SiblingNeedsCredentialGrant), so a Secret that cannot be read counts as needed. A definition
 // being deleted does not, and one that has not reconciled yet is matched on its spec like everywhere else
-// (targetsVersion).
-func (e *external) credentialGrantNeededElsewhere(cr *compositiondefinitionsv1alpha1.CompositionDefinition, gvk schema.GroupVersionKind) func(context.Context) (bool, error) {
-	return func(ctx context.Context) (bool, error) {
-		credNS, credName, ok := cr.Spec.Chart.CredentialSecret()
-		if !ok {
-			return false, nil
-		}
+// (targetsVersion). The Secret asked about is the caller's (the one its grant was for), not cr's current one:
+// a definition that dropped or changed its credential no longer names it (#778).
+func (e *external) credentialGrantNeededElsewhere(cr *compositiondefinitionsv1alpha1.CompositionDefinition, gvk schema.GroupVersionKind) func(context.Context, string, string) (bool, error) {
+	return func(ctx context.Context, credNS, credName string) (bool, error) {
 		cds, err := e.liveDefinitions(ctx)
 		if err != nil {
 			return false, err
@@ -84,4 +82,19 @@ func (e *external) targetClusterID(ctx context.Context, cd *compositiondefinitio
 		return "", false
 	}
 	return kt.Status.ClusterID, kt.Status.ClusterID != ""
+}
+
+// credentialGrantCleanupDeferred answers deploy.DeployOptions.CredentialGrantCleanupDeferred (#778): the
+// cleanup of a grant the definition dropped was skipped because the Role list or the sibling answer failed.
+// Nothing is deleted then, so a failure that persists would otherwise leave a stale grant with nothing to
+// say so: it is a Warning Event on the definition, repeated while it lasts (the recorder aggregates). The
+// reason is an Event reason, not a condition reason, so no consumer's reason table is involved.
+func (e *external) credentialGrantCleanupDeferred(cr *compositiondefinitionsv1alpha1.CompositionDefinition) func(step string, err error) {
+	return func(step string, err error) {
+		if e.rec == nil {
+			return
+		}
+		e.rec.Eventf(cr, nil, corev1.EventTypeWarning, "CredentialGrantCleanupDeferred", "CredentialGrantCleanup",
+			"The credentials grant this definition dropped was not removed: %s failed: %v. It stays until a reconcile can determine it is unused.", step, err)
+	}
 }

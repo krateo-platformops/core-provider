@@ -47,7 +47,7 @@ func TestCredentialGrantNeededElsewhere(t *testing.T) {
 		}
 		dyn := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{
 			compositionDefinitionsGVR: "CompositionDefinitionList", secretGVR: "SecretList"}, objs...)
-		got, err := (&external{mgmtDynamic: dyn}).credentialGrantNeededElsewhere(&self, gvk)(context.Background())
+		got, err := (&external{mgmtDynamic: dyn}).credentialGrantNeededElsewhere(&self, gvk)(context.Background(), "creds", "ghcr-pull")
 		if err != nil {
 			t.Fatal(err)
 		}
