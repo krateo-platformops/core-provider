@@ -105,6 +105,54 @@ Upgrades: `helm upgrade` with the new `--version`; the CDC and chart-inspector i
 tags track the chart `appVersion`, so every spawned controller rolls to the matching
 build on the next reconcile.
 
+## Upgrading to 2.13.159 or later (provider-runtime v1.28.0)
+
+2.13.159 bumps provider-runtime to v1.28.0 (#788). From that version the runtime writes the finalizer
+`managedresource.krateo.io/finalizer` instead of `finalizer.managedresource.krateo.io`. Which provider-runtime
+each release pins (`go/core-provider/go.mod`; `go/chart-inspector/go.mod` carries the same pin; the
+composition-dynamic-controller does not require provider-runtime):
+
+| Release | provider-runtime | Finalizer the runtime adds | Finalizer names it removes |
+|---|---|---|---|
+| 2.13.156 | v1.25.0 | `finalizer.managedresource.krateo.io` | the old name only |
+| 2.13.157, 2.13.158 | v1.27.0 | `finalizer.managedresource.krateo.io` | both names |
+| 2.13.159 and later | v1.28.0 | `managedresource.krateo.io/finalizer` (swapped in place for the old name on a live object's first pass) | both names |
+
+Rules:
+
+- **Forward.** A cluster must already run 2.13.157 or later, fully rolled out (one ReplicaSet, every pod on the
+  new image), before you pin 2.13.159. From 2.13.156 or older: go to 2.13.157 or 2.13.158 (either is a valid
+  v1.27.0 intermediate), wait for the rollout to finish, then go to 2.13.159.
+- **Backward.** Once 2.13.159 has run, never roll back below 2.13.157.
+
+The installer-side procedure (preconditions for the forward path, rollback caveats) is in the installer's
+[upgrade-rollback runbook](https://github.com/krateo-platformops/installer/blob/main/docs/runbooks/upgrade-rollback.md).
+This page is the source for the version table and the reasons.
+
+Why: after v1.28.0 has run, objects carry only the new finalizer name. A build before v1.27.0 does not know that
+name and cannot remove it, so deleting such an object hangs in `Terminating`, with no event and no error. A
+v1.27.0 build recognises and removes both names, which is why 2.13.157 is the floor.
+
+Mixed pods: a pod of a pre-v1.27.0 build and a pod of a v1.28.0 build running together write against each other,
+one write per pass, until one of them is gone (the old one adds its name, the new one swaps it). That is why the
+forward rule asks for a full rollout, one ReplicaSet with every pod on the new image, before the next step.
+
+To clear a stuck delete, read the object's finalizers, then write back those that are not the runtime's
+(quoted from the v1.28.0 entry of
+[provider-runtime's `docs/log.md`](https://github.com/krateo-platformops/provider-runtime/blob/v1.28.0/docs/log.md);
+the merge patch replaces the whole list):
+
+```sh
+kubectl get <kind> <name> -n <namespace> -o jsonpath='{.metadata.finalizers}'
+
+kubectl patch <kind> <name> -n <namespace> --type=merge -p '{"metadata":{"finalizers":["<another controller's finalizer>"]}}'
+# or, when the object has no other finalizer:
+kubectl patch <kind> <name> -n <namespace> --type=merge -p '{"metadata":{"finalizers":null}}'
+```
+
+Source: provider-runtime v1.28.0, `docs/log.md`, `pkg/reconciler/reconciler.go` (`newDefaultFinalizer`) and
+`pkg/resource/api.go` (`MultiNameAPIFinalizer.RemoveFinalizer`).
+
 ## First composition
 
 Apply a `CompositionDefinition` referencing any schema-bearing chart:
@@ -187,7 +235,10 @@ value that does not parse acts as `observe` only. Measured on envtest (`TestEnvt
   how long it has been pending, and a parent counts it failed. It lasts until a human recovers the
   release, or the policy allows update. Within the grace, `PendingHelmOperation` is unchanged.
 - `krateo.io/deletion-policy: orphan` keeps the release on delete, whatever the management policy
-  allows; so does a deletion-policy value that is neither `delete` nor `orphan`.
+  allows; so does a deletion-policy value that is neither `delete` nor `orphan`. On a **remote**
+  definition it also keeps every hub composition and every spoke mirror (and so the spoke's Helm
+  releases): the hub-side teardown is released without deleting anything and without contacting the
+  spoke (#803).
 
 ## A first install that was interrupted or failed
 

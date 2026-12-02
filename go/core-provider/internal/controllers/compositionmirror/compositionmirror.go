@@ -28,6 +28,8 @@ import (
 	"github.com/krateo-platformops/core-provider/internal/tools/auditrec"
 	"github.com/krateo-platformops/plumbing/kubeutil/objectclient"
 	"github.com/krateo-platformops/plumbing/labels"
+	"github.com/krateo-platformops/plumbing/managementpolicy"
+	"github.com/krateo-platformops/provider-runtime/pkg/meta"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/client-go/tools/record"
 	"reflect"
@@ -87,6 +89,10 @@ const (
 	// compositions in place because it could not attribute them to the definition (#795). An Event, not a
 	// Ready reason or condition: nothing in the reason tables reads it.
 	reasonCompositionsKept = "CompositionsNotAttributed"
+
+	// reasonTeardownOrphaned is the Event reason on a CompositionDefinition released without deleting
+	// anything because its management decision forbids Delete (#803). An Event, not a Ready reason.
+	reasonTeardownOrphaned = "TeardownOrphaned"
 )
 
 // Options configures the compositionmirror reconciler.
@@ -303,9 +309,19 @@ func remoteSpokeDiscovery(ctx context.Context, mgmt client.Client, ns, target st
 //
 // Hub deletes are issued but not awaited: a hub Composition held by a user's own finalizer finishes
 // deleting on its own, and the CD must not block on it.
+//
+// A definition whose management decision forbids Delete (deletion-policy orphan) skips all of this:
+// see releaseOrphaned (#803).
 func (r *Reconciler) reconcileDelete(ctx context.Context, cd *compositiondefinitionsv1alpha1.CompositionDefinition) (reconcile.Result, error) {
 	if !controllerutil.ContainsFinalizer(cd, cdFinalizer) {
 		return reconcile.Result{}, nil
+	}
+	// #803: the decision comes before anything else, spoke resolution included, so an unreachable
+	// target cannot hold an orphaned definition. This is provider-runtime's own predicate, verbatim
+	// (provider-runtime v1.28.0 pkg/reconciler/reconciler.go:1120): when it is false the runtime
+	// releases its finalizer and calls nothing else, and the mirror must do the same.
+	if !meta.ManagementDecision(cd).May(managementpolicy.Delete) {
+		return r.releaseOrphaned(ctx, cd)
 	}
 	if cd.Status.ApiVersion != "" && cd.Status.Kind != "" && cd.Status.Resource != "" {
 		gv, err := schema.ParseGroupVersion(cd.Status.ApiVersion)
@@ -392,6 +408,43 @@ func (r *Reconciler) reconcileDelete(ctx context.Context, cd *compositiondefinit
 	controllerutil.RemoveFinalizer(cd, cdFinalizer)
 	if err := r.hub.Update(ctx, cd); err != nil {
 		return reconcile.Result{}, err
+	}
+	return reconcile.Result{}, nil
+}
+
+// orphanedDefinitionGVR is the definition's own resource, the object_ref of the orphan audit record.
+var orphanedDefinitionGVR = schema.GroupVersionResource{Group: "core.krateo.io", Version: "v1alpha1", Resource: "compositiondefinitions"}
+
+// releaseOrphaned releases the mirror's finalizer from a definition whose management decision forbids
+// Delete (#803), deleting and garbage-collecting nothing, on the hub or on any spoke, and never
+// resolving or contacting a spoke. What it kept is counted from the hub only, best effort: a count that
+// cannot be read is reported as unknown and never holds the release.
+func (r *Reconciler) releaseOrphaned(ctx context.Context, cd *compositiondefinitionsv1alpha1.CompositionDefinition) (reconcile.Result, error) {
+	owned, targets := "unknown", "unknown"
+	if cd.Status.ApiVersion != "" && cd.Status.Kind != "" && cd.Status.Resource != "" && r.hubDynamic != nil && cd.Spec.Deploy != nil && cd.Spec.Deploy.TargetRef != nil {
+		if gv, err := schema.ParseGroupVersion(cd.Status.ApiVersion); err == nil {
+			kid, _ := kindOfDefinition(cd)
+			if defs, err := remoteDefinitionsOfKind(ctx, r.hub, cd.Namespace, kid); err == nil {
+				own := ownershipOf(cd, gv.Version, defs)
+				if liveTargets, names, err := mirrorTargets(ctx, r.hubDynamic, gv.WithResource(cd.Status.Resource), cd.Namespace, cd.Spec.Deploy.TargetRef.Name, own); err == nil {
+					owned, targets = fmt.Sprint(len(names)), fmt.Sprint(len(liveTargets))
+				}
+			}
+		}
+	}
+	controllerutil.RemoveFinalizer(cd, cdFinalizer)
+	if err := r.hub.Update(ctx, cd); err != nil {
+		return reconcile.Result{}, err
+	}
+	auditrec.RecordRelease(ctx, auditrec.ActionRemoteOrphan, auditrec.Target{
+		GVR: orphanedDefinitionGVR, Kind: "CompositionDefinition", Namespace: cd.Namespace, Name: cd.Name,
+	}, string(cd.UID))
+	msg := fmt.Sprintf("the management decision forbids delete (%s): nothing was deleted; kept %s hub composition(s) owned by this definition and the mirrors on %s spoke target(s)",
+		managementpolicy.DeletionAnnotationKey, owned, targets)
+	r.log.Info("compositionmirror: releasing an orphaned remote definition without deleting anything",
+		"cd", cd.Namespace+"/"+cd.Name, "ownedHubCompositions", owned, "spokeTargets", targets)
+	if r.rec != nil {
+		r.rec.Event(cd, corev1.EventTypeNormal, reasonTeardownOrphaned, msg)
 	}
 	return reconcile.Result{}, nil
 }
