@@ -1161,7 +1161,7 @@ func krateoEval(obj *unstructured.Unstructured) childEval {
 			return is(childFailed)
 		case stringField(cm, "status") == "False" && (stringField(cm, "reason") == "SchemaDefaultContradiction" ||
 			stringField(cm, "reason") == "RemoteChartUnreachable" || stringField(cm, "reason") == "ValuesSchemaMissing" ||
-			stringField(cm, "reason") == "DerivedNameTooLong"):
+			stringField(cm, "reason") == "DerivedNameTooLong" || stringField(cm, "reason") == "TeardownAwaitingDecision"):
 			// A CompositionDefinition child's own failures (core-provider internal/cdreason). installer's
 			// umbrella composition renders the definitions, so this rollup reads their Ready. Each is a
 			// config error only a changed chart fixes: a values.schema.json default that fails its own
@@ -1169,7 +1169,9 @@ func krateoEval(obj *unstructured.Unstructured) childEval {
 			// reach, a chart with no root values.schema.json at all (#566), or a chart whose name and version
 			// derive object names Kubernetes refuses or the templates truncate (#588). Before these arms each
 			// fell to the converging default and held the umbrella at Creating for as long as the chart
-			// stayed broken. Literals, matched against core-provider's
+			// stayed broken. TeardownAwaitingDecision (core-provider#779) is a definition being deleted whose
+			// remote target cannot be reached or read: held until a person restores the target or annotates
+			// the definition core.krateo.io/abandon-remote-seed, so failed too. Literals, matched against core-provider's
 			// strings: TestCompositionDefinitionReasonsRollUpAsDeclared reads docs/cd-ready-reasons.md
 			// and fails when a row's parent verdict and this rollup disagree.
 			return is(childFailed)

@@ -58,6 +58,14 @@ const (
 	// (the CRD version, the controller Deployment and its selector label, the controller Service)
 	// would be refused by the API server or silently truncated (#588). A config error in the chart.
 	ReasonDerivedNameTooLong = "DerivedNameTooLong"
+	// TeardownAwaitingDecision: a remote definition is being deleted and its target cannot be reached
+	// or identified, so the teardown cannot tell what is safe to delete there (#779).
+	ReasonTeardownAwaitingDecision = "TeardownAwaitingDecision"
+
+	// AbandonRemoteSeedAnnotation on a remote CompositionDefinition being deleted releases its
+	// finalizer without reaching the target; the value is the operator's reason, required and
+	// non-empty (#779). Nothing is deleted on the target.
+	AbandonRemoteSeedAnnotation = "core.krateo.io/abandon-remote-seed"
 )
 
 // Writer is who writes a reason on a CompositionDefinition.
@@ -330,6 +338,10 @@ var (
 		"Delete: the definition is being deleted",
 		Clearance{Indefinite, "until the deletion completes"},
 		Doc{Since: "2.0.0", Action: "Wait: it clears when the deletion completes."})
+	TeardownAwaitingDecision = ready(ReasonTeardownAwaitingDecision, metav1.ConditionFalse, WriterCoreProvider, Failed,
+		"Observe, only on a definition being deleted (metadata.deletionTimestamp set): its remote target cannot be reached, identified, or its credentials read (the KubernetesTarget or its kubeconfig Secret is gone or unreadable, or the read of the target's kube-system Namespace failed), so the teardown cannot tell what on the target is safe to delete and deletes nothing; the finalizer is held and the message names the cause. Terminal until a human acts: it clears by itself only if the target becomes reachable, and otherwise only when the definition is annotated core.krateo.io/abandon-remote-seed with a non-empty reason, which releases the finalizer and deletes nothing on the target (an empty value does not count; if the target is reachable the annotation has no effect and the ownership-checked teardown runs) (#779)",
+		Clearance{Indefinite, "until the target is reachable again, or an admin annotates the definition core.krateo.io/abandon-remote-seed with a reason"},
+		Doc{Since: Unreleased, Action: "Bring the target back. If it is gone for good, an admin can release the blueprint by recording a reason for leaving the target as it is: nothing on it is deleted. The message says how.", Actors: []Actor{ActorAdmin}})
 )
 
 // The condition types a CompositionDefinition carries besides Ready and Synced (#568 child 5). The
@@ -662,7 +674,7 @@ func on(condType rtv1.ConditionType, reason rtv1.ConditionReason, status metav1.
 // a fixed order.
 func Table() []Reason {
 	return append([]Reason{
-		Available, ScaledToZero, Creating, Unavailable, RemoteChartUnreachable, SchemaDefaultContradiction, ValuesSchemaMissing, DerivedNameTooLong, Deleting,
+		Available, ScaledToZero, Creating, Unavailable, RemoteChartUnreachable, SchemaDefaultContradiction, ValuesSchemaMissing, DerivedNameTooLong, Deleting, TeardownAwaitingDecision,
 		runtimeNotObserved, runtimeCreating, runtimeDeleting, runtimeCreateWithheld, runtimeUpdateWithheld,
 		runtimeSyncedSuccess, runtimeSyncedError, runtimeSyncedPaused, runtimeSyncedPolicyInvalid, runtimeSyncedDeletionPolicyInvalid,
 	}, nonReady()...)
