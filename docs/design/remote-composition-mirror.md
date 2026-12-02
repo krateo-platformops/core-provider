@@ -208,6 +208,18 @@ and the spoke cdc are all unchanged.
    deletes the compositions the definition owns at a version it generated, and removes only the spoke
    mirrors of those; the one-definition case behaves as before.
 
+   **Orphan (#803).** Teardown applies the same decision the provider runtime applies
+   (`meta.ManagementDecision(cd).May(managementpolicy.Delete)`). A remote definition annotated
+   `krateo.io/deletion-policy: orphan` (or a value that is neither `delete` nor `orphan`, or a management
+   policy without delete) is released by the mirror **before anything else**: it deletes no hub
+   composition, garbage-collects no spoke mirror (so the spoke cdc finalizes no Helm release), and
+   resolves and contacts no spoke, so an unreachable target cannot hold it. The release is logged at
+   Info, recorded with audit action `composition.remote.orphan` (an `update` of the definition), and
+   raised as a Normal Event `TeardownOrphaned` on the definition giving the number of hub compositions it
+   owned and of spoke targets it left alone (counted from the hub only; `unknown` if they cannot be
+   read). There is no Ready reason or condition for it. What is kept is no longer managed by anything:
+   the hub compositions and spoke mirrors stay until someone removes them.
+
 2. **Mirror-CR vs direct-render.** *Recommended: mirror-CR* — reflect hub → a spoke `Composition`,
    let the spoke cdc render it. It reuses the entire projection stack and keeps the spoke
    self-healing. The alternative, *direct-render* (a hub reconciler renders the Helm release straight

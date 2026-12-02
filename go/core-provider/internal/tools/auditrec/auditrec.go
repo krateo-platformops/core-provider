@@ -54,6 +54,10 @@ const (
 	// core.krateo.io/abandon-remote-seed without reaching its target (#779). The object is the
 	// definition; nothing on the target is written.
 	ActionRemoteSeedAbandon = "composition.remote.abandon"
+	// composition.remote.orphan: a remote CompositionDefinition's mirror finalizer released because its
+	// management decision forbids Delete (krateo.io/deletion-policy: orphan, or a value that is not
+	// delete), so nothing was deleted on the hub or on any spoke (#803). The object is the definition.
+	ActionRemoteOrphan = "composition.remote.orphan"
 )
 
 // MetricExcluded counts the writes core-provider sent that get no record, by reason.
@@ -359,6 +363,12 @@ func RecordDeleteSent(ctx context.Context, action string, t Target, uid string, 
 // RecordAbandon records a definition's finalizer released without its remote teardown (#779): an
 // update of the definition itself, uid its UID. Nothing was written on the target.
 func RecordAbandon(ctx context.Context, action string, t Target, uid string) {
+	RecordRelease(ctx, action, t, uid)
+}
+
+// RecordRelease records a definition's finalizer released without deleting what it guarded: an update
+// of the definition itself, uid its UID (#779 abandon, #803 orphan).
+func RecordRelease(ctx context.Context, action string, t Target, uid string) {
 	if s, ok := scopeFrom(ctx); ok && s.r != nil {
 		s.r.emit(ctx, action, "update", t, identity{uid: uid}, audit.OutcomeSuccess, 0, s.cause)
 	}
