@@ -16,8 +16,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/krateo-platformops/core-provider/internal/tools/eventnote"
 	"github.com/krateo-platformops/plumbing/kubeutil/event"
-	"github.com/krateo-platformops/plumbing/kubeutil/eventrecorder"
 
 	compositiondefinitionsv1alpha1 "github.com/krateo-platformops/core-provider/apis/compositiondefinitions/v1alpha1"
 	"github.com/krateo-platformops/core-provider/internal/controllers/compositiondefinitions/helpers/getters"
@@ -155,12 +155,12 @@ func Setup(mgr ctrl.Manager, o Options) error {
 
 	l := o.ControllerOptions.Logger.WithValues("controller", name)
 
-	throttledRecorder, err := eventrecorder.CreateWithThrottle(context.Background(), mgr.GetConfig(), name, nil)
+	throttledRecorder, err := eventnote.CreateWithThrottle(context.Background(), mgr.GetConfig(), name)
 	if err != nil {
 		return fmt.Errorf("error creating event recorder: %w", err)
 	}
 
-	recorder, err := eventrecorder.Create(context.Background(), mgr.GetConfig(), name, nil)
+	recorder, err := eventnote.Create(context.Background(), mgr.GetConfig(), name)
 	if err != nil {
 		return fmt.Errorf("error creating event recorder: %w", err)
 	}
