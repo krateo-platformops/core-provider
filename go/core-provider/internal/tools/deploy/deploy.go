@@ -62,6 +62,9 @@ type UndeployOptions struct {
 	// lives. Nil means the same cluster as DynamicClient (a local definition).
 	HubDynamicClient dynamic.Interface
 	Namespace        string
+	// DefinitionName is the CompositionDefinition's name: Undeploy takes this definition's marker off a
+	// credentials Role it keeps for others (#778). Empty leaves markers alone.
+	DefinitionName string
 	// ControllerNamespace is where this version's controller ITSELF lives: its Deployment,
 	// ServiceAccount, ConfigMaps and Service (#313). It is required: an empty value is an error,
 	// never a fall-back to Namespace, so no caller can keep the old placement by omission.
@@ -192,7 +195,12 @@ type DeployOptions struct {
 	// RoleBinding this one's gate no longer grants (#769). Both are named per Kind+version, so a sibling
 	// on the same placement may share them. Nil, or an error, means "cannot determine", and then nothing
 	// is deleted.
-	CredentialGrantNeededElsewhere func(ctx context.Context) (bool, error)
+	// It is asked about a named Secret (the one this definition's grant was for), not only the one its spec
+	// names now, so that a grant the definition has dropped (#778) is judged the same way.
+	CredentialGrantNeededElsewhere func(ctx context.Context, credNS, credName string) (bool, error)
+	// DefinitionName is this CompositionDefinition's name (Namespace is its namespace). It identifies the
+	// definition on the credentials Role it marks (#778). Empty marks nothing and revokes nothing marked.
+	DefinitionName string
 	// DryRunServer is used to determine if the deployment should be applied in dry-run mode. This is ignored in lookup mode
 	DryRunServer bool
 	// Controller carries this CompositionDefinition's per-Kind CDC tuning (spec.controller). Nil, or
@@ -516,6 +524,17 @@ func Deploy(ctx context.Context, kube client.Client, opts DeployOptions) (digest
 			return "", err
 		}
 	}
+	// A grant this definition marked and its spec no longer names (the block removed, or another Secret or
+	// namespace) is revoked or released too (#778). A dry run only previews.
+	if !opts.DryRunServer {
+		plan, perr := planMarkedGrantRevocations(ctx, opts, namespacedName, credNS, hasCred)
+		if perr != nil {
+			return "", perr
+		}
+		if err = revokeMarkedGrants(ctx, opts, plan); err != nil {
+			return "", err
+		}
+	}
 	hasCred = hasCred && gate == grantAllowed
 	if hasCred {
 		role := rbacv1.Role{}
@@ -528,13 +547,18 @@ func Deploy(ctx context.Context, kube client.Client, opts DeployOptions) (digest
 			log.Error(err, "creating role")
 			return "", err
 		}
+		// Mark the grant as this definition's (and keep every sibling's marker): the record a later
+		// reconcile reads to find a grant the spec no longer names (#778).
+		if err = carryGrantMarkers(ctx, opts.DynClient, &role, opts.Namespace, opts.DefinitionName); err != nil {
+			return "", err
+		}
 
 		_, err = applyRecorded(ctx, opts.DynClient, roleGVR, "Role", auditrec.ActionRBACApply, &role, applyOpts)
 		if err != nil {
 			log.Error(err, "installing role")
 			return "", err
 		}
-		err = hsh.SumHash(role.ObjectMeta.Name, role.ObjectMeta.Namespace, role.Rules)
+		err = hsh.SumHash(role.ObjectMeta.Name, role.ObjectMeta.Namespace, role.Rules, grantMarkedFor(&role, opts.Namespace, opts.DefinitionName))
 		if err != nil {
 			return "", fmt.Errorf("error hashing role: %v", err)
 		}
@@ -937,6 +961,18 @@ func Undeploy(ctx context.Context, kube client.Client, opts UndeployOptions) err
 	credNS, credName, hasCred := opts.Spec.CredentialSecret()
 	keepCredentialsRBAC := opts.keepShared() && hasCred &&
 		credNS != opts.Namespace
+	if hasCred && keepCredentialsRBAC && !opts.Relocating {
+		// The Role stays for the definitions that share it; this one's reference to it does not (#778).
+		kept := rbacv1.Role{}
+		err = objects.CreateK8sObject(&kept, opts.GVR, getCDCrbacNN(types.NamespacedName{Namespace: credNS, Name: namespacedName.Name}), filepath.Join(opts.RBACFolderPath, "secret-role.yaml"), secretRoleValues(credName)...)
+		if err != nil {
+			log.Error(err, "creating role")
+			return err
+		}
+		if err = dropGrantMarker(ctx, opts.DynamicClient, kept.Namespace, kept.Name, opts.Namespace, opts.DefinitionName); err != nil {
+			return err
+		}
+	}
 	if hasCred && !keepCredentialsRBAC {
 		role := rbacv1.Role{}
 		err = objects.CreateK8sObject(&role, opts.GVR, getCDCrbacNN(types.NamespacedName{Namespace: credNS, Name: namespacedName.Name}), filepath.Join(opts.RBACFolderPath, "secret-role.yaml"), secretRoleValues(credName)...)
@@ -1022,6 +1058,16 @@ func Lookup(ctx context.Context, kube client.Client, opts DeployOptions) (digest
 			}
 		}
 	}
+	// ...and a marked grant the spec no longer names, which Deploy revokes or releases (#778), likewise.
+	dropped, perr := planMarkedGrantRevocations(ctx, opts, namespacedName, credNS, hasCred)
+	if perr != nil {
+		return "", perr
+	}
+	for _, g := range dropped {
+		if err = hsh.SumHash("dropped-credential-grant", g.role.Namespace, g.role.Name, int(g.action)); err != nil {
+			return "", fmt.Errorf("error hashing dropped credential grant: %v", err)
+		}
+	}
 	hasCred = hasCred && gate == grantAllowed
 	if hasCred {
 		role := rbacv1.Role{}
@@ -1036,7 +1082,7 @@ func Lookup(ctx context.Context, kube client.Client, opts DeployOptions) (digest
 			log.Error(err, "fetching role")
 			return "", err
 		}
-		err = hsh.SumHash(role.ObjectMeta.Name, role.ObjectMeta.Namespace, role.Rules)
+		err = hsh.SumHash(role.ObjectMeta.Name, role.ObjectMeta.Namespace, role.Rules, grantMarkedFor(&role, opts.Namespace, opts.DefinitionName))
 		if err != nil {
 			return "", fmt.Errorf("error hashing role: %v", err)
 		}

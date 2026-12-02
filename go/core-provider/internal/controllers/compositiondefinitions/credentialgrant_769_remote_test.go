@@ -69,7 +69,7 @@ func TestCredentialGrantSharedByTargetClusterNotTargetObject(t *testing.T) {
 		for _, k := range targets {
 			b = b.WithObjects(k)
 		}
-		got, err := (&external{mgmt: b.Build(), mgmtDynamic: dyn}).credentialGrantNeededElsewhere(&self, gvk)(context.Background())
+		got, err := (&external{mgmt: b.Build(), mgmtDynamic: dyn}).credentialGrantNeededElsewhere(&self, gvk)(context.Background(), "creds", "ghcr-pull")
 		if err != nil {
 			t.Fatal(err)
 		}

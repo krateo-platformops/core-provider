@@ -429,6 +429,7 @@ func (e *external) handOverController(ctx context.Context, cr *compositiondefini
 		KubeClient:             e.kube,
 		GVR:                    gvr,
 		Namespace:              cr.Namespace,
+		DefinitionName:         cr.Name,
 		ControllerNamespace:    controllerNamespace(cr),
 		SkipCRD:                true,
 		KeepShared:             true,

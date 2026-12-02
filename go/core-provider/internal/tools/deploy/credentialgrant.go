@@ -120,7 +120,7 @@ func staleCredentialGrant(ctx context.Context, opts DeployOptions, base types.Na
 	if !grantsOnly(&live, credName) || opts.CredentialGrantNeededElsewhere == nil {
 		return nil, nil
 	}
-	needed, err := opts.CredentialGrantNeededElsewhere(ctx)
+	needed, err := opts.CredentialGrantNeededElsewhere(ctx, credNS, credName)
 	if err != nil {
 		// Cannot determine: skip only the revoke. The grant stays and Deploy goes on. Nothing is returned, so on
 		// this pass Lookup hashes no stale-grant marker either; the next Observe calls this again, re-lists the

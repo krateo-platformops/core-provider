@@ -1401,6 +1401,7 @@ func (e *external) Observe(ctx context.Context, mg resource.Managed) (reconciler
 		ControllerAuthnURL:             controllerAuthnURL(e.remote, e.targetAuthnURL, AuthnURL, AuthnNamespace),
 		KeepLiveReplicas:               scaleToZeroOptedIn(cr),
 		CredentialGrantNeededElsewhere: e.credentialGrantNeededElsewhere(cr, chartGVK),
+		DefinitionName:                 cr.Name,
 		DryRunServer:                   true,
 	}
 	if perr := e.planApiRef(ctx, cr, gvr, &opts); perr != nil {
@@ -1894,6 +1895,7 @@ func (e *external) Create(ctx context.Context, mg resource.Managed) error {
 		ControllerAuthnURL:             controllerAuthnURL(e.remote, e.targetAuthnURL, AuthnURL, AuthnNamespace),
 		KeepLiveReplicas:               scaleToZeroOptedIn(cr),
 		CredentialGrantNeededElsewhere: e.credentialGrantNeededElsewhere(cr, gvk),
+		DefinitionName:                 cr.Name,
 	}
 
 	if perr := e.planApiRef(ctx, cr, gvr, &opts); perr != nil {
@@ -2481,6 +2483,7 @@ func (e *external) deployController(ctx context.Context, cr *compositiondefiniti
 		ControllerAuthnURL:             controllerAuthnURL(e.remote, e.targetAuthnURL, AuthnURL, AuthnNamespace),
 		KeepLiveReplicas:               scaleToZeroOptedIn(cr),
 		CredentialGrantNeededElsewhere: e.credentialGrantNeededElsewhere(cr, gvk),
+		DefinitionName:                 cr.Name,
 	}
 
 	if perr := e.planApiRef(ctx, cr, gvr, &opts); perr != nil {
@@ -2881,6 +2884,7 @@ func (e *external) Delete(ctx context.Context, mg resource.Managed) error {
 				KubeClient:             e.kube,
 				GVR:                    oldVerGVR,
 				Namespace:              cr.Namespace,
+				DefinitionName:         cr.Name,
 				ControllerNamespace:    controllerNamespace(cr),
 				SkipCRD:                true,
 				DynamicClient:          e.dynamic,
@@ -2920,6 +2924,7 @@ func (e *external) Delete(ctx context.Context, mg resource.Managed) error {
 			KubeClient:             e.kube,
 			GVR:                    gvr,
 			Namespace:              cr.Namespace,
+			DefinitionName:         cr.Name,
 			ControllerNamespace:    controllerNamespace(cr),
 			SkipCRD:                skipCRD,
 			DynamicClient:          e.dynamic,
