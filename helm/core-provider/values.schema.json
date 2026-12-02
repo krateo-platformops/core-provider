@@ -1033,6 +1033,19 @@
         }
       }
     },
+    "compositionTypePolicy": {
+      "type": "object",
+      "title": "The ValidatingAdmissionPolicy that makes a values.schema.json number|string field accept only a number or a string (#776)",
+      "additionalProperties": false,
+      "properties": {
+        "actions": {
+          "type": "string",
+          "title": "The binding's validationActions. Deny refuses a write, Warn answers it with a warning, Audit annotates the audit event. Start with Warn or Warn,Audit to observe before enforcing.",
+          "enum": ["Deny", "Warn", "Warn,Audit"],
+          "default": "Deny"
+        }
+      }
+    },
     "danglingControllerRBAC": {
       "type": "object",
       "title": "Bindings left by retired composition controllers (#414)",

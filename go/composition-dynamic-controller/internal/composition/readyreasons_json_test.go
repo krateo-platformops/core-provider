@@ -498,7 +498,7 @@ func mdRowsAsCases(t *testing.T, path string, cols []string) ([]string, int) {
 		}
 		row := map[string]string{}
 		for i, c := range cells {
-			row[header[i]] = c
+			row[header[i]] = strings.ReplaceAll(c, `\|`, "|") // the generator escapes a pipe in a cell (#776)
 		}
 		var tuple []string
 		for _, c := range cols {

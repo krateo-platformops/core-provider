@@ -413,8 +413,8 @@ func generateCRD(specSchema []byte, gvk schema.GroupVersionKind, onlyMetadata bo
 	// resources.requests/limits.cpu/memory). controller-gen (which crdgen shells out to)
 	// cannot emit a structural CRD for that union and fails the whole run with "not all
 	// generators ran successfully", so the CompositionDefinition never installs. Each such
-	// union is COLLAPSED TO `type: string` (see normalizeSchemaNode: the union keys are deleted,
-	// no extension is added), and a bare `type: number` becomes a string. Any other schema is
+	// union is rewritten (see normalizeIntOrStringUnions: a number|string union becomes an untyped
+	// field), and a bare `type: number` becomes a string. Any other schema is
 	// passed through untouched; the emptyJsonSchema no-ops here.
 	specSchema = normalizeIntOrStringUnions(specSchema)
 
@@ -450,12 +450,24 @@ func generateCRD(specSchema []byte, gvk schema.GroupVersionKind, onlyMetadata bo
 	return out, true, nil
 }
 
-// normalizeIntOrStringUnions collapses JSON-Schema int-or-string unions (a oneOf/anyOf whose
-// members are exactly {type:number|integer} and {type:string}) to `type: string`, deleting the
-// union; it does NOT add `x-kubernetes-int-or-string` (an earlier version of this comment said it
-// did). A bare oneOf/anyOf union cannot be expressed in a structural CRD and fails generation. Every other schema construct is preserved. On any JSON
-// parse/marshal error the original bytes are returned unchanged (fail-open: never make
-// a schema that previously generated worse).
+// normalizeIntOrStringUnions prepares the unions a chart's values.schema.json uses for a Kubernetes
+// quantity or a number written either way: a oneOf/anyOf whose members are exactly {type:number|
+// integer} and {type:string}, each a bare {"type": "..."}. crdgen cannot emit a structural field for
+// a bare union, so the union is rewritten before generation:
+//   - {number, string} (#776) becomes an UNTYPED field, x-kubernetes-preserve-unknown-fields with no
+//     `type` and no CEL rule, which admits a number (0.001 included) and a string. The apiserver
+//     cannot carry the narrower "a number or a string" in the CRD: a CEL rule on an untyped node is
+//     refused ("unable to convert structural schema to CEL declarations", measured on 1.36), a
+//     rule below an array's items or a map's values is over the cost budget by more than 100x, and
+//     x-kubernetes-int-or-string refuses a float. That narrowing is enforced by a generated
+//     ValidatingAdmissionPolicy instead (NumberOrStringPaths names its fields from the same schema).
+//   - {integer, string} is left as it is: crdgen emits x-kubernetes-int-or-string for it natively,
+//     which is exactly an integer or a string.
+//
+// Until #776 every such union was collapsed to `type: string`, so a chart's own values.yaml number
+// (`threshold: 0.8`) was refused as invalid by the CRD generated from the chart's own schema.
+// Every other schema construct is preserved. On any JSON parse/marshal error the original bytes are
+// returned unchanged (fail-open: never make a schema that previously generated worse).
 func normalizeIntOrStringUnions(specSchema []byte) []byte {
 	var root interface{}
 	if err := encjson.Unmarshal(specSchema, &root); err != nil {
@@ -476,15 +488,14 @@ func normalizeSchemaNode(node interface{}) {
 	case map[string]interface{}:
 		// A Kubernetes quantity in a chart values.schema.json is a JSON-Schema union —
 		// oneOf/anyOf of {type:number|integer} and {type:string} (e.g. the ACK ec2-chart's
-		// resources.requests/limits.cpu/memory). crdgen cannot turn a bare union into a
-		// usable Go field: it emits {type:object, x-kubernetes-preserve-unknown-fields},
-		// so an instance's scalar "128Mi" is rejected ("expected map"). Collapse the union
-		// to `type: string` — a quantity is always written as a string ("128Mi","50m"),
-		// which controller-gen emits as a clean, instanceable string field.
+		// resources.requests/limits.cpu/memory). crdgen cannot turn a bare union it does not know
+		// into a usable field, so a {number, string} union becomes an untyped field here (see
+		// normalizeIntOrStringUnions); {integer, string} is crdgen's native int-or-string.
 		for _, key := range []string{"oneOf", "anyOf"} {
-			if raw, ok := n[key]; ok && isIntOrStringUnion(raw) {
+			if raw, ok := n[key]; ok && isNumberOrStringUnion(raw) {
 				delete(n, key)
-				n["type"] = "string"
+				delete(n, "type")
+				n["x-kubernetes-preserve-unknown-fields"] = true
 			}
 		}
 		// controller-gen refuses to emit a float64 field for a bare `type: number` (errors
@@ -509,10 +520,11 @@ func normalizeSchemaNode(node interface{}) {
 	}
 }
 
-// isIntOrStringUnion reports whether a oneOf/anyOf value is EXACTLY the two-member set
-// {number|integer, string}, each member a bare {"type": "..."}. Anything richer (extra
-// keys, more members, nested constraints) is left untouched so real unions are preserved.
-func isIntOrStringUnion(raw interface{}) bool {
+// isNumberOrStringUnion reports whether a oneOf/anyOf value is EXACTLY the two-member set
+// {number, string}, each member a bare {"type": "..."}. Anything richer (extra keys, more members,
+// nested constraints) is left untouched so real unions are preserved. {integer, string} is not one:
+// crdgen turns it into x-kubernetes-int-or-string itself.
+func isNumberOrStringUnion(raw interface{}) bool {
 	arr, ok := raw.([]interface{})
 	if !ok || len(arr) != 2 {
 		return false
@@ -529,5 +541,5 @@ func isIntOrStringUnion(raw interface{}) bool {
 		}
 		types[t] = true
 	}
-	return types["string"] && (types["number"] || types["integer"])
+	return types["string"] && types["number"]
 }

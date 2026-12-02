@@ -80,6 +80,10 @@ func TestCompareSpec(t *testing.T) {
 	}{
 		{"identical", obj(map[string]apiextensionsv1.JSONSchemaProps{"a": str()}), obj(map[string]apiextensionsv1.JSONSchemaProps{"a": str()}), true, false, ""},
 		{"plumbing#186: untyped items lose type object", obj(map[string]apiextensionsv1.JSONSchemaProps{"l": list(untypedOld)}), obj(map[string]apiextensionsv1.JSONSchemaProps{"l": list(untypedNew)}), false, true, ""},
+		// #776: a number|string field served as `type: string` is generated untyped now. It admits every
+		// string it admitted, so the refresh is allowed; the twin is the tightening.
+		{"#776: string becomes untyped (number|string)", obj(map[string]apiextensionsv1.JSONSchemaProps{"a": str()}), obj(map[string]apiextensionsv1.JSONSchemaProps{"a": untypedNew}), false, true, ""},
+		{"twin: untyped becomes string", obj(map[string]apiextensionsv1.JSONSchemaProps{"a": untypedNew}), obj(map[string]apiextensionsv1.JSONSchemaProps{"a": str()}), false, false, ""},
 		{"twin: untyped items GAIN type object", obj(map[string]apiextensionsv1.JSONSchemaProps{"l": list(untypedNew)}), obj(map[string]apiextensionsv1.JSONSchemaProps{"l": list(untypedOld)}), false, false, ".type: added"},
 		{"type removed without preserve-unknown", obj(map[string]apiextensionsv1.JSONSchemaProps{"a": str()}), obj(map[string]apiextensionsv1.JSONSchemaProps{"a": {}}), false, false, ".type: removed"},
 		{"type changed", obj(map[string]apiextensionsv1.JSONSchemaProps{"a": str()}), obj(map[string]apiextensionsv1.JSONSchemaProps{"a": {Type: "integer"}}), false, false, ".type: changed"},

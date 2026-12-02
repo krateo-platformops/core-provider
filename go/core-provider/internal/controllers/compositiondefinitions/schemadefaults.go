@@ -3,6 +3,7 @@ package compositiondefinitions
 import (
 	"fmt"
 	"sort"
+	"strings"
 
 	"github.com/krateo-platformops/core-provider/apis/compositiondefinitions/v1alpha1"
 	"github.com/krateo-platformops/core-provider/internal/cdreason"
@@ -56,10 +57,34 @@ func schemaDefaultsCondition(spec chart.SpecSchemaResult, invalid []crdutils.Def
 		return cdreason.SchemaDefaultsAligned.WithMessage("every default in the chart's values.schema.json equals the value in its values.yaml"), nil
 	}
 	sort.SliceStable(diffs, func(i, j int) bool { return diffs[i].Path < diffs[j].Path })
-	cond := cdreason.SchemaDefaultsDiffer.WithMessage(fmt.Sprintf(
-		"%d default(s) in the chart's values.schema.json disagree with its values.yaml; the generated CRD uses values.yaml's, as helm does: %s",
-		len(diffs), crdutils.DescribeDifferences(diffs, maxDefaultDifferencesInMessage)))
+	cond := cdreason.SchemaDefaultsDiffer.WithMessage(fmt.Sprintf("%s: %s",
+		schemaDefaultsHeader(diffs), crdutils.DescribeDifferences(diffs, maxDefaultDifferencesInMessage)))
 	return cond, schemaDefaultsStatus(diffs, maxDefaultDifferencesInMessage)
+}
+
+// schemaDefaultsHeader counts diffs per kind and names each non-zero part, joined by "; ". A
+// values.yaml value the CRD schema refuses is not a disagreement about a default, so it is not
+// counted with them (#776: the old single sentence called it one).
+func schemaDefaultsHeader(diffs []crdutils.DefaultDifference) string {
+	var differ, withoutKey, invalid int
+	for _, d := range diffs {
+		switch d.Kind() {
+		case crdutils.KindValuesValueInvalid:
+			invalid++
+		case crdutils.KindSchemaDefaultWithoutValuesKey:
+			withoutKey++
+		default:
+			differ++
+		}
+	}
+	var parts []string
+	if differ+withoutKey > 0 {
+		parts = append(parts, fmt.Sprintf("%d default(s) in the chart's values.schema.json disagree with its values.yaml; the generated CRD uses values.yaml's, as helm does", differ+withoutKey))
+	}
+	if invalid > 0 {
+		parts = append(parts, fmt.Sprintf("%d values.yaml value(s) are not valid against the CRD schema generated from values.schema.json, so they are not made defaults", invalid))
+	}
+	return strings.Join(parts, "; ")
 }
 
 // schemaDefaultsStatus is the structured form of the first max of diffs (already sorted).
@@ -71,10 +96,10 @@ func schemaDefaultsStatus(diffs []crdutils.DefaultDifference, max int) *v1alpha1
 	st := &v1alpha1.SchemaDefaultsStatus{Differ: make([]v1alpha1.SchemaDefaultDifference, 0, len(listed)), Dropped: len(diffs) - len(listed)}
 	for _, d := range listed {
 		e := v1alpha1.SchemaDefaultDifference{Path: d.Path}
-		switch {
-		case d.Invalid:
+		switch d.Kind() {
+		case crdutils.KindValuesValueInvalid:
 			e.Kind = v1alpha1.SchemaDefaultValuesInvalid
-		case d.Values == "":
+		case crdutils.KindSchemaDefaultWithoutValuesKey:
 			e.Kind = v1alpha1.SchemaDefaultWithoutValuesKey
 		default:
 			e.Kind = v1alpha1.SchemaDefaultValueDiffers

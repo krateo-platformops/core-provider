@@ -145,6 +145,21 @@ rules:
   verbs:
   - get
   - update
+# The number|string admission policies (#776): one ValidatingAdmissionPolicy and binding per composition
+# CRD version with such fields, created with the CRD, replaced when its paths change, deleted with the
+# version. Found by label (krateo.io/managed-by), so only core-provider's own are listed and deleted.
+- apiGroups:
+  - admissionregistration.k8s.io
+  resources:
+  - validatingadmissionpolicies
+  - validatingadmissionpolicybindings
+  verbs:
+  - create
+  - get
+  - list
+  - watch
+  - update
+  - delete
 # Manage the authn allowlist mapping for compositions that declare an apiRef, so the CDC
 # ServiceAccount may exchange its projected token for a service JWT (created in the authn
 # operator namespace on deploy, removed on undeploy).
