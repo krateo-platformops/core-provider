@@ -2048,7 +2048,7 @@
         "detail": "until the policy type-checks; recomputed on every Observe"
       },
       "sinceVersion": "2.13.157",
-      "action": "Report it to the maintainers with the message: the policy is generated, not hand-written. As a stopgap set compositionTypePolicy.actions to Warn.",
+      "action": "No action needed for admission: writes are still checked correctly on apiserver 1.36. Upgrade core-provider to the release containing the type-check fix (core-provider #796) to clear this condition; if a future apiserver enforces type checking at admission, upgrade before moving to it.",
       "actors": [
         "admin",
         "maintainers"
@@ -2063,7 +2063,7 @@
             "detail": "until the policy type-checks; recomputed on every Observe"
           },
           "sinceVersion": "2.13.157",
-          "action": "Report it to the maintainers with the message: the policy is generated, not hand-written. As a stopgap set compositionTypePolicy.actions to Warn.",
+          "action": "No action needed for admission: writes are still checked correctly on apiserver 1.36. Upgrade core-provider to the release containing the type-check fix (core-provider #796) to clear this condition; if a future apiserver enforces type checking at admission, upgrade before moving to it.",
           "actors": [
             "admin",
             "maintainers"

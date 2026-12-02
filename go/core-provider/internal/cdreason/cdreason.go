@@ -520,7 +520,7 @@ var (
 	NumberOrStringPolicyTypeCheckFailed = on(TypeNumberOrStringPolicyChecked, "TypeCheckFailed", metav1.ConditionFalse, WriterCoreProvider,
 		"the apiserver's type checker reported a problem in the number|string admission policy (the message gives the policy and the warnings, recomputed on every Observe). On apiserver 1.36 admission still evaluates correctly on the unstructured object; a future apiserver that enforces type checking at admission could refuse writes of the kind",
 		Clearance{Indefinite, "until the policy type-checks; recomputed on every Observe"},
-		Doc{Since: "2.13.157", Action: "Report it to the maintainers with the message: the policy is generated, not hand-written. As a stopgap set compositionTypePolicy.actions to Warn.", Actors: []Actor{ActorAdmin, ActorMaintainers}})
+		Doc{Since: "2.13.157", Action: "No action needed for admission: writes are still checked correctly on apiserver 1.36. Upgrade core-provider to the release containing the type-check fix (core-provider #796) to clear this condition; if a future apiserver enforces type checking at admission, upgrade before moving to it.", Actors: []Actor{ActorAdmin, ActorMaintainers}})
 	NumberOrStringPolicyNotChecked = on(TypeNumberOrStringPolicyChecked, "NotChecked", metav1.ConditionUnknown, WriterCoreProvider,
 		"the schema has number|string fields and the policy is missing or stale, or the apiserver has not type-checked it yet; it is written on the next Update",
 		Clearance{NextPass, "the next pass writes the policy; the apiserver type-checks it shortly after"},
