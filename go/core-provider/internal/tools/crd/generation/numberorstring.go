@@ -3,6 +3,7 @@ package generation
 import (
 	"encoding/json"
 	"fmt"
+	celescape "k8s.io/apiserver/pkg/cel"
 	"math"
 	"sort"
 	"strconv"
@@ -371,34 +372,83 @@ func celTypeCheck(expr string, types []string) string {
 	return "(" + strings.Join(parts, " || ") + ")"
 }
 
-// celPath builds the check for one path: true when the field is absent or a number or a string, for
-// every element of every array and every value of every map on the way. Every segment below `spec` is
-// addressed by INDEX, `'name' in m` as the presence guard and `m['name']` as the access, never by
-// field selection. In a ValidatingAdmissionPolicy the object is dynamically typed and its children are
-// maps, so Kubernetes' property-name escaping (__dash__, __in__) does not apply: MEASURED on 1.36, a
-// policy that selected `my__dash__key` was accepted and never fired. An index takes any string, so a
-// name with a dash, a dot, a double underscore, a leading digit or a reserved word is checked like any
-// other.
+// celPath builds the check for one path: true when the field is absent or one of the authored kinds,
+// for every element of every array and every value of every map on the way.
+//
+// The apiserver type-checks a ValidatingAdmissionPolicy against the CRD's structural schema, and the
+// access form must match the node's kind there. MEASURED on 1.36 (status.typeChecking, which the CD
+// reports as NumberOrStringPolicyChecked=False/TypeCheckFailed when it is not empty):
+//
+//   - a node with declared `properties` is an OBJECT: `"k" in obj` and `obj["k"]` are type errors
+//     ("no matching overload for '@in'" / "'_[_]'"), and a field is read as obj.k (presence has(obj.k)),
+//     when the name is a plain CEL identifier;
+//   - a node with additionalProperties is a MAP: iterated with .all(k, ...) and read as m[k];
+//   - a node with no `type` (the untyped number|string leaf, or a map or array of them) is NOT part of
+//     the object's CEL type at all, so obj.leaf is "undefined field". Nothing can select it, which is why
+//     the last property of a path is read from dyn(holder): the same value, typed dynamic, on which
+//     `in` and indexing are defined (and take any property name, with no escaping).
+//
+// So the walk selects declared properties down to the holder of the last property, and from there reads
+// by index. A property whose name is not a plain CEL identifier (see celField) starts the dynamic part
+// at its holder.
 func celPath(p NumberOrStringPath) string {
-	var gen func(expr string, segs []PathSeg, depth int) string
-	gen = func(expr string, segs []PathSeg, depth int) string {
+	rest := p.Segs[1:] // below spec
+	// dyn is the index in rest of the first property that is read by index: the last one, or the first
+	// whose name cannot be selected, whichever comes first. -1 when rest has no property.
+	dyn := -1
+	for i, sg := range rest {
+		if sg.Kind != SegProp {
+			continue
+		}
+		dyn = i
+		if _, ok := celField(sg.Name); !ok {
+			break
+		}
+	}
+	var gen func(expr string, segs []PathSeg, depth int, at int) string
+	gen = func(expr string, segs []PathSeg, depth int, at int) string {
 		if len(segs) == 0 {
 			return celTypeCheck(expr, p.Types)
 		}
 		switch s := segs[0]; s.Kind {
 		case SegProp:
-			key := strconv.Quote(s.Name)
-			return fmt.Sprintf("!(%s in %s) || %s", key, expr, gen(fmt.Sprintf("%s[%s]", expr, key), segs[1:], depth))
+			if dyn >= 0 && at >= dyn {
+				d := expr
+				if at == dyn {
+					d = "dyn(" + expr + ")"
+				}
+				key := strconv.Quote(s.Name)
+				return fmt.Sprintf("!(%s in %s) || %s", key, d, gen(fmt.Sprintf("%s[%s]", d, key), segs[1:], depth, at+1))
+			}
+			f, _ := celField(s.Name)
+			child := expr + "." + f
+			return fmt.Sprintf("!has(%s) || %s", child, gen(child, segs[1:], depth, at+1))
 		case SegItems:
 			v := fmt.Sprintf("e%d", depth)
-			return fmt.Sprintf("%s.all(%s, %s)", expr, v, gen(v, segs[1:], depth+1))
+			return fmt.Sprintf("%s.all(%s, %s)", expr, v, gen(v, segs[1:], depth+1, at+1))
 		default:
 			k := fmt.Sprintf("k%d", depth)
-			return fmt.Sprintf("%s.all(%s, %s)", expr, k, gen(fmt.Sprintf("%s[%s]", expr, k), segs[1:], depth+1))
+			return fmt.Sprintf("%s.all(%s, %s)", expr, k, gen(fmt.Sprintf("%s[%s]", expr, k), segs[1:], depth+1, at+1))
 		}
 	}
-	// p[0] is always `spec`, which has a field of its own on the object.
-	return fmt.Sprintf("!has(object.spec) || %s", gen("object.spec", p.Segs[1:], 0))
+	root := "object.spec"
+	if dyn == -1 {
+		// spec itself is the union, or a list or map of it: read it dynamically like any untyped value.
+		root = "dyn(object.spec)"
+	}
+	return fmt.Sprintf("!has(object.spec) || %s", gen(root, rest, 0, 0))
+}
+
+// celField is the identifier a declared property is selected by, and ok is true only when that is the
+// name itself. Kubernetes escapes a name that is not a CEL identifier ('-' as __dash__, '.' as __dot__,
+// '__' as __underscores__, a reserved word w as __w__) for the TYPE CHECKER, but the admission plugin
+// evaluates the policy on the object's own keys and does not unescape: MEASURED on 1.36, a policy that
+// selected my__dash__key type-checked clean and never fired, because the key is "my-key". So an escaped
+// name is unusable on both sides, and a property whose name needs escaping is read by index on a dynamic
+// holder instead (see celPath), where the literal key is used and nothing is escaped.
+func celField(name string) (string, bool) {
+	esc, ok := celescape.Escape(name)
+	return esc, ok && esc == name
 }
 
 // Validation is one rule of the generated admission policy.

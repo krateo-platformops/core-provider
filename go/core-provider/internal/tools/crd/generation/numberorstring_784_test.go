@@ -110,10 +110,10 @@ func TestTypeArray784_CELAndMessage(t *testing.T) {
 	}
 	type w struct{ key, body string }
 	want := map[string]w{
-		"spec.a must be a number or a string":                  {"a", `(type(object.spec["a"]) == int || type(object.spec["a"]) == uint || type(object.spec["a"]) == double || type(object.spec["a"]) == string)`},
-		"spec.b must be a number, a string or a boolean":       {"b", `(type(object.spec["b"]) == int || type(object.spec["b"]) == uint || type(object.spec["b"]) == double || type(object.spec["b"]) == string || type(object.spec["b"]) == bool)`},
-		"spec.c must be an integer or a boolean":               {"c", `(type(object.spec["c"]) == int || type(object.spec["c"]) == uint || type(object.spec["c"]) == bool)`},
-		"spec.d must be a string, null, an object or an array": {"d", `(type(object.spec["d"]) == string || type(object.spec["d"]) == null_type || type(object.spec["d"]) == map || type(object.spec["d"]) == list)`},
+		"spec.a must be a number or a string":                  {"a", `(type(dyn(object.spec)["a"]) == int || type(dyn(object.spec)["a"]) == uint || type(dyn(object.spec)["a"]) == double || type(dyn(object.spec)["a"]) == string)`},
+		"spec.b must be a number, a string or a boolean":       {"b", `(type(dyn(object.spec)["b"]) == int || type(dyn(object.spec)["b"]) == uint || type(dyn(object.spec)["b"]) == double || type(dyn(object.spec)["b"]) == string || type(dyn(object.spec)["b"]) == bool)`},
+		"spec.c must be an integer or a boolean":               {"c", `(type(dyn(object.spec)["c"]) == int || type(dyn(object.spec)["c"]) == uint || type(dyn(object.spec)["c"]) == bool)`},
+		"spec.d must be a string, null, an object or an array": {"d", `(type(dyn(object.spec)["d"]) == string || type(dyn(object.spec)["d"]) == null_type || type(dyn(object.spec)["d"]) == map || type(dyn(object.spec)["d"]) == list)`},
 	}
 	for msg, x := range want {
 		v, ok := got[msg]
@@ -121,7 +121,7 @@ func TestTypeArray784_CELAndMessage(t *testing.T) {
 			t.Errorf("no validation %q (have %v)", msg, got)
 			continue
 		}
-		if exp := `!has(object.spec) || !("` + x.key + `" in object.spec) || ` + x.body; v.Expression != exp {
+		if exp := `!has(object.spec) || !("` + x.key + `" in dyn(object.spec)) || ` + x.body; v.Expression != exp {
 			t.Errorf("%s:\n got %s\nwant %s", msg, v.Expression, exp)
 		}
 	}
