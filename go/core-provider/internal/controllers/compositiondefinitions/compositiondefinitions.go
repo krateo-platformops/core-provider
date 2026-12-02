@@ -451,6 +451,15 @@ func (c *connector) Connect(ctx context.Context, mg resource.Managed) (reconcile
 		// own namespace.
 		tc, err := clusterkube.Remote(ctx, c.kube, cr.Namespace, cr.Spec.Deploy)
 		if err != nil {
+			// #779: a definition being deleted whose target cannot be resolved (the KubernetesTarget or
+			// its kubeconfig Secret is gone or unreadable) is held, or released under
+			// core.krateo.io/abandon-remote-seed, by remoteDeleteGate in Observe. An error here would
+			// make the runtime report Deleting for ever with no override.
+			if meta.WasDeleted(cr) {
+				ext.remote = true
+				ext.targetErr = err
+				return ext, nil
+			}
 			return nil, err
 		}
 		ext.kube = tc.Kube
@@ -510,6 +519,10 @@ type external struct {
 	// teardownRemoteSeedIfNeeded. Production leaves it zero (every field then defaults to the real step).
 	remoteHooks remoteSeedHooks
 
+	// targetErr is why Connect could not build the target's clients for a remote definition being
+	// deleted (#779); remoteDeleteGate reads it. Nil otherwise.
+	targetErr error
+
 	leases  *leaseClock
 	requeue *memberRequeue
 	// leaseTimings: see Options.LeaseTimings. A controller leaving a pool is waited for by them.
@@ -532,7 +545,9 @@ func (e *external) setTargetStatus(cr *compositiondefinitionsv1alpha1.Compositio
 	}
 
 	ts := &compositiondefinitionsv1alpha1.TargetStatus{Mode: string(mode)}
-	if v, err := e.client.Discovery().ServerVersion(); err == nil {
+	if e.client == nil { // Connect could not resolve the target (#779)
+		ts.ConnectionStatus = "Down"
+	} else if v, err := e.client.Discovery().ServerVersion(); err == nil {
 		ts.ConnectionStatus = "Healthy"
 		ts.Version = v.GitVersion
 	} else {

@@ -57,14 +57,17 @@ func (e *external) remoteDeleteGate(ctx context.Context, cr *compositiondefiniti
 	if !meta.WasDeleted(cr) || !clusterkube.IsRemote(cr.Spec.Deploy) {
 		return true, reconciler.ExternalObservation{}, nil
 	}
-	_, idErr := e.remoteHooks.targetIDOf(ctx, e.dynamic)
+	idErr := e.targetErr
+	if idErr == nil {
+		_, idErr = e.remoteHooks.targetIDOf(ctx, e.dynamic)
+	}
 	if idErr == nil {
 		return true, reconciler.ExternalObservation{}, nil
 	}
 
 	reason, present := abandonRemoteSeedReason(cr)
 	if reason != "" {
-		msg := fmt.Sprintf("%s: %q; the remote teardown is skipped and nothing is deleted on the target (it could not be identified: %v)",
+		msg := fmt.Sprintf("%s: %q; the remote teardown is skipped and nothing is deleted on the target (the target could not be resolved or identified: %v)",
 			cdreason.AbandonRemoteSeedAnnotation, reason, idErr)
 		auditrec.RecordAbandon(ctx, auditrec.ActionRemoteSeedAbandon, auditrec.Target{
 			GVR: compositionDefinitionAuditGVR, Kind: "CompositionDefinition", Namespace: cr.Namespace, Name: cr.Name,
@@ -77,10 +80,10 @@ func (e *external) remoteDeleteGate(ctx context.Context, cr *compositiondefiniti
 		return false, reconciler.ExternalObservation{ResourceExists: false}, nil
 	}
 
-	msg := fmt.Sprintf("deleting this definition cannot proceed: its target cannot be reached or identified (%v), so nothing is deleted there and the finalizer is held; "+
+	msg := fmt.Sprintf("deleting this definition cannot proceed: its target cannot be reached or identified, or its credentials read (%v), so nothing is deleted there and the finalizer is held; "+
 		"restore the target, or annotate the definition %s with a reason to release it and leave the target as it is", idErr, cdreason.AbandonRemoteSeedAnnotation)
 	if present {
-		msg = fmt.Sprintf("deleting this definition cannot proceed: its target cannot be reached or identified (%v), so nothing is deleted there and the finalizer is held; "+
+		msg = fmt.Sprintf("deleting this definition cannot proceed: its target cannot be reached or identified, or its credentials read (%v), so nothing is deleted there and the finalizer is held; "+
 			"%s is present with an empty value, and a non-empty reason is required to release it", idErr, cdreason.AbandonRemoteSeedAnnotation)
 	}
 	cr.SetConditions(cdreason.TeardownAwaitingDecision.WithMessage(msg))

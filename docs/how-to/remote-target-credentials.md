@@ -279,7 +279,8 @@ which copies were left behind. An empty reason does not count. The reasons are l
 
 Deleting a remote `CompositionDefinition` removes what core-provider seeded on its target, and only what
 it seeded: it first identifies the target (the UID of its `kube-system` Namespace) so it never deletes on
-a cluster it cannot tell from the hub. When the target cannot be reached or identified, nothing is
+a cluster it cannot tell from the hub. When the target cannot be reached or identified, or its
+KubernetesTarget or kubeconfig Secret cannot be read (a deleted or revoked kubeconfig), nothing is
 deleted, the finalizer is held, and the definition's `Ready` condition reads `False` with reason
 `TeardownAwaitingDecision`. It is terminal until a person acts: restore the target and the deletion
 completes by itself, or annotate the definition with a reason to release it:
