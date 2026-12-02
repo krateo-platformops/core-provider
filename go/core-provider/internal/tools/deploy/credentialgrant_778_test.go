@@ -11,7 +11,9 @@ import (
 	"github.com/krateo-platformops/core-provider/pkg/pullsecret"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	dynamicfake "k8s.io/client-go/dynamic/fake"
 	k8stesting "k8s.io/client-go/testing"
 )
@@ -279,5 +281,105 @@ func TestUndeployKeepingTheSharedGrantDropsOnlyThisDefinitionsMarker(t *testing.
 	bKey, _, _ := credentialGrantMarker("tenant-a", "cd-b")
 	if got := markersOn(t, dyn, "creds"); len(got) != 1 || got[0] != bKey {
 		t.Fatalf("markers after cd-a was undeployed: %v, want only cd-b's", got)
+	}
+}
+
+// Two definitions marking one Role: a sibling's marker written between this definition's read and its
+// Update (the write answers 409) is carried by the retry, which re-reads. A write that took its markers from
+// an earlier read, or that replaced them blind, would erase it.
+func TestAConcurrentSiblingMarkerSurvivesTheConflictedWrite(t *testing.T) {
+	root, dyn := markedFixture(t)
+	cKey, cVal, cID := credentialGrantMarker("tenant-a", "cd-c")
+	conflicts := 0
+	dyn.PrependReactor("update", "roles", func(a k8stesting.Action) (bool, runtime.Object, error) {
+		if conflicts > 0 {
+			return false, nil, nil
+		}
+		conflicts++
+		// cd-c marks the Role after cd-b read it, so cd-b's resourceVersion is stale.
+		cur, err := dyn.Tracker().Get(roleGVR, "creds", grantRole)
+		if err != nil {
+			t.Fatal(err)
+		}
+		u := cur.(*unstructured.Unstructured).DeepCopy()
+		l, an := u.GetLabels(), u.GetAnnotations()
+		l[cKey], an[cKey] = cVal, cID
+		u.SetLabels(l)
+		u.SetAnnotations(an)
+		if err := dyn.Tracker().Update(roleGVR, u, "creds"); err != nil {
+			t.Fatal(err)
+		}
+		return true, nil, apierrors.NewConflict(schema.GroupResource{Group: "rbac.authorization.k8s.io", Resource: "roles"}, grantRole, errors.New("the object has been modified"))
+	})
+	deploy778(t, root, dyn, specFor("creds", "ghcr-pull"), "cd-b", never)
+	if conflicts != 1 {
+		t.Fatalf("control: the conflict was injected %d times, want 1", conflicts)
+	}
+	got := map[string]bool{}
+	for _, k := range markersOn(t, dyn, "creds") {
+		got[k] = true
+	}
+	aKey, _, _ := credentialGrantMarker("tenant-a", "cd-a")
+	bKey, _, _ := credentialGrantMarker("tenant-a", "cd-b")
+	for name, k := range map[string]string{"cd-a (before)": aKey, "cd-b (the writer)": bKey, "cd-c (concurrent)": cKey} {
+		if !got[k] {
+			t.Errorf("the marker of %s is missing after the conflicted write: %v", name, markersOn(t, dyn, "creds"))
+		}
+	}
+}
+
+// A grant marked by a sibling after the plan read it is not deleted by that plan (the delete carries the
+// version the plan read).
+func TestADeleteDoesNotRemoveAGrantASiblingMarkedAfterThePlan(t *testing.T) {
+	root, dyn := markedFixture(t)
+	sawPrecondition := false
+	dyn.PrependReactor("delete", "roles", func(a k8stesting.Action) (bool, runtime.Object, error) {
+		if del, ok := a.(k8stesting.DeleteActionImpl); ok {
+			pre := del.GetDeleteOptions().Preconditions
+			sawPrecondition = pre != nil && pre.ResourceVersion != nil
+		}
+		return true, nil, apierrors.NewConflict(schema.GroupResource{Group: "rbac.authorization.k8s.io", Resource: "roles"}, grantRole, errors.New("precondition failed"))
+	})
+	o := opts778(root, dyn, specFor("", ""), "cd-a", never)
+	o.DryRunServer = false
+	ctx, cancel := context.WithTimeout(contractCtx(), 300*time.Millisecond)
+	defer cancel()
+	if _, err := Deploy(ctx, nil, o); err == nil || strings.Contains(err.Error(), "waiting for deployment") {
+		t.Fatalf("a refused delete should fail the Deploy so the next reconcile re-plans, got %v", err)
+	}
+	if !sawPrecondition {
+		t.Fatal("the Role delete carries no resourceVersion precondition")
+	}
+	wantGrant(t, dyn, "creds", true, "the delete was refused")
+}
+
+// A failing Role list or sibling answer is told to the caller, which turns it into a Warning Event.
+func TestADeferredCleanupIsReported(t *testing.T) {
+	for name, tc := range map[string]struct {
+		needed neededFn
+		list   bool
+		step   string
+	}{
+		"role list errors":      {needed: never, list: true, step: "listing the Roles"},
+		"sibling answer errors": {needed: func(context.Context, string, string) (bool, error) { return false, errors.New("listing failed") }, step: "asking whether another definition needs"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			root, dyn := markedFixture(t)
+			if tc.list {
+				dyn.PrependReactor("list", "roles", func(k8stesting.Action) (bool, runtime.Object, error) {
+					return true, nil, errors.New("apiserver unavailable")
+				})
+			}
+			var steps []string
+			o := opts778(root, dyn, specFor("", ""), "cd-a", tc.needed)
+			o.CredentialGrantCleanupDeferred = func(step string, err error) { steps = append(steps, step+": "+err.Error()) }
+			// Lookup plans the sweep on every Observe pass, so a persistent failure is reported there too.
+			if _, err := Lookup(contractCtx(), nil, o); err != nil {
+				t.Fatal(err)
+			}
+			if len(steps) == 0 || !strings.Contains(steps[0], tc.step) {
+				t.Fatalf("the deferred cleanup was not reported (got %v), want a step containing %q", steps, tc.step)
+			}
+		})
 	}
 }

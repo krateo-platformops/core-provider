@@ -201,6 +201,10 @@ type DeployOptions struct {
 	// DefinitionName is this CompositionDefinition's name (Namespace is its namespace). It identifies the
 	// definition on the credentials Role it marks (#778). Empty marks nothing and revokes nothing marked.
 	DefinitionName string
+	// CredentialGrantCleanupDeferred is told when the cleanup of a dropped grant was skipped because the
+	// Role list or the sibling answer failed (step names which, err why). The caller surfaces it as a
+	// Warning Event. Nil only logs.
+	CredentialGrantCleanupDeferred func(step string, err error)
 	// DryRunServer is used to determine if the deployment should be applied in dry-run mode. This is ignored in lookup mode
 	DryRunServer bool
 	// Controller carries this CompositionDefinition's per-Kind CDC tuning (spec.controller). Nil, or
@@ -549,11 +553,11 @@ func Deploy(ctx context.Context, kube client.Client, opts DeployOptions) (digest
 		}
 		// Mark the grant as this definition's (and keep every sibling's marker): the record a later
 		// reconcile reads to find a grant the spec no longer names (#778).
-		if err = carryGrantMarkers(ctx, opts.DynClient, &role, opts.Namespace, opts.DefinitionName); err != nil {
-			return "", err
-		}
+		markGrant(&role, opts.Namespace, opts.DefinitionName)
+		roleOpts := applyOpts
+		roleOpts.FromCurrent = keepOtherGrantMarkers
 
-		_, err = applyRecorded(ctx, opts.DynClient, roleGVR, "Role", auditrec.ActionRBACApply, &role, applyOpts)
+		_, err = applyRecorded(ctx, opts.DynClient, roleGVR, "Role", auditrec.ActionRBACApply, &role, roleOpts)
 		if err != nil {
 			log.Error(err, "installing role")
 			return "", err

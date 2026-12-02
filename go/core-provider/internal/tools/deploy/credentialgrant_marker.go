@@ -16,6 +16,7 @@ import (
 	rbacv1 "k8s.io/api/rbac/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/dynamic"
@@ -46,12 +47,12 @@ func markerKeys(m map[string]string) []string {
 	return out
 }
 
-// carryGrantMarkers writes onto role this definition's marker and every other definition's marker the live
-// Role of the same name carries, so applying the rendered Role never erases a sibling's reference. A
-// definition without an identity marks nothing. It reads the live Role, so a failed read is an error.
-func carryGrantMarkers(ctx context.Context, dyn dynamic.Interface, role *rbacv1.Role, cdNamespace, cdName string) error {
+// markGrant puts this definition's marker on the rendered Role. It reads nothing: the other definitions'
+// markers are carried by keepOtherGrantMarkers, from the very version the write replaces. A definition
+// without an identity marks nothing.
+func markGrant(role *rbacv1.Role, cdNamespace, cdName string) {
 	if cdName == "" {
-		return nil
+		return
 	}
 	labels, annotations := map[string]string{}, map[string]string{}
 	for k, v := range role.Labels {
@@ -60,22 +61,37 @@ func carryGrantMarkers(ctx context.Context, dyn dynamic.Interface, role *rbacv1.
 	for k, v := range role.Annotations {
 		annotations[k] = v
 	}
-	live, err := dyn.Resource(roleGVR).Namespace(role.Namespace).Get(ctx, role.Name, metav1.GetOptions{})
-	switch {
-	case err == nil:
-		for _, k := range markerKeys(live.GetLabels()) {
-			labels[k] = live.GetLabels()[k]
-		}
-		for _, k := range markerKeys(live.GetAnnotations()) {
-			annotations[k] = live.GetAnnotations()[k]
-		}
-	case !apierrors.IsNotFound(err):
-		return fmt.Errorf("reading the credentials role for its markers: %w", err)
-	}
 	key, val, id := credentialGrantMarker(cdNamespace, cdName)
 	labels[key], annotations[key] = val, id
 	role.SetLabels(labels)
 	role.SetAnnotations(annotations)
+}
+
+// keepOtherGrantMarkers is objectclient.ApplyOptions.FromCurrent for the credentials Role: it copies every
+// marker the CURRENT Role carries onto the Role about to replace it. objectclient reads the Role, calls
+// this, and Updates with that read's resourceVersion; a concurrent write answers 409, and the next attempt
+// re-reads and calls this again, so a sibling's marker written in between is carried, never erased. That
+// is optimistic concurrency without a second read: the markers and the resourceVersion come from one read.
+func keepOtherGrantMarkers(current, desired *unstructured.Unstructured) error {
+	labels, annotations := desired.GetLabels(), desired.GetAnnotations()
+	if labels == nil {
+		labels = map[string]string{}
+	}
+	if annotations == nil {
+		annotations = map[string]string{}
+	}
+	for _, k := range markerKeys(current.GetLabels()) {
+		if _, mine := labels[k]; !mine {
+			labels[k] = current.GetLabels()[k]
+		}
+	}
+	for _, k := range markerKeys(current.GetAnnotations()) {
+		if _, mine := annotations[k]; !mine {
+			annotations[k] = current.GetAnnotations()[k]
+		}
+	}
+	desired.SetLabels(labels)
+	desired.SetAnnotations(annotations)
 	return nil
 }
 
@@ -126,11 +142,10 @@ func planMarkedGrantRevocations(ctx context.Context, opts DeployOptions, base ty
 		return nil, fmt.Errorf("rendering the credentials role name: %w", err)
 	}
 	roleName := tmpl.Name
-	log := contexttools.LoggerFromCtx(ctx, logging.NewNopLogger())
 	key, _, _ := credentialGrantMarker(opts.Namespace, opts.DefinitionName)
 	list, err := opts.DynClient.Resource(roleGVR).List(ctx, metav1.ListOptions{LabelSelector: key})
 	if err != nil {
-		log.Info("Not revoking dropped credentials grants: could not list the Roles marked for this definition", "error", err.Error())
+		deferCleanup(ctx, opts, "listing the Roles marked for this definition", err)
 		return nil, nil
 	}
 	var out []markedGrant
@@ -160,8 +175,7 @@ func planMarkedGrantRevocations(ctx context.Context, opts DeployOptions, base ty
 		}
 		needed, err := opts.CredentialGrantNeededElsewhere(ctx, role.Namespace, role.Rules[0].ResourceNames[0])
 		if err != nil {
-			log.Info("Not revoking a dropped credentials grant: could not determine whether another definition needs it",
-				"namespace", role.Namespace, "name", role.Name, "error", err.Error())
+			deferCleanup(ctx, opts, "asking whether another definition needs the grant on "+role.Namespace+"/"+role.Rules[0].ResourceNames[0], err)
 			continue
 		}
 		if needed {
@@ -173,12 +187,31 @@ func planMarkedGrantRevocations(ctx context.Context, opts DeployOptions, base ty
 	return out, nil
 }
 
+// deferCleanup reports that a dropped grant's cleanup was skipped because something could not be determined.
+// It is not silent: a failure that persists leaves a stale grant in place, so it is a Warning in the log and
+// a Warning Event on the definition (opts.CredentialGrantCleanupDeferred), repeated on every pass that hits it.
+func deferCleanup(ctx context.Context, opts DeployOptions, step string, err error) {
+	contexttools.LoggerFromCtx(ctx, logging.NewNopLogger()).Warn("Deferring the cleanup of a dropped credentials grant: "+step+" failed; nothing is deleted",
+		"error", err.Error())
+	if opts.CredentialGrantCleanupDeferred != nil {
+		opts.CredentialGrantCleanupDeferred(step, err)
+	}
+}
+
 // revokeMarkedGrants performs the plan: the RoleBinding then the Role for a deleteGrant, this definition's
 // marker off the Role for a dropMarker.
 func revokeMarkedGrants(ctx context.Context, opts DeployOptions, plan []markedGrant) error {
 	for _, g := range plan {
 		switch g.action {
 		case deleteGrant:
+			// The Role first, with the version the plan read: a marker a sibling added since makes this a 409
+			// (the next reconcile re-plans) and the sibling's RoleBinding is still there. A binding left behind
+			// by a failure after the Role is gone grants nothing.
+			role := g.role
+			rv := role.ResourceVersion
+			if _, err := uninstallRecorded(ctx, opts.DynClient, roleGVR, "Role", auditrec.ActionRBACDelete, &role, kubecli.UninstallOptions{Preconditions: &metav1.Preconditions{ResourceVersion: &rv}}); err != nil {
+				return fmt.Errorf("removing the dropped credentials Role: %w", err)
+			}
 			live := rbacv1.RoleBinding{ObjectMeta: metav1.ObjectMeta{Name: g.role.Name, Namespace: g.role.Namespace}}
 			switch err := kubecli.Get(ctx, opts.DynClient, roleBindingGVR, &live); {
 			case err == nil:
@@ -187,10 +220,6 @@ func revokeMarkedGrants(ctx context.Context, opts DeployOptions, plan []markedGr
 				}
 			case !apierrors.IsNotFound(err):
 				return fmt.Errorf("reading the dropped credentials rolebinding: %w", err)
-			}
-			role := g.role
-			if _, err := uninstallRecorded(ctx, opts.DynClient, roleGVR, "Role", auditrec.ActionRBACDelete, &role, kubecli.UninstallOptions{}); err != nil {
-				return fmt.Errorf("removing the dropped credentials Role: %w", err)
 			}
 		case dropMarker:
 			if err := dropGrantMarker(ctx, opts.DynClient, g.role.Namespace, g.role.Name, opts.Namespace, opts.DefinitionName); err != nil {

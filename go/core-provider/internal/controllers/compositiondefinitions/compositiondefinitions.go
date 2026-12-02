@@ -1401,6 +1401,7 @@ func (e *external) Observe(ctx context.Context, mg resource.Managed) (reconciler
 		ControllerAuthnURL:             controllerAuthnURL(e.remote, e.targetAuthnURL, AuthnURL, AuthnNamespace),
 		KeepLiveReplicas:               scaleToZeroOptedIn(cr),
 		CredentialGrantNeededElsewhere: e.credentialGrantNeededElsewhere(cr, chartGVK),
+		CredentialGrantCleanupDeferred: e.credentialGrantCleanupDeferred(cr),
 		DefinitionName:                 cr.Name,
 		DryRunServer:                   true,
 	}
@@ -1895,6 +1896,7 @@ func (e *external) Create(ctx context.Context, mg resource.Managed) error {
 		ControllerAuthnURL:             controllerAuthnURL(e.remote, e.targetAuthnURL, AuthnURL, AuthnNamespace),
 		KeepLiveReplicas:               scaleToZeroOptedIn(cr),
 		CredentialGrantNeededElsewhere: e.credentialGrantNeededElsewhere(cr, gvk),
+		CredentialGrantCleanupDeferred: e.credentialGrantCleanupDeferred(cr),
 		DefinitionName:                 cr.Name,
 	}
 
@@ -2483,6 +2485,7 @@ func (e *external) deployController(ctx context.Context, cr *compositiondefiniti
 		ControllerAuthnURL:             controllerAuthnURL(e.remote, e.targetAuthnURL, AuthnURL, AuthnNamespace),
 		KeepLiveReplicas:               scaleToZeroOptedIn(cr),
 		CredentialGrantNeededElsewhere: e.credentialGrantNeededElsewhere(cr, gvk),
+		CredentialGrantCleanupDeferred: e.credentialGrantCleanupDeferred(cr),
 		DefinitionName:                 cr.Name,
 	}
 

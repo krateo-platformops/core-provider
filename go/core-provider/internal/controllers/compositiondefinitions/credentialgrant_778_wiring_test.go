@@ -2,6 +2,7 @@ package compositiondefinitions
 
 import (
 	"context"
+	"errors"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -15,6 +16,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	dynamicfake "k8s.io/client-go/dynamic/fake"
+	"k8s.io/client-go/tools/events"
 )
 
 // #778: every DeployOptions and UndeployOptions this package builds names the definition, so the grant it
@@ -95,4 +97,21 @@ func TestCredentialGrantNeededElsewhereAnswersForTheNamedSecret(t *testing.T) {
 	if got, err := needed(context.Background(), "creds", "another"); err != nil || got {
 		t.Fatalf("control: a Secret no sibling names was counted as needed (got=%v err=%v)", got, err)
 	}
+}
+
+// A deferred cleanup is a Warning Event on the definition, with its own reason (not a condition reason).
+func TestCredentialGrantCleanupDeferredEmitsAWarningEvent(t *testing.T) {
+	cr := ownerCD("tenant-a", "fw", 0)
+	rec := events.NewFakeRecorder(4)
+	(&external{rec: rec}).credentialGrantCleanupDeferred(&cr)("listing the Roles marked for this definition", errors.New("apiserver unavailable"))
+	if len(rec.Events) != 1 {
+		t.Fatalf("got %d events, want 1", len(rec.Events))
+	}
+	got := <-rec.Events
+	for _, want := range []string{"Warning", "CredentialGrantCleanupDeferred", "listing the Roles marked for this definition", "apiserver unavailable"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("the event %q does not contain %q", got, want)
+		}
+	}
+	(&external{}).credentialGrantCleanupDeferred(&cr)("x", errors.New("y")) // no recorder: no panic
 }
