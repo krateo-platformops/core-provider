@@ -15,11 +15,13 @@ type spokeCall struct {
 }
 
 // spokeCalls is the enumeration. It is maintained by hand, so it is the WEAKER half of the guard: the
-// envtests next to the compositionmirror and the remote seed run the real code against a real apiserver
-// as an identity bound to the documented role; this table covers the calls those do not run (Deploy,
-// Undeploy, the chart-inspector projection, the CRD prune and the admission policies), and only proves
-// that the role NAMES the verb, not that the code sends it. Kubernetes objects applied through
-// kubecli.Apply are Get then Create or Update; kubecli.Uninstall is Get then Delete
+// envtests next to the compositionmirror and in the deploy package run the real code against a real
+// apiserver as an identity bound to the documented role (the mirror, the remote seed and teardown, the
+// projections, Deploy, Lookup, Undeploy, the CRD create and version add, the prune's storedVersions write,
+// ProjectChartInspector, both admission policies). This table also names the calls those do not reach
+// (the authn mapping, the leaked-controller scan, the dangling-binding sweep, the composition version
+// migration) and only proves that the role NAMES each verb, not that the code sends it. Kubernetes objects
+// applied through kubecli.Apply are Get then Create or Update; kubecli.Uninstall is Get then Delete
 // (plumbing kubeutil/objectclient).
 var spokeCalls = []spokeCall{
 	// composition.krateo.io: the mirror, the migration and the instance teardown.
@@ -90,15 +92,11 @@ var spokeCalls = []spokeCall{
 	{"rbac.authorization.k8s.io", "rolebindings", "list", "deploy/danglingrbac.go"},
 	{"rbac.authorization.k8s.io", "rolebindings", "update", "deploy/deploy.go installRBACResources (Apply)"},
 	{"rbac.authorization.k8s.io", "rolebindings", "delete", "deploy/deploy.go uninstallRBACResources; danglingrbac.go"},
-	{"rbac.authorization.k8s.io", "rolebindings", "bind", "Kubernetes privilege-escalation prevention"},
-	{"rbac.authorization.k8s.io", "rolebindings", "escalate", "Kubernetes privilege-escalation prevention"},
 	{"rbac.authorization.k8s.io", "clusterrolebindings", "create", "deploy/deploy.go installRBACResources; chartinspector.go"},
 	{"rbac.authorization.k8s.io", "clusterrolebindings", "get", "deploy/deploy.go lookupRBACResources"},
 	{"rbac.authorization.k8s.io", "clusterrolebindings", "list", "deploy/danglingrbac.go"},
 	{"rbac.authorization.k8s.io", "clusterrolebindings", "update", "deploy/deploy.go installRBACResources (Apply)"},
 	{"rbac.authorization.k8s.io", "clusterrolebindings", "delete", "deploy/deploy.go uninstallRBACResources; danglingrbac.go; chartinspector.go"},
-	{"rbac.authorization.k8s.io", "clusterrolebindings", "bind", "Kubernetes privilege-escalation prevention"},
-	{"rbac.authorization.k8s.io", "clusterrolebindings", "escalate", "Kubernetes privilege-escalation prevention"},
 	// The composition-version MutatingAdmissionPolicy and its binding.
 	{"admissionregistration.k8s.io", "mutatingadmissionpolicies", "create", "policy/policy.go EnsureCompositionVersionPolicy"},
 	{"admissionregistration.k8s.io", "mutatingadmissionpolicies", "get", "policy/policy.go upgradeLegacyPolicy"},

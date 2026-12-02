@@ -10,11 +10,14 @@
 #
 # This file is held to the code by tests (internal/tools/spokerbac and the envtests that import
 # it). The compositionmirror (create, update, status read-back, garbage collection, teardown), the remote
-# seed and teardown, and the credential and pull-secret projections run against a real apiserver as an
-# identity bound to this very role; removing a verb those paths use makes the path fail. The remaining
-# calls (Deploy, Undeploy, the chart-inspector projection, the CRD prune, the admission policies) are
-# listed in a table that must match this file verb for verb, which is a weaker check: it is kept by
-# hand. A new spoke call this role does not grant should fail a test, not an acceptance run.
+# seed and teardown, the credential and pull-secret projections, Deploy/Lookup/Undeploy (the controller
+# workload and its RBAC, from the shipped templates), the generated CRD and its version add, the CRD
+# prune's storedVersions write, the chart-inspector projection and the two admission policies run against
+# a real apiserver as an identity bound to this very role; removing a verb those paths use makes the path
+# fail. The few calls those do not reach (authn mapping, the leaked-controller scan, the dangling-binding
+# sweep, the composition version migration) are listed in a table that must match this file verb for
+# verb, which is a weaker check kept by hand. A new spoke call this role does not grant should fail a
+# test, not an acceptance run.
 #
 # Note the `bind` and `escalate` verbs on rbac.authorization.k8s.io: the Roles/ClusterRoles
 # this identity creates carry permissions derived from each chart, and Kubernetes
@@ -101,8 +104,7 @@ rules:
       - pods
     verbs:
       - list
-  # RBAC the controller runs as. bind + escalate are required because the granted
-  # permissions are chart-derived and may exceed this identity's own permissions.
+  # RBAC the controller runs as.
   - apiGroups:
       - rbac.authorization.k8s.io
     resources:
@@ -116,6 +118,15 @@ rules:
       - list
       - update
       - delete
+  # bind + escalate, on the ROLES (the verbs are checked against the role being created or bound, not
+  # against the bindings): they are required because the permissions granted are chart-derived and
+  # may exceed this identity's own.
+  - apiGroups:
+      - rbac.authorization.k8s.io
+    resources:
+      - roles
+      - clusterroles
+    verbs:
       - bind
       - escalate
   # The composition-version policy core-provider projects onto the target. core-provider
