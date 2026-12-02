@@ -1983,7 +1983,7 @@
         "kind": "steady",
         "detail": "the healthy end state"
       },
-      "sinceVersion": "unreleased",
+      "sinceVersion": "2.13.157",
       "action": "",
       "detailFields": [],
       "cases": [
@@ -1994,7 +1994,7 @@
             "kind": "steady",
             "detail": "the healthy end state"
           },
-          "sinceVersion": "unreleased",
+          "sinceVersion": "2.13.157",
           "action": "",
           "detailFields": []
         }
@@ -2012,7 +2012,7 @@
         "kind": "indefinite",
         "detail": "until the policy type-checks; recomputed on every Observe"
       },
-      "sinceVersion": "unreleased",
+      "sinceVersion": "2.13.157",
       "action": "Report it to the maintainers with the message: the policy is generated, not hand-written. As a stopgap set compositionTypePolicy.actions to Warn.",
       "actors": [
         "admin",
@@ -2027,7 +2027,7 @@
             "kind": "indefinite",
             "detail": "until the policy type-checks; recomputed on every Observe"
           },
-          "sinceVersion": "unreleased",
+          "sinceVersion": "2.13.157",
           "action": "Report it to the maintainers with the message: the policy is generated, not hand-written. As a stopgap set compositionTypePolicy.actions to Warn.",
           "actors": [
             "admin",
@@ -2049,7 +2049,7 @@
         "kind": "next pass",
         "detail": "the next pass writes the policy; the apiserver type-checks it shortly after"
       },
-      "sinceVersion": "unreleased",
+      "sinceVersion": "2.13.157",
       "action": "Wait: it clears on the next pass. If it lasts, the sync error says why.",
       "detailFields": [],
       "cases": [
@@ -2060,7 +2060,7 @@
             "kind": "next pass",
             "detail": "the next pass writes the policy; the apiserver type-checks it shortly after"
           },
-          "sinceVersion": "unreleased",
+          "sinceVersion": "2.13.157",
           "action": "Wait: it clears on the next pass. If it lasts, the sync error says why.",
           "detailFields": []
         }
