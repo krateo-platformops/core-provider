@@ -504,15 +504,15 @@ var (
 	NumberOrStringPolicyChecked = on(TypeNumberOrStringPolicyChecked, "Checked", metav1.ConditionTrue, WriterCoreProvider,
 		"the admission policy for the schema's number|string fields exists, is current, and the apiserver's type check reported nothing; or the schema has none now",
 		Clearance{Steady, "the healthy end state"},
-		Doc{Since: Unreleased})
+		Doc{Since: "2.13.157"})
 	NumberOrStringPolicyTypeCheckFailed = on(TypeNumberOrStringPolicyChecked, "TypeCheckFailed", metav1.ConditionFalse, WriterCoreProvider,
 		"the apiserver's type checker reported a problem in the number|string admission policy; with failurePolicy Fail it may refuse writes of the kind; the message gives the policy and the warnings (recomputed on every Observe)",
 		Clearance{Indefinite, "until the policy type-checks; recomputed on every Observe"},
-		Doc{Since: Unreleased, Action: "Report it to the maintainers with the message: the policy is generated, not hand-written. As a stopgap set compositionTypePolicy.actions to Warn.", Actors: []Actor{ActorAdmin, ActorMaintainers}})
+		Doc{Since: "2.13.157", Action: "Report it to the maintainers with the message: the policy is generated, not hand-written. As a stopgap set compositionTypePolicy.actions to Warn.", Actors: []Actor{ActorAdmin, ActorMaintainers}})
 	NumberOrStringPolicyNotChecked = on(TypeNumberOrStringPolicyChecked, "NotChecked", metav1.ConditionUnknown, WriterCoreProvider,
 		"the schema has number|string fields and the policy is missing or stale, or the apiserver has not type-checked it yet; it is written on the next Update",
 		Clearance{NextPass, "the next pass writes the policy; the apiserver type-checks it shortly after"},
-		Doc{Since: Unreleased, Action: "Wait: it clears on the next pass. If it lasts, the sync error says why."})
+		Doc{Since: "2.13.157", Action: "Wait: it clears on the next pass. If it lasts, the sync error says why."})
 
 	MigratedValuesAllValid = on(TypeMigratedValuesValid, "AllValid", metav1.ConditionTrue, WriterCoreProvider,
 		"every instance on the served version satisfies its schema and CEL rules, judged as an update that keeps its values without ratcheting, after the last migration; nothing reopens this until the next migration",
