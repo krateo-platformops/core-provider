@@ -451,6 +451,15 @@ func (c *connector) Connect(ctx context.Context, mg resource.Managed) (reconcile
 		// own namespace.
 		tc, err := clusterkube.Remote(ctx, c.kube, cr.Namespace, cr.Spec.Deploy)
 		if err != nil {
+			// #779: a definition being deleted whose target cannot be resolved (the KubernetesTarget or
+			// its kubeconfig Secret is gone or unreadable) is held, or released under
+			// core.krateo.io/abandon-remote-seed, by remoteDeleteGate in Observe. An error here would
+			// make the runtime report Deleting for ever with no override.
+			if meta.WasDeleted(cr) {
+				ext.remote = true
+				ext.targetErr = err
+				return ext, nil
+			}
 			return nil, err
 		}
 		ext.kube = tc.Kube
@@ -510,6 +519,10 @@ type external struct {
 	// teardownRemoteSeedIfNeeded. Production leaves it zero (every field then defaults to the real step).
 	remoteHooks remoteSeedHooks
 
+	// targetErr is why Connect could not build the target's clients for a remote definition being
+	// deleted (#779); remoteDeleteGate reads it. Nil otherwise.
+	targetErr error
+
 	leases  *leaseClock
 	requeue *memberRequeue
 	// leaseTimings: see Options.LeaseTimings. A controller leaving a pool is waited for by them.
@@ -532,7 +545,9 @@ func (e *external) setTargetStatus(cr *compositiondefinitionsv1alpha1.Compositio
 	}
 
 	ts := &compositiondefinitionsv1alpha1.TargetStatus{Mode: string(mode)}
-	if v, err := e.client.Discovery().ServerVersion(); err == nil {
+	if e.client == nil { // Connect could not resolve the target (#779)
+		ts.ConnectionStatus = "Down"
+	} else if v, err := e.client.Discovery().ServerVersion(); err == nil {
 		ts.ConnectionStatus = "Healthy"
 		ts.Version = v.GitVersion
 	} else {
@@ -1032,6 +1047,12 @@ func (e *external) Observe(ctx context.Context, mg resource.Managed) (reconciler
 	//
 	seedReadyIfAbsent(cr)
 
+	// #779: a remote definition being deleted whose target cannot be identified is held, or released
+	// under core.krateo.io/abandon-remote-seed, before any teardown step reaches the target.
+	if proceed, obs, err := e.remoteDeleteGate(ctx, cr); !proceed {
+		return obs, err
+	}
+
 	// Every chart-read failure below answers from status instead of returning bare, so an
 	// unresolved create handshake can still be resolved by the runtime (#235). See
 	// observeWithoutChart.
@@ -1401,6 +1422,8 @@ func (e *external) Observe(ctx context.Context, mg resource.Managed) (reconciler
 		ControllerAuthnURL:             controllerAuthnURL(e.remote, e.targetAuthnURL, AuthnURL, AuthnNamespace),
 		KeepLiveReplicas:               scaleToZeroOptedIn(cr),
 		CredentialGrantNeededElsewhere: e.credentialGrantNeededElsewhere(cr, chartGVK),
+		CredentialGrantCleanupDeferred: e.credentialGrantCleanupDeferred(cr),
+		DefinitionName:                 cr.Name,
 		DryRunServer:                   true,
 	}
 	if perr := e.planApiRef(ctx, cr, gvr, &opts); perr != nil {
@@ -1894,6 +1917,8 @@ func (e *external) Create(ctx context.Context, mg resource.Managed) error {
 		ControllerAuthnURL:             controllerAuthnURL(e.remote, e.targetAuthnURL, AuthnURL, AuthnNamespace),
 		KeepLiveReplicas:               scaleToZeroOptedIn(cr),
 		CredentialGrantNeededElsewhere: e.credentialGrantNeededElsewhere(cr, gvk),
+		CredentialGrantCleanupDeferred: e.credentialGrantCleanupDeferred(cr),
+		DefinitionName:                 cr.Name,
 	}
 
 	if perr := e.planApiRef(ctx, cr, gvr, &opts); perr != nil {
@@ -2037,6 +2062,8 @@ type remoteSeedHooks struct {
 	deletePullSecret  func(ctx context.Context, spoke dynamic.Interface, cdNamespace, cdName string, chart *compositiondefinitionsv1alpha1.ChartInfo) error
 	ensureTargetGuard func(ctx context.Context, hub client.Client, namespace, targetName string) error
 	teardownSeed      func(ctx context.Context, kube client.Client, dyn dynamic.Interface, namespace, cdName string) error
+	// targetID identifies the target for remoteDeleteGate (#779); nil is deploy.TargetClusterID.
+	targetID func(ctx context.Context, dyn dynamic.Interface) (string, error)
 }
 
 func (h remoteSeedHooks) hubIDOf(ctx context.Context, hub client.Reader) (string, error) {
@@ -2481,6 +2508,8 @@ func (e *external) deployController(ctx context.Context, cr *compositiondefiniti
 		ControllerAuthnURL:             controllerAuthnURL(e.remote, e.targetAuthnURL, AuthnURL, AuthnNamespace),
 		KeepLiveReplicas:               scaleToZeroOptedIn(cr),
 		CredentialGrantNeededElsewhere: e.credentialGrantNeededElsewhere(cr, gvk),
+		CredentialGrantCleanupDeferred: e.credentialGrantCleanupDeferred(cr),
+		DefinitionName:                 cr.Name,
 	}
 
 	if perr := e.planApiRef(ctx, cr, gvr, &opts); perr != nil {
@@ -2881,6 +2910,7 @@ func (e *external) Delete(ctx context.Context, mg resource.Managed) error {
 				KubeClient:             e.kube,
 				GVR:                    oldVerGVR,
 				Namespace:              cr.Namespace,
+				DefinitionName:         cr.Name,
 				ControllerNamespace:    controllerNamespace(cr),
 				SkipCRD:                true,
 				DynamicClient:          e.dynamic,
@@ -2920,6 +2950,7 @@ func (e *external) Delete(ctx context.Context, mg resource.Managed) error {
 			KubeClient:             e.kube,
 			GVR:                    gvr,
 			Namespace:              cr.Namespace,
+			DefinitionName:         cr.Name,
 			ControllerNamespace:    controllerNamespace(cr),
 			SkipCRD:                skipCRD,
 			DynamicClient:          e.dynamic,

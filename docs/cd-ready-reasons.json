@@ -135,7 +135,7 @@
       "cases": [
         {
           "writer": "core-provider",
-          "meaning": "Observe: the chart cannot be read (a non-retryable failure at once: 401, 403, 404, an invalid chart, anything unclassified; a retryable one, a timeout, connection reset or refused, DNS temporary failure, registry 5xx or 429, only after 3 in a row or 2 minutes since the first, while Ready keeps its value, #773), the controller has 0 replicas without opting into scale-to-zero, the controller Deployment gave up its rollout (ProgressDeadlineExceeded) or lost availability after a completed one, a pool member's controller is not running in its pool (its ownership Lease not held by the pool for G or more, #653), or adding the served version is refused (a held version, no room); the message says which, and for lost availability ends with the first not-ready pod's cause, e.g. \"; pod <name>: restarting (last exit: Error)\" (#559)",
+          "meaning": "Observe: the chart cannot be read (a non-retryable failure at once: 401, 403, 404, an invalid chart, anything unclassified; a retryable one, a timeout, connection reset or refused, DNS temporary failure, registry or plain-https chart repo 5xx or 429, only after 3 in a row or 2 minutes since the first, while Ready keeps its value, #773), the controller has 0 replicas without opting into scale-to-zero, the controller Deployment gave up its rollout (ProgressDeadlineExceeded) or lost availability after a completed one, a pool member's controller is not running in its pool (its ownership Lease not held by the pool for G or more, #653), or adding the served version is refused (a held version, no room); the message says which, and for lost availability ends with the first not-ready pod's cause, e.g. \"; pod <name>: restarting (last exit: Error)\" (#559)",
           "clearance": {
             "kind": "indefinite",
             "detail": "until the cause the message names is fixed"
@@ -339,6 +339,41 @@
           },
           "sinceVersion": "2.0.0",
           "action": "Wait: it clears when the deletion completes.",
+          "detailFields": []
+        }
+      ]
+    },
+    {
+      "condition": "Ready",
+      "reason": "TeardownAwaitingDecision",
+      "status": "False",
+      "verdict": "failed",
+      "writers": [
+        "core-provider"
+      ],
+      "clearance": {
+        "kind": "indefinite",
+        "detail": "until the target is reachable again, or an admin annotates the definition core.krateo.io/abandon-remote-seed with a reason"
+      },
+      "sinceVersion": "2.13.158",
+      "action": "Bring the target back. If it is gone for good, an admin can release the blueprint by recording a reason for leaving the target as it is: nothing on it is deleted. The message says how.",
+      "actors": [
+        "admin"
+      ],
+      "detailFields": [],
+      "cases": [
+        {
+          "writer": "core-provider",
+          "meaning": "Observe, only on a definition being deleted (metadata.deletionTimestamp set): its remote target cannot be reached, identified, or its credentials read (the KubernetesTarget or its kubeconfig Secret is gone or unreadable, or the read of the target's kube-system Namespace failed), so the teardown cannot tell what on the target is safe to delete and deletes nothing; the finalizer is held and the message names the cause. Terminal until a human acts: it clears by itself only if the target becomes reachable, and otherwise only when the definition is annotated core.krateo.io/abandon-remote-seed with a non-empty reason, which releases the finalizer and deletes nothing on the target (an empty value does not count; if the target is reachable the annotation has no effect and the ownership-checked teardown runs) (#779)",
+          "clearance": {
+            "kind": "indefinite",
+            "detail": "until the target is reachable again, or an admin annotates the definition core.krateo.io/abandon-remote-seed with a reason"
+          },
+          "sinceVersion": "2.13.158",
+          "action": "Bring the target back. If it is gone for good, an admin can release the blueprint by recording a reason for leaving the target as it is: nothing on it is deleted. The message says how.",
+          "actors": [
+            "admin"
+          ],
           "detailFields": []
         }
       ]

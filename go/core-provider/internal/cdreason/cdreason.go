@@ -58,6 +58,14 @@ const (
 	// (the CRD version, the controller Deployment and its selector label, the controller Service)
 	// would be refused by the API server or silently truncated (#588). A config error in the chart.
 	ReasonDerivedNameTooLong = "DerivedNameTooLong"
+	// TeardownAwaitingDecision: a remote definition is being deleted and its target cannot be reached
+	// or identified, so the teardown cannot tell what is safe to delete there (#779).
+	ReasonTeardownAwaitingDecision = "TeardownAwaitingDecision"
+
+	// AbandonRemoteSeedAnnotation on a remote CompositionDefinition being deleted releases its
+	// finalizer without reaching the target; the value is the operator's reason, required and
+	// non-empty (#779). Nothing is deleted on the target.
+	AbandonRemoteSeedAnnotation = "core.krateo.io/abandon-remote-seed"
 )
 
 // Writer is who writes a reason on a CompositionDefinition.
@@ -307,7 +315,7 @@ var (
 		Clearance{Indefinite, "until the CRD is Established and the controller Deployment has rolled out; no deadline of its own"},
 		Doc{Since: "2.0.0", Action: "Wait: it clears when the CRD is established and the controller has rolled out."})
 	Unavailable = ready(rtv1.ReasonUnavailable, metav1.ConditionFalse, WriterCoreProvider, Failed,
-		"Observe: the chart cannot be read (a non-retryable failure at once: 401, 403, 404, an invalid chart, anything unclassified; a retryable one, a timeout, connection reset or refused, DNS temporary failure, registry 5xx or 429, only after 3 in a row or 2 minutes since the first, while Ready keeps its value, #773), the controller has 0 replicas without opting into scale-to-zero, the controller Deployment gave up its rollout (ProgressDeadlineExceeded) or lost availability after a completed one, a pool member's controller is not running in its pool (its ownership Lease not held by the pool for G or more, #653), or adding the served version is refused (a held version, no room); the message says which, and for lost availability ends with the first not-ready pod's cause, e.g. \"; pod <name>: restarting (last exit: Error)\" (#559)",
+		"Observe: the chart cannot be read (a non-retryable failure at once: 401, 403, 404, an invalid chart, anything unclassified; a retryable one, a timeout, connection reset or refused, DNS temporary failure, registry or plain-https chart repo 5xx or 429, only after 3 in a row or 2 minutes since the first, while Ready keeps its value, #773), the controller has 0 replicas without opting into scale-to-zero, the controller Deployment gave up its rollout (ProgressDeadlineExceeded) or lost availability after a completed one, a pool member's controller is not running in its pool (its ownership Lease not held by the pool for G or more, #653), or adding the served version is refused (a held version, no room); the message says which, and for lost availability ends with the first not-ready pod's cause, e.g. \"; pod <name>: restarting (last exit: Error)\" (#559)",
 		Clearance{Indefinite, "until the cause the message names is fixed"},
 		Doc{Since: "2.0.0", Action: "Fix what the message names: the chart, the controller's replicas or rollout, or the served version that cannot be added.", Actors: []Actor{ActorAdmin, ActorMaintainers}})
 	RemoteChartUnreachable = ready(ReasonRemoteChartUnreachable, metav1.ConditionFalse, WriterCoreProvider, Failed,
@@ -330,6 +338,10 @@ var (
 		"Delete: the definition is being deleted",
 		Clearance{Indefinite, "until the deletion completes"},
 		Doc{Since: "2.0.0", Action: "Wait: it clears when the deletion completes."})
+	TeardownAwaitingDecision = ready(ReasonTeardownAwaitingDecision, metav1.ConditionFalse, WriterCoreProvider, Failed,
+		"Observe, only on a definition being deleted (metadata.deletionTimestamp set): its remote target cannot be reached, identified, or its credentials read (the KubernetesTarget or its kubeconfig Secret is gone or unreadable, or the read of the target's kube-system Namespace failed), so the teardown cannot tell what on the target is safe to delete and deletes nothing; the finalizer is held and the message names the cause. Terminal until a human acts: it clears by itself only if the target becomes reachable, and otherwise only when the definition is annotated core.krateo.io/abandon-remote-seed with a non-empty reason, which releases the finalizer and deletes nothing on the target (an empty value does not count; if the target is reachable the annotation has no effect and the ownership-checked teardown runs) (#779)",
+		Clearance{Indefinite, "until the target is reachable again, or an admin annotates the definition core.krateo.io/abandon-remote-seed with a reason"},
+		Doc{Since: "2.13.158", Action: "Bring the target back. If it is gone for good, an admin can release the blueprint by recording a reason for leaving the target as it is: nothing on it is deleted. The message says how.", Actors: []Actor{ActorAdmin}})
 )
 
 // The condition types a CompositionDefinition carries besides Ready and Synced (#568 child 5). The
@@ -662,7 +674,7 @@ func on(condType rtv1.ConditionType, reason rtv1.ConditionReason, status metav1.
 // a fixed order.
 func Table() []Reason {
 	return append([]Reason{
-		Available, ScaledToZero, Creating, Unavailable, RemoteChartUnreachable, SchemaDefaultContradiction, ValuesSchemaMissing, DerivedNameTooLong, Deleting,
+		Available, ScaledToZero, Creating, Unavailable, RemoteChartUnreachable, SchemaDefaultContradiction, ValuesSchemaMissing, DerivedNameTooLong, Deleting, TeardownAwaitingDecision,
 		runtimeNotObserved, runtimeCreating, runtimeDeleting, runtimeCreateWithheld, runtimeUpdateWithheld,
 		runtimeSyncedSuccess, runtimeSyncedError, runtimeSyncedPaused, runtimeSyncedPolicyInvalid, runtimeSyncedDeletionPolicyInvalid,
 	}, nonReady()...)

@@ -44,7 +44,7 @@ func grantsPresent(t *testing.T, dyn *dynamicfake.FakeDynamicClient) (role, bind
 // deployWith is a real (not dry-run) Deploy, which is the one that writes and deletes. Nothing here runs the
 // Deployment's rollout, which a real Deploy then waits for, so the wait is cut short: every write and delete
 // under test happens before it. The digest comes from the dry run, which is computed by the same code.
-func deployWith(t *testing.T, root string, dyn *dynamicfake.FakeDynamicClient, needed func(context.Context) (bool, error)) string {
+func deployWith(t *testing.T, root string, dyn *dynamicfake.FakeDynamicClient, needed func(context.Context, string, string) (bool, error)) string {
 	t.Helper()
 	o := contractDeployOptions(root, dyn)
 	o.Spec = revokeSpec()
@@ -91,7 +91,7 @@ func setAnnotation(t *testing.T, dyn *dynamicfake.FakeDynamicClient, ann map[str
 	}
 }
 
-func never(context.Context) (bool, error) { return false, nil }
+func never(context.Context, string, string) (bool, error) { return false, nil }
 
 func TestRevokingTheOptInRemovesTheGrant(t *testing.T) {
 	root := mountShipped(t, nil)
@@ -153,7 +153,7 @@ func TestRevokingForOneDefinitionKeepsTheGrantASiblingNeeds(t *testing.T) {
 	deployWith(t, root, dyn, never)
 
 	// tenant-b is the sibling on the same Secret: still allowed.
-	siblingNeeds := func(ctx context.Context) (bool, error) {
+	siblingNeeds := func(ctx context.Context, _, _ string) (bool, error) {
 		return SiblingNeedsCredentialGrant(ctx, dyn, revokeSpec(), "tenant-b", "creds", "ghcr-pull"), nil
 	}
 	// Revoke tenant-a only (the annotation now lists tenant-b alone).
@@ -206,9 +206,9 @@ func TestAnUnreadableSecretDoesNotRevokeTheGrant(t *testing.T) {
 
 // Without an answer about siblings (nil, or an error) nothing is deleted: cannot determine is not "no".
 func TestNoAnswerAboutSiblingsRevokesNothing(t *testing.T) {
-	for name, needed := range map[string]func(context.Context) (bool, error){
+	for name, needed := range map[string]func(context.Context, string, string) (bool, error){
 		"nil":   nil,
-		"error": func(context.Context) (bool, error) { return false, errors.New("listing failed") },
+		"error": func(context.Context, string, string) (bool, error) { return false, errors.New("listing failed") },
 	} {
 		t.Run(name, func(t *testing.T) {
 			root := mountShipped(t, nil)
@@ -256,7 +256,7 @@ func TestAFailedSiblingListSkipsTheRevokeAndDeployContinues(t *testing.T) {
 	dyn := contractCluster(hubPullSecret("creds", "ghcr-pull", map[string]any{pullsecret.AllowedNamespacesAnnotation: "tenant-a"}))
 	deployWith(t, root, dyn, never)
 	setAnnotation(t, dyn, nil)
-	failing := func(context.Context) (bool, error) { return false, errors.New("listing failed") }
+	failing := func(context.Context, string, string) (bool, error) { return false, errors.New("listing failed") }
 
 	o := contractDeployOptions(root, dyn)
 	o.Spec = revokeSpec()

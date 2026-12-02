@@ -97,11 +97,8 @@ func ProjectChartInspector(ctx context.Context, mgmt client.Client, spoke client
 		return fmt.Errorf("projecting the chart-inspector needs the hub's id")
 	}
 	// target namespace on the spoke (the chart-inspector Service DNS lives in it).
-	ns := &corev1.Namespace{
-		TypeMeta:   metav1.TypeMeta{APIVersion: "v1", Kind: "Namespace"},
-		ObjectMeta: metav1.ObjectMeta{Name: coords.Namespace},
-	}
-	if _, err := kubecli.Apply(ctx, spokeDynamic, namespaceGVR, ns, kubecli.ApplyOptions{}); err != nil {
+	// Created when absent (labelled like the rest of the projection), never modified when present (#768).
+	if err := ensureNamespace(ctx, spokeDynamic, coords.Namespace, map[string]string{SeededByHubLabel: hubID}); err != nil {
 		return fmt.Errorf("ensuring chart-inspector namespace %q on target: %w", coords.Namespace, err)
 	}
 
@@ -371,7 +368,7 @@ func DeleteProjectedChartInspector(ctx context.Context, spoke client.Client, coo
 		}
 		err := spoke.Delete(ctx, obj, opts...)
 		if gvr, ok := rbacGVR[what]; ok {
-			auditrec.RecordDeleteSent(ctx, auditrec.ActionRBACDelete, auditrec.Target{GVR: gvr, Kind: what, Namespace: obj.GetNamespace(), Name: obj.GetName(), Namespaces: auditrec.LabelsFromClient(spoke)}, string(obj.GetUID()), err)
+			auditrec.RecordDeleteSent(ctx, auditrec.ActionRBACDelete, auditrec.Target{GVR: gvr, Kind: what, Namespace: obj.GetNamespace(), Name: obj.GetName(), Namespaces: auditrec.LabelsFromClient(spoke)}, string(live.GetUID()), err)
 		}
 		if apierrors.IsConflict(err) {
 			seedLog(ctx).Info("not deleting an object on the target that was replaced while tearing down", "kind", what, "namespace", obj.GetNamespace(), "name", obj.GetName())

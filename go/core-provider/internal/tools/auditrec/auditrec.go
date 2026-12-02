@@ -47,6 +47,10 @@ const (
 	ActionCompositionMirror    = "composition.mirror"
 	ActionCompositionHubDelete = "composition.hub.delete"
 	ActionCompositionMigrate   = "composition.migrate"
+	// composition.remote.abandon: a remote CompositionDefinition's finalizer released under
+	// core.krateo.io/abandon-remote-seed without reaching its target (#779). The object is the
+	// definition; nothing on the target is written.
+	ActionRemoteSeedAbandon = "composition.remote.abandon"
 )
 
 // MetricExcluded counts the writes core-provider sent that get no record, by reason.
@@ -347,4 +351,12 @@ func RecordDeleteSent(ctx context.Context, action string, t Target, uid string, 
 		before.SetUID(types.UID(uid))
 	}
 	RecordDelete(ctx, action, t, objectclient.UninstallResult{Op: objectclient.UninstallDeleted, Before: before}, err)
+}
+
+// RecordAbandon records a definition's finalizer released without its remote teardown (#779): an
+// update of the definition itself, uid its UID. Nothing was written on the target.
+func RecordAbandon(ctx context.Context, action string, t Target, uid string) {
+	if s, ok := scopeFrom(ctx); ok && s.r != nil {
+		s.r.emit(ctx, action, "update", t, identity{uid: uid}, audit.OutcomeSuccess, 0, s.cause)
+	}
 }

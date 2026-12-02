@@ -160,14 +160,9 @@ func SeedRemoteTarget(ctx context.Context, kube client.Client, dyn dynamic.Inter
 		return err
 	}
 
-	// B — target namespace. TypeMeta is set explicitly: kubecli.Apply reads the GVK off the object,
-	// and a struct-literal typed object carries none.
-	ns := &corev1.Namespace{
-		TypeMeta:   metav1.TypeMeta{APIVersion: "v1", Kind: "Namespace"},
-		ObjectMeta: metav1.ObjectMeta{Name: opts.Namespace},
-	}
-	if _, err := kubecli.Apply(ctx, dyn, namespaceGVR, ns, kubecli.ApplyOptions{}); err != nil {
-		return fmt.Errorf("ensuring target namespace %q: %w", opts.Namespace, err)
+	// B — target namespace: created when absent, never modified when present (#768).
+	if err := ensureNamespace(ctx, dyn, opts.Namespace, map[string]string{SeededByHubLabel: opts.HubID}); err != nil {
+		return err
 	}
 
 	// C.1 — the compositiondefinitions CRD, then wait until the API is served.
@@ -229,6 +224,34 @@ func SeedRemoteTarget(ctx context.Context, kube client.Client, dyn dynamic.Inter
 	}
 	if _, err := res.UpdateStatus(ctx, live, metav1.UpdateOptions{}); err != nil {
 		return fmt.Errorf("setting shadow CompositionDefinition status: %w", err)
+	}
+	return nil
+}
+
+// ensureNamespace makes sure a namespace exists on a target. Absent: created with labels (nil for
+// none). Present: not touched at all. kubecli.Apply is a Get followed by a full Update of the object it
+// is given, so applying a bare Namespace over an existing one replaces its metadata and strips the
+// labels and annotations the target's operators put there (Pod Security Admission, GitOps ownership,
+// #768). A failed read is an error, never "absent". A Create that loses a race (AlreadyExists) means
+// it exists. Every writer of a target namespace goes through here.
+func ensureNamespace(ctx context.Context, dyn dynamic.Interface, name string, labels map[string]string) error {
+	res := dyn.Resource(namespaceGVR)
+	_, err := res.Get(ctx, name, metav1.GetOptions{})
+	switch {
+	case err == nil:
+		return nil
+	case !apierrors.IsNotFound(err):
+		return fmt.Errorf("reading target namespace %q: %w", name, err)
+	}
+	ns := &unstructured.Unstructured{}
+	ns.SetAPIVersion("v1")
+	ns.SetKind("Namespace")
+	ns.SetName(name)
+	if len(labels) > 0 {
+		ns.SetLabels(labels)
+	}
+	if _, err := res.Create(ctx, ns, metav1.CreateOptions{}); err != nil && !apierrors.IsAlreadyExists(err) {
+		return fmt.Errorf("creating target namespace %q: %w", name, err)
 	}
 	return nil
 }
