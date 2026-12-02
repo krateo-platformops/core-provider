@@ -3,6 +3,7 @@ package generation
 import (
 	"encoding/json"
 	"fmt"
+	"math"
 	"sort"
 	"strconv"
 	"strings"
@@ -33,15 +34,25 @@ type PathSeg struct {
 	Name string // SegProp only
 }
 
-// NumberOrStringPath addresses a number|string field from the composition's root: the first step is
-// always the property "spec".
-type NumberOrStringPath []PathSeg
+// NumberOrStringPath addresses an untyped union field from the composition's root: the first step is
+// always the property "spec". Types is the set of kinds the chart's schema authored for it, in
+// canonical order (see unionTypeOrder): the admission policy admits exactly those. The name is from
+// #776, where the only union was number|string; since #784 a type array such as ["string","number",
+// "boolean"] is the same mechanism with another set.
+type NumberOrStringPath struct {
+	Segs  []PathSeg
+	Types []string
+}
+
+func (p NumberOrStringPath) with(s PathSeg) NumberOrStringPath {
+	return NumberOrStringPath{Segs: append(append([]PathSeg{}, p.Segs...), s)}
+}
 
 // Display is the path as a reader writes it: spec.defaultAlerts.alerts[].threshold ("[]" is an
 // array's elements, ".*" a map's values).
 func (p NumberOrStringPath) Display() string {
 	var b strings.Builder
-	for i, s := range p {
+	for i, s := range p.Segs {
 		switch s.Kind {
 		case SegProp:
 			if i > 0 {
@@ -87,29 +98,28 @@ func NumberOrStringPaths(specSchema []byte) (paths []NumberOrStringPath, skipped
 			walk(target, at, next)
 			return
 		}
-		for _, key := range []string{"oneOf", "anyOf"} {
-			if raw, ok := node[key]; ok && isNumberOrStringUnion(raw) {
-				d := at.Display()
-				if seen[d] {
-					return
-				}
-				seen[d] = true
-				paths = append(paths, at)
+		if types, ok := authoredUnionTypes(node); ok {
+			d := at.Display()
+			if seen[d] {
 				return
 			}
+			seen[d] = true
+			at.Types = types
+			paths = append(paths, at)
+			return
 		}
 		if props, ok := node["properties"].(map[string]any); ok {
 			for name, c := range props {
 				if cm, ok := c.(map[string]any); ok {
-					walk(cm, append(append(NumberOrStringPath{}, at...), PathSeg{Kind: SegProp, Name: name}), refs)
+					walk(cm, at.with(PathSeg{Kind: SegProp, Name: name}), refs)
 				}
 			}
 		}
 		if items, ok := node["items"].(map[string]any); ok {
-			walk(items, append(append(NumberOrStringPath{}, at...), PathSeg{Kind: SegItems}), refs)
+			walk(items, at.with(PathSeg{Kind: SegItems}), refs)
 		}
 		if ap, ok := node["additionalProperties"].(map[string]any); ok {
-			walk(ap, append(append(NumberOrStringPath{}, at...), PathSeg{Kind: SegValues}), refs)
+			walk(ap, at.with(PathSeg{Kind: SegValues}), refs)
 		}
 		if all, ok := node["allOf"].([]any); ok {
 			for _, m := range all {
@@ -136,7 +146,7 @@ func NumberOrStringPaths(specSchema []byte) (paths []NumberOrStringPath, skipped
 			}
 		}
 	}
-	walk(root, NumberOrStringPath{{Kind: SegProp, Name: "spec"}}, map[string]bool{})
+	walk(root, NumberOrStringPath{Segs: []PathSeg{{Kind: SegProp, Name: "spec"}}}, map[string]bool{})
 	sort.Slice(paths, func(i, j int) bool { return paths[i].Display() < paths[j].Display() })
 	sort.Strings(skipped)
 	return paths, skipped
@@ -182,23 +192,183 @@ func resolveRef(root map[string]any, ref string) map[string]any {
 	return out
 }
 
-// isNumberOrStringAuthored reports whether an authored schema node is a number|string union.
+// isNumberOrStringAuthored reports whether an authored schema node is an untyped union: a number|string
+// oneOf/anyOf, or a type array (#784).
 func isNumberOrStringAuthored(node map[string]any) bool {
+	_, ok := authoredUnionTypes(node)
+	return ok
+}
+
+// unionTypeOrder is the canonical order of the kinds a union may name. The policy's expression and
+// message follow it, so one authored set is one policy whatever order the chart wrote it in.
+var unionTypeOrder = []string{"number", "integer", "string", "boolean", "null", "object", "array"}
+
+// authoredUnionTypes is THE predicate for an untyped union, used by the normalizer (which untypes the
+// field), the path walk (which names it for the policy) and the defaults check. It returns the kinds the
+// node authored, in canonical order: {number, string} for a number|string oneOf/anyOf, the members of
+// a `type` array otherwise (typeArrayUnion).
+func authoredUnionTypes(node map[string]any) ([]string, bool) {
 	for _, key := range []string{"oneOf", "anyOf"} {
 		if raw, ok := node[key]; ok && isNumberOrStringUnion(raw) {
+			return []string{"number", "string"}, true
+		}
+	}
+	return typeArrayUnion(node)
+}
+
+// typeArrayUnion reports whether node's `type` is a JSON array that crdgen cannot carry: two or more
+// distinct kinds besides null, not exactly {integer, string} (crdgen's native int-or-string, null or
+// not). Such an array is narrowed by crdgen to its first member. It returns the kinds in canonical
+// order, null included when authored. A node that has structure of its own (properties, items,
+// additionalProperties) is left to crdgen: an untyped node cannot carry them, and a member that is
+// an unknown word is not ours to interpret.
+func typeArrayUnion(node map[string]any) ([]string, bool) {
+	arr, ok := node["type"].([]any)
+	if !ok {
+		return nil, false
+	}
+	for _, k := range []string{"properties", "items", "additionalProperties", "patternProperties"} {
+		if _, has := node[k]; has {
+			return nil, false
+		}
+	}
+	have := map[string]bool{}
+	for _, e := range arr {
+		t, ok := e.(string)
+		if !ok || !containsString(unionTypeOrder, t) {
+			return nil, false
+		}
+		have[t] = true
+	}
+	nonNull := 0
+	for t := range have {
+		if t != "null" {
+			nonNull++
+		}
+	}
+	if nonNull < 2 || (nonNull == 2 && have["integer"] && have["string"]) {
+		return nil, false
+	}
+	var out []string
+	for _, t := range unionTypeOrder {
+		if have[t] {
+			out = append(out, t)
+		}
+	}
+	return out, true
+}
+
+func containsString(l []string, s string) bool {
+	for _, e := range l {
+		if e == s {
 			return true
 		}
 	}
 	return false
 }
 
-// isNumberOrString reports whether a decoded JSON value is a number or a string.
-func isNumberOrString(v any) bool {
-	switch v.(type) {
-	case string, json.Number, float64, float32, int, int32, int64, uint, uint32, uint64:
-		return true
+// matchesUnionTypes reports whether a decoded JSON value is one of the kinds (an integer is a number
+// with no fraction). It is the defaults check's twin of the policy's CEL type list.
+func matchesUnionTypes(v any, types []string) bool {
+	for _, t := range types {
+		switch t {
+		case "null":
+			if v == nil {
+				return true
+			}
+		case "string":
+			if _, ok := v.(string); ok {
+				return true
+			}
+		case "boolean":
+			if _, ok := v.(bool); ok {
+				return true
+			}
+		case "object":
+			if _, ok := v.(map[string]any); ok {
+				return true
+			}
+		case "array":
+			if _, ok := v.([]any); ok {
+				return true
+			}
+		case "number", "integer":
+			f, ok := numberOf(v)
+			if ok && (t == "number" || f == math.Trunc(f)) {
+				return true
+			}
+		}
 	}
 	return false
+}
+
+func numberOf(v any) (float64, bool) {
+	switch n := v.(type) {
+	case json.Number:
+		f, err := n.Float64()
+		return f, err == nil
+	case float64:
+		return n, true
+	case float32:
+		return float64(n), true
+	case int:
+		return float64(n), true
+	case int32:
+		return float64(n), true
+	case int64:
+		return float64(n), true
+	case uint:
+		return float64(n), true
+	case uint32:
+		return float64(n), true
+	case uint64:
+		return float64(n), true
+	}
+	return 0, false
+}
+
+// celTypes are the CEL type names that make up a kind: number is every numeric type, integer only the
+// whole ones.
+var celTypes = map[string][]string{
+	"number":  {"int", "uint", "double"},
+	"integer": {"int", "uint"},
+	"string":  {"string"},
+	"boolean": {"bool"},
+	"null":    {"null_type"},
+	"object":  {"map"},
+	"array":   {"list"},
+}
+
+var typeNoun = map[string]string{
+	"number": "a number", "integer": "an integer", "string": "a string", "boolean": "a boolean",
+	"null": "null", "object": "an object", "array": "an array",
+}
+
+// allowedPhrase is "a number or a string", "a number, a string or a boolean".
+func allowedPhrase(types []string) string {
+	var ns []string
+	for _, t := range types {
+		ns = append(ns, typeNoun[t])
+	}
+	if len(ns) == 1 {
+		return ns[0]
+	}
+	return strings.Join(ns[:len(ns)-1], ", ") + " or " + ns[len(ns)-1]
+}
+
+// celTypeCheck is `type(e) == int || ...` for the kinds, without a duplicate.
+func celTypeCheck(expr string, types []string) string {
+	var parts []string
+	seen := map[string]bool{}
+	for _, t := range types {
+		for _, c := range celTypes[t] {
+			if !seen[c] {
+				seen[c] = true
+				parts = append(parts, fmt.Sprintf("type(%s) == %s", expr, c))
+			}
+		}
+	}
+	return "(" + strings.Join(parts, " || ") + ")"
 }
 
 // celPath builds the check for one path: true when the field is absent or a number or a string, for
@@ -210,10 +380,10 @@ func isNumberOrString(v any) bool {
 // name with a dash, a dot, a double underscore, a leading digit or a reserved word is checked like any
 // other.
 func celPath(p NumberOrStringPath) string {
-	var gen func(expr string, segs NumberOrStringPath, depth int) string
-	gen = func(expr string, segs NumberOrStringPath, depth int) string {
+	var gen func(expr string, segs []PathSeg, depth int) string
+	gen = func(expr string, segs []PathSeg, depth int) string {
 		if len(segs) == 0 {
-			return fmt.Sprintf("(type(%[1]s) == int || type(%[1]s) == uint || type(%[1]s) == double || type(%[1]s) == string)", expr)
+			return celTypeCheck(expr, p.Types)
 		}
 		switch s := segs[0]; s.Kind {
 		case SegProp:
@@ -228,7 +398,7 @@ func celPath(p NumberOrStringPath) string {
 		}
 	}
 	// p[0] is always `spec`, which has a field of its own on the object.
-	return fmt.Sprintf("!has(object.spec) || %s", gen("object.spec", p[1:], 0))
+	return fmt.Sprintf("!has(object.spec) || %s", gen("object.spec", p.Segs[1:], 0))
 }
 
 // Validation is one rule of the generated admission policy.
@@ -242,7 +412,7 @@ func NumberOrStringValidations(paths []NumberOrStringPath) []Validation {
 	out := make([]Validation, 0, len(paths))
 	for _, p := range paths {
 		expr := celPath(p)
-		out = append(out, Validation{Expression: expr, Message: p.Display() + " must be a number or a string"})
+		out = append(out, Validation{Expression: expr, Message: p.Display() + " must be " + allowedPhrase(p.Types)})
 	}
 	return out
 }

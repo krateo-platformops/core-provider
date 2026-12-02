@@ -498,6 +498,19 @@ func normalizeSchemaNode(node interface{}) {
 				n["x-kubernetes-preserve-unknown-fields"] = true
 			}
 		}
+		// The same decision for the other spelling of a union (#784): a `type` that is a JSON array
+		// of two or more kinds (["string","number"], ["string","number","boolean"]). crdgen keeps the
+		// first member and drops the rest, so the CRD refused a number or a boolean the chart and helm
+		// accept. The node is untyped; the admission policy enforces the authored kinds
+		// (NumberOrStringPaths records them from the same predicate, authoredUnionTypes).
+		if _, ok := typeArrayUnion(n); ok {
+			delete(n, "type")
+			n["x-kubernetes-preserve-unknown-fields"] = true
+			// `null` among the kinds needs no `nullable`: MEASURED, crdgen drops nullable on an untyped
+			// node, and the apiserver prunes a null on a field that is not nullable before admission, so
+			// a null is never a value here (the policy lists null_type only when authored, for a
+			// null reaching it by another route).
+		}
 		// controller-gen refuses to emit a float64 field for a bare `type: number` (errors
 		// "found float … re-run with crd:allowDangerousTypes=true" and fails the WHOLE
 		// generation — e.g. the ec2-chart's reconcile.defaultResyncPeriod/maxConcurentSyncs).

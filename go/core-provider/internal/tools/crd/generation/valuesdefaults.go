@@ -198,11 +198,11 @@ func applyNode(n *apiextensionsv1.JSONSchemaProps, auth map[string]any, val any,
 		return false
 	}
 	err := validAgainst(n, val)
-	if err == nil && isNumberOrStringAuthored(auth) && !isNumberOrString(val) {
-		// The generated field is untyped (so it accepts a number or a string at all), and the
-		// admission policy for it (internal/tools/policy) refuses anything else. A default of
+	if types, isUnion := authoredUnionTypes(auth); err == nil && isUnion && !matchesUnionTypes(val, types) {
+		// The generated field is untyped (so it accepts anything at all), and the admission policy
+		// for it (internal/tools/policy) refuses every kind the chart did not author. A default of
 		// another shape would make every composition refuse itself.
-		err = fmt.Errorf("must be a number or a string")
+		err = fmt.Errorf("must be %s", allowedPhrase(types))
 	}
 	if err != nil {
 		*invalid = append(*invalid, DefaultDifference{Path: path, Values: jsonOf(val), Invalid: true, SchemaType: schemaTypeOf(n)})

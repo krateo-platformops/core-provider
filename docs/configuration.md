@@ -74,6 +74,16 @@ at those paths on CREATE and UPDATE of the main resource, never on `status`. The
 version is pruned or the definition is deleted. A `{integer, string}` union is a native
 `x-kubernetes-int-or-string` and needs no policy.
 
+The same holds for a `type` written as a JSON array (#784): `["string","number"]` or
+`["string","number","boolean"]` (controller-render-service's `resources.*` and `env.*`). crdgen keeps only
+the first member of such an array (`type: string`) and the CRD would refuse the number or the boolean the
+chart accepts, so the field is untyped and the policy admits **exactly the authored kinds**
+(`type(v) in` the CEL types of number, integer, string, boolean, null, object, array), with a message such as
+`spec.env.* must be a number, a string or a boolean`. An array that is exactly `{integer, string}` (null
+ignored) stays native int-or-string, `["boolean","null"]` stays a nullable boolean, and an array on a node
+that has `properties`, `items` or `additionalProperties` of its own is left to crdgen. A narrowing that
+remains (crdgen's `AcceptanceNarrowed` warning) is written to the controller log when the CRD is generated.
+
 | Key | Default | Meaning |
 |---|---|---|
 | `compositionTypePolicy.actions` | `Deny` | The binding's `validationActions`: `Deny`, `Warn` or `Warn,Audit` (a typed enum; any other value fails the chart's schema). |
