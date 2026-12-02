@@ -161,7 +161,7 @@ func SeedRemoteTarget(ctx context.Context, kube client.Client, dyn dynamic.Inter
 	}
 
 	// B — target namespace: created when absent, never modified when present (#768).
-	if err := ensureSeedNamespace(ctx, dyn, opts.Namespace, opts.HubID); err != nil {
+	if err := ensureNamespace(ctx, dyn, opts.Namespace, map[string]string{SeededByHubLabel: opts.HubID}); err != nil {
 		return err
 	}
 
@@ -228,12 +228,13 @@ func SeedRemoteTarget(ctx context.Context, kube client.Client, dyn dynamic.Inter
 	return nil
 }
 
-// ensureSeedNamespace makes sure the target namespace exists. Absent: created with SeededByHubLabel.
-// Present: not touched at all. kubecli.Apply is a Get followed by a full Update of the object it is
-// given, so applying a bare Namespace over an existing one replaces its metadata and strips the labels
-// and annotations the target's operators put there (Pod Security Admission, GitOps ownership). A failed
-// read is an error, never "absent". A Create that loses a race (AlreadyExists) means it exists.
-func ensureSeedNamespace(ctx context.Context, dyn dynamic.Interface, name, hubID string) error {
+// ensureNamespace makes sure a namespace exists on a target. Absent: created with labels (nil for
+// none). Present: not touched at all. kubecli.Apply is a Get followed by a full Update of the object it
+// is given, so applying a bare Namespace over an existing one replaces its metadata and strips the
+// labels and annotations the target's operators put there (Pod Security Admission, GitOps ownership,
+// #768). A failed read is an error, never "absent". A Create that loses a race (AlreadyExists) means
+// it exists. Every writer of a target namespace goes through here.
+func ensureNamespace(ctx context.Context, dyn dynamic.Interface, name string, labels map[string]string) error {
 	res := dyn.Resource(namespaceGVR)
 	_, err := res.Get(ctx, name, metav1.GetOptions{})
 	switch {
@@ -246,7 +247,9 @@ func ensureSeedNamespace(ctx context.Context, dyn dynamic.Interface, name, hubID
 	ns.SetAPIVersion("v1")
 	ns.SetKind("Namespace")
 	ns.SetName(name)
-	ns.SetLabels(map[string]string{SeededByHubLabel: hubID})
+	if len(labels) > 0 {
+		ns.SetLabels(labels)
+	}
 	if _, err := res.Create(ctx, ns, metav1.CreateOptions{}); err != nil && !apierrors.IsAlreadyExists(err) {
 		return fmt.Errorf("creating target namespace %q: %w", name, err)
 	}

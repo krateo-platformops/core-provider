@@ -74,11 +74,9 @@ func ProjectChartCredential(ctx context.Context, hubDynamic, spokeDynamic dynami
 		return fmt.Errorf("chart credential Secret %s/%s has no key %q on the hub", ns, name, key)
 	}
 
-	nsObj := &corev1.Namespace{
-		TypeMeta:   metav1.TypeMeta{APIVersion: "v1", Kind: "Namespace"},
-		ObjectMeta: metav1.ObjectMeta{Name: ns},
-	}
-	if _, err := kubecli.Apply(ctx, spokeDynamic, namespaceGVR, nsObj, kubecli.ApplyOptions{}); err != nil {
+	// Created when absent, never modified when present (#768). No ownership label: the projection has
+	// no hub id here and nothing deletes this namespace; the projected Secret carries its own labels.
+	if err := ensureNamespace(ctx, spokeDynamic, ns, nil); err != nil {
 		return fmt.Errorf("ensuring chart credential namespace %q on target: %w", ns, err)
 	}
 
