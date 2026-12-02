@@ -187,6 +187,27 @@ and the spoke cdc are all unchanged.
    is an orphan on a spoke that is *both* retargeted-away-from *and* permanently unreachable; a
    per-mirror finalizer would close even that (design §7).
 
+   **Ownership of a hub composition (#795).** Several remote definitions may generate one Kind in one
+   namespace, and the CRD serves every instance at every version, so the Kind does not say whose a
+   composition is. The owner labels (`krateo.io/composition-definition-name` / `-namespace`) do, but
+   the cdc that writes them runs on the spoke; a hub composition carries them only once the reflector
+   has stamped them. One function (`attribute`) decides, for mirroring and teardown alike:
+
+   | The composition | Owner |
+   |---|---|
+   | both owner labels present | that definition; a recorded identity is never re-derived or overwritten |
+   | exactly one owner label | none (never completed or overwritten) |
+   | has `krateo.io/target` | the one definition of the Kind (group + kind, any version) in the namespace whose `targetRef.name` equals it; several: none; none matching: the Kind's only definition if there is exactly one (its own fan-out), else none |
+   | no annotation | the Kind's only remote definition in the namespace; none or several: none |
+
+   An attributed composition is stamped with the owner labels once (a labels-only merge patch at the
+   instance's own version, audit action `composition.owner.stamp`); a definition mirrors only the
+   compositions it owns, and garbage-collects only mirrors that have no hub counterpart (never another
+   definition's). A composition with no owner is **not mirrored and not deleted**; each candidate
+   definition raises a Warning Event `CompositionsNotAttributed` naming it (no Ready reason). Teardown
+   deletes the compositions the definition owns at a version it generated, and removes only the spoke
+   mirrors of those; the one-definition case behaves as before.
+
 2. **Mirror-CR vs direct-render.** *Recommended: mirror-CR* — reflect hub → a spoke `Composition`,
    let the spoke cdc render it. It reuses the entire projection stack and keeps the spoke
    self-healing. The alternative, *direct-render* (a hub reconciler renders the Helm release straight
