@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	compositiondefinitionsv1alpha1 "github.com/krateo-platformops/core-provider/apis/compositiondefinitions/v1alpha1"
+	"github.com/krateo-platformops/core-provider/internal/controllers/compositiondefinitions/helpers/getters"
 	"github.com/krateo-platformops/provider-runtime/pkg/logging"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -500,7 +501,7 @@ func hasCDFinalizer(t *testing.T, hub client.Client, name string) (found, presen
 func TestReconcile_DeleteCleansHubAndReleases(t *testing.T) {
 	ctx := context.Background()
 	hub := deletingCD(t, "local-cd", "") // no targetRef -> local: skips the spoke teardown
-	hubDyn := newFakeDyn(portal("portal-1", nil, false), portal("portal-2", nil, false))
+	hubDyn := newFakeDyn(ownedBy(portal("portal-1", nil, false), "local-cd", "v1-0-0"), ownedBy(portal("portal-2", nil, false), "local-cd", "v1-0-0"))
 
 	r := &Reconciler{hub: hub, hubDynamic: hubDyn, log: logging.NewNopLogger()}
 	if _, err := r.Reconcile(ctx, reconcileReq("local-cd", "krateo-system")); err != nil {
@@ -550,14 +551,14 @@ func TestReconcile_DeleteCleansAllFanOutTargets(t *testing.T) {
 
 	// Hub Compositions record the live fan-out: portal-default -> default spoke, portal-tenant -> spoke-b.
 	hubDyn := newFakeDyn(
-		portal("portal-default", map[string]interface{}{}, false),
-		withTarget(portal("portal-tenant", map[string]interface{}{}, false), "spoke-b"),
+		ownedBy(portal("portal-default", map[string]interface{}{}, false), "remote-cd", "v1-0-0"),
+		withTarget(ownedBy(portal("portal-tenant", map[string]interface{}{}, false), "remote-cd", "v1-0-0"), "spoke-b"),
 	)
 
 	// Each spoke holds a managed mirror teardown must delete; spoke-c's is a retargeted-away orphan.
 	spokeDefault := newFakeDyn(portal("portal-default", map[string]interface{}{}, true))
 	spokeB := newFakeDyn(portal("portal-tenant", map[string]interface{}{}, true))
-	spokeC := newFakeDyn(portal("portal-ghost", map[string]interface{}{}, true))
+	spokeC := newFakeDyn(ownedBy(portal("portal-ghost", map[string]interface{}{}, true), "remote-cd", "v1-0-0"))
 	spokes := map[string]dynamic.Interface{
 		"spoke-default": spokeDefault, "spoke-b": spokeB, "spoke-c": spokeC,
 	}
@@ -603,11 +604,11 @@ func TestReconcile_DeleteCleansAllFanOutTargets(t *testing.T) {
 	}
 }
 
-func TestDeleteAllHubCompositions(t *testing.T) {
+func TestDeleteOwnedHubCompositions(t *testing.T) {
 	ctx := context.Background()
-	hubDyn := newFakeDyn(portal("a", nil, false), portal("b", nil, false))
-	if err := deleteAllHubCompositions(ctx, hubDyn, testGVR, testNamespace); err != nil {
-		t.Fatalf("deleteAllHubCompositions: %v", err)
+	hubDyn := newFakeDyn(ownedBy(portal("a", nil, false), "cd", "v1-0-0"), ownedBy(portal("b", nil, false), "cd", "v1-0-0"))
+	if _, err := deleteOwnedHubCompositions(ctx, hubDyn, testGVR, testNamespace, getters.DefinitionRef{Name: "cd", Namespace: testNamespace}); err != nil {
+		t.Fatalf("deleteOwnedHubCompositions: %v", err)
 	}
 	list, err := hubDyn.Resource(testGVR).Namespace(testNamespace).List(ctx, metav1.ListOptions{})
 	if err != nil {
