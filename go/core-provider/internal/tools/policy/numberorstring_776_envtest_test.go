@@ -160,7 +160,9 @@ func TestNumberOrStringPolicyOnARealApiserverEnvtest(t *testing.T) {
 	if w, err := TypeCheckWarnings(ctx, cl, crd.Name, gvk.Version); err != nil {
 		t.Errorf("reading the type-check status: %v", err)
 	} else {
-		t.Logf("type-check warnings (empty is expected; envtest runs no type-checking controller): %v", w)
+		// Always empty here: envtest runs no type-checking controller, so this proves nothing. The
+		// type check is asserted in TestNumberOrStringTypeChecksCleanOnAStructuralSchemaEnvtest.
+		t.Logf("type-check warnings (VACUOUS in envtest, see the comment): %v", w)
 	}
 
 	type tc struct {

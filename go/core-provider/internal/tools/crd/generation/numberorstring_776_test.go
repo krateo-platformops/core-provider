@@ -170,11 +170,14 @@ func TestNumberOrStringValidations_CEL(t *testing.T) {
 		return "(type(" + e + ") == int || type(" + e + ") == uint || type(" + e + ") == double || type(" + e + ") == string)"
 	}
 	want := map[string]string{
-		"spec.t must be a number or a string":          `!has(object.spec) || !("t" in object.spec) || ` + isNum(`object.spec["t"]`),
-		"spec.alerts[].v must be a number or a string": `!has(object.spec) || !("alerts" in object.spec) || object.spec["alerts"].all(e0, !("v" in e0) || ` + isNum(`e0["v"]`) + ")",
-		"spec.m.* must be a number or a string":        `!has(object.spec) || !("m" in object.spec) || object.spec["m"].all(k0, ` + isNum(`object.spec["m"][k0]`) + ")",
-		// A name that is not a CEL identifier is indexed like any other.
-		"spec.my-key must be a number or a string": `!has(object.spec) || !("my-key" in object.spec) || ` + isNum(`object.spec["my-key"]`),
+		// The last property is read from dyn(holder): an untyped node is not in the object's CEL type.
+		"spec.t must be a number or a string": `!has(object.spec) || !("t" in dyn(object.spec)) || ` + isNum(`dyn(object.spec)["t"]`),
+		// A typed container above it (the array of objects) is selected and iterated.
+		"spec.alerts[].v must be a number or a string": `!has(object.spec) || !has(object.spec.alerts) || object.spec.alerts.all(e0, !("v" in dyn(e0)) || ` + isNum(`dyn(e0)["v"]`) + ")",
+		// A map of untyped values is itself untyped: read from the holder, iterated and indexed.
+		"spec.m.* must be a number or a string": `!has(object.spec) || !("m" in dyn(object.spec)) || dyn(object.spec)["m"].all(k0, ` + isNum(`dyn(object.spec)["m"][k0]`) + ")",
+		// A name that is not a CEL identifier is the literal key: no escaping.
+		"spec.my-key must be a number or a string": `!has(object.spec) || !("my-key" in dyn(object.spec)) || ` + isNum(`dyn(object.spec)["my-key"]`),
 	}
 	for msg, expr := range want {
 		v, ok := got[msg]
@@ -211,5 +214,32 @@ func TestDefaultDifferenceString_TruncatesAnInvalidValueAndNamesTheType(t *testi
 	multi := DefaultDifference{Path: "m", Values: `"` + strings.Repeat("é", 100) + `"`, Invalid: true}.String()
 	if strings.ContainsRune(multi, '\uFFFD') {
 		t.Errorf("a multi-byte character was split: %s", multi)
+	}
+}
+
+// #776: Kubernetes escapes a property name for the type checker (my-key is my__dash__key), but the
+// admission plugin evaluates on the object's own keys and does not unescape: MEASURED on 1.36, a policy
+// that selected an escaped name type-checked clean and never fired. No escaped name may be emitted; a
+// property that needs escaping is read by its literal key from dyn(holder).
+func TestNumberOrStringValidations_NeverEmitAnEscapedName(t *testing.T) {
+	const u = `{"oneOf":[{"type":"number"},{"type":"string"}]}`
+	paths, skipped := NumberOrStringPaths([]byte(`{"type":"object","properties":{
+	  "cont.ainer":{"type":"object","properties":{"in":{"type":"object","properties":{"x-y":` + u + `}}}},
+	  "9digit":{"type":"object","properties":{"leaf":` + u + `}},
+	  "a__b":{"type":"object","properties":{"c/d":{"type":"array","items":{"type":"object","properties":{"v":` + u + `}}}}},
+	  "in":` + u + `, "my-key":` + u + `}}`))
+	if len(skipped) != 0 || len(paths) != 5 {
+		t.Fatalf("paths=%v skipped=%v", paths, skipped)
+	}
+	for _, v := range NumberOrStringValidations(paths) {
+		for _, tok := range []string{"__dot__", "__dash__", "__underscores__", "__slash__", "__in__"} {
+			if strings.Contains(v.Expression, tok) {
+				t.Errorf("%s: the expression carries the escaped token %s: %s", v.Message, tok, v.Expression)
+			}
+		}
+		// A declared property above the holder is selected only when its name is a plain identifier.
+		if strings.Contains(v.Message, "cont.ainer") && !strings.Contains(v.Expression, `dyn(object.spec)["cont.ainer"]`) {
+			t.Errorf("%s: want the literal key read from dyn(object.spec): %s", v.Message, v.Expression)
+		}
 	}
 }
