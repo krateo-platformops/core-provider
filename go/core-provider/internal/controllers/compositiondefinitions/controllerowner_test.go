@@ -287,7 +287,7 @@ func TestControllerSuccessor_FoundBeforeItsStatusExists(t *testing.T) {
 	leaving.Status.ApiVersion = "composition.krateo.io/v0-2-45"
 	leaving.Status.Kind = "SelfserviceKrateo"
 	deletingAt := deleting(leaving)
-	deletingAt.SetFinalizers([]string{"finalizer.managedresource.krateo.io"})
+	deletingAt.SetFinalizers([]string{"managedresource.krateo.io/finalizer"})
 
 	// Created a moment ago and never reconciled: no status at all.
 	fresh := ownerCD("krateo-bp-selfservice-krateo", "selfservice-krateo", 1)

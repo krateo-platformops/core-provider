@@ -63,7 +63,7 @@ func TestObserveWithoutChart_713_InputStates(t *testing.T) {
 		{name: "d: reconciled before, CRD present", cd: cdWithStatusGVK("composition.krateo.io/v1-0-0", "FireworksApp", "fireworksapps"), wantExists: true},
 		{name: "e: being deleted", cd: never(func(cd *compositiondefinitionsv1alpha1.CompositionDefinition) {
 			cd.DeletionTimestamp = &now
-			cd.Finalizers = []string{"finalizer.managedresource.krateo.io"}
+			cd.Finalizers = []string{reconciler.QualifiedFinalizerName}
 		})},
 		{name: "f: Create withheld by policy", cd: never(func(cd *compositiondefinitionsv1alpha1.CompositionDefinition) {
 			cd.SetAnnotations(map[string]string{"krateo.io/management-policy": "observe,update"})

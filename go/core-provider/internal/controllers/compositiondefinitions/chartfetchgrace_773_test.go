@@ -245,7 +245,7 @@ func TestChartFetchGrace_773_NotHeldWhereThereIsNothingToKeep(t *testing.T) {
 		h := newGraceHarness(t)
 		now := metav1.NewTime(h.now)
 		h.cd.DeletionTimestamp = &now
-		h.cd.Finalizers = []string{"finalizer.managedresource.krateo.io"}
+		h.cd.Finalizers = []string{"managedresource.krateo.io/finalizer"}
 		h.fail(h.cd, deadline)
 		h.wantUnavailable(h.cd)
 		if h.cd.Status.ChartFetch != nil {
