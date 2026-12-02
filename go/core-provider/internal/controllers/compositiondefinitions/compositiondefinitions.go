@@ -1225,7 +1225,7 @@ func (e *external) Observe(ctx context.Context, mg resource.Managed) (reconciler
 	//	roles.rbac.authorization.k8s.io "keystones-v0-3-30" is forbidden: unable to create new
 	//	content in namespace openstack because it is being terminated
 	//
-	// So Observe errored, Delete never ran, finalizer.managedresource.krateo.io was never removed,
+	// So Observe errored, Delete never ran, the runtime's finalizer (managedresource.krateo.io/finalizer) was never removed,
 	// and the namespace could never finish terminating — which is what kept the dry-run failing.
 	// A loop whose own diagnostic step prevents the exit.
 	//

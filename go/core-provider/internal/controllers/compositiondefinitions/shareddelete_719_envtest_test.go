@@ -81,7 +81,7 @@ func TestEnvtest_719_UnreadableChartDeleteWithASiblingReleasesTheFinalizer(t *te
 		t.Fatalf("B is still Deleting after 8 passes with finalizers %v (Ready=%s %q): Delete repeats for ever",
 			cd.GetFinalizers(), b.cond("Ready"), b.message("Ready"))
 	}
-	if acd := a.cd(); !slices.Contains(acd.GetFinalizers(), reconciler.FinalizerName) || acd.DeletionTimestamp != nil {
+	if acd := a.cd(); !slices.Contains(acd.GetFinalizers(), reconciler.QualifiedFinalizerName) || acd.DeletionTimestamp != nil {
 		t.Errorf("A is not live: finalizers %v deletionTimestamp %v", acd.GetFinalizers(), acd.DeletionTimestamp)
 	}
 	if got := getCRD().ResourceVersion; got != crd0 {

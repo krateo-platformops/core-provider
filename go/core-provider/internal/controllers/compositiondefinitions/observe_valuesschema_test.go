@@ -39,7 +39,7 @@ func observeSchemaless(t *testing.T, annotations map[string]string, deleting boo
 	if deleting {
 		now := metav1.Now()
 		cd.SetDeletionTimestamp(&now)
-		cd.SetFinalizers([]string{"finalizer.managedresource.krateo.io"})
+		cd.SetFinalizers([]string{reconciler.QualifiedFinalizerName})
 	}
 	kc := clientfake.NewClientBuilder().WithScheme(scheme(t)).WithObjects(cd).WithStatusSubresource(cd).Build()
 	e := &external{

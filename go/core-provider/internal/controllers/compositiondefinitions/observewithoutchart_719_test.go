@@ -39,7 +39,7 @@ func TestObserveWithoutChart_DeletingAppliesTheHandoverCheck(t *testing.T) {
 		if deleting {
 			now := metav1.NewTime(time.Now())
 			cd.DeletionTimestamp = &now
-			cd.Finalizers = []string{"finalizer.managedresource.krateo.io"}
+			cd.Finalizers = []string{"managedresource.krateo.io/finalizer"}
 		}
 		return cd
 	}

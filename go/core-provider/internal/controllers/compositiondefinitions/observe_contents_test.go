@@ -69,7 +69,7 @@ func observeContents(t *testing.T, tgz []byte, version string, prev *composition
 	if deleting {
 		now := metav1.Now()
 		cd.SetDeletionTimestamp(&now)
-		cd.SetFinalizers([]string{"finalizer.managedresource.krateo.io"})
+		cd.SetFinalizers([]string{"managedresource.krateo.io/finalizer"})
 	}
 	kc := clientfake.NewClientBuilder().WithScheme(scheme(t)).WithObjects(cd).WithStatusSubresource(cd).Build()
 	e := &external{

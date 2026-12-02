@@ -105,7 +105,7 @@ func TestObserve_ChartInfoReplacedKeptAndNotWrittenWhileDeleting(t *testing.T) {
 		if deleting {
 			now := metav1.Now()
 			cd.SetDeletionTimestamp(&now)
-			cd.SetFinalizers([]string{"finalizer.managedresource.krateo.io"})
+			cd.SetFinalizers([]string{"managedresource.krateo.io/finalizer"})
 		}
 		kc := clientfake.NewClientBuilder().WithScheme(scheme(t)).WithObjects(cd).WithStatusSubresource(cd).Build()
 		e := &external{kube: kc, mgmt: kc, apiReader: kc, mgmtDynamic: dynfake.NewSimpleDynamicClient(scheme(t)),

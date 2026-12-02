@@ -16,7 +16,7 @@ import (
 //	roles.rbac.authorization.k8s.io "keystones-v0-3-30" is forbidden: unable to create new
 //	content in namespace openstack because it is being terminated
 //
-// Observe then errors, Delete never runs, finalizer.managedresource.krateo.io is never removed, and
+// Observe then errors, Delete never runs, the runtime's finalizer (managedresource.krateo.io/finalizer) is never removed, and
 // the namespace can never finish terminating — which is what keeps the dry-run failing. A loop whose
 // own diagnostic step prevents the exit. Measured on a0-openstack-d4: 35 CompositionDefinitions
 // stuck for over twenty minutes with exactly that message.

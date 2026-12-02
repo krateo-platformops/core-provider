@@ -94,7 +94,7 @@ func observeChartDeleting(t *testing.T, valuesSchema string, deleting bool) (*co
 	if deleting {
 		now := metav1.Now()
 		cd.SetDeletionTimestamp(&now)
-		cd.SetFinalizers([]string{"finalizer.managedresource.krateo.io"})
+		cd.SetFinalizers([]string{reconciler.QualifiedFinalizerName})
 	}
 	kc := clientfake.NewClientBuilder().WithScheme(scheme(t)).WithObjects(cd).WithStatusSubresource(cd).Build()
 	e := &external{

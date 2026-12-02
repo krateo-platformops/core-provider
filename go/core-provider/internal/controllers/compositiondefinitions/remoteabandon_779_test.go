@@ -62,7 +62,7 @@ func deletedRemoteCD(annotations map[string]string) *compositiondefinitionsv1alp
 	cd.UID = types.UID("00000000-0000-4000-8000-0000000000cd")
 	now := metav1.Now()
 	cd.DeletionTimestamp = &now
-	cd.Finalizers = []string{"finalizer.managedresource.krateo.io"}
+	cd.Finalizers = []string{reconciler.QualifiedFinalizerName}
 	cd.Annotations = annotations
 	return cd
 }

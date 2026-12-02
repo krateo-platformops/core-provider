@@ -61,7 +61,7 @@ func compositionWithManaged(refs ...map[string]any) *unstructured.Unstructured {
 func TestDrain_DeletesOnlyFinalizerBearingChildren(t *testing.T) {
 	secret := child("v1", "Secret", "publish-pet-git-username", nil, nil)
 	repoCfg := child("github.krateo.io/v1alpha1", "RepositoryConfiguration", "publish-pet-repo", nil, nil)
-	local := child("git.krateo.io/v1alpha1", "LocalResource", "publish-pet-000", []string{"finalizer.managedresource.krateo.io"}, nil)
+	local := child("git.krateo.io/v1alpha1", "LocalResource", "publish-pet-000", []string{"managedresource.krateo.io/finalizer"}, nil)
 	repo := child("github.krateo.io/v2022-11-28", "Repository", "publish-pet-repo", []string{"composition.krateo.io/finalizer"}, nil)
 
 	dyn := teardownDyn(secret, repoCfg, local, repo)
@@ -96,7 +96,7 @@ func TestDrain_DeletesOnlyFinalizerBearingChildren(t *testing.T) {
 func TestDrain_UsesChildDeletionTimestamp(t *testing.T) {
 	began := metav1.NewTime(time.Now().Add(-9 * time.Minute))
 	local := child("git.krateo.io/v1alpha1", "LocalResource", "publish-pet-000",
-		[]string{"finalizer.managedresource.krateo.io"}, &began)
+		[]string{"managedresource.krateo.io/finalizer"}, &began)
 
 	dyn := teardownDyn(local)
 	mg := compositionWithManaged(managedRef("git.krateo.io/v1alpha1", "localresources", "publish-pet-000"))
@@ -162,7 +162,7 @@ func TestDrain_SkipsWithReleaseChildrenAndBuiltinOnlyFinalizers(t *testing.T) {
 	es.SetAnnotations(map[string]string{compositionMeta.AnnotationKeyTeardown: compositionMeta.TeardownWithRelease})
 	pvc := child("v1", "PersistentVolumeClaim", "glance-images", []string{"kubernetes.io/pvc-protection"}, nil)
 	repo := child("github.krateo.io/v2022-11-28", "Repository", "publish-pet-repo", []string{"composition.krateo.io/finalizer"}, nil)
-	mixed := child("git.krateo.io/v1alpha1", "LocalResource", "mixed", []string{"foregroundDeletion", "finalizer.managedresource.krateo.io"}, nil)
+	mixed := child("git.krateo.io/v1alpha1", "LocalResource", "mixed", []string{"foregroundDeletion", "managedresource.krateo.io/finalizer"}, nil)
 	esOther := child("external-secrets.io/v1", "ExternalSecret", "other-annotation", []string{"externalsecrets.external-secrets.io/externalsecret-cleanup"}, nil)
 	esOther.SetAnnotations(map[string]string{compositionMeta.AnnotationKeyTeardown: "early"})
 
@@ -215,7 +215,13 @@ func TestHasProviderFinalizer(t *testing.T) {
 		{[]string{"kubernetes.io/pvc-protection"}, false},
 		{[]string{"kubernetes.io/pv-protection", "foregroundDeletion", "orphan", "kubernetes"}, false},
 		{[]string{"composition.krateo.io/finalizer"}, true},
+		// The runtime's finalizer, under both names: the old one on an object no v1.28.0 pass has
+		// reached yet, the qualified one on every object since. Neither is Kubernetes' own.
 		{[]string{"kubernetes.io/pvc-protection", "finalizer.managedresource.krateo.io"}, true},
+		{[]string{"finalizer.managedresource.krateo.io"}, true},
+		{[]string{"managedresource.krateo.io/finalizer"}, true},
+		{[]string{"kubernetes.io/pvc-protection", "managedresource.krateo.io/finalizer"}, true},
+		{[]string{"foregroundDeletion", "managedresource.krateo.io/finalizer"}, true},
 	} {
 		if got := hasProviderFinalizer(tc.f); got != tc.want {
 			t.Errorf("hasProviderFinalizer(%v) = %v, want %v", tc.f, got, tc.want)
