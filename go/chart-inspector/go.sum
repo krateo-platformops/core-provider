@@ -211,8 +211,8 @@ github.com/krateo-platformops/audit v0.15.0 h1:QVFDFnFyL+VzWxH0uSkfQIicM5CyxohWc
 github.com/krateo-platformops/audit v0.15.0/go.mod h1:+E0mwdz5JW8qlWxH2U4YxOAWegM3UobhwgBkOqKwrQM=
 github.com/krateo-platformops/plumbing v1.119.1 h1:kGBlLHTEFwN2o/IMU2209onKuTnerf6IFByUDUCtLfc=
 github.com/krateo-platformops/plumbing v1.119.1/go.mod h1:kQg/K9V+Uq8Eb/5cgbnsChE1c/UxgLrqr9AyDhUGX5o=
-github.com/krateo-platformops/provider-runtime v1.25.0 h1:4FRWM91ESMMuvi5ow+oyClIOQ5OW6FXqZuyDlB0dBWY=
-github.com/krateo-platformops/provider-runtime v1.25.0/go.mod h1:qw0oSo+NSIM/UPKsI9fbuRHSfABagKGsp9jk5Ftr/Ng=
+github.com/krateo-platformops/provider-runtime v1.27.0 h1:Hk2TKp4Oh6xo/EpXee0+zDJo/AMiU6FU7SngeMsM1+0=
+github.com/krateo-platformops/provider-runtime v1.27.0/go.mod h1:qw0oSo+NSIM/UPKsI9fbuRHSfABagKGsp9jk5Ftr/Ng=
 github.com/krateo-platformops/unstructured-runtime v1.7.5 h1:Vez9W3ZAkBt5e3gslAyDwCy33aPfqXKsAjQgOmGQing=
 github.com/krateo-platformops/unstructured-runtime v1.7.5/go.mod h1:k1SGfmUCpHQ511dw2kQ61q7ipYvs/0tnYsYUpr2Dpyo=
 github.com/kylelemons/godebug v1.1.0 h1:RPNrshWIDI6G2gRW9EHilWtl7Z6Sb1BR0xunSBf0SNc=
