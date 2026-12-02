@@ -93,7 +93,7 @@ func TestReconcile_DeleteTouchesOnlyThisDefinitionsInstances(t *testing.T) {
 	ctx := context.Background()
 	ktA := &compositiondefinitionsv1alpha1.KubernetesTarget{ObjectMeta: metav1.ObjectMeta{Name: "spoke-a", Namespace: sharedNS}}
 	ktB2 := &compositiondefinitionsv1alpha1.KubernetesTarget{ObjectMeta: metav1.ObjectMeta{Name: "spoke-b2", Namespace: sharedNS}}
-	hub := deletingCD(t, "s10-remote-b", "spoke-b", ktA, ktB2)
+	hub := deletingCD(t, "s10-remote-b", "spoke-b", ktA, ktB2, definition("s10-remote-a", "spoke-a"))
 	hubDyn := newFakeDyn(s10Instances()...)
 
 	// spoke-b: b's default spoke, SHARED with a: it also holds a's mirror of comp-a1. spoke-b2: b's
@@ -196,7 +196,7 @@ func TestMirrorTargets_OnlyThisDefinitionsTargets(t *testing.T) {
 	hubDyn := newFakeDyn(s10Instances()...)
 	owner := getters.DefinitionRef{Name: "s10-remote-b", Namespace: sharedNS}
 
-	targets, names, err := mirrorTargets(ctx, hubDyn, testGVR, sharedNS, "spoke-b", owner)
+	targets, names, err := mirrorTargets(ctx, hubDyn, testGVR, sharedNS, "spoke-b", ownership{owner: owner, versions: []string{"v1-0-0"}})
 	if err != nil {
 		t.Fatalf("mirrorTargets: %v", err)
 	}
@@ -224,7 +224,7 @@ func TestTeardownInstances_Classification(t *testing.T) {
 		// owned by b, no version label at all (the policy never stamped it).
 		withUID(ownedBy(portal("comp-b-noversion", map[string]interface{}{}, false), "s10-remote-b", "")),
 	)...)
-	set, err := teardownInstances(ctx, hubDyn, testGVR, sharedNS, getters.DefinitionRef{Name: "s10-remote-b", Namespace: sharedNS})
+	set, err := teardownInstances(ctx, hubDyn, testGVR, sharedNS, ownership{owner: getters.DefinitionRef{Name: "s10-remote-b", Namespace: sharedNS}, versions: []string{"v1-0-0"}})
 	if err != nil {
 		t.Fatalf("teardownInstances: %v", err)
 	}
@@ -248,7 +248,7 @@ func TestTeardownInstances_Classification(t *testing.T) {
 func TestDeleteOwnedHubCompositions_NothingOwnedDeletesNothing(t *testing.T) {
 	ctx := context.Background()
 	hubDyn := newFakeDyn(withUID(portal("a", nil, false)), withUID(portal("b", nil, false)))
-	set, err := deleteOwnedHubCompositions(ctx, hubDyn, testGVR, testNamespace, getters.DefinitionRef{Name: "cd", Namespace: testNamespace})
+	set, err := deleteOwnedHubCompositions(ctx, hubDyn, testGVR, testNamespace, ownership{owner: getters.DefinitionRef{Name: "cd", Namespace: testNamespace}, versions: []string{"v1-0-0"}})
 	if err != nil {
 		t.Fatalf("deleteOwnedHubCompositions: %v", err)
 	}
@@ -262,4 +262,13 @@ func TestDeleteOwnedHubCompositions_NothingOwnedDeletesNothing(t *testing.T) {
 	if len(set.undetermined) != 2 {
 		t.Errorf("both unlabelled instances should be reported, got %d", len(set.undetermined))
 	}
+}
+
+// definition is a live remote CompositionDefinition of the test Kind in the shared namespace.
+func definition(name, target string) *compositiondefinitionsv1alpha1.CompositionDefinition {
+	cd := remoteCD(name, sharedNS, target)
+	cd.Status.ApiVersion = testAPIVersion
+	cd.Status.Kind = testKind
+	cd.Status.Resource = "portals"
+	return cd
 }

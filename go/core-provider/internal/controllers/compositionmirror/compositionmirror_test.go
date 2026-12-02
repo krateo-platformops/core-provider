@@ -607,7 +607,7 @@ func TestReconcile_DeleteCleansAllFanOutTargets(t *testing.T) {
 func TestDeleteOwnedHubCompositions(t *testing.T) {
 	ctx := context.Background()
 	hubDyn := newFakeDyn(ownedBy(portal("a", nil, false), "cd", "v1-0-0"), ownedBy(portal("b", nil, false), "cd", "v1-0-0"))
-	if _, err := deleteOwnedHubCompositions(ctx, hubDyn, testGVR, testNamespace, getters.DefinitionRef{Name: "cd", Namespace: testNamespace}); err != nil {
+	if _, err := deleteOwnedHubCompositions(ctx, hubDyn, testGVR, testNamespace, ownership{owner: getters.DefinitionRef{Name: "cd", Namespace: testNamespace}, versions: []string{"v1-0-0"}}); err != nil {
 		t.Fatalf("deleteOwnedHubCompositions: %v", err)
 	}
 	list, err := hubDyn.Resource(testGVR).Namespace(testNamespace).List(ctx, metav1.ListOptions{})

@@ -1,0 +1,266 @@
+package compositionmirror
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"sort"
+	"strings"
+
+	compositiondefinitionsv1alpha1 "github.com/krateo-platformops/core-provider/apis/compositiondefinitions/v1alpha1"
+	"github.com/krateo-platformops/core-provider/internal/controllers/compositiondefinitions/helpers/getters"
+	"github.com/krateo-platformops/core-provider/internal/tools/auditrec"
+	"github.com/krateo-platformops/core-provider/internal/tools/clusterkube"
+	"github.com/krateo-platformops/plumbing/labels"
+	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/types"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+)
+
+// Attribution: which remote CompositionDefinition a hub Composition belongs to (core-provider#795).
+//
+// Several definitions may generate one Kind in one namespace, and a CRD serves every instance at every
+// version, so the Kind alone does not say whose an instance is. The owner labels
+// (krateo.io/composition-definition-name / -namespace) do, but the cdc that writes them runs on the
+// spoke, not on the hub, so a hub instance carries them only once the reflector has stamped them. The
+// rule, one function used by mirroring and by teardown alike:
+//
+//	owner labels, both present        -> that definition (a recorded identity is never re-derived)
+//	exactly one of the two present    -> unattributed (never overwrite or complete a label)
+//	krateo.io/target annotation       -> the one definition of the Kind in the namespace whose
+//	                                     spec.deploy.targetRef.name equals it; several: unattributed; none:
+//	                                     the Kind's only definition if there is exactly one (its own
+//	                                     per-instance fan-out), else unattributed
+//	no annotation                     -> the Kind's only remote definition in the namespace; none or
+//	                                     several: unattributed
+//
+// "The Kind" is the generated group and kind. The version is NOT part of it: the CRD of a (group, kind)
+// is shared by every definition of it, whatever chart version each generates, and its instances are
+// served at every version, so two definitions at different versions are still candidates for the same
+// instance, and only the target tells them apart.
+//
+// An attributed instance is stamped with the owner labels once, and from then on the labels decide. An
+// unattributed one is not mirrored to any spoke and not deleted by any teardown.
+
+// kindID is a generated composition Kind: the unit a CRD is shared on.
+type kindID struct{ group, kind string }
+
+func kindOfDefinition(cd *compositiondefinitionsv1alpha1.CompositionDefinition) (kindID, bool) {
+	if cd.Status.ApiVersion == "" || cd.Status.Kind == "" {
+		return kindID{}, false
+	}
+	gv, err := schema.ParseGroupVersion(cd.Status.ApiVersion)
+	if err != nil {
+		return kindID{}, false
+	}
+	return kindID{group: gv.Group, kind: cd.Status.Kind}, true
+}
+
+// remoteDefinitionsOfKind lists the remote definitions in ns that generate k, sorted by name. A
+// definition being deleted is included: it still owns until it is gone.
+func remoteDefinitionsOfKind(ctx context.Context, hub client.Client, ns string, k kindID) ([]compositiondefinitionsv1alpha1.CompositionDefinition, error) {
+	var list compositiondefinitionsv1alpha1.CompositionDefinitionList
+	if err := hub.List(ctx, &list, client.InNamespace(ns)); err != nil {
+		return nil, fmt.Errorf("listing CompositionDefinitions in %s: %w", ns, err)
+	}
+	var out []compositiondefinitionsv1alpha1.CompositionDefinition
+	for i := range list.Items {
+		cd := &list.Items[i]
+		if !clusterkube.IsRemote(cd.Spec.Deploy) {
+			continue
+		}
+		if got, ok := kindOfDefinition(cd); ok && got == k {
+			out = append(out, *cd)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	return out, nil
+}
+
+// verdict is the answer of attribute.
+type verdict struct {
+	// owner is the owning definition when attributed.
+	owner getters.DefinitionRef
+	// attributed: the instance has an owner, recorded or derived.
+	attributed bool
+	// recorded: the owner came from the instance's own labels, so there is nothing to stamp.
+	recorded bool
+	// reportOn names the definitions that should say so when the instance is unattributed: the
+	// candidates when several match, else every definition of the Kind.
+	reportOn []string
+}
+
+// attribute applies the rule above. defs are the remote definitions of the instance's Kind in its
+// namespace (remoteDefinitionsOfKind).
+func attribute(inst *unstructured.Unstructured, defs []compositiondefinitionsv1alpha1.CompositionDefinition) verdict {
+	all := make([]string, 0, len(defs))
+	for i := range defs {
+		all = append(all, defs[i].Name)
+	}
+	l := inst.GetLabels()
+	n, ns := l[labels.CompositionDefinitionNameLabel], l[labels.CompositionDefinitionNamespaceLabel]
+	switch {
+	case n != "" && ns != "":
+		return verdict{owner: getters.DefinitionRef{Name: n, Namespace: ns}, attributed: true, recorded: true}
+	case n != "" || ns != "":
+		return verdict{reportOn: all}
+	}
+
+	var matches []*compositiondefinitionsv1alpha1.CompositionDefinition
+	if target := targetOf(inst, ""); target != "" {
+		for i := range defs {
+			if defs[i].Spec.Deploy.TargetRef.Name == target {
+				matches = append(matches, &defs[i])
+			}
+		}
+	} else {
+		for i := range defs {
+			matches = append(matches, &defs[i])
+		}
+	}
+	if len(matches) == 0 && targetOf(inst, "") != "" && len(defs) == 1 {
+		// One definition of the Kind: an annotation naming another KubernetesTarget is that definition's
+		// own fan-out (design section 5.1), not a different owner. Nothing else could own it.
+		matches = append(matches, &defs[0])
+	}
+	if len(matches) == 1 {
+		return verdict{owner: getters.DefinitionRef{Name: matches[0].Name, Namespace: matches[0].Namespace}, attributed: true}
+	}
+	if len(matches) > 1 {
+		names := make([]string, 0, len(matches))
+		for _, m := range matches {
+			names = append(names, m.Name)
+		}
+		return verdict{reportOn: names}
+	}
+	return verdict{reportOn: all}
+}
+
+func (v verdict) ownedBy(owner getters.DefinitionRef) bool { return v.attributed && v.owner == owner }
+
+func contains(ss []string, s string) bool {
+	for _, x := range ss {
+		if x == s {
+			return true
+		}
+	}
+	return false
+}
+
+// stampOwner writes the owner labels onto a hub instance attributed to owner, once: a merge patch of the
+// two labels (and the resourceVersion that was read, so it applies only to the object judged), through
+// the endpoint of the instance's own version label, because the apiserver prunes a write against the
+// REQUEST version's schema, metadata-only patches included (#188; the same reason adoption writes at the
+// instance's version). The version admission policy re-stamps krateo.io/composition-version from the
+// request version, which is the version the instance already carries, so it changes nothing.
+// A conflict is not an error: the instance is judged afresh next pass.
+func (r *Reconciler) stampOwner(ctx context.Context, gvr schema.GroupVersionResource, inst *unstructured.Unstructured, owner getters.DefinitionRef) error {
+	meta := map[string]any{"labels": map[string]string{
+		labels.CompositionDefinitionNameLabel:      owner.Name,
+		labels.CompositionDefinitionNamespaceLabel: owner.Namespace,
+	}}
+	if rv := inst.GetResourceVersion(); rv != "" {
+		meta["resourceVersion"] = rv
+	}
+	patch, err := json.Marshal(map[string]any{"metadata": meta})
+	if err != nil {
+		return err
+	}
+	at := gvr
+	if v := inst.GetLabels()[labels.CompositionVersionLabel]; v != "" {
+		at.Version = v
+	}
+	out, err := r.hubDynamic.Resource(at).Namespace(inst.GetNamespace()).Patch(ctx, inst.GetName(), types.MergePatchType, patch, metav1.PatchOptions{})
+	// core-provider#795: composition.owner.stamp, verb update.
+	auditrec.RecordUpdate(ctx, auditrec.ActionCompositionOwnerStamp,
+		auditrec.Target{GVR: at, Kind: inst.GetKind(), Namespace: inst.GetNamespace(), Name: inst.GetName(), Namespaces: auditrec.LabelsFrom(r.hubDynamic)},
+		inst.DeepCopy(), out, err, false)
+	if err != nil {
+		return err
+	}
+	r.log.Info("compositionmirror: stamped the owner of a hub composition",
+		"composition", inst.GetNamespace()+"/"+inst.GetName(), "owner", owner.Namespace+"/"+owner.Name)
+	l := inst.GetLabels()
+	if l == nil {
+		l = map[string]string{}
+	}
+	l[labels.CompositionDefinitionNameLabel] = owner.Name
+	l[labels.CompositionDefinitionNamespaceLabel] = owner.Namespace
+	inst.SetLabels(l)
+	return nil
+}
+
+// claimer returns the reflectInstances filter for cd: it claims the hub instances owned by cd, stamping
+// the owner labels on those attributed but not yet labelled, and refuses everything else. The names of
+// instances nobody owns and that cd should report are appended to *unattributed.
+func (r *Reconciler) claimer(cd *compositiondefinitionsv1alpha1.CompositionDefinition, gvr schema.GroupVersionResource, defs []compositiondefinitionsv1alpha1.CompositionDefinition, unattributed *[]string) func(context.Context, *unstructured.Unstructured) bool {
+	me := getters.DefinitionRef{Name: cd.Name, Namespace: cd.Namespace}
+	return func(ctx context.Context, inst *unstructured.Unstructured) bool {
+		v := attribute(inst, defs)
+		if !v.attributed {
+			if contains(v.reportOn, cd.Name) {
+				*unattributed = append(*unattributed, inst.GetName())
+			}
+			return false
+		}
+		if v.owner != me {
+			return false
+		}
+		if !v.recorded {
+			if err := r.stampOwner(ctx, gvr, inst, me); err != nil {
+				// The attribution is deterministic, so the instance is still ours to mirror this pass;
+				// the stamp is retried on the next one.
+				r.log.Info("compositionmirror: stamping the owner failed, retrying next pass",
+					"composition", inst.GetNamespace()+"/"+inst.GetName(), "error", err)
+			}
+		}
+		return true
+	}
+}
+
+// reportUnattributed says, on the log (Warning, with the names) and as an Event on the definition, which
+// hub instances nobody owns: they are neither mirrored nor deleted (#795).
+func (r *Reconciler) reportUnattributed(cd *compositiondefinitionsv1alpha1.CompositionDefinition, gvr schema.GroupVersionResource, names []string) {
+	if len(names) == 0 {
+		return
+	}
+	sort.Strings(names)
+	list := strings.Join(names, ", ")
+	r.log.Warn("compositionmirror: hub compositions with no attributable owner are neither mirrored nor deleted",
+		"cd", cd.Namespace+"/"+cd.Name, "gvr", gvr.String(), "count", len(names), "names", strings.Join(names, ","))
+	if r.rec != nil {
+		r.rec.Eventf(cd, corev1.EventTypeWarning, reasonCompositionsKept,
+			"%d hub composition(s) of %s in %s have no attributable owner and are neither mirrored nor deleted: several definitions of this Kind match them, or none does (%s)",
+			len(names), gvr.Resource, cd.Namespace, list)
+	}
+}
+
+// ownership is what a teardown needs to tell this definition's instances from the rest.
+type ownership struct {
+	owner getters.DefinitionRef
+	// versions are the composition-version labels this definition generated: the current one and every
+	// version on its status. A labelled instance of this definition at any other version is not
+	// attributed to it by its own recorded identity alone and is kept.
+	versions []string
+	// defs are the remote definitions of the Kind in the namespace, for attributing unlabelled instances.
+	defs []compositiondefinitionsv1alpha1.CompositionDefinition
+}
+
+func ownershipOf(cd *compositiondefinitionsv1alpha1.CompositionDefinition, current string, defs []compositiondefinitionsv1alpha1.CompositionDefinition) ownership {
+	seen := map[string]struct{}{current: {}}
+	versions := []string{current}
+	for _, vi := range cd.Status.Managed.VersionInfo {
+		if vi.Version == "" {
+			continue
+		}
+		if _, ok := seen[vi.Version]; ok {
+			continue
+		}
+		seen[vi.Version] = struct{}{}
+		versions = append(versions, vi.Version)
+	}
+	return ownership{owner: getters.DefinitionRef{Name: cd.Name, Namespace: cd.Namespace}, versions: versions, defs: defs}
+}

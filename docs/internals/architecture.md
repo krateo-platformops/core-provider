@@ -123,8 +123,10 @@ Periodically probes each `KubernetesTarget`'s API server and records reachabilit
 For remote-targeted definitions, reconciles the *set* of hub `Composition` instances
 against their spokes: spec down (hub wins on drift), status back up (best-effort),
 set-difference GC of orphaned spoke instances. Per-instance fan-out via the
-`krateo.io/target` annotation; falls back to the definition's `targetRef`. Design:
-[remote-composition-mirror](../design/remote-composition-mirror.md).
+`krateo.io/target` annotation; falls back to the definition's `targetRef`. A definition mirrors and
+tears down only the compositions it **owns** (core-provider#795): owner labels if present, else the
+composition's target (or the Kind's only definition), stamped once; an unattributable one is neither
+mirrored nor deleted. Design: [remote-composition-mirror](../design/remote-composition-mirror.md).
 
 ## The key flows (the `internal/tools/*` packages)
 
