@@ -57,10 +57,17 @@ to do.
 In the target, the bound identity installs the generated **CustomResourceDefinition**,
 the **composition-dynamic-controller** (`Deployment` + `Service` + `ConfigMap` +
 `ServiceAccount`), the **RBAC** that controller runs as (`Role`/`ClusterRole` +
-bindings), and cleans up the composition instances on delete.
+bindings), **mirrors each hub Composition onto the spoke** (it creates and updates the
+`composition.krateo.io` instance there, reads its status back, and deletes the mirrors it owns), seeds
+the shadow `CompositionDefinition` (`core.krateo.io`), and cleans up on delete.
 
 A `ClusterRole` covering this is in
-[`remote-target-rbac.yaml`](remote-target-rbac.yaml). **Important caveat:** because the
+[`remote-target-rbac.yaml`](remote-target-rbac.yaml). It grants exactly the calls core-provider sends
+to a spoke, and tests hold it to the code (the real mirror, seed and teardown paths run against an
+apiserver as an identity bound to this role). A role copied from an earlier release that grants
+`composition.krateo.io` only `get`/`list`/`watch`/`delete` is refused at the first mirror with
+`<kind>.composition.krateo.io is forbidden: ... cannot create resource`; the role needs `create` and
+`update` there too. **Important caveat:** because the
 RBAC it creates for the controller carries permissions *derived from each chart*, the
 target identity must be allowed to grant them. Kubernetes privilege-escalation
 prevention therefore requires `bind` **and** `escalate` on `rbac.authorization.k8s.io`
