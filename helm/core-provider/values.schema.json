@@ -1046,6 +1046,28 @@
         }
       }
     },
+    "cdcRBACPolicy": {
+      "type": "object",
+      "title": "The ValidatingAdmissionPolicy that bounds what composition controller ServiceAccounts write on RBAC kinds (#812)",
+      "additionalProperties": false,
+      "properties": {
+        "actions": {
+          "type": "string",
+          "title": "The bindings' validationActions. Warn,Audit (default) refuses nothing and reports each violation; Deny refuses it.",
+          "enum": ["Deny", "Warn", "Warn,Audit"],
+          "default": "Warn,Audit"
+        },
+        "exceptions": {
+          "type": "array",
+          "title": "Objects exempt from the policy, each \"<Kind>/<namespace>/<name>/<release>\" (namespace empty for a cluster-scoped Kind; release is the object's meta.helm.sh/release-name annotation)",
+          "default": [],
+          "items": {
+            "type": "string",
+            "pattern": "^(Role|ClusterRole|RoleBinding|ClusterRoleBinding)/[^/\\s]*/[^/\\s]+/[^/\\s]+$"
+          }
+        }
+      }
+    },
     "danglingControllerRBAC": {
       "type": "object",
       "title": "Bindings left by retired composition controllers (#414)",

@@ -209,6 +209,33 @@ danglingControllerRBAC:
 # The chart maps this to the controller's COMPOSITION_TYPE_POLICY_ACTIONS.
 compositionTypePolicy:
   actions: Deny
+# cdcRBACPolicy (#812 stage 1): a ValidatingAdmissionPolicy that bounds what a composition controller
+# (cdc) ServiceAccount may WRITE on roles, clusterroles, rolebindings and clusterrolebindings. It applies
+# only to requests by a cdc ServiceAccount in the release namespace (<resource>-<version>-controller, or a
+# pool's cdc-pool-<pool>), never to core-provider's own. It refuses: the verbs escalate, bind and
+# impersonate in a rule; * resources or * verbs on rbac.authorization.k8s.io or composition.krateo.io;
+# apiGroups *; a ClusterRole with an aggregationRule; a binding to the ClusterRole cluster-admin, admin or
+# edit; a binding to a system: principal
+# (other than system:authenticated) or to a ServiceAccount of kube-system, kube-public or kube-node-lease.
+# Anything it cannot read is refused.
+#
+# actions is the bindings' validationActions: Warn,Audit (the default: nothing is refused, each violation
+# is a client warning and an audit annotation), Warn, or Deny. Roll out in Warn,Audit, read the warnings
+# and the audit events, then set Deny.
+#
+# exceptions exempts ONE object from every clause. Each entry is "<Kind>/<namespace>/<name>/<release>":
+# the Kind is Role, ClusterRole, RoleBinding or ClusterRoleBinding, the namespace is empty for a
+# cluster-scoped Kind (ClusterRoleBinding//cluster-admin-binding-x/portal), and the release must equal
+# the object's meta.helm.sh/release-name annotation, so an exception names the chart release that
+# renders the object and is not a general allowance. They are rendered into the policy itself (there is no
+# parameter object), so a change is a helm upgrade; chart-inspector's output will generate them in stage 2.
+# Empty by default, so a binding of portal (057, enableAdminUser: true) to cluster-admin is NOT allowed:
+# that is a decision to make, not a default. A ClusterRole with an aggregationRule is refused too (the rules
+# it aggregates are not inspected); kyverno and oasgen-provider render such roles and need an exception
+# decision.
+cdcRBACPolicy:
+  actions: Warn,Audit
+  exceptions: []
 # apiRefRBAC — auto-generate the RBAC that authorizes a CompositionDefinition's apiRef RESTAction
 # reads. When enabled, core-provider's pod gets a projected authn-audience token and an authn
 # allowlist mapping, and calls snowplow's /rbac (authenticated) to grant the per-composition group

@@ -62,6 +62,12 @@ var chartPolicies = []struct {
 // the comparison the test always meant: what a cluster installs.
 func loadChartDocuments(t *testing.T, path string) []map[string]any {
 	t.Helper()
+	return loadChartDocumentsWith(t, path, nil)
+}
+
+// loadChartDocumentsWith is loadChartDocuments with chart values overriding the defaults.
+func loadChartDocumentsWith(t *testing.T, path string, userValues map[string]any) []map[string]any {
+	t.Helper()
 
 	// path is <chart>/templates/<file>; render the chart and take that template's output.
 	templatesDir := filepath.Dir(path)
@@ -101,7 +107,7 @@ func loadChartDocuments(t *testing.T, path string) []map[string]any {
 	}
 	caps := chartutil.DefaultCapabilities.Copy()
 	caps.KubeVersion = chartutil.KubeVersion{Version: "v1.36.0", Major: "1", Minor: "36"}
-	vals, err := chartutil.ToRenderValues(chrt, nil,
+	vals, err := chartutil.ToRenderValues(chrt, userValues,
 		chartutil.ReleaseOptions{Name: "release", Namespace: "krateo-system", IsInstall: true}, caps)
 	if err != nil {
 		t.Fatalf("values for %s: %v", chartDir, err)
