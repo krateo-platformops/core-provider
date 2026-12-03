@@ -91,6 +91,7 @@ func TestCDCRBACPolicyOnARealApiserverEnvtest_812(t *testing.T) {
 			"exceptions": []any{
 				"RoleBinding/tenant-ada/portal-admin/portal",
 				"ClusterRoleBinding//cluster-admin-binding-krateo-system/portal",
+				"ClusterRole//agg-exempt/kyverno",
 			},
 		},
 	})
@@ -98,15 +99,12 @@ func TestCDCRBACPolicyOnARealApiserverEnvtest_812(t *testing.T) {
 	for _, d := range docs {
 		u := &unstructured.Unstructured{Object: d}
 		kinds[u.GetKind()]++
-		if u.GetKind() == "ConfigMap" {
-			u.SetNamespace(cdcNS) // helm sets the release namespace on install
-		}
 		if err := admin.Create(ctx, u); err != nil {
 			t.Fatalf("the apiserver refused the chart's %s %s: %v", u.GetKind(), u.GetName(), err)
 		}
 	}
-	if kinds["ValidatingAdmissionPolicy"] != 2 || kinds["ValidatingAdmissionPolicyBinding"] != 2 || kinds["ConfigMap"] != 1 {
-		t.Fatalf("the chart renders %v, want 2 policies, 2 bindings, 1 ConfigMap", kinds)
+	if kinds["ValidatingAdmissionPolicy"] != 2 || kinds["ValidatingAdmissionPolicyBinding"] != 2 || len(kinds) != 2 {
+		t.Fatalf("the chart renders %v, want exactly 2 policies and 2 bindings (no parameter object)", kinds)
 	}
 	var policyNames, bindingNames []string
 	for _, d := range docs {
@@ -118,10 +116,15 @@ func TestCDCRBACPolicyOnARealApiserverEnvtest_812(t *testing.T) {
 			bindingNames = append(bindingNames, u.GetName())
 		}
 	}
-	var paramCM string
+	// There is no parameter resource: nothing the policy reads lives in an object that can be deleted
+	// or edited. The rendered specs carry no paramKind and no paramRef.
 	for _, d := range docs {
-		if u := (&unstructured.Unstructured{Object: d}); u.GetKind() == "ConfigMap" {
-			paramCM = u.GetName()
+		spec, _ := d["spec"].(map[string]any)
+		if _, ok := spec["paramKind"]; ok {
+			t.Errorf("%v %v has a paramKind", d["kind"], d["metadata"])
+		}
+		if _, ok := spec["paramRef"]; ok {
+			t.Errorf("%v %v has a paramRef", d["kind"], d["metadata"])
 		}
 	}
 
@@ -249,6 +252,7 @@ func TestCDCRBACPolicyOnARealApiserverEnvtest_812(t *testing.T) {
 		msgVerbs    = "verbs escalate, bind or impersonate"
 		msgWildcard = "* resources or * verbs on rbac.authorization.k8s.io or composition.krateo.io"
 		msgGroups   = "apiGroups *"
+		msgAgg      = "aggregationRule"
 		msgRoleRef  = "cluster-admin, admin or edit"
 		msgSubject  = "may not bind a subject"
 	)
@@ -264,6 +268,8 @@ func TestCDCRBACPolicyOnARealApiserverEnvtest_812(t *testing.T) {
 		{"Role with rbac and core groups, * verbs", createRole(role(rule("rbac.authorization.k8s.io,", "roles,pods", "*"))), msgWildcard},
 		{"Role with apiGroups *", createRole(role(rule("*", "pods", "get"))), msgGroups},
 		{"ClusterRole with apiGroups *", createClusterRole(clusterRole(rule("*", "secrets", "get,list"))), msgGroups},
+		{"ClusterRole with an aggregationRule", createClusterRole(&rbacv1.ClusterRole{ObjectMeta: metav1.ObjectMeta{Name: name("cr")},
+			AggregationRule: &rbacv1.AggregationRule{ClusterRoleSelectors: []metav1.LabelSelector{{MatchLabels: map[string]string{"rbac.example/aggregate-to-x": "true"}}}}}), msgAgg},
 		{"RoleBinding to cluster-admin", createRoleBinding(roleBinding("ClusterRole", "cluster-admin", sa("tenant-ada", "app"))), msgRoleRef},
 		{"RoleBinding to admin", createRoleBinding(roleBinding("ClusterRole", "admin", sa("tenant-ada", "app"))), msgRoleRef},
 		{"RoleBinding to edit", createRoleBinding(roleBinding("ClusterRole", "edit", sa("tenant-ada", "app"))), msgRoleRef},
@@ -352,7 +358,7 @@ func TestCDCRBACPolicyOnARealApiserverEnvtest_812(t *testing.T) {
 			t.Errorf("an update adding escalate was admitted or refused for another reason: %v", err)
 		}
 	})
-	t.Run("controls: the same writes by an identity that is not a cdc are admitted", func(t *testing.T) {
+	t.Run("controls: the same writes by an identity that is not a cdc are admitted, in Deny mode", func(t *testing.T) {
 		for _, who := range []string{"core-provider", "cdc-elsewhere", "not-controller"} {
 			c, _ := as(subjects[who])
 			for _, w := range denied {
@@ -411,63 +417,51 @@ func TestCDCRBACPolicyOnARealApiserverEnvtest_812(t *testing.T) {
 			t.Errorf("a cluster-admin binding of portal outside the exception list was admitted: %v", err)
 		}
 	})
-	t.Run("a parameter that cannot be read refuses (unknown denies)", func(t *testing.T) {
-		cm := &corev1.ConfigMap{}
-		if err := admin.Get(ctx, client.ObjectKey{Namespace: cdcNS, Name: paramCM}, cm); err != nil {
+	t.Run("an aggregationRule is excepted only by name and release", func(t *testing.T) {
+		agg := func(name, release string) error {
+			cr := &rbacv1.ClusterRole{ObjectMeta: metav1.ObjectMeta{Name: name},
+				AggregationRule: &rbacv1.AggregationRule{ClusterRoleSelectors: []metav1.LabelSelector{{MatchLabels: map[string]string{"x": "true"}}}}}
+			if release != "" {
+				cr.Annotations = map[string]string{"meta.helm.sh/release-name": release}
+			}
+			_, err := cdc.RbacV1().ClusterRoles().Create(ctx, cr, metav1.CreateOptions{})
+			return err
+		}
+		if err := agg("agg-exempt", "other-release"); err == nil || !strings.Contains(err.Error(), msgAgg) {
+			t.Errorf("the excepted name under another release was admitted: %v", err)
+		}
+		if err := agg("agg-exempt", ""); err == nil || !strings.Contains(err.Error(), msgAgg) {
+			t.Errorf("the excepted name with no release annotation was admitted: %v", err)
+		}
+		if err := agg("agg-exempt", "kyverno"); err != nil {
+			t.Errorf("the excepted aggregated ClusterRole was refused: %v", err)
+		}
+	})
+	t.Run("no parameter object: creating, editing or deleting one cannot widen or break the policy", func(t *testing.T) {
+		// The name the previous design used. A ConfigMap that names another namespace and excepts
+		// everything must change nothing, and a delete must change nothing either.
+		cm := &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: "release-core-provider-cdc-rbac-policy-params", Namespace: cdcNS},
+			Data: map[string]string{"cdcNamespace": "other", "exceptions": "Role/tenant-ada/everything/x"}}
+		if err := admin.Create(ctx, cm); err != nil {
 			t.Fatal(err)
 		}
-		saved := cm.DeepCopy()
-		benign := func() error { return createRole(role(rule("coordination.k8s.io", "leases", "get")))(cdc) }
-
-		delete(cm.Data, "cdcNamespace")
-		if err := admin.Update(ctx, cm); err != nil {
+		if err := denied[0].do(cdc); err == nil || !strings.Contains(err.Error(), "krateo cdc RBAC policy") {
+			t.Errorf("a look-alike parameter ConfigMap changed what the cdc may write: %v", err)
+		}
+		if err := admin.Delete(ctx, cm); err != nil {
 			t.Fatal(err)
 		}
-		waitFor(t, "the missing cdcNamespace to refuse a benign write", func() bool { return benign() != nil })
-
-		if err := admin.Get(ctx, client.ObjectKey{Namespace: cdcNS, Name: paramCM}, cm); err != nil {
-			t.Fatal(err)
+		if err := denied[0].do(cdc); err == nil || !strings.Contains(err.Error(), "krateo cdc RBAC policy") {
+			t.Errorf("deleting a ConfigMap changed what the cdc may write: %v", err)
 		}
-		cm.Data = saved.Data
-		if err := admin.Update(ctx, cm); err != nil {
-			t.Fatal(err)
-		}
-		waitFor(t, "the restored parameter to admit a benign write", func() bool { return benign() == nil })
-
-		// An EMPTY cdcNamespace would match no ServiceAccount at all, so every cdc would silently
-		// escape the policy: that must refuse, not pass.
-		if err := admin.Get(ctx, client.ObjectKey{Namespace: cdcNS, Name: paramCM}, cm); err != nil {
-			t.Fatal(err)
-		}
-		cm.Data = map[string]string{"cdcNamespace": "", "exceptions": saved.Data["exceptions"]}
-		if err := admin.Update(ctx, cm); err != nil {
-			t.Fatal(err)
-		}
-		waitFor(t, "an empty cdcNamespace to refuse a benign write", func() bool { return benign() != nil })
-		if err := admin.Get(ctx, client.ObjectKey{Namespace: cdcNS, Name: paramCM}, cm); err != nil {
-			t.Fatal(err)
-		}
-		cm.Data = saved.Data
-		if err := admin.Update(ctx, cm); err != nil {
-			t.Fatal(err)
-		}
-		waitFor(t, "the restored parameter to admit a benign write again", func() bool { return benign() == nil })
-
-		if err := admin.Delete(ctx, saved); err != nil {
-			t.Fatal(err)
-		}
-		waitFor(t, "a deleted parameter to refuse a benign write", func() bool { return benign() != nil })
-		// MEASURED, and documented in the chart: the apiserver resolves the parameter BEFORE it evaluates
-		// matchConditions, so a missing parameter refuses every write to the four kinds in Deny, a
-		// non-cdc identity's included. That is the price of "unknown denies"; Warn only warns.
+		// And a non-cdc identity is admitted in Deny mode throughout: the policy cannot be the cause of an
+		// outage of RBAC writes for anyone else.
 		other, _ := as(subjects["core-provider"])
-		if err := createRole(role(rule("coordination.k8s.io", "leases", "get")))(other); err == nil || !strings.Contains(err.Error(), "no params found") {
-			t.Errorf("a deleted parameter was expected to refuse every identity (documented), got: %v", err)
+		for _, w := range append(append([]write{}, denied...), allowed...) {
+			if err := w.do(other); err != nil && !apierrors.IsAlreadyExists(err) {
+				t.Errorf("%s by a non-cdc identity in Deny mode: %v", w.what, err)
+			}
 		}
-		if err := admin.Create(ctx, &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: paramCM, Namespace: cdcNS}, Data: saved.Data}); err != nil {
-			t.Fatal(err)
-		}
-		waitFor(t, "the recreated parameter to admit a benign write", func() bool { return benign() == nil })
 	})
 
 	t.Run("Warn: the same violations are admitted, each with a warning", func(t *testing.T) {

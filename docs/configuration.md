@@ -79,16 +79,15 @@ objects, `<fullname>-cdc-rbac-roles` (Role, ClusterRole) and `<fullname>-cdc-rba
 
 | Object | Refused |
 |---|---|
-| Role, ClusterRole | a rule with the verb `escalate`, `bind` or `impersonate`; verbs `*` on `rbac.authorization.k8s.io`; `*` resources or `*` verbs on `rbac.authorization.k8s.io` or `composition.krateo.io`; apiGroups `*` |
+| Role, ClusterRole | a rule with the verb `escalate`, `bind` or `impersonate`; verbs `*` on `rbac.authorization.k8s.io`; `*` resources or `*` verbs on `rbac.authorization.k8s.io` or `composition.krateo.io`; apiGroups `*`; a ClusterRole with an `aggregationRule` |
 | RoleBinding, ClusterRoleBinding | a roleRef to the ClusterRole `cluster-admin`, `admin` or `edit` (or no readable roleRef); a subject that is a `system:` User or Group other than `system:authenticated`, a ServiceAccount of `kube-system`, `kube-public` or `kube-node-lease`, a ServiceAccount with no namespace, or a subject of an unknown kind |
 
-Anything the expression cannot read refuses: an expression error is a denial (`failurePolicy: Fail`),
-and a missing parameter ConfigMap refuses too (`parameterNotFoundAction: Deny`).
+Anything the expression cannot read refuses: an expression error is a denial (`failurePolicy: Fail`).
 
 **What CEL cannot see.** A binding's roleRef names a role the request does not carry, so a binding to a
 ClusterRole with dangerous rules is caught only for the three built-ins above, by name. Any other
 ClusterRole is judged when the cdc writes it (the first policy), not when it is bound. A ClusterRole's
-`aggregationRule` pulls rules in from other roles at runtime and is not inspected. A role no cdc writes is
+`aggregationRule` pulls rules in from other roles at runtime and cannot be inspected, so a cdc may not write one. A role no cdc writes is
 never inspected. The subject rule is a deny list of privileged principals, not an allow list: no
 measurement of the subjects charts bind exists yet, so an allow list would be a guess.
 
@@ -101,18 +100,26 @@ Roll out in `Warn,Audit`, read the warnings and the audit events (until core-pro
 `<release>-krateo-rbac` roles itself, those cdc writes, which carry `*`, are among the violations), then
 set `Deny`.
 
-**The parameter is load-bearing.** A missing or unreadable parameter ConfigMap refuses the write
-(`parameterNotFoundAction: Deny`), and the apiserver resolves the parameter before it evaluates the
-policy's service-account match, so in `Deny` mode a missing ConfigMap refuses **every** write to roles,
-clusterroles, rolebindings and clusterrolebindings by any identity until it is recreated (a `helm
-upgrade` does). In `Warn` it only warns.
+**No parameter object.** The release namespace and the exceptions are rendered into the policy itself as
+CEL literals, so there is nothing to delete or edit that could widen or break it, and the policy cannot
+refuse RBAC writes for anyone because an object is missing (a parameter ConfigMap would have: the
+apiserver resolves a parameter before it evaluates the policy's service-account match). The trade-off: an
+exceptions change is a `helm upgrade` that re-renders the policy, and stage 2 (exceptions generated from
+chart-inspector) needs core-provider to own the policy object or regenerate it.
 
-**Exceptions.** The policy's parameter is the ConfigMap `<fullname>-cdc-rbac-policy-params`
-(`data.cdcNamespace`, `data.exceptions` one entry per line). An entry names the object's Kind, namespace
-(empty for a cluster-scoped Kind), name and Helm release, and the release must equal the object's
-`meta.helm.sh/release-name` annotation, so an exception is scoped to the chart release that renders the
-object and is not a general allowance: `ClusterRoleBinding//cluster-admin-binding-krateo-system/portal`.
-Set them with `cdcRBACPolicy.exceptions`; stage 2 generates them from chart-inspector's output.
+**Exceptions.** An entry names the object's Kind, namespace (empty for a cluster-scoped Kind), name and
+Helm release, and the release must equal the object's `meta.helm.sh/release-name` annotation, so an
+exception is scoped to the chart release that renders the object and is not a general allowance:
+`ClusterRoleBinding//cluster-admin-binding-krateo-system/portal`. Set them with
+`cdcRBACPolicy.exceptions`.
+
+**ClusterRoles with an aggregationRule** (read-only measurement, 2026-12-03). On krateo-057, 8 ClusterRoles
+carry one: 3 built-ins (`admin`, `edit`, `view`) and 5 rendered by compositions, `kyverno:admission-controller`,
+`kyverno:background-controller`, `kyverno:cleanup-controller`, `kyverno:reports-controller` (release `kyverno`)
+and `oasgen-provider-krateo-system-backfill` (release `oasgen-provider`). On demo, 14: the same 8 plus six
+`krateo-role-*` roles of release `krateo-capability-roles`, which carry no composition labels (installed
+outside a cdc). So a composition of kyverno or oasgen-provider that writes these roles is refused under
+`Deny` until an exception is decided: `ClusterRole//<name>/<release>` per role.
 
 **portal on krateo-057 is denied by default.** Its chart binds the Group `admins` to the ClusterRole
 `cluster-admin` when `enableAdminUser` is true (057 today; demo keeps it false), and that roleRef is

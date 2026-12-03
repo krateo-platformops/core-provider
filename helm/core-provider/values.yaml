@@ -214,7 +214,8 @@ compositionTypePolicy:
 # only to requests by a cdc ServiceAccount in the release namespace (<resource>-<version>-controller, or a
 # pool's cdc-pool-<pool>), never to core-provider's own. It refuses: the verbs escalate, bind and
 # impersonate in a rule; * resources or * verbs on rbac.authorization.k8s.io or composition.krateo.io;
-# apiGroups *; a binding to the ClusterRole cluster-admin, admin or edit; a binding to a system: principal
+# apiGroups *; a ClusterRole with an aggregationRule; a binding to the ClusterRole cluster-admin, admin or
+# edit; a binding to a system: principal
 # (other than system:authenticated) or to a ServiceAccount of kube-system, kube-public or kube-node-lease.
 # Anything it cannot read is refused.
 #
@@ -226,11 +227,12 @@ compositionTypePolicy:
 # the Kind is Role, ClusterRole, RoleBinding or ClusterRoleBinding, the namespace is empty for a
 # cluster-scoped Kind (ClusterRoleBinding//cluster-admin-binding-x/portal), and the release must equal
 # the object's meta.helm.sh/release-name annotation, so an exception names the chart release that
-# renders the object and is not a general allowance. They are rendered into the ConfigMap
-# <fullname>-cdc-rbac-policy-params (keys cdcNamespace and exceptions, one entry per line), which is the
-# policy's parameter: chart-inspector's output generates it in stage 2. Empty by default, so a binding of
-# portal (057, enableAdminUser: true) to cluster-admin is NOT allowed: that is a decision to make, not a
-# default.
+# renders the object and is not a general allowance. They are rendered into the policy itself (there is no
+# parameter object), so a change is a helm upgrade; chart-inspector's output will generate them in stage 2.
+# Empty by default, so a binding of portal (057, enableAdminUser: true) to cluster-admin is NOT allowed:
+# that is a decision to make, not a default. A ClusterRole with an aggregationRule is refused too (the rules
+# it aggregates are not inspected); kyverno and oasgen-provider render such roles and need an exception
+# decision.
 cdcRBACPolicy:
   actions: Warn,Audit
   exceptions: []
