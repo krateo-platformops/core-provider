@@ -67,3 +67,8 @@ NumberOrStringPolicyChecked/False/TypeCheckFailed/core-provider	2.13.157
 NumberOrStringPolicyChecked/True/Checked/core-provider	2.13.157
 NumberOrStringPolicyChecked/Unknown/NotChecked/core-provider	2.13.157
 Ready/False/TeardownAwaitingDecision/core-provider	2.13.158
+ChartImagesRecorded/False/TooManyImages/core-provider	2.13.161
+ChartImagesRecorded/True/Recorded/core-provider	2.13.161
+ChartImagesRecorded/Unknown/NotRendered/core-provider	2.13.161
+Ready/False/ChartDigestMismatch/core-provider	2.13.161
+Ready/False/ChartVersionMismatch/core-provider	2.13.161
