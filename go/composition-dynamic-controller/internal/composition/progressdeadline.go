@@ -15,7 +15,7 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 )
 
-// The no-progress bound of a StatefulSet, DaemonSet or ReplicaSet child (core-provider#534, Diego,
+// The no-progress bound of a StatefulSet, DaemonSet or ReplicaSet child (core-provider#498, Diego,
 // 2026-12-05).
 //
 // kstatus fails only a Deployment past progressDeadlineSeconds (cli-utils v1.2.2 core.go:184-186). The

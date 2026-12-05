@@ -329,7 +329,7 @@ spec:
                     type: string
               childProgress:
                 type: array
-                description: 'The no-progress clock of each converging StatefulSet, DaemonSet and ReplicaSet child (#534).'
+                description: 'The no-progress clock of each converging StatefulSet, DaemonSet and ReplicaSet child (#498).'
                 items:
                   type: object
                   properties:

@@ -265,7 +265,7 @@ composition CRD that predates it prunes it), means: read the table at `HEAD` and
 - `version` is written as the build carries it: release images are built with the bare git tag;
   it is never rewritten to look like one.
 
-### `status.childProgress`: the no-progress clock of a converging workload (#534)
+### `status.childProgress`: the no-progress clock of a converging workload (#498)
 
 A StatefulSet, DaemonSet or ReplicaSet child that is not ready yet is bounded like a Deployment: one that
 makes **no progress** for longer than its deadline reads failed, so the composition is

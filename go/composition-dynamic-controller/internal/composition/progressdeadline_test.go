@@ -13,7 +13,7 @@ import (
 	dynamicfake "k8s.io/client-go/dynamic/fake"
 )
 
-// core-provider#534: a StatefulSet, DaemonSet or ReplicaSet with no progress for longer than its
+// core-provider#498: a StatefulSet, DaemonSet or ReplicaSet with no progress for longer than its
 // deadline reads failed (NoProgress); a slow but steady rollout never does.
 
 var t0 = time.Date(2026, 12, 5, 12, 0, 0, 0, time.UTC)

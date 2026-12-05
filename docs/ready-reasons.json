@@ -180,7 +180,7 @@
       "cases": [
         {
           "writer": "composition-dynamic-controller",
-          "meaning": "stampReady: the health verdict is failing, which includes a StatefulSet, DaemonSet or ReplicaSet child whose rollout made no progress for its deadline (#534); failObserveWithFinding: Observe failed, the message is the error; createFailedOnDerivedRBAC: a first render the chart or the values refuse, or RBAC the API server refuses, the message is the error (#646); any other failure there stays Creating",
+          "meaning": "stampReady: the health verdict is failing, which includes a StatefulSet, DaemonSet or ReplicaSet child whose rollout made no progress for its deadline (#498); failObserveWithFinding: Observe failed, the message is the error; createFailedOnDerivedRBAC: a first render the chart or the values refuse, or RBAC the API server refuses, the message is the error (#646); any other failure there stays Creating",
           "clearance": {
             "kind": "indefinite",
             "detail": "until the failing child, or the observation, recovers"

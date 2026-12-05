@@ -57,7 +57,7 @@ const (
 	// pre-delete Job reads. Any other value is ignored.
 	AnnotationKeyTeardown = "krateo.io/teardown"
 	// AnnotationKeyProgressDeadlineSeconds on a managed StatefulSet, DaemonSet or ReplicaSet sets how long
-	// its rollout may make NO progress before the composition reads it as failed (core-provider#534),
+	// its rollout may make NO progress before the composition reads it as failed (core-provider#498),
 	// mirroring a Deployment's spec.progressDeadlineSeconds. A positive integer; anything else is ignored
 	// and the default (600s) applies. It has no effect on a Deployment, which has its own field.
 	AnnotationKeyProgressDeadlineSeconds = "krateo.io/progress-deadline-seconds"

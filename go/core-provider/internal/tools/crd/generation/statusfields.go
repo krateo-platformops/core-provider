@@ -76,7 +76,7 @@ var reservedStatusFields = map[string]struct{}{
 	"installRecovery": {},
 	// #636: the consecutive failed attempts of a first install, which Ready's InstallFailing is read from.
 	"installFailures": {},
-	// core-provider#534: the no-progress clock of each converging StatefulSet/DaemonSet/ReplicaSet child.
+	// core-provider#498: the no-progress clock of each converging StatefulSet/DaemonSet/ReplicaSet child.
 	// Reserved because the controller rewrites it on every rollup.
 	"childProgress": {},
 	// #669: the binary that made the last status write. Reserved because the controller rewrites it on

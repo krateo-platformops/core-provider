@@ -185,7 +185,7 @@ type healthVerdict struct {
 	// they are counted in status.unevaluatedChildren.notObserved; this names them in the Ready
 	// message, so a parent that reads green says which child could not be observed.
 	unobservable []string
-	// childProgress is the next status.childProgress (core-provider#534), set when the rollup walked the
+	// childProgress is the next status.childProgress (core-provider#498), set when the rollup walked the
 	// children; childProgressTracked says it did, so an early return writes nothing.
 	childProgress        []progressRecord
 	childProgressTracked bool
@@ -1690,7 +1690,7 @@ func pausedDeploymentEval(obj *unstructured.Unstructured) (childEval, bool) {
 
 // onDeleteDaemonSetEval judges a DaemonSet whose updateStrategy is OnDelete the way kstatus judges a
 // StatefulSet with it (cli-utils core.go:88-93): the owner replaces pods by hand, so its rollout never
-// completes by itself and updatedNumberScheduled is not a readiness criterion (core-provider#534).
+// completes by itself and updatedNumberScheduled is not a readiness criterion (core-provider#498).
 // Healthy once the controller has observed the current generation and numberReady >= desired.
 // Everything else falls through to kstatus (ok=false).
 func onDeleteDaemonSetEval(obj *unstructured.Unstructured) (childEval, bool) {
