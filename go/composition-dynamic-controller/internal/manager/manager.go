@@ -170,6 +170,28 @@ func (p Process) handlerOptions(m Member, audit *auditrec.Recorder, mx *metrics.
 	}
 }
 
+// watchedAnnotations are the annotations of the COMPOSITION, beyond unstructured-runtime's own four (krateo.io/paused,
+// krateo.io/external-create-pending, krateo.io/management-policy, krateo.io/deletion-policy), whose
+// edit the controller must see AT ONCE. An annotation-only update (same spec, new resourceVersion) is
+// ignored by the runtime's UpdateFunc unless the annotation is watched, so an unwatched one reached
+// the reconciler only at the next resync. Each of these clears a condition row a person is waiting on
+// (internal/conditionreason Clearance): a set one is noticed to take effect, a removed one to release.
+//
+// Not watched, on purpose: krateo.io/gracefully-paused-time, interrupted-install-reinstalls and
+// release-never-deployed are written by this controller itself, so watching them would re-trigger its
+// own passes; and rbac.krateo.io/grant-* live on the ClusterRole <release>-krateo-rbac, not on the
+// composition, so a watch on the composition's annotations could never see them.
+//
+// builder.WithWatchAnnotations adds with overwrite per annotation key, so naming these two leaves the
+// runtime's four in place.
+func watchedAnnotations() []ctrlevent.AnnotationEvent {
+	return []ctrlevent.AnnotationEvent{
+		{EventType: ctrlevent.Observe, Annotation: meta.AnnotationKeyReconciliationGracefullyPaused, OnAction: ctrlevent.OnAny},
+		{EventType: ctrlevent.Observe, Annotation: meta.AnnotationKeyHooksUnverified, OnAction: ctrlevent.OnAny},
+		{EventType: ctrlevent.Observe, Annotation: meta.AnnotationKeyInterruptedInstallRecovery, OnAction: ctrlevent.OnAny},
+	}
+}
+
 // build assembles one member's controller: everything main.go used to wire for the single GVR.
 func (p Process) build(ctx context.Context, m Member) (*controller.Controller, error) {
 	log := p.Log
@@ -205,6 +227,7 @@ func (p Process) build(ctx context.Context, m Member) (*controller.Controller, e
 			LabelSelector: ptr.To(labels.NewSelector().Add(*labelreq).String()),
 		}),
 		builder.WithActionEvent(ctrlevent.CRUpdated, ctrlevent.Observe),
+		builder.WithWatchAnnotations(watchedAnnotations()...),
 		// Pool step 3: name this member on every metric point and reconcile root.
 		builder.WithTelemetryMetrics(p.TelemetryMetrics.With(controllerAttr)),
 		builder.WithSpanAttributes(controllerAttr),
