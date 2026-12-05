@@ -9,13 +9,16 @@
 //
 //   - Reason has unexported fields, so code outside this package cannot make one. A cdc Ready write
 //     must name one of the values below, and a reason outside the set does not compile.
+//
 //   - TestNoReadyConditionBuiltOutsideReadyreason (internal/composition) refuses any other
 //     construction of a Ready condition in the module, which the type alone cannot stop.
+//
 //   - TestReadyReasonTableIsCurrent renders Table, with each reason's verdict as the cdc's own child
 //     rollup computes it, into docs/ready-reasons.md and docs/ready-reasons.json, and fails while
 //     either file is stale. Those files, at a tag, are what a consumer diffs its classifier against
 //     (core-provider#667: the JSON adds each reason's since-version, the action a person takes and
 //     the status fields carrying its detail).
+//
 //   - TestReleasedReasonsAreStillListed fails when a reason a release carried
 //     (testdata/released-reasons.txt) is no longer in Table and Deprecated does not name it: a
 //     consumer keys on the reason string, so a rename or a removal is breaking.
@@ -48,6 +51,10 @@ const (
 	// ChildrenForbidden: not one child could be assessed, and at least one read was refused by RBAC
 	// (#318). Matched exactly by installer's dependency gate: never rename it alone.
 	ReasonChildrenForbidden = "ChildrenForbidden"
+	// ChildrenNotObserved: not one child could be assessed, none was refused by RBAC, and at least one was
+	// unassessable because its own controller reports it could not observe it (NotObserved,
+	// ObserveFailed). Split out of ZeroEvidence (Diego, 2026-12-05).
+	ReasonChildrenNotObserved = "ChildrenNotObserved"
 	// InventoryNotRecorded: the composition's managed-children inventory has never been recorded,
 	// so there is nothing to assess.
 	ReasonInventoryNotRecorded = "InventoryNotRecorded"
@@ -361,7 +368,7 @@ var (
 		Clearance{Indefinite, "until a human who has verified the hooks' effects removes krateo.io/hooks-unverified, or the next successful helm install or upgrade after the recovery runs its hooks and removes it"},
 		Doc{Since: "2.13.108", Action: "An admin checks that the chart's install hooks did their work, then marks them as verified.", Actors: []Actor{ActorAdmin}, Annotation: removeAnnotation(cdcmeta.AnnotationKeyHooksUnverified)})
 	ZeroEvidence = ready(condition.ReasonZeroEvidence, metav1.ConditionUnknown, WriterCDC,
-		"stampReady: no child could be assessed at all (#165)", Clearance{Indefinite, "until at least one child can be assessed"},
+		"stampReady: no child could be assessed, because the children read fine and expose no readiness signal this controller can read: nothing to judge (#165). The other two causes of \"nothing assessed\" have their own reasons and outrank it: ChildrenForbidden (a read refused by RBAC) and ChildrenNotObserved (a child's own controller could not observe it)", Clearance{Indefinite, "until at least one child can be assessed"},
 		Doc{Since: "2.13.36", Action: "None of its resources could be checked yet. Check that they exist and report their state; it clears once one can be checked.", Actors: []Actor{ActorYou}, DetailFields: []string{"status.managedChildrenCount", "status.healthEvaluatedChildren", "status.unevaluatedChildren"}})
 	// GrantNotSettled: an already-Ready composition whose RBAC grant (COMPOSITION_CONTROLLER_RBAC_GRANT=wait) is
 	// pending or the granter away, past the 5-minute grace (#577). Unknown, not Creating: the release is live
@@ -373,6 +380,10 @@ var (
 	ChildrenForbidden = ready(ReasonChildrenForbidden, metav1.ConditionUnknown, WriterCDC,
 		"stampReady: no child could be assessed, and at least one read was refused by RBAC (#318)", Clearance{Indefinite, "until the controller may read its children (an RBAC change)"},
 		Doc{Since: "2.13.61", Action: "An admin lets the composition's controller read its resources.", Actors: []Actor{ActorAdmin}, DetailFields: []string{"status.managedChildrenCount", "status.unreadableChildrenCount"}})
+	ChildrenNotObserved = ready(ReasonChildrenNotObserved, metav1.ConditionUnknown, WriterCDC,
+		"stampReady: no child could be assessed, and at least one was unassessable because its own controller reports it could not observe it (NotObserved/ObserveFailed, #574); none was refused by RBAC, which would be ChildrenForbidden; the message names those children",
+		Clearance{Indefinite, "until the children's own controllers observe them again"},
+		Doc{Since: Unreleased, Action: "Look at the controllers of the resources the message names; they cannot currently observe them.", Actors: []Actor{ActorAdmin}, DetailFields: []string{"status.managedChildrenCount", "status.healthEvaluatedChildren", "status.unevaluatedChildren"}})
 	InventoryNotRecorded = ready(ReasonInventoryNotRecorded, metav1.ConditionUnknown, WriterCDC,
 		"stampReady: the managed-children inventory was never recorded", Clearance{NextPass, "the next Update records the inventory (core-provider#326)"},
 		Doc{Since: "2.13.61", Action: "Wait: the next reconcile records the composition's resources, and it clears."})
@@ -654,7 +665,7 @@ func Table() []Reason {
 	return []Reason{
 		Available, AvailablePartialCoverage, ReconcileGracefullyPaused,
 		Creating, Unavailable, Degraded, HelmOperationInProgress, InstallFailing, PendingHelmOperation, HooksMayNotHaveRun,
-		ZeroEvidence, GrantNotSettled, ChildrenForbidden, InventoryNotRecorded, CreateWithheldByPolicy, UpdateWithheldByPolicy, RecoveryWithheldByPolicy,
+		ZeroEvidence, GrantNotSettled, ChildrenForbidden, ChildrenNotObserved, InventoryNotRecorded, CreateWithheldByPolicy, UpdateWithheldByPolicy, RecoveryWithheldByPolicy,
 		runtimeReadyPaused, runtimeCreating, runtimeObserveFailed, runtimeCreateOutcomeUnknown, runtimeCreateOutcomeUnanswerable, runtimeCreateOutcomeUnresolved, runtimeDeletionWaitsOnCreateOutcome, runtimeDeleting,
 		SyncedGracefullyPaused, SyncedGracefulPausePending,
 		runtimeSyncedSuccess, runtimeSyncedError, runtimeSyncedPaused, runtimeSyncedDeferred,

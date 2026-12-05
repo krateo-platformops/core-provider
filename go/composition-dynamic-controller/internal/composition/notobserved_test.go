@@ -97,10 +97,11 @@ func TestRollup_NotObservedIsIndistinguishableFromZeroEvidence(t *testing.T) {
 	}
 }
 
-// ALL children NotObserved: the parent must land on ZeroEvidence/Unknown, which is the other state
-// installer's gate accepts. This is the answer to "what does the parent report", for the
-// all-or-nothing case, and it is a different branch of the rollup from the partial case above.
-func TestRollup_AllChildrenNotObservedIsZeroEvidence(t *testing.T) {
+// ALL children NotObserved: the parent lands on Unknown/ChildrenNotObserved (Diego, 2026-12-05: it was
+// ZeroEvidence until the split, which now means only "nothing to judge"). This is the answer to "what
+// does the parent report", for the all-or-nothing case, and it is a different branch of the rollup from
+// the partial case above. The full split, with its precedence, is TestRollup_NothingAssessedSplitsIntoThreeReasons.
+func TestRollup_AllChildrenNotObservedIsChildrenNotObserved(t *testing.T) {
 	h := &handler{}
 	a, b := notObservedChild(t, "child-a"), notObservedChild(t, "child-b")
 	mg := &unstructured.Unstructured{Object: map[string]any{}}
@@ -108,8 +109,8 @@ func TestRollup_AllChildrenNotObservedIsZeroEvidence(t *testing.T) {
 
 	v := h.rollupManagedChildren(context.Background(), fakeDynWith(a, b), mg)
 
-	if v.reason != "ZeroEvidence" {
-		t.Errorf("reason = %q, want ZeroEvidence when NOTHING was evaluated", v.reason)
+	if v.reason != "ChildrenNotObserved" {
+		t.Errorf("reason = %q, want ChildrenNotObserved when NOTHING was evaluated and its own controller could not observe them", v.reason)
 	}
 	if v.unevaluated != 2 || v.total != 2 {
 		t.Errorf("unevaluated/total = %d/%d, want 2/2", v.unevaluated, v.total)

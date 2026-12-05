@@ -407,11 +407,28 @@ func (h *handler) rollupManagedChildrenFrom(ctx context.Context, dyn dynamic.Int
 		// ordering, since a reason nothing emits is never matched. A near-miss spelling BLOCKS
 		// rather than silently claiming readiness, which is why their test asserts
 		// `Unknown/Forbidden` must block.
+		//
+		// THREE REASONS NOW, in this precedence (Diego, 2026-12-05):
+		//
+		//	ChildrenForbidden    at least one read was refused by RBAC. Ours to fix, and it outranks the rest.
+		//	ChildrenNotObserved  else, at least one child is unassessable because ITS OWN controller reports
+		//	                     it could not observe it (NotObserved / ObserveFailed, #574). Not ours to fix
+		//	                     and not "nothing to judge": a controller is failing to look, and the message
+		//	                     names those children. Read as converging by a parent, like ChildrenForbidden.
+		//	ZeroEvidence         else: the children read fine and expose no readiness signal. Nothing to judge.
+		//
+		// Before the split a child that nobody could observe and a child that publishes no readiness
+		// shared ZeroEvidence, and installer's gate accepts exactly that reason, so a controller outage
+		// below passed the gate on the same footing as a widget that never publishes a condition.
 		reason := condition.ReasonZeroEvidence
 		message := zeroEvidenceMessage(len(managed))
-		if len(unreadable) > 0 {
+		switch {
+		case len(unreadable) > 0:
 			reason = ReasonChildrenForbidden
 			message = childrenForbiddenMessage(unreadable, unevaluated, len(managed))
+		case len(unobservable) > 0:
+			reason = ReasonChildrenNotObserved
+			message = childrenNotObservedMessage(unevaluated, len(unobservable), len(managed))
 		}
 		return healthVerdict{
 			ready: false, reason: reason,
@@ -458,6 +475,19 @@ func childrenForbiddenMessage(unreadable []string, unevaluated, total int) strin
 	if unevaluated > 0 {
 		msg += fmt.Sprintf(" (%d of them publish no readiness semantics this controller knows how "+
 			"to read)", unevaluated)
+	}
+	return msg
+}
+
+// childrenNotObservedMessage says that NOTHING was assessed and why. Like childrenForbiddenMessage it
+// leaves the naming to withUnobservable, which appends the children on every arm of resolveReady, so
+// there is one format and one place that can be wrong.
+func childrenNotObservedMessage(unevaluated, unobservable, total int) string {
+	msg := fmt.Sprintf("Composition health is unknown: none of its %d managed children could be "+
+		"health-evaluated, and %d of them could not be observed by their own controller", total, unobservable)
+	if rest := unevaluated - unobservable; rest > 0 {
+		msg += fmt.Sprintf(" (%d more publish no readiness semantics this controller knows how "+
+			"to read)", rest)
 	}
 	return msg
 }
@@ -656,7 +686,7 @@ func resolveReadyVerdict(p projectedHealth, defaultMsg string, v healthVerdict) 
 		return readyOutcome{reason: "Unavailable", message: v.message}
 	case "Creating":
 		return readyOutcome{reason: "Creating", message: v.message}
-	case condition.ReasonZeroEvidence, ReasonInventoryNotRecorded, ReasonChildrenForbidden:
+	case condition.ReasonZeroEvidence, ReasonInventoryNotRecorded, ReasonChildrenForbidden, ReasonChildrenNotObserved:
 		// ChildrenForbidden JOINED THIS ARM LATE (#430). The rollup has returned it since #318, but
 		// this switch had no case for it, so it fell to the Available tail below: a composition whose
 		// every child read was refused reported Ready=True/Available, the opposite of the Unknown that
@@ -685,6 +715,9 @@ func resolveReadyVerdict(p projectedHealth, defaultMsg string, v healthVerdict) 
 		}
 		if v.reason == ReasonChildrenForbidden {
 			return readyOutcome{reason: ReasonChildrenForbidden, message: v.message}
+		}
+		if v.reason == ReasonChildrenNotObserved {
+			return readyOutcome{reason: ReasonChildrenNotObserved, message: v.message}
 		}
 		return readyOutcome{reason: condition.ReasonZeroEvidence, message: v.message}
 	}
@@ -773,6 +806,16 @@ const ReasonAvailablePartialCoverage = conditionreason.ReasonAvailablePartialCov
 // Do not rename it here alone, and do not "normalise" it to Forbidden. See
 // reasoncontract_test.go, which pins the value for exactly this reason.
 const ReasonChildrenForbidden = conditionreason.ReasonChildrenForbidden
+
+// ReasonChildrenNotObserved is Ready=Unknown where NOT ONE child could be assessed, none was refused by
+// RBAC, and at least one was unassessable because its own controller reports it could not observe it
+// (Ready NotObserved or ObserveFailed, #574). Split out of ZeroEvidence (Diego, 2026-12-05), which now
+// means only that the children read fine and expose no readiness signal.
+//
+// A parent composition that reads a child at this reason reads it converging (the default arm of
+// krateoEval), like ChildrenForbidden. A NEW Unknown reason: installer's gate has no else-arm and
+// blocks on a reason it does not know, so installer must hear of it before a release writes it.
+const ReasonChildrenNotObserved = conditionreason.ReasonChildrenNotObserved
 
 // availableReason distinguishes "I assessed most of this composition" from "I assessed a minority of
 // it", because Ready=True means materially different things in the two cases and nothing a machine
@@ -863,9 +906,13 @@ func (h *handler) childEvalObj(ctx context.Context, dyn dynamic.Interface, ref m
 				"child", childID(ref), "error", err.Error())
 			return is(childUnreadable), nil
 		}
-		// No REST mapping, or a transient failure: degrade to healthy, unchanged, so a missing CRD
-		// or an apiserver blip can never regress a working composition. Deliberately NOT folded
-		// into childUnreadable — neither is actionable, and reporting them would make the new
+		// Only a transport error or a 5xx reaches here (NotFound and Forbidden are handled above), and
+		// it degrades to healthy, unchanged, so an apiserver blip can never regress a working
+		// composition. There is no REST mapping step in this function: it reads through the dynamic
+		// client with the ref's own group, version and resource and uses no RESTMapper, so a kind the
+		// cluster does not serve (a missing CRD) is answered 404 NotFound by the apiserver, measured
+		// read-only on a cluster, and is childAbsent above (converging), not this arm. Deliberately NOT
+		// folded into childUnreadable: a blip is not actionable, and reporting it would make the new
 		// count mean "something went wrong reading this" rather than "RBAC refused us", which is
 		// the only reading that tells an operator what to fix.
 		xcontext.Logger(ctx).Debug("child health: unreadable, counting healthy", "child", childID(ref), "error", err.Error())
@@ -1237,13 +1284,13 @@ func krateoEval(obj *unstructured.Unstructured) childEval {
 			// rest-dynamic-controller's reasons for a create or update that FAILED, as opposed to
 			// one still in progress. Both are permanent-pending-human, so both are failures here.
 			//
-			// NOT SHIPPING YET, and the register matters because the arm beside this one taught me
-			// that. Verified at krateo-platformops/oasgen-provider, branch feat/053-readyassessed,
-			// commit 236d067, path go/rest-dynamic-controller/internal/controllers/condition/
-			// condition.go: both constructors exist, Type=TypeReady, Status=False. That branch is
-			// an UNMERGED DRAFT (their PR #438) targeting 0.53.0 -- not merged, not tagged, not
-			// released. Contrast DriftNotConverging below, which is released and whose arm was
-			// therefore fixing a live defect rather than pre-empting one.
+			// MERGED, no longer ahead of arrival (oasgen-provider#438, merged 2026-11-04; this arm was
+			// written while it was a draft). In the oasgen-provider monorepo's
+			// go/rest-dynamic-controller/internal/controllers: both constructors, CreateFailed and
+			// UpdateFailed, are built by permanentVerbFailure (condition/condition.go; Type=Ready,
+			// Status=False), and the writer that records them today is stopOnEndpointRefusal
+			// (restResources.go). Contrast DriftNotConverging below, whose arm fixed a live defect
+			// rather than pre-empting one.
 			//
 			// AND NARROWER THAN THE NAME SUGGESTS. The only permanence their author was willing to
 			// establish is a POLICY REFUSAL -- PermitsURL's six refusals now wrap a sentinel, so a

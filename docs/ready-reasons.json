@@ -406,7 +406,7 @@
       "cases": [
         {
           "writer": "composition-dynamic-controller",
-          "meaning": "stampReady: no child could be assessed at all (#165)",
+          "meaning": "stampReady: no child could be assessed, because the children read fine and expose no readiness signal this controller can read: nothing to judge (#165). The other two causes of \"nothing assessed\" have their own reasons and outrank it: ChildrenForbidden (a read refused by RBAC) and ChildrenNotObserved (a child's own controller could not observe it)",
           "clearance": {
             "kind": "indefinite",
             "detail": "until at least one child can be assessed"
@@ -497,6 +497,49 @@
           "detailFields": [
             "status.managedChildrenCount",
             "status.unreadableChildrenCount"
+          ]
+        }
+      ]
+    },
+    {
+      "condition": "Ready",
+      "reason": "ChildrenNotObserved",
+      "status": "Unknown",
+      "verdict": "converging",
+      "writers": [
+        "composition-dynamic-controller"
+      ],
+      "clearance": {
+        "kind": "indefinite",
+        "detail": "until the children's own controllers observe them again"
+      },
+      "sinceVersion": "unreleased",
+      "action": "Look at the controllers of the resources the message names; they cannot currently observe them.",
+      "actors": [
+        "admin"
+      ],
+      "detailFields": [
+        "status.managedChildrenCount",
+        "status.healthEvaluatedChildren",
+        "status.unevaluatedChildren"
+      ],
+      "cases": [
+        {
+          "writer": "composition-dynamic-controller",
+          "meaning": "stampReady: no child could be assessed, and at least one was unassessable because its own controller reports it could not observe it (NotObserved/ObserveFailed, #574); none was refused by RBAC, which would be ChildrenForbidden; the message names those children",
+          "clearance": {
+            "kind": "indefinite",
+            "detail": "until the children's own controllers observe them again"
+          },
+          "sinceVersion": "unreleased",
+          "action": "Look at the controllers of the resources the message names; they cannot currently observe them.",
+          "actors": [
+            "admin"
+          ],
+          "detailFields": [
+            "status.managedChildrenCount",
+            "status.healthEvaluatedChildren",
+            "status.unevaluatedChildren"
           ]
         }
       ]
