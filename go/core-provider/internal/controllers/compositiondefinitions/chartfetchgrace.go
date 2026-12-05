@@ -42,6 +42,15 @@ const (
 //
 // Typed evidence, in the order it is read:
 //
+//   - getter.ErrChartNotFound and getter.ErrUnauthorized (plumbing >= v1.128.0, errors.Is) are read
+//     FIRST and are never retryable: the registry or repository answered, and the answer is "no such
+//     chart/version" or "not allowed". They cover http 404 and 401/403, the OCI equivalents and error
+//     codes, a missing tag, and an index.yaml that loads but has no entry for the chart name or the
+//     requested version. A version absent from the index is therefore ChartUnreadable by EVIDENCE
+//     (ErrChartNotFound), no longer by the unknown default above; the default stays the answer only for
+//     an error nobody classified. Transient causes (5xx, 429, timeouts, DNS, connection errors) never
+//     match either sentinel.
+//   - getter.ErrProvenance: see the arm below.
 //   - an oras errcode.ErrorResponse (every OCI registry answer, plumbing helm/getter/oci.go) carries
 //     the HTTP status: 5xx and 429 retry, every other status (401, 403, 404, ...) does not. It decides
 //     alone, because the transport error below can wrap it.
@@ -54,10 +63,34 @@ const (
 //     whose Timeout is true).
 //   - a *net.DNSError that IsTemporary (SERVFAIL); a name that does not exist is not.
 //   - syscall.ECONNREFUSED and syscall.ECONNRESET through errors.Is.
+//
+// The status and network arms are the fallback for an error that carries no sentinel (a getter older
+// than v1.128.0, a status the sentinels do not name, a transport error).
 func retryableChartFetch(err error) bool {
 	if err == nil || errors.Is(err, context.Canceled) {
 		return false
 	}
+	if errors.Is(err, getter.ErrChartNotFound) || errors.Is(err, getter.ErrUnauthorized) {
+		return false
+	}
+	// A failed provenance check (getter.ErrProvenance) is NOT a missing chart: plumbing guarantees it
+	// matches neither sentinel above (the chart is present, only its .prov could not be fetched or did
+	// not verify), so it is judged by the cause it wraps. The plain-https .prov fetch wraps the
+	// *getter.HTTPStatusError with %w and a transport failure likewise: 5xx, 429, timeouts and
+	// connection errors are a registry or network having a bad moment and retry; a 404/401/403 .prov, a
+	// signature by no key in the keyring and a chart that does not match the signed sha256 do not (a
+	// retry returns the same answer). The OCI provenance layer formats its error with %v, dropping the
+	// type on purpose, so nothing typed is left to read there and it is not retryable. Kept as its own
+	// arm so that no reordering can send it to the not-found verdict, and so that its reading stays
+	// pinned by a test.
+	if errors.Is(err, getter.ErrProvenance) {
+		return retryableByTransport(err)
+	}
+	return retryableByTransport(err)
+}
+
+// retryableByTransport reads the HTTP status and the network error out of the chain.
+func retryableByTransport(err error) bool {
 	var resp *errcode.ErrorResponse
 	if errors.As(err, &resp) {
 		return resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= http.StatusInternalServerError

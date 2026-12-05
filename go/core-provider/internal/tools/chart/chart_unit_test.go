@@ -6,13 +6,18 @@ import (
 	"compress/gzip"
 	"context"
 	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
 	"testing"
 	"time"
 
 	"github.com/krateo-platformops/core-provider/apis/compositiondefinitions/v1alpha1"
 	"github.com/krateo-platformops/plumbing/helm/getter"
-	apierrors "k8s.io/apimachinery/pkg/api/errors"
-	"k8s.io/apimachinery/pkg/runtime/schema"
+	"oras.land/oras-go/v2/registry/remote/errcode"
 )
 
 func TestChartInfoFromSpecRetriesTransientFailures(t *testing.T) {
@@ -111,33 +116,14 @@ func TestChartInfoFromSpecRetriesTransientFailures(t *testing.T) {
 	})
 }
 
-func TestChartInfoFromSpecFailsFastOnDenylistedError(t *testing.T) {
-	origGetter := chartGetter
-	origWait := chartRetryWait
-	t.Cleanup(func() {
-		chartGetter = origGetter
-		chartRetryWait = origWait
-	})
-	chartRetryWait = func(context.Context, time.Duration) error { return nil }
-
-	attempts := 0
-	chartGetter = func(context.Context, string, ...getter.Option) (*getter.Result, error) {
-		attempts++
-		return nil, apierrors.NewForbidden(schema.GroupResource{Group: "source.toolkit.fluxcd.io", Resource: "helmcharts"}, "demo-chart", errors.New("forbidden"))
-	}
-
-	_, _, err := ChartInfoFromSpec(context.Background(), nil, &v1alpha1.ChartInfo{
-		Url: "oci://example.invalid/chart",
-	}, "")
-	if err == nil {
-		t.Fatal("expected error, got nil")
-	}
-	if attempts != 1 {
-		t.Fatalf("expected 1 attempt, got %d", attempts)
-	}
-}
-
 func TestIsRetryableChartError(t *testing.T) {
+	u, _ := url.Parse("https://ghcr.io/v2/krateoplatformops/chart/manifests/1.0.0")
+	registry := func(code int) error {
+		return fmt.Errorf("failed to resolve reference: %w", &errcode.ErrorResponse{Method: http.MethodGet, URL: u, StatusCode: code})
+	}
+	httpStatus := func(code int) error {
+		return fmt.Errorf("failed to get chart: %w", &getter.HTTPStatusError{URL: "https://charts.example.com/c-1.0.0.tgz", StatusCode: code, Status: fmt.Sprintf("%d %s", code, http.StatusText(code))})
+	}
 	tests := []struct {
 		name string
 		err  error
@@ -146,9 +132,23 @@ func TestIsRetryableChartError(t *testing.T) {
 		{name: "nil", err: nil, want: false},
 		{name: "context canceled", err: context.Canceled, want: false},
 		{name: "deadline exceeded", err: context.DeadlineExceeded, want: true},
-		{name: "forbidden", err: apierrors.NewForbidden(schema.GroupResource{Group: "g", Resource: "r"}, "name", errors.New("forbidden")), want: false},
-		{name: "bad request", err: apierrors.NewBadRequest("bad request"), want: false},
-		{name: "not found", err: apierrors.NewNotFound(schema.GroupResource{Group: "g", Resource: "r"}, "name"), want: false},
+		{name: "ErrChartNotFound", err: fmt.Errorf("failed to get chart: %w", getter.ErrChartNotFound), want: false},
+		{name: "ErrUnauthorized", err: fmt.Errorf("failed to get chart: %w", getter.ErrUnauthorized), want: false},
+		{name: "http 404", err: httpStatus(404), want: false},
+		{name: "http 401", err: httpStatus(401), want: false},
+		{name: "http 403", err: httpStatus(403), want: false},
+		{name: "http 400", err: httpStatus(400), want: false},
+		{name: "http 503", err: httpStatus(503), want: true},
+		{name: "http 500", err: httpStatus(500), want: true},
+		{name: "http 429", err: httpStatus(429), want: true},
+		{name: "registry 404", err: registry(404), want: false},
+		{name: "registry 401", err: registry(401), want: false},
+		{name: "registry 400", err: registry(400), want: false},
+		{name: "registry 503", err: registry(503), want: true},
+		{name: "registry 429", err: registry(429), want: true},
+		{name: "net timeout", err: &net.DNSError{Err: "i/o timeout", IsTimeout: true}, want: true},
+		{name: "truncated body", err: fmt.Errorf("failed to read chart: %w", io.ErrUnexpectedEOF), want: true},
+		// UNKNOWN retries in the inner loop (see isRetryableChartError); the outer grace does not hold it.
 		{name: "unknown", err: errors.New("boom"), want: true},
 		{name: "storage init", err: errors.New("storage is (re)initializing"), want: true},
 	}
@@ -160,6 +160,64 @@ func TestIsRetryableChartError(t *testing.T) {
 			}
 		})
 	}
+}
+
+// The inner retry, counted: a getter that answers 404 or 401 is called once, one that answers 503 or 429 is
+// called chartRetryAttempts times. The errors are the ones the getter builds against a real server.
+func TestChartInfoFromSpecInnerRetryCount(t *testing.T) {
+	origGetter := chartGetter
+	origWait := chartRetryWait
+	t.Cleanup(func() {
+		chartGetter = origGetter
+		chartRetryWait = origWait
+	})
+	chartRetryWait = func(context.Context, time.Duration) error { return nil }
+
+	for _, tc := range []struct {
+		code int
+		want int
+	}{{404, 1}, {401, 1}, {403, 1}, {400, 1}, {503, chartRetryAttempts}, {429, chartRetryAttempts}} {
+		t.Run(fmt.Sprint(tc.code), func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(tc.code) }))
+			defer srv.Close()
+			attempts := 0
+			chartGetter = func(ctx context.Context, uri string, opts ...getter.Option) (*getter.Result, error) {
+				attempts++
+				return getter.GetResolved(ctx, uri, opts...)
+			}
+			_, _, err := ChartInfoFromSpec(context.Background(), nil, &v1alpha1.ChartInfo{Url: srv.URL + "/c-1.0.0.tgz"}, "")
+			if err == nil {
+				t.Fatal("expected an error")
+			}
+			if attempts != tc.want {
+				t.Fatalf("getter called %d times for a %d answer, want %d (%v)", attempts, tc.code, tc.want, err)
+			}
+			var se *getter.HTTPStatusError
+			if !errors.As(err, &se) || se.StatusCode != tc.code {
+				t.Fatalf("control: the caller no longer sees the typed status error: %v", err)
+			}
+		})
+	}
+
+	// The index.yaml path: a version the index does not list is ErrChartNotFound and is asked for once.
+	t.Run("version absent from the index", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			_, _ = w.Write([]byte("apiVersion: v1\nentries:\n  app:\n    - name: app\n      version: 1.0.0\n      urls: [app-1.0.0.tgz]\n"))
+		}))
+		defer srv.Close()
+		attempts := 0
+		chartGetter = func(ctx context.Context, uri string, opts ...getter.Option) (*getter.Result, error) {
+			attempts++
+			return getter.GetResolved(ctx, uri, opts...)
+		}
+		_, _, err := ChartInfoFromSpec(context.Background(), nil, &v1alpha1.ChartInfo{Url: srv.URL, Repo: "app", Version: "9.9.9"}, "")
+		if !errors.Is(err, getter.ErrChartNotFound) {
+			t.Fatalf("expected ErrChartNotFound, got %v", err)
+		}
+		if attempts != 1 {
+			t.Fatalf("getter called %d times, want 1", attempts)
+		}
+	})
 }
 
 func mustChartArchive(t *testing.T, rootDir string) []byte {
