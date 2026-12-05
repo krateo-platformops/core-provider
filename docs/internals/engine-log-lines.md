@@ -22,7 +22,8 @@ A CompositionDefinition can be refused with a **failed-verdict** Ready reason: t
 (`SchemaDefaultContradiction`), a derived name does not fit (`DerivedNameTooLong`), a remote chart
 URL is unreachable from the target (`RemoteChartUnreachable`), or the chart cannot be read
 (`Unavailable`), or its remote target cannot be identified while it is being deleted
-(`TeardownAwaitingDecision`). The reconcile returns an error marked `reconciler.ReadyAssessed`, so the reason is
+(`TeardownAwaitingDecision`), or a chart pinned by digest does not match it (`ChartDigestMismatch`,
+`ChartVersionMismatch`). The reconcile returns an error marked `reconciler.ReadyAssessed`, so the reason is
 kept on Ready, and the error is requeued with backoff. controller-runtime logs `Reconciler error`
 for every such reconcile, **by design**. The refusal line lets an alert exclude exactly those.
 
@@ -54,8 +55,8 @@ was rejected (`TestRefusalLineOncePerFailingReconcile`).
 | `generation` | the definition's `metadata.generation` (a number) |
 
 The failed-verdict reasons core-provider writes today are `Unavailable`, `RemoteChartUnreachable`,
-`SchemaDefaultContradiction`, `ValuesSchemaMissing`, `DerivedNameTooLong` and
-`TeardownAwaitingDecision`; the table in
+`SchemaDefaultContradiction`, `ValuesSchemaMissing`, `DerivedNameTooLong`,
+`ChartDigestMismatch`, `ChartVersionMismatch` and `TeardownAwaitingDecision`; the table in
 [cd-ready-reasons.md](../cd-ready-reasons.md) is authoritative, and a new failed-verdict reason that is
 returned as a `ReadyAssessed` error is logged without a change here.
 
