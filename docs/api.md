@@ -486,6 +486,24 @@ storage version; conversion is always `None`; instances get the
 `MutatingAdmissionPolicy`. Instances of these CRDs are Compositions, reconciled by
 the per-version CDC.
 
+### A composition's `status.firstReadyTime`: when it was first Ready
+
+| Field | Type | Meaning |
+|---|---|---|
+| `status.firstReadyTime` | RFC3339 date-time string | When the composition was **first Ready**. The composition-dynamic-controller writes it once, in the status write that stores `Ready=True` for the first time, and never clears or overwrites it. It is a reserved baseline key: a `statusDataTemplate` `forPath` of that name is rejected. |
+
+It is the controller's record of "was Ready before", which a projected `status.health` reason
+`Degraded` is checked against ([projected health](how-to/projected-health.md)): `Degraded` is honoured
+only when it is set, otherwise it reads `Creating`.
+
+- **On upgrade**, every composition whose stored `Ready` is `True` gets it on its first pass, taken
+  from that condition's `lastTransitionTime`.
+- A composition that is **not Ready** at the upgrade gets it only when it next becomes Ready. So
+  **absent means "not Ready since this release", not "never Ready"**; do not read an absent field as
+  proof that a composition never worked.
+- A composition that has been Ready and is not now keeps it, so it is the answer to "has this ever
+  been Ready", not to "is it Ready".
+
 ## HTTP surfaces
 
 - **Engine `:8080`** — controller-runtime metrics only. No content API; core-provider
