@@ -55,7 +55,7 @@ krateo-core-provider#234, read by `readProjectedHealth` in
 - **A child the rollup positively observed as FAILED still wins** over a projected `ready: false`:
   `Unavailable`, with your message first and `also unhealthy: …` after it.
 - **`ready: true` is not neutral.** It cannot override an observed sick child. But when the rollup
-  has no evidence (`ZeroEvidence`, `InventoryNotRecorded`, `ChildrenForbidden`), it is honoured as
+  has no evidence (`ZeroEvidence`, `InventoryNotRecorded`, `ChildrenForbidden`, `ChildrenNotObserved`), it is honoured as
   evidence and the composition becomes `Ready=True` / `Available`. Project `ready: true` only when
   your expression really knows the composition is healthy.
 

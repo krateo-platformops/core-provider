@@ -55,6 +55,11 @@ func TestReasonTablesAreReleaseReady(t *testing.T) {
 			unrecorded = append(unrecorded, k)
 		}
 	}
+	for k, r := range rows {
+		if rc := r.Reclassified(); rc != nil && rc.In == Unreleased {
+			unreleased = append(unreleased, "reclassified "+k)
+		}
+	}
 	for _, d := range Deprecated() {
 		if d.RemovedIn == Unreleased {
 			unreleased = append(unreleased, "deprecated "+reasonKey(string(d.Condition), string(d.Status), string(d.Reason), string(d.Writer)))
@@ -68,7 +73,7 @@ func TestReasonTablesAreReleaseReady(t *testing.T) {
 		t.Fatalf("not release-ready for %s:\n  unreleased: %v\n  not in %s: %v\n"+
 			"Before tagging, on a branch from the commit to be tagged, run in go/composition-dynamic-controller:\n"+
 			"  RELEASE_TAG=%s UPDATE_READY_REASONS=1 go test -tags releasegate ./internal/conditionreason/ -run '^TestReasonTablesAreReleaseReady$'\n"+
-			"  UPDATE_READY_REASONS=1 go test ./internal/composition/ -run TestReadyReasonTableIsCurrent\n"+
+			"  UPDATE_READY_REASONS=1 go test ./internal/composition/ -run 'TestReadyReasonTableIsCurrent|TestReleasedClassesAreUnchanged'\n"+
 			"then merge that commit and tag it (docs/release.md). If this ran on a pushed tag, nothing was published: release the next version the same way.",
 			tag, unreleased, releasedReasons, unrecorded, tag)
 	}
@@ -102,7 +107,7 @@ func TestReasonTablesAreReleaseReady(t *testing.T) {
 	if err := os.WriteFile(releasedReasons, []byte(b.String()), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	t.Logf("rewrote %d literals in %s to %s and appended %d reasons to %s; now run `UPDATE_READY_REASONS=1 go test ./internal/composition/ -run TestReadyReasonTableIsCurrent` and commit", rewrote, registrySource, tag, len(added), releasedReasons)
+	t.Logf("rewrote %d literals in %s to %s and appended %d reasons to %s; now run `UPDATE_READY_REASONS=1 go test ./internal/composition/ -run 'TestReadyReasonTableIsCurrent|TestReleasedClassesAreUnchanged'` and commit", rewrote, registrySource, tag, len(added), releasedReasons)
 }
 
 // rewriteUnreleased is registrySource with every Since or RemovedIn field whose value is Unreleased
@@ -125,7 +130,7 @@ func rewriteUnreleased(t *testing.T, tag string) ([]byte, int) {
 		if !ok {
 			return true
 		}
-		if k, ok := kv.Key.(*ast.Ident); !ok || (k.Name != "Since" && k.Name != "RemovedIn") {
+		if k, ok := kv.Key.(*ast.Ident); !ok || (k.Name != "Since" && k.Name != "RemovedIn" && k.Name != "In") {
 			return true
 		}
 		switch v := kv.Value.(type) {

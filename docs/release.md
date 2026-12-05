@@ -35,7 +35,7 @@ see the history note in `helm/core-provider/values.yaml`).
    ```sh
    cd go/composition-dynamic-controller
    RELEASE_TAG=X.Y.Z UPDATE_READY_REASONS=1 go test -tags releasegate ./internal/conditionreason/ -run '^TestReasonTablesAreReleaseReady$'
-   UPDATE_READY_REASONS=1 go test ./internal/composition/ -run TestReadyReasonTableIsCurrent
+   UPDATE_READY_REASONS=1 go test ./internal/composition/ -run 'TestReadyReasonTableIsCurrent|TestReleasedClassesAreUnchanged'
    cd ../core-provider
    RELEASE_TAG=X.Y.Z UPDATE_READY_REASONS=1 go test -tags releasegate ./internal/cdreason/ -run '^TestReasonTablesAreReleaseReady$'
    UPDATE_READY_REASONS=1 go test ./internal/cdreason/ -run TestCDReadyReasonTableIsCurrent
@@ -48,7 +48,11 @@ see the history note in `helm/core-provider/values.yaml`).
 
    The first command of each pair rewrites every `Since: Unreleased` (and `RemovedIn:
    Unreleased`) in the registry to `X.Y.Z` and appends the newly released reasons to
-   `released-reasons.txt`; the second regenerates the JSON. When nothing is unreleased
+   `released-reasons.txt` (a row's `Reclassified{In: Unreleased}` is rewritten the same way); the
+   second regenerates the JSON, and for the composition table also records the class of every
+   newly released reason, and the new class of a reclassified one, in
+   `internal/conditionreason/testdata/released-classes.txt` (a released reason's class changes
+   only with `Reclassified{In, From}` on its Doc). When nothing is unreleased
    both are no-ops and there is nothing to commit. `release-tag.yaml`'s
    `release-ready-reasons` job runs the same test with `RELEASE_TAG` set to the pushed tag
    and without `UPDATE_READY_REASONS`, and `build` needs it: a tag whose tables still say

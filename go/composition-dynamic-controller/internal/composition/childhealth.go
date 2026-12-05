@@ -408,11 +408,28 @@ func (h *handler) rollupManagedChildrenFrom(ctx context.Context, dyn dynamic.Int
 		// ordering, since a reason nothing emits is never matched. A near-miss spelling BLOCKS
 		// rather than silently claiming readiness, which is why their test asserts
 		// `Unknown/Forbidden` must block.
+		//
+		// THREE REASONS NOW, in this precedence (Diego, 2026-12-05):
+		//
+		//	ChildrenForbidden    at least one read was refused by RBAC. Ours to fix, and it outranks the rest.
+		//	ChildrenNotObserved  else, at least one child is unassessable because ITS OWN controller reports
+		//	                     it could not observe it (NotObserved / ObserveFailed, #574). Not ours to fix
+		//	                     and not "nothing to judge": a controller is failing to look, and the message
+		//	                     names those children. Read as converging by a parent, like ChildrenForbidden.
+		//	ZeroEvidence         else: the children read fine and expose no readiness signal. Nothing to judge.
+		//
+		// Before the split a child that nobody could observe and a child that publishes no readiness
+		// shared ZeroEvidence, and installer's gate accepts exactly that reason, so a controller outage
+		// below passed the gate on the same footing as a widget that never publishes a condition.
 		reason := condition.ReasonZeroEvidence
 		message := zeroEvidenceMessage(len(managed))
-		if len(unreadable) > 0 {
+		switch {
+		case len(unreadable) > 0:
 			reason = ReasonChildrenForbidden
 			message = childrenForbiddenMessage(unreadable, unevaluated, len(managed))
+		case len(unobservable) > 0:
+			reason = ReasonChildrenNotObserved
+			message = childrenNotObservedMessage(unevaluated, len(unobservable), len(managed))
 		}
 		return healthVerdict{
 			ready: false, reason: reason,
@@ -459,6 +476,19 @@ func childrenForbiddenMessage(unreadable []string, unevaluated, total int) strin
 	if unevaluated > 0 {
 		msg += fmt.Sprintf(" (%d of them publish no readiness semantics this controller knows how "+
 			"to read)", unevaluated)
+	}
+	return msg
+}
+
+// childrenNotObservedMessage says that NOTHING was assessed and why. Like childrenForbiddenMessage it
+// leaves the naming to withUnobservable, which appends the children on every arm of resolveReady, so
+// there is one format and one place that can be wrong.
+func childrenNotObservedMessage(unevaluated, unobservable, total int) string {
+	msg := fmt.Sprintf("Composition health is unknown: none of its %d managed children could be "+
+		"health-evaluated, and %d of them could not be observed by their own controller", total, unobservable)
+	if rest := unevaluated - unobservable; rest > 0 {
+		msg += fmt.Sprintf(" (%d more publish no readiness semantics this controller knows how "+
+			"to read)", rest)
 	}
 	return msg
 }
@@ -657,7 +687,7 @@ func resolveReadyVerdict(p projectedHealth, defaultMsg string, v healthVerdict) 
 		return readyOutcome{reason: "Unavailable", message: v.message}
 	case "Creating":
 		return readyOutcome{reason: "Creating", message: v.message}
-	case condition.ReasonZeroEvidence, ReasonInventoryNotRecorded, ReasonChildrenForbidden:
+	case condition.ReasonZeroEvidence, ReasonInventoryNotRecorded, ReasonChildrenForbidden, ReasonChildrenNotObserved:
 		// ChildrenForbidden JOINED THIS ARM LATE (#430). The rollup has returned it since #318, but
 		// this switch had no case for it, so it fell to the Available tail below: a composition whose
 		// every child read was refused reported Ready=True/Available, the opposite of the Unknown that
@@ -686,6 +716,9 @@ func resolveReadyVerdict(p projectedHealth, defaultMsg string, v healthVerdict) 
 		}
 		if v.reason == ReasonChildrenForbidden {
 			return readyOutcome{reason: ReasonChildrenForbidden, message: v.message}
+		}
+		if v.reason == ReasonChildrenNotObserved {
+			return readyOutcome{reason: ReasonChildrenNotObserved, message: v.message}
 		}
 		return readyOutcome{reason: condition.ReasonZeroEvidence, message: v.message}
 	}
@@ -774,6 +807,16 @@ const ReasonAvailablePartialCoverage = conditionreason.ReasonAvailablePartialCov
 // Do not rename it here alone, and do not "normalise" it to Forbidden. See
 // reasoncontract_test.go, which pins the value for exactly this reason.
 const ReasonChildrenForbidden = conditionreason.ReasonChildrenForbidden
+
+// ReasonChildrenNotObserved is Ready=Unknown where NOT ONE child could be assessed, none was refused by
+// RBAC, and at least one was unassessable because its own controller reports it could not observe it
+// (Ready NotObserved or ObserveFailed, #574). Split out of ZeroEvidence (Diego, 2026-12-05), which now
+// means only that the children read fine and expose no readiness signal.
+//
+// A parent composition that reads a child at this reason reads it converging (the default arm of
+// krateoEval), like ChildrenForbidden. A NEW Unknown reason: installer's gate has no else-arm and
+// blocks on a reason it does not know, so installer must hear of it before a release writes it.
+const ReasonChildrenNotObserved = conditionreason.ReasonChildrenNotObserved
 
 // availableReason distinguishes "I assessed most of this composition" from "I assessed a minority of
 // it", because Ready=True means materially different things in the two cases and nothing a machine
@@ -864,9 +907,13 @@ func (h *handler) childEvalObj(ctx context.Context, dyn dynamic.Interface, ref m
 				"child", childID(ref), "error", err.Error())
 			return is(childUnreadable), nil
 		}
-		// No REST mapping, or a transient failure: degrade to healthy, unchanged, so a missing CRD
-		// or an apiserver blip can never regress a working composition. Deliberately NOT folded
-		// into childUnreadable — neither is actionable, and reporting them would make the new
+		// Only a transport error or a 5xx reaches here (NotFound and Forbidden are handled above), and
+		// it degrades to healthy, unchanged, so an apiserver blip can never regress a working
+		// composition. There is no REST mapping step in this function: it reads through the dynamic
+		// client with the ref's own group, version and resource and uses no RESTMapper, so a kind the
+		// cluster does not serve (a missing CRD) is answered 404 NotFound by the apiserver, measured
+		// read-only on a cluster, and is childAbsent above (converging), not this arm. Deliberately NOT
+		// folded into childUnreadable: a blip is not actionable, and reporting it would make the new
 		// count mean "something went wrong reading this" rather than "RBAC refused us", which is
 		// the only reading that tells an operator what to fix.
 		xcontext.Logger(ctx).Debug("child health: unreadable, counting healthy", "child", childID(ref), "error", err.Error())
@@ -1269,13 +1316,13 @@ func krateoEval(obj *unstructured.Unstructured) childEval {
 			// rest-dynamic-controller's reasons for a create or update that FAILED, as opposed to
 			// one still in progress. Both are permanent-pending-human, so both are failures here.
 			//
-			// NOT SHIPPING YET, and the register matters because the arm beside this one taught me
-			// that. Verified at krateo-platformops/oasgen-provider, branch feat/053-readyassessed,
-			// commit 236d067, path go/rest-dynamic-controller/internal/controllers/condition/
-			// condition.go: both constructors exist, Type=TypeReady, Status=False. That branch is
-			// an UNMERGED DRAFT (their PR #438) targeting 0.53.0 -- not merged, not tagged, not
-			// released. Contrast DriftNotConverging below, which is released and whose arm was
-			// therefore fixing a live defect rather than pre-empting one.
+			// MERGED, no longer ahead of arrival (oasgen-provider#438, merged 2026-11-04; this arm was
+			// written while it was a draft). In the oasgen-provider monorepo's
+			// go/rest-dynamic-controller/internal/controllers: both constructors, CreateFailed and
+			// UpdateFailed, are built by permanentVerbFailure (condition/condition.go; Type=Ready,
+			// Status=False), and the writer that records them today is stopOnEndpointRefusal
+			// (restResources.go). Contrast DriftNotConverging below, whose arm fixed a live defect
+			// rather than pre-empting one.
 			//
 			// AND NARROWER THAN THE NAME SUGGESTS. The only permanence their author was willing to
 			// establish is a POLICY REFUSAL -- PermitsURL's six refusals now wrap a sentinel, so a
@@ -1489,29 +1536,45 @@ func krateoEval(obj *unstructured.Unstructured) childEval {
 			// CreateRefusedPersistently). PartialFieldMergeUnavailable is NOT mapped: it clears on the
 			// next successful read, so it stays converging.
 			return childEval{state: childFailed, detail: stringField(cm, "reason")}
-		case stringField(cm, "reason") == condition.ReasonCreateOutcomeUnknown,
-			stringField(cm, "reason") == condition.ReasonCreateOutcomeUnanswerable,
+		case stringField(cm, "reason") == condition.ReasonCreateOutcomeUnanswerable,
 			stringField(cm, "reason") == condition.ReasonCreateOutcomeUnresolved,
 			stringField(cm, "reason") == condition.ReasonDeletionWaitsOnCreateOutcome:
-			// unstructured-runtime v1.37.0 (#140) adds two reasons that continue this state, and both
-			// are FAILED for the reason the runtime's own docs give
-			// (pkg/tools/unstructured/condition/condition.go:67-80 at v1.38.1): CreateOutcomeUnresolved
-			// is CreateOutcomeUnknown that outlasted Options.CreateOutcomeUnresolvedAfter ("The cdc
-			// reads it as failed, like CreateOutcomeUnknown"), and DeletionWaitsOnCreateOutcome is a
-			// delete held by the same unanswered marker ("Verdict: failed"). Without them here a child
-			// that escalated would fall to the converging default below and flip from failed to
-			// converging exactly when the runtime says it has waited too long.
-			// unstructured-runtime v1.40.0 (#154) splits a third out of CreateOutcomeUnknown:
-			// CreateOutcomeUnanswerable, the state where the handler declared the existence check can
-			// NEVER answer ("Verdict: failed", condition.go ReasonCreateOutcomeUnanswerable). It was
-			// CreateOutcomeUnknown (failed) before the split, and a human must act on it, so it stays
-			// failed rather than falling to the converging default.
-			// unstructured-runtime#93 (v1.21.0): a create the runtime refuses to repeat because its
-			// outcome cannot be determined. It stays until an existence check succeeds or a human,
-			// having verified the external state, clears krateo.io/external-create-pending: a parent
-			// counting it converging would wait forever on a child that needs a human (Diego,
-			// 2026-11-15: failed). Before v1.21.0 the same state was a bare Creating, read as converging.
+			// FAILED: each of these is a state where a human must act, and nothing a parent waits for
+			// will clear it by itself.
+			//
+			// CreateOutcomeUnresolved (unstructured-runtime v1.37.0, #140) is CreateOutcomeUnknown that
+			// outlasted Options.CreateOutcomeUnresolvedAfter (15m by default, and this controller does
+			// not set it): the existence check has had that long to answer and has not, so the runtime
+			// stops promising that it clears by itself. DeletionWaitsOnCreateOutcome is a delete held by
+			// the same unanswered marker ("Verdict: failed"). Without them here a child that escalated
+			// would fall to the converging default below and flip from failed to converging exactly when
+			// the runtime says it has waited too long.
+			//
+			// CreateOutcomeUnanswerable (unstructured-runtime v1.40.0, #154) is the state where the
+			// handler declared the existence check can NEVER answer ("Verdict: failed", condition.go
+			// ReasonCreateOutcomeUnanswerable). It was CreateOutcomeUnknown before the split, it never
+			// escalates, and a human must act on it, so it stays failed rather than falling to the
+			// converging default.
 			return is(childFailed)
+		case stringField(cm, "reason") == condition.ReasonCreateOutcomeUnknown:
+			// CONVERGING (Diego, 2026-12-05), and a CHANGE of class: it was failed from unstructured-runtime
+			// v1.21.0 (#93) until now. Diego's 2026-11-15 "failed" rested on "a parent would wait forever
+			// on a child that needs a human": CreateOutcomeUnknown is a create whose outcome the runtime
+			// cannot determine and refuses to repeat (krateo.io/external-create-pending set, the existence
+			// check failed), and it stays until a check succeeds or a human clears the marker. That reason
+			// no longer holds, because the wait is BOUNDED: since unstructured-runtime v1.37.0 (#140), once
+			// the marker is older than Options.CreateOutcomeUnresolvedAfter (15m by default) the runtime
+			// escalates the child to CreateOutcomeUnresolved, which is failed (the arm above). A parent
+			// that counts CreateOutcomeUnknown converging therefore waits at most that long before it reads
+			// Unavailable, and in the meantime the check is retried on every resync and a transient cause
+			// clears by itself, which is what "converging" says. Before v1.21.0 the same state was a bare
+			// Creating, read as converging as well.
+			//
+			// An ORDINARY arm, not left to the default: the default's behaviour is the same, but a reason
+			// that is named cannot be moved by an edit to the default, and TestCreateOutcomeUnknownReadsConverging
+			// pins the class so a move back is a visible change (docs/ready-reasons.md; Reclassified in
+			// internal/conditionreason).
+			return is(childConverging)
 		case stringField(cm, "status") == "Unknown" && stringField(cm, "reason") == conditionreason.ReasonGrantNotSettled:
 			// #812 (decision 2026-12-05). A child composition that was Ready, whose RBAC grant (core-provider's
 			// granter, COMPOSITION_CONTROLLER_RBAC_GRANT=wait) is pending or whose granter is away past the #577
