@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 
 	rbacv1 "k8s.io/api/rbac/v1"
@@ -184,22 +185,37 @@ func sortedKeys[V any](m map[string]V) []string {
 // DigestInputs are the inputs the granter's digest is taken over: what the composition-dynamic-
 // controller can compute for itself (the identity and generations of the composition and its
 // definition, the release, the chart), so a reader can compare its own digest to the marker's without
-// asking the granter. The contract fixes the FORMAT of the digest (DigestFormat); this input set is
-// settled with the cdc's wait path in PR 4 and is not part of the contract page yet.
+// asking the granter. The ORDER of the fields, their encoding and the hash are defined on the contract
+// page (docs/design/rbac-grant-contract.md, "The digest"), with golden vectors, and
+// TestDigestMatchesTheDocumentsVectors computes them from that page.
+//
+// A change of the composition's values bumps its generation, so it changes the digest and forces a
+// regrant before an upgrade proceeds. That is intended: the rules a chart renders can depend on values.
 type DigestInputs struct {
-	CompositionUID        string `json:"compositionUID"`
-	CompositionGeneration int64  `json:"compositionGeneration"`
-	ReleaseName           string `json:"releaseName"`
-	DefinitionUID         string `json:"definitionUID"`
-	DefinitionGeneration  int64  `json:"definitionGeneration"`
-	ChartURL              string `json:"chartURL"`
-	ChartVersion          string `json:"chartVersion"`
+	CompositionUID        string
+	CompositionGeneration int64
+	ReleaseName           string
+	DefinitionUID         string
+	DefinitionGeneration  int64
+	ChartURL              string
+	ChartVersion          string
+	// ChartDigest is spec.chart.digest; "" when the field is unset (it is optional).
+	ChartDigest string
 }
 
-// Digest is the lowercase hexadecimal SHA-256 of the inputs' JSON (fixed field order), in DigestFormat.
+// Digest is the lowercase hexadecimal SHA-256 of the canonical preimage: one line "<name>=<value>\n" per
+// input, in the declared order, integers in decimal, an absent optional input as an empty value (its
+// line is still present).
 func Digest(in DigestInputs) string {
-	raw, _ := json.Marshal(in) // a struct of strings and integers cannot fail
-	sum := sha256.Sum256(raw)
+	pre := "compositionUID=" + in.CompositionUID + "\n" +
+		"compositionGeneration=" + strconv.FormatInt(in.CompositionGeneration, 10) + "\n" +
+		"releaseName=" + in.ReleaseName + "\n" +
+		"definitionUID=" + in.DefinitionUID + "\n" +
+		"definitionGeneration=" + strconv.FormatInt(in.DefinitionGeneration, 10) + "\n" +
+		"chartURL=" + in.ChartURL + "\n" +
+		"chartVersion=" + in.ChartVersion + "\n" +
+		"chartDigest=" + in.ChartDigest + "\n"
+	sum := sha256.Sum256([]byte(pre))
 	return hex.EncodeToString(sum[:])
 }
 

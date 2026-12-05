@@ -1,7 +1,10 @@
 package rbacgrant
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"os"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -103,5 +106,80 @@ func TestDigestIsInTheContractFormatAndDependsOnEveryInput(t *testing.T) {
 		if Digest(in) == d {
 			t.Errorf("changing the %s does not change the digest", name)
 		}
+	}
+}
+
+// digestVectors reads every ```digest-vector block of the contract page: eight "<name>=<value>" lines
+// and a final "sha256=<hex>".
+func digestVectors(t *testing.T, doc string) (blocks [][]string) {
+	t.Helper()
+	const open = "```digest-vector\n"
+	for rest := doc; ; {
+		i := strings.Index(rest, open)
+		if i < 0 {
+			return blocks
+		}
+		rest = rest[i+len(open):]
+		j := strings.Index(rest, "```")
+		if j < 0 {
+			t.Fatal("an unterminated digest-vector block")
+		}
+		blocks = append(blocks, strings.Split(strings.TrimRight(rest[:j], "\n"), "\n"))
+		rest = rest[j+3:]
+	}
+}
+
+// The page defines the digest and gives golden vectors; this computes each from the page and asserts
+// the implementation matches it, both from the preimage lines as written there (the definition) and
+// through DigestInputs (what the granter calls). The controller's wait path (PR 4) pins the same page.
+func TestDigestMatchesTheDocumentsVectors(t *testing.T) {
+	raw, err := os.ReadFile(docPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	blocks := digestVectors(t, string(raw))
+	if len(blocks) < 2 {
+		t.Fatalf("the page has %d digest vectors, want at least 2 (one with the optional input absent, one present)", len(blocks))
+	}
+	order := []string{"compositionUID", "compositionGeneration", "releaseName", "definitionUID",
+		"definitionGeneration", "chartURL", "chartVersion", "chartDigest"}
+	absent, present := 0, 0
+	for _, b := range blocks {
+		if len(b) != len(order)+1 {
+			t.Fatalf("a vector has %d lines, want %d: %v", len(b), len(order)+1, b)
+		}
+		vals := map[string]string{}
+		var pre strings.Builder
+		for i, name := range order {
+			if !strings.HasPrefix(b[i], name+"=") {
+				t.Fatalf("line %d is %q, want %s=...", i+1, b[i], name)
+			}
+			vals[name] = strings.TrimPrefix(b[i], name+"=")
+			pre.WriteString(b[i] + "\n")
+		}
+		want := strings.TrimPrefix(b[len(order)], "sha256=")
+		if want == b[len(order)] || !ValidDigest(want) {
+			t.Fatalf("the last line of a vector is %q, want sha256=<64 lowercase hex>", b[len(order)])
+		}
+		sum := sha256.Sum256([]byte(pre.String()))
+		if got := hex.EncodeToString(sum[:]); got != want {
+			t.Errorf("the page's own preimage hashes to %s, its vector says %s", got, want)
+		}
+		cg, _ := strconv.ParseInt(vals["compositionGeneration"], 10, 64)
+		dg, _ := strconv.ParseInt(vals["definitionGeneration"], 10, 64)
+		got := Digest(DigestInputs{CompositionUID: vals["compositionUID"], CompositionGeneration: cg,
+			ReleaseName: vals["releaseName"], DefinitionUID: vals["definitionUID"], DefinitionGeneration: dg,
+			ChartURL: vals["chartURL"], ChartVersion: vals["chartVersion"], ChartDigest: vals["chartDigest"]})
+		if got != want {
+			t.Errorf("Digest = %s, the page says %s (%v)", got, want, vals)
+		}
+		if vals["chartDigest"] == "" {
+			absent++
+		} else {
+			present++
+		}
+	}
+	if absent == 0 || present == 0 {
+		t.Errorf("vectors with the optional input absent: %d, present: %d; need both", absent, present)
 	}
 }
