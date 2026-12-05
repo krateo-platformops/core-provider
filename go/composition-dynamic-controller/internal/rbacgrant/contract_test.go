@@ -96,6 +96,18 @@ func TestNoGrantEmitterYet(t *testing.T) {
 				controlHits += len(hit)
 				return nil
 			}
+			// PR 2 (the granter in shadow mode): core-provider's mirror of the contract constants may
+			// name the marker keys, the Lease and the cdc package path (it says it mirrors it). It may NOT
+			// name a reason: shadow mode emits no condition.
+			if rel == "go/core-provider/internal/tools/rbacgrant/contract.go" {
+				controlHits += len(hit)
+				for _, n := range needles[:7] {
+					if strings.Contains(string(b), n) {
+						t.Errorf("%s names the reason %q: shadow mode emits no condition", rel, n)
+					}
+				}
+				return nil
+			}
 			if allowed[rel] {
 				controlHits += len(hit)
 				return nil

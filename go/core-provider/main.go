@@ -108,6 +108,10 @@ func run() int {
 	healthProbePort := flag.Int("health-probe-port", env.Int(fmt.Sprintf("%s_HEALTH_PROBE_PORT", envVarPrefix), 8081),
 		"The port serving /healthz (liveness: the process answers) and /readyz (readiness: the manager's informers have completed their first successful list). 0 disables both.")
 
+	rbacGranterMode := flag.String("rbac-granter-mode", env.String(fmt.Sprintf("%s_RBAC_GRANTER_MODE", envVarPrefix), "off"),
+		"The RBAC granter (#812 stage 2): off (default) or shadow. Shadow computes what core-provider would grant each composition and compares it with what its controller self-granted; it writes nothing.")
+	rbacGranterExceptions := flag.String("rbac-granter-exceptions", env.String(fmt.Sprintf("%s_RBAC_GRANTER_EXCEPTIONS", envVarPrefix), ""),
+		"JSON array of the approved clamp exceptions: the chart value cdcRBACPolicy.exceptions, the same list the ValidatingAdmissionPolicy renders.")
 	flag.Parse()
 
 	log.Default().SetOutput(os.Stderr)
@@ -347,6 +351,13 @@ func run() int {
 	// namespaces its compositions' reads land in. It shares the definition reconciler's planner.
 	if err := compositiondefinitions.SetupApiRefRoles(mgr, dynamic.NewForConfigOrDie(mgr.GetConfig()), log); err != nil {
 		log.Error(err, "Cannot setup the apiRef Roles controller")
+		return 1
+	}
+	// #812 stage 2, PR 2. The RBAC granter in SHADOW mode: computes the grant each composition would
+	// get from chart-inspector and compares it with the live roles. Writes nothing. Off registers
+	// nothing (no controller, no watch, no call).
+	if err := compositiondefinitions.SetupRBACGranterFromConfig(mgr, *rbacGranterMode, *rbacGranterExceptions, log); err != nil {
+		log.Error(err, "Cannot setup the RBAC granter")
 		return 1
 	}
 	if err := kubernetestargets.Setup(mgr, kubernetestargets.Options{

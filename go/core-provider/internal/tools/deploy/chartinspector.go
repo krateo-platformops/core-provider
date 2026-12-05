@@ -39,9 +39,19 @@ type ChartInspectorCoords struct {
 // The file is a Go TEMPLATE (unrendered {{ }} directives), so it is NOT valid YAML — the
 // URL_CHART_INSPECTOR value is a static Service DNS, extracted here by line rather than parsed.
 func ChartInspectorCoordsFromConfigmapTemplate(path string) (ChartInspectorCoords, error) {
+	rawURL, err := ChartInspectorURLFromConfigmapTemplate(path)
+	if err != nil {
+		return ChartInspectorCoords{}, err
+	}
+	return parseChartInspectorURL(rawURL)
+}
+
+// ChartInspectorURLFromConfigmapTemplate is the URL_CHART_INSPECTOR value itself: the exact URL every
+// cdc is given, which the RBAC granter (#812) calls too, so it asks the same chart-inspector the cdc does.
+func ChartInspectorURLFromConfigmapTemplate(path string) (string, error) {
 	raw, err := os.ReadFile(path)
 	if err != nil {
-		return ChartInspectorCoords{}, fmt.Errorf("reading cdc-configmap template %q: %w", path, err)
+		return "", fmt.Errorf("reading cdc-configmap template %q: %w", path, err)
 	}
 	const key = "URL_CHART_INSPECTOR:"
 	rawURL := ""
@@ -53,9 +63,9 @@ func ChartInspectorCoordsFromConfigmapTemplate(path string) (ChartInspectorCoord
 		}
 	}
 	if rawURL == "" {
-		return ChartInspectorCoords{}, fmt.Errorf("URL_CHART_INSPECTOR not found in cdc-configmap template %q", path)
+		return "", fmt.Errorf("URL_CHART_INSPECTOR not found in cdc-configmap template %q", path)
 	}
-	return parseChartInspectorURL(rawURL)
+	return rawURL, nil
 }
 
 // parseChartInspectorURL turns http://<name>.<ns>.svc.cluster.local:8081/ into coords.

@@ -1,0 +1,41 @@
+package compositiondefinitions
+
+import (
+	"fmt"
+
+	"github.com/krateo-platformops/core-provider/internal/tools/deploy"
+	"github.com/krateo-platformops/core-provider/internal/tools/rbacgrant"
+	"github.com/krateo-platformops/provider-runtime/pkg/logging"
+	"go.opentelemetry.io/otel"
+	"k8s.io/client-go/dynamic"
+	ctrl "sigs.k8s.io/controller-runtime"
+)
+
+// SetupRBACGranterFromConfig is main's single call: it parses the two settings (the mode and the
+// exceptions JSON), and registers the granter when the mode is not off. An unknown mode or malformed
+// exceptions is an error, so the process does not start rather than run in a mode nobody chose.
+//
+// It reaches chart-inspector at the URL every cdc is given (URL_CHART_INSPECTOR in the cdc ConfigMap
+// template), so the granter asks the same service the cdc asks today.
+func SetupRBACGranterFromConfig(mgr ctrl.Manager, modeStr, exceptionsJSON string, log logging.Logger) error {
+	mode, err := rbacgrant.ParseMode(modeStr)
+	if err != nil {
+		return err
+	}
+	if !mode.Enabled() {
+		return nil
+	}
+	exceptions, err := rbacgrant.ParseExceptions(exceptionsJSON)
+	if err != nil {
+		return err
+	}
+	url, err := deploy.ChartInspectorURLFromConfigmapTemplate(CDCtemplateConfigmapPath)
+	if err != nil {
+		return fmt.Errorf("the rbac granter cannot find chart-inspector: %w", err)
+	}
+	log.Info("RBAC granter enabled", "mode", string(mode), "exceptions", len(exceptions), "chartInspector", url)
+	return SetupRBACGranter(mgr, dynamic.NewForConfigOrDie(mgr.GetConfig()), RBACGranterOptions{
+		Mode: mode, Exceptions: exceptions, InspectorURL: url,
+		LeaseNamespace: ManagementNamespace, MeterProvider: otel.GetMeterProvider(),
+	}, log)
+}
