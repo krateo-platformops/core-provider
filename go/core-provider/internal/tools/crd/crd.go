@@ -176,6 +176,11 @@ func ProjectWrite(live, newcrd *apiextensionsv1.CustomResourceDefinition, drop m
 	if generation.RemoveStaleVersions(crd, drop) {
 		mutated = true
 	}
+	// A CRD generated before krateo.io/reports-readiness existed differs from the generated one in
+	// this label alone: the write adds it and touches nothing else.
+	if generation.SyncReportsReadiness(crd, nc) {
+		mutated = true
+	}
 
 	statusEqual, err := generation.StatusEqual(crd, nc)
 	if err != nil {

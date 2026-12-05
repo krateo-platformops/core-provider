@@ -152,10 +152,21 @@ The controller is thin; the work is in these packages:
   `InjectStatusFields` (writes each `forPath` as a possibly-nested property under
   the status schema of **every** version, so projected writes survive
   status-subresource pruning). The controller calls both around `GenerateCRD` on
-  Create/Update and re-injects on Observe.
+  Create/Update and re-injects on Observe. `GenerateCRD` also stamps the label
+  **`krateo.io/reports-readiness: "true"`** (plumbing `conditions.LabelReportsReadiness`) on the
+  CRD's own metadata, never on an object: the composition-dynamic-controller promises to
+  EVENTUALLY write `status.observedGeneration` or a `Ready` condition on EVERY composition,
+  including one it rejects (values failing the chart schema, a chart that fails to render, a
+  refused create, a paused composition), so a waiter (the Helm 4 wait in `plumbing/helm4`) may
+  read a composition with neither as "not yet reconciled". The promise is pinned by the cdc's
+  `TestEnvtest_ReportsReadiness_*`; today it is kept by `Ready` (rejected objects carry no
+  `observedGeneration`). It changes the CRD's metadata only, no spec or status schema.
 - **`crd`** (`crd.go`): `ApplyOrUpdateCRD` creates the CRD if absent, else
   status-only-updates, else appends a version; it always sets **`None` conversion**
-  (`setNoneConversion`) and waits for the CRD to be Established.
+  (`setNoneConversion`) and waits for the CRD to be Established. A live CRD that
+  lacks the readiness label (one created by an older core-provider) gets it in the next write
+  (`ProjectWrite` counts the missing label as a difference and changes nothing else); the same
+  write runs on the spoke and the hub of a remote definition.
 - **`deploy`** (`deploy.go` + siblings): `Deploy` renders and applies the CDC's
   RBAC, the two ConfigMaps, the Deployment and optional Service, hashing every
   object into a single FNV **digest**; `Lookup` recomputes that digest from the live
