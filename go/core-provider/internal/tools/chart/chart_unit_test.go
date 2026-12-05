@@ -6,7 +6,6 @@ import (
 	"compress/gzip"
 	"context"
 	"errors"
-	"io"
 	"testing"
 	"time"
 
@@ -29,13 +28,13 @@ func TestChartInfoFromSpecRetriesTransientFailures(t *testing.T) {
 
 	t.Run("nil reader then success", func(t *testing.T) {
 		attempts := 0
-		chartGetter = func(context.Context, string, ...getter.Option) (io.Reader, string, error) {
+		chartGetter = func(context.Context, string, ...getter.Option) (*getter.Result, error) {
 			attempts++
 			if attempts == 1 {
-				return nil, "", nil
+				return nil, nil
 			}
 
-			return bytes.NewReader(chartBytes), "", nil
+			return &getter.Result{Reader: bytes.NewReader(chartBytes)}, nil
 		}
 
 		pkg, rootDir, err := ChartInfoFromSpec(context.Background(), nil, &v1alpha1.ChartInfo{
@@ -57,13 +56,13 @@ func TestChartInfoFromSpecRetriesTransientFailures(t *testing.T) {
 
 	t.Run("getter error then success", func(t *testing.T) {
 		attempts := 0
-		chartGetter = func(context.Context, string, ...getter.Option) (io.Reader, string, error) {
+		chartGetter = func(context.Context, string, ...getter.Option) (*getter.Result, error) {
 			attempts++
 			if attempts == 1 {
-				return nil, "", errors.New("storage is (re)initializing")
+				return nil, errors.New("storage is (re)initializing")
 			}
 
-			return bytes.NewReader(chartBytes), "", nil
+			return &getter.Result{Reader: bytes.NewReader(chartBytes)}, nil
 		}
 
 		pkg, rootDir, err := ChartInfoFromSpec(context.Background(), nil, &v1alpha1.ChartInfo{
@@ -85,13 +84,13 @@ func TestChartInfoFromSpecRetriesTransientFailures(t *testing.T) {
 
 	t.Run("unknown getter error then success", func(t *testing.T) {
 		attempts := 0
-		chartGetter = func(context.Context, string, ...getter.Option) (io.Reader, string, error) {
+		chartGetter = func(context.Context, string, ...getter.Option) (*getter.Result, error) {
 			attempts++
 			if attempts == 1 {
-				return nil, "", errors.New("boom")
+				return nil, errors.New("boom")
 			}
 
-			return bytes.NewReader(chartBytes), "", nil
+			return &getter.Result{Reader: bytes.NewReader(chartBytes)}, nil
 		}
 
 		pkg, rootDir, err := ChartInfoFromSpec(context.Background(), nil, &v1alpha1.ChartInfo{
@@ -122,9 +121,9 @@ func TestChartInfoFromSpecFailsFastOnDenylistedError(t *testing.T) {
 	chartRetryWait = func(context.Context, time.Duration) error { return nil }
 
 	attempts := 0
-	chartGetter = func(context.Context, string, ...getter.Option) (io.Reader, string, error) {
+	chartGetter = func(context.Context, string, ...getter.Option) (*getter.Result, error) {
 		attempts++
-		return nil, "", apierrors.NewForbidden(schema.GroupResource{Group: "source.toolkit.fluxcd.io", Resource: "helmcharts"}, "demo-chart", errors.New("forbidden"))
+		return nil, apierrors.NewForbidden(schema.GroupResource{Group: "source.toolkit.fluxcd.io", Resource: "helmcharts"}, "demo-chart", errors.New("forbidden"))
 	}
 
 	_, _, err := ChartInfoFromSpec(context.Background(), nil, &v1alpha1.ChartInfo{
