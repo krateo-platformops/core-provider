@@ -324,3 +324,81 @@ func TestAttribution_TeardownOfUnstampedInstances(t *testing.T) {
 		}
 	}
 }
+
+// setStatus writes (written) or clears (not written) the generated Kind on a definition's status.
+func (f *fixture) setStatus(name string, written bool) {
+	f.t.Helper()
+	cd := &compositiondefinitionsv1alpha1.CompositionDefinition{}
+	if err := f.hub.Get(context.Background(), types.NamespacedName{Namespace: sharedNS, Name: name}, cd); err != nil {
+		f.t.Fatalf("get %s: %v", name, err)
+	}
+	if written {
+		cd.Status.ApiVersion, cd.Status.Kind, cd.Status.Resource = testAPIVersion, testKind, "portals"
+	} else {
+		cd.Status.ApiVersion, cd.Status.Kind, cd.Status.Resource = "", "", ""
+	}
+	if err := f.hub.Update(context.Background(), cd); err != nil {
+		f.t.Fatalf("update %s: %v", name, err)
+	}
+}
+
+// core-provider#822: b exists but its status is not written yet, so a's view of the Kind lists a alone.
+// The single-definition fallback ("one definition of the Kind: an annotation naming another target is its
+// own fan-out") then credited b's composition to a, and the stamp is permanent. A definition whose Kind is
+// not known is an unknown candidate, not an absent one: the instance waits, is reported, and is credited
+// to b once b's status appears.
+func TestAttribution_822_UnknownDefinitionMeansWait(t *testing.T) {
+	f := newFixture(t,
+		map[string]string{"s10-remote-a": "s10-target-a", "s10-remote-b": "s10-target-b"},
+		[]runtime.Object{inst("s10-comp-a", "s10-target-a"), inst("s10-comp-b", "s10-target-b")})
+	f.setStatus("s10-remote-b", false)
+
+	res, err := f.r.Reconcile(context.Background(), reconcileReq("s10-remote-a", sharedNS))
+	if err != nil {
+		t.Fatalf("reconcile a: %v", err)
+	}
+	if res.RequeueAfter == 0 {
+		t.Errorf("an unattributed instance must be retried: no requeue")
+	}
+	for _, name := range []string{"s10-comp-a", "s10-comp-b"} {
+		got, _ := f.hubGet(name)
+		if o := ownerOf(got); o != "" {
+			t.Errorf("%s must stay unattributed while s10-remote-b has no Kind, got owner %q", name, o)
+		}
+	}
+	if f.mirrored("s10-target-a", "s10-comp-b") || f.mirrored("s10-target-b", "s10-comp-b") || f.mirrored("s10-target-a", "s10-comp-a") {
+		t.Errorf("an unattributed composition must not be mirrored anywhere")
+	}
+	ev := strings.Join(f.events(), "\n")
+	if !strings.Contains(ev, reasonCompositionsKept) || !strings.Contains(ev, "s10-comp-b") {
+		t.Errorf("the unattributed composition must be reported like any other, got:\n%s", ev)
+	}
+
+	// b's status appears: both are credited, each to its own definition.
+	f.setStatus("s10-remote-b", true)
+	f.reconcile("s10-remote-a")
+	f.reconcile("s10-remote-b")
+	for name, want := range map[string]string{"s10-comp-a": sharedNS + "/s10-remote-a", "s10-comp-b": sharedNS + "/s10-remote-b"} {
+		got, _ := f.hubGet(name)
+		if ownerOf(got) != want {
+			t.Errorf("%s owner %q, want %q once both definitions have a Kind", name, ownerOf(got), want)
+		}
+	}
+	if !f.mirrored("s10-target-b", "s10-comp-b") || f.mirrored("s10-target-a", "s10-comp-b") {
+		t.Errorf("s10-comp-b must reach spoke b only")
+	}
+}
+
+// A teardown has the same incomplete view: with an unknown definition in the namespace an unlabelled
+// instance is not provably the deleted definition's, so it is kept.
+func TestAttribution_822_TeardownKeepsWhileUnknown(t *testing.T) {
+	f := newFixture(t,
+		map[string]string{"def-a": "target-a", "def-b": "target-b"},
+		[]runtime.Object{inst("comp-a", "target-a")})
+	f.setStatus("def-b", false)
+	f.deleteDefinition("def-a")
+	f.reconcile("def-a")
+	if _, ok := f.hubGet("comp-a"); !ok {
+		t.Errorf("an unlabelled composition must not be deleted by a teardown while another definition's Kind is unknown")
+	}
+}

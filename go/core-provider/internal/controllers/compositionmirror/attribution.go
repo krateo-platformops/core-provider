@@ -43,6 +43,14 @@ import (
 // served at every version, so two definitions at different versions are still candidates for the same
 // instance, and only the target tells them apart.
 //
+// A remote definition of the namespace whose Kind is not known yet (its status.apiVersion / status.kind
+// is not written) is an UNKNOWN candidate, not an absent one (#822): it may turn out to generate this
+// Kind, and the owner stamp is permanent, so while any exists no instance without recorded owner labels
+// is attributed at all. "Could not determine" is "wait": the instance is unattributed this pass, reported
+// like any unattributed one, mirrored nowhere, deleted by no teardown, and judged afresh on the next pass.
+// Attributing is safe only when the decision would be the same whatever Kind the unknown definitions
+// turn out to have; the one rule that guarantees it is to not attribute while there is one.
+//
 // An attributed instance is stamped with the owner labels once, and from then on the labels decide. An
 // unattributed one is not mirrored to any spoke and not deleted by any teardown.
 
@@ -60,24 +68,38 @@ func kindOfDefinition(cd *compositiondefinitionsv1alpha1.CompositionDefinition) 
 	return kindID{group: gv.Group, kind: cd.Status.Kind}, true
 }
 
-// remoteDefinitionsOfKind lists the remote definitions in ns that generate k, sorted by name. A
-// definition being deleted is included: it still owns until it is gone.
-func remoteDefinitionsOfKind(ctx context.Context, hub client.Client, ns string, k kindID) ([]compositiondefinitionsv1alpha1.CompositionDefinition, error) {
+// candidates is what attribution knows about the remote definitions of one namespace.
+type candidates struct {
+	// defs are the remote definitions that generate the Kind, sorted by name.
+	defs []compositiondefinitionsv1alpha1.CompositionDefinition
+	// unknown are the names of the remote definitions whose Kind cannot be determined yet (#822).
+	unknown []string
+}
+
+// remoteDefinitionsOfKind lists the remote definitions in ns that generate k, sorted by name, and, apart,
+// the remote definitions of ns whose Kind kindOfDefinition cannot determine: they are unknown candidates,
+// not absent ones (#822). A definition being deleted is included: it still owns until it is gone.
+func remoteDefinitionsOfKind(ctx context.Context, hub client.Client, ns string, k kindID) (candidates, error) {
 	var list compositiondefinitionsv1alpha1.CompositionDefinitionList
 	if err := hub.List(ctx, &list, client.InNamespace(ns)); err != nil {
-		return nil, fmt.Errorf("listing CompositionDefinitions in %s: %w", ns, err)
+		return candidates{}, fmt.Errorf("listing CompositionDefinitions in %s: %w", ns, err)
 	}
-	var out []compositiondefinitionsv1alpha1.CompositionDefinition
+	var out candidates
 	for i := range list.Items {
 		cd := &list.Items[i]
 		if !clusterkube.IsRemote(cd.Spec.Deploy) {
 			continue
 		}
-		if got, ok := kindOfDefinition(cd); ok && got == k {
-			out = append(out, *cd)
+		got, ok := kindOfDefinition(cd)
+		switch {
+		case !ok:
+			out.unknown = append(out.unknown, cd.Name)
+		case got == k:
+			out.defs = append(out.defs, *cd)
 		}
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	sort.Slice(out.defs, func(i, j int) bool { return out.defs[i].Name < out.defs[j].Name })
+	sort.Strings(out.unknown)
 	return out, nil
 }
 
@@ -94,9 +116,10 @@ type verdict struct {
 	reportOn []string
 }
 
-// attribute applies the rule above. defs are the remote definitions of the instance's Kind in its
-// namespace (remoteDefinitionsOfKind).
-func attribute(inst *unstructured.Unstructured, defs []compositiondefinitionsv1alpha1.CompositionDefinition) verdict {
+// attribute applies the rule above. c is what remoteDefinitionsOfKind returned for the instance's Kind in
+// its namespace.
+func attribute(inst *unstructured.Unstructured, c candidates) verdict {
+	defs := c.defs
 	all := make([]string, 0, len(defs))
 	for i := range defs {
 		all = append(all, defs[i].Name)
@@ -107,6 +130,12 @@ func attribute(inst *unstructured.Unstructured, defs []compositiondefinitionsv1a
 	case n != "" && ns != "":
 		return verdict{owner: getters.DefinitionRef{Name: n, Namespace: ns}, attributed: true, recorded: true}
 	case n != "" || ns != "":
+		return verdict{reportOn: all}
+	}
+
+	if len(c.unknown) > 0 {
+		// #822: a definition whose Kind is not known yet may be the owner, so neither the target match nor
+		// the single-definition fallback nor "the only definition" can be trusted: wait.
 		return verdict{reportOn: all}
 	}
 
@@ -197,7 +226,7 @@ func (r *Reconciler) stampOwner(ctx context.Context, gvr schema.GroupVersionReso
 // claimer returns the reflectInstances filter for cd: it claims the hub instances owned by cd, stamping
 // the owner labels on those attributed but not yet labelled, and refuses everything else. The names of
 // instances nobody owns and that cd should report are appended to *unattributed.
-func (r *Reconciler) claimer(cd *compositiondefinitionsv1alpha1.CompositionDefinition, gvr schema.GroupVersionResource, defs []compositiondefinitionsv1alpha1.CompositionDefinition, unattributed *[]string) func(context.Context, *unstructured.Unstructured) bool {
+func (r *Reconciler) claimer(cd *compositiondefinitionsv1alpha1.CompositionDefinition, gvr schema.GroupVersionResource, defs candidates, unattributed *[]string) func(context.Context, *unstructured.Unstructured) bool {
 	me := getters.DefinitionRef{Name: cd.Name, Namespace: cd.Namespace}
 	return func(ctx context.Context, inst *unstructured.Unstructured) bool {
 		v := attribute(inst, defs)
@@ -246,11 +275,12 @@ type ownership struct {
 	// version on its status. A labelled instance of this definition at any other version is not
 	// attributed to it by its own recorded identity alone and is kept.
 	versions []string
-	// defs are the remote definitions of the Kind in the namespace, for attributing unlabelled instances.
-	defs []compositiondefinitionsv1alpha1.CompositionDefinition
+	// defs are the remote definitions of the Kind in the namespace, and the unknown ones, for attributing
+	// unlabelled instances.
+	defs candidates
 }
 
-func ownershipOf(cd *compositiondefinitionsv1alpha1.CompositionDefinition, current string, defs []compositiondefinitionsv1alpha1.CompositionDefinition) ownership {
+func ownershipOf(cd *compositiondefinitionsv1alpha1.CompositionDefinition, current string, defs candidates) ownership {
 	seen := map[string]struct{}{current: {}}
 	versions := []string{current}
 	for _, vi := range cd.Status.Managed.VersionInfo {

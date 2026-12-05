@@ -200,6 +200,8 @@ and the spoke cdc are all unchanged.
    | has `krateo.io/target` | the one definition of the Kind (group + kind, any version) in the namespace whose `targetRef.name` equals it; several: none; none matching: the Kind's only definition if there is exactly one (its own fan-out), else none |
    | no annotation | the Kind's only remote definition in the namespace; none or several: none |
 
+   **A definition whose Kind is not known yet is a candidate, not an absence (#822).** A remote definition of the namespace with no `status.apiVersion` / `status.kind` yet may turn out to generate this Kind, and the stamp is permanent. While any exists, no composition without both owner labels is attributed (neither by target, nor by the single-definition fallback, nor as the Kind's only definition): it is unattributed for that pass, reported like any unattributed one (`CompositionsNotAttributed`), neither mirrored nor deleted, and the next pass (30 s) judges it afresh. A recorded owner is not affected. A remote definition that never gets a Kind therefore keeps the unlabelled compositions of its namespace waiting until it is fixed or deleted.
+
    An attributed composition is stamped with the owner labels once (a labels-only merge patch at the
    instance's own version, audit action `composition.owner.stamp`); a definition mirrors only the
    compositions it owns, and garbage-collects only mirrors that have no hub counterpart (never another
@@ -207,6 +209,33 @@ and the spoke cdc are all unchanged.
    definition raises a Warning Event `CompositionsNotAttributed` naming it (no Ready reason). Teardown
    deletes the compositions the definition owns at a version it generated, and removes only the spoke
    mirrors of those; the one-definition case behaves as before.
+
+   **A composition credited to the wrong remote definition (#822).** Before the fix above, a composition annotated for target B could be stamped with definition A's owner labels when A reconciled before B's status was written. The stamp is not repaired automatically: a recorded owner is authoritative (#795/#800), so the mirror never re-derives it, and a cluster that hit it keeps the wrong labels. Symptoms: deleting B keeps the composition (`kept 0 hub composition(s) owned by this definition`), and A's reflector keeps mirroring it to B's spoke.
+
+   Detect it: the composition's `krateo.io/target` names a KubernetesTarget that is the `spec.deploy.targetRef.name` of exactly one definition, and that definition is not the recorded owner. (A target that no definition has as its own is a legitimate fan-out of the owner and is not listed.) `NS` is the namespace, `KIND` the generated resource (for example `portals.widgets.example.org`):
+
+   ```sh
+   kubectl -n "$NS" get "$KIND" -o json | jq -r \
+     --slurpfile defs <(kubectl -n "$NS" get compositiondefinitions.core.krateo.io -o json) '
+     ($defs[0].items | map({key: .metadata.name, value: .spec.deploy.targetRef.name}) | from_entries) as $t
+     | .items[]
+     | (.metadata.annotations["krateo.io/target"]) as $ann
+     | (.metadata.labels["krateo.io/composition-definition-name"]) as $owner
+     | select($ann != null and $owner != null and $t[$owner] != $ann)
+     | ($t | to_entries | map(select(.value == $ann) | .key)) as $right
+     | select(($right | length) == 1 and $right[0] != $owner)
+     | [.metadata.name, "credited to " + $owner, "target " + $ann, "should be " + $right[0]] | @tsv'
+   ```
+
+   Against a fixture of two definitions (`target-a`, `target-b`) and four compositions, it lists only the one credited to the wrong definition (`s10-comp-b  credited to s10-remote-a  target target-b  should be s10-remote-b`); a correctly stamped one, a fan-out to a target no definition owns, and one with no annotation are not listed.
+
+   Fix it by hand, per listed composition, naming the definition in the last column (both labels, to the definition's name and namespace):
+
+   ```sh
+   kubectl -n "$NS" label --overwrite "$KIND/s10-comp-b" \
+     krateo.io/composition-definition-name=s10-remote-b \
+     krateo.io/composition-definition-namespace="$NS"
+   ```
 
    **The spoke's CRD is shared too (#802).** The generated CRD on a spoke is not dedicated to one
    definition: two remote definitions that generate one Kind and deploy to the same cluster share it,
