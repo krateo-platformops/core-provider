@@ -141,7 +141,13 @@ func TestEnvtest_534_OverTheCapClearsTheList(t *testing.T) {
 	// back under the cap: recorded again
 	e.charts.addChartTemplates(t, "capd", "3.0.0", map[string]string{"deploy.yaml": deploy534})
 	d.repoint("3.0.0")
-	d.rest(8)
+	// Not rest(): adding a third served version waits out the grace of the vacated one (#484), and the
+	// definition stays behind for minutes; the images are recorded from the chart read on every pass.
+	for i := 0; i < 3; i++ {
+		if _, err := d.pass(); err != nil {
+			t.Fatal(err)
+		}
+	}
 	if d.cd().Status.ChartImages == nil {
 		t.Error("not recorded again once the chart is back under the cap")
 	}
