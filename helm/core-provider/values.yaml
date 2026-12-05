@@ -233,6 +233,8 @@ compositionTypePolicy:
 # that is a decision to make, not a default. A ClusterRole with an aggregationRule is refused too (the rules
 # it aggregates are not inspected); kyverno and oasgen-provider render such roles and need an exception
 # decision.
+# The RBAC granter reads this same list, but takes <release> from the composition, not from an annotation:
+# see docs/design/rbac-grant-contract.md, "Exceptions: one list, two readers".
 cdcRBACPolicy:
   actions: Warn,Audit
   exceptions: []
