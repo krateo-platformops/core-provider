@@ -486,6 +486,26 @@ storage version; conversion is always `None`; instances get the
 `MutatingAdmissionPolicy`. Instances of these CRDs are Compositions, reconciled by
 the per-version CDC.
 
+### A composition's `status.observedGeneration`: the generation its conditions describe (#831)
+
+| Field | Type | Meaning |
+|---|---|---|
+| `status.observedGeneration` | int64 | The `metadata.generation` the stored conditions **describe** (the Kubernetes convention). Written by the composition-dynamic-controller on every status write whose `Ready` was judged against the current spec, **refusals included**. Not advanced by a pass that did not judge the spec. |
+
+**This is a meaning change.** It used to be written only on the success path, so
+`observedGeneration == generation` implied "this generation succeeded". Now it means "the conditions
+describe this generation": equal and `Ready=False/Unavailable` is a terminal refusal of **this** spec
+(a chart or values `chart-inspector` or helm refused, RBAC the API server refused), and equal with
+`Ready=True` is still a success. A reader that checks freshness (`observedGeneration < generation` is
+InProgress, as Helm 4's reader does) reaches the refusal instead of waiting out its timeout. Anything
+that paired `observedGeneration == generation` with `Ready` to mean "succeeded" must read `Ready` too.
+
+Lower than `metadata.generation` means the last write that judged the spec was of an earlier one: the
+pass has not run yet, or what it met says nothing about this spec (chart-inspector gave no answer, the
+chart repository refused the package, a graceful pause in effect, an install waiting behind an
+operation that is not this spec's). It never goes down. Which write path stamps and which does not is
+the table in [behavior.md](internals/behavior.md#observedgeneration-of-a-composition-831).
+
 ### A composition's `status.firstReadyTime`: when it was first Ready
 
 | Field | Type | Meaning |

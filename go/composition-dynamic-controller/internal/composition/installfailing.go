@@ -103,6 +103,10 @@ func recordInstallFailure(ctx context.Context, mg *unstructured.Unstructured, ca
 		log.Info("Could not set Ready for a failed install attempt", "error", err.Error())
 		return mg, failed
 	}
+	// #831: the attempt installed THIS generation's render, so the Ready it records describes it.
+	if err := stampJudged(ctx, mg); err != nil {
+		log.Info("Could not record observedGeneration for a failed install attempt", "error", err.Error())
+	}
 	updated, err := updateStatus(ctx, mg, opts)
 	if err != nil {
 		log.Info("Could not record a failed install attempt: it is not counted", "error", err.Error())

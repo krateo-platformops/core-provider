@@ -69,6 +69,9 @@ func TestEnvtest_ReportsReadiness_EveryRejectionLeavesObservedGenerationOrReady(
 		setup func(t *testing.T, a *arm636)
 		spec  map[string]any
 		ann   map[string]string
+		// judged: the stored object carries observedGeneration (#831), because the Ready it carries describes this
+		// generation. Not judged: a chart-inspector that gave no answer, a repository that refused the package, a pause.
+		judged bool
 	}{
 		{
 			name: "chart-inspector accepts, then helm's own render rejects the values (values.schema.json)",
@@ -77,7 +80,7 @@ func TestEnvtest_ReportsReadiness_EveryRejectionLeavesObservedGenerationOrReady(
 					g.url = chartWithFiles(t, map[string]string{"values.schema.json": valuesSchema, "templates/cm.yaml": chart636["app.yaml"]})
 				})
 			},
-			spec: map[string]any{"k": "far-too-long", "hookns": "x"},
+			spec: map[string]any{"k": "far-too-long", "hookns": "x"}, judged: true,
 		},
 		{
 			name: "chart-inspector accepts, then helm's own render fails (a fail in a template)",
@@ -86,28 +89,28 @@ func TestEnvtest_ReportsReadiness_EveryRejectionLeavesObservedGenerationOrReady(
 					g.url = chartWithFiles(t, map[string]string{"templates/cm.yaml": "{{ fail \"cannot render\" }}\n"})
 				})
 			},
-			spec: map[string]any{"k": "v1", "hookns": "x"},
+			spec: map[string]any{"k": "v1", "hookns": "x"}, judged: true,
 		},
 		{
 			name: "chart-inspector refuses: values violate the schema (400 ValuesSchemaViolation)",
 			setup: func(t *testing.T, a *arm636) {
 				a.inspector646(&failure646{http.StatusBadRequest, schemaViolationBody(t, "chart \"p636\": - at '/k': maxLength: got 12, want 2")})
 			},
-			spec: map[string]any{"k": "far-too-long", "hookns": "x"},
+			spec: map[string]any{"k": "far-too-long", "hookns": "x"}, judged: true,
 		},
 		{
 			name: "chart-inspector refuses: a template fail (400 TemplateRefused)",
 			setup: func(t *testing.T, a *arm636) {
 				a.inspector646(&failure646{http.StatusBadRequest, templateRefusedBody(t, "execution error at (p636/templates/cm.yaml:1:3): cannot render")})
 			},
-			spec: map[string]any{"k": "v1", "hookns": "x"},
+			spec: map[string]any{"k": "v1", "hookns": "x"}, judged: true,
 		},
 		{
 			name: "a create refused: chart-inspector refuses the render (CreateNotCommitted)",
 			setup: func(t *testing.T, a *arm636) {
 				a.inspector646(refused646(t))
 			},
-			spec: map[string]any{"k": "v1", "hookns": "x"},
+			spec: map[string]any{"k": "v1", "hookns": "x"}, judged: true,
 		},
 		{
 			name: "chart-inspector is unreachable",
@@ -173,6 +176,14 @@ func TestEnvtest_ReportsReadiness_EveryRejectionLeavesObservedGenerationOrReady(
 			t.Logf("SAMPLE generation=%d observedGeneration=%d Ready=%s ChartRenderable=%s conditions=%s", u.GetGeneration(), og, condStr(ready), condStr(condOf(u, "ChartRenderable")), a.conds646())
 			if og == 0 && ready == nil {
 				t.Errorf("PROMISE BROKEN: the stored object has neither status.observedGeneration nor a Ready condition; conditions=%s", a.conds646())
+			}
+			// #831: a refusal of the spec is a judgment on it, so it carries the generation; a write that did not judge
+			// the spec (no answer from chart-inspector, a repository that refused, a pause) leaves it 0 here.
+			if tc.judged && og != u.GetGeneration() {
+				t.Errorf("#831: observedGeneration = %d, want %d: the Ready this rejection carries describes the current spec", og, u.GetGeneration())
+			}
+			if !tc.judged && og != 0 {
+				t.Errorf("#831: observedGeneration = %d, want 0: nothing here judged the spec", og)
 			}
 		})
 	}

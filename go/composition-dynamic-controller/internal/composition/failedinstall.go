@@ -390,9 +390,9 @@ func failInstallAgain(ctx context.Context, mg *unstructured.Unstructured, cause 
 		return controller.ReadyAssessed(cause)
 	}
 	if cond, failing := installFailing(mg, "the next retry did not start: "+boundedError(cause)); failing {
-		return failObserveWithCondition(ctx, mg, cond, cause, opts)
+		return failObserveWithCondition(ctx, mg, cond, cause, false, opts)
 	}
-	return failObserveWithFinding(ctx, mg, cause, opts)
+	return failObserveWithFinding(ctx, mg, cause, false, opts)
 }
 
 // withInstallHooksNotRun makes Ready say the install hooks of a failed first install may not have run

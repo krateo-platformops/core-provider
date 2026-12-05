@@ -386,7 +386,10 @@ func (h *handler) setStatus(ctx context.Context, mg *unstructured.Unstructured, 
 		// describe a pass that is not this one.
 		unstructured.RemoveNestedField(mg.Object, "status", "unrefreshedFields")
 	}
-	if gerr := statusprojection.SetObservedGeneration(mg); gerr != nil {
+	// #831: this write's Ready is the verdict of a pass that read this spec (the rollup, a withheld
+	// update, a pause applied by the Update that just ran), so it carries the generation the pass read.
+	// A pause already in effect never reaches here: Observe returns it as conditions and writes nothing.
+	if gerr := stampJudged(ctx, mg); gerr != nil {
 		return fmt.Errorf("setting observedGeneration: %w", gerr)
 	}
 

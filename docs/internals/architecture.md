@@ -159,8 +159,9 @@ The controller is thin; the work is in these packages:
   including one it rejects (values failing the chart schema, a chart that fails to render, a
   refused create, a paused composition), so a waiter (the Helm 4 wait in `plumbing/helm4`) may
   read a composition with neither as "not yet reconciled". The promise is pinned by the cdc's
-  `TestEnvtest_ReportsReadiness_*`; today it is kept by `Ready` (rejected objects carry no
-  `observedGeneration`). It changes the CRD's metadata only, no spec or status schema.
+  `TestEnvtest_ReportsReadiness_*`; since #831 a rejection of the spec carries both
+  (`observedGeneration` is the generation the conditions describe, refusals included; see
+  [api.md](../api.md#a-compositions-statusobservedgeneration-the-generation-its-conditions-describe-831)) It changes the CRD's metadata only, no spec or status schema.
 - **`crd`** (`crd.go`): `ApplyOrUpdateCRD` creates the CRD if absent, else
   status-only-updates, else appends a version; it always sets **`None` conversion**
   (`setNoneConversion`) and waits for the CRD to be Established. A live CRD that

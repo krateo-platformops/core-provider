@@ -309,7 +309,7 @@ func (h *handler) observeOnGrant(ctx context.Context, mg *unstructured.Unstructu
 		return mg, controller.ExternalObservation{}, false, nil
 	case rbacgrant.Refused:
 		cause := errors.New(v.message)
-		return mg, controller.ExternalObservation{}, true, failObserveWithCondition(ctx, mg, *v.ready, cause, opts)
+		return mg, controller.ExternalObservation{}, true, failObserveWithCondition(ctx, mg, *v.ready, cause, true, opts)
 	}
 	return mg, controller.ExternalObservation{
 		ResourceExists:   true,

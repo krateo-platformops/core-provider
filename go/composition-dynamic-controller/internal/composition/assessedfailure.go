@@ -32,14 +32,23 @@ import (
 // If the status write itself fails, the finding never reached the object, so the error is returned
 // WITHOUT the mark: the runtime then records what it can (and a conflict requeues quietly, as
 // before).
-func failObserveWithFinding(ctx context.Context, mg *unstructured.Unstructured, cause error, opts tools.UpdateOptions) error {
-	return failObserveWithCondition(ctx, mg, conditionreason.Unavailable.WithMessage(cause.Error()), cause, opts)
+func failObserveWithFinding(ctx context.Context, mg *unstructured.Unstructured, cause error, judged bool, opts tools.UpdateOptions) error {
+	return failObserveWithCondition(ctx, mg, conditionreason.Unavailable.WithMessage(cause.Error()), cause, judged, opts)
 }
 
 // failObserveWithCondition is failObserveWithFinding with the Ready to record.
-func failObserveWithCondition(ctx context.Context, mg *unstructured.Unstructured, cond metav1.Condition, cause error, opts tools.UpdateOptions) error {
+func failObserveWithCondition(ctx context.Context, mg *unstructured.Unstructured, cond metav1.Condition, cause error, judged bool, opts tools.UpdateOptions) error {
 	if err := unstructuredtools.SetConditions(mg, cond); err != nil {
 		return fmt.Errorf("recording the failure on Ready: %w (cause: %v)", err, cause)
+	}
+	// #831: judged says whether this Ready is a verdict on the spec the pass read (a chart or values the
+	// chart-inspector or helm refused, RBAC the API server refused). Then it carries that generation, so a
+	// reader that checks freshness reaches it. A failure that says nothing about the spec (chart-inspector
+	// gave no answer, a retry that did not start) leaves observedGeneration where it was.
+	if judged {
+		if err := stampJudged(ctx, mg); err != nil {
+			return fmt.Errorf("recording observedGeneration: %w (cause: %v)", err, cause)
+		}
 	}
 	if _, err := updateStatus(ctx, mg, opts); err != nil {
 		return fmt.Errorf("updating status after failure: %w", err)
@@ -128,5 +137,5 @@ func failObserveOnDerivedRBAC(ctx context.Context, mg *unstructured.Unstructured
 		// The grace is over (or never applied): record what applyDerivedRBAC deferred for it.
 		setRBACCompleteCondition(ctx, mg, rbacCompleteCondition(false, rbac.ApplyReport{}, nil))
 	}
-	return failObserveWithFinding(ctx, mg, cause, opts)
+	return failObserveWithFinding(ctx, mg, cause, isCreateVerdict(cause), opts)
 }

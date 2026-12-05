@@ -316,6 +316,37 @@ CRD's status schema so the declared `forPath`s are valid status properties, and
   must author the binding — see
   [the how-to](../how-to/apiref-status-projection-authn.md).
 
+## `observedGeneration` of a composition (#831)
+
+`status.observedGeneration` on a **composition** is the generation the stored conditions describe, refusals
+included; it is not advanced by a pass that did not judge the spec (meaning in [api.md](../api.md#a-compositions-statusobservedgeneration-the-generation-its-conditions-describe-831)).
+The cdc stamps it with `stampJudged` (`observedgeneration.go`): the generation of the object the pass
+**read** (taken at the start of Observe, Create and Update, not at the write), and never lower than what is
+stored. Every status write path of the cdc, and its decision:
+
+| Status write path | Stamps | Why |
+|---|---|---|
+| `setStatus`, Observe: rollup of the children (Available, Creating, Unavailable, `Degraded`, `HooksMayNotHaveRun`) | yes | `Ready` is the verdict of a pass that rendered and applied this spec |
+| `setStatus`, Observe: `UpdateWithheldByPolicy` | yes | the pass measured this spec and says it is not applied |
+| `setStatus`, Update and Create (Ready after the apply, including the pause the Update applies: `ReconcileGracefullyPaused`) | yes | the apply of this spec just ran; a pause requested during the same Update is recorded after it |
+| Observe: chart-inspector 400 `TemplateRefused` / `ValuesSchemaViolation` (`failObserveOnDerivedRBAC`) | yes | a verdict on the chart and values |
+| Observe: RBAC the API server refused (Forbidden, Invalid) | yes | a verdict on the derived RBAC of this spec |
+| Observe: derived RBAC failed otherwise (chart-inspector 5xx, no answer after the grace, a kind not served yet) | no | says nothing a retry may not change (`isCreateVerdict`) |
+| Observe: chart-inspector gave no answer, inside the grace (`failObserveKeepingReady`) | no | `Ready` is kept as last assessed; nothing was judged |
+| Observe: helm `Reconcile` failed (render `fail`, `values.schema.json`, an apply refused) (`failObserveWithFinding`) | yes | the render of this spec failed; a lookup on a kind being added or pruned (`deferOnTransientLookup`) writes nothing |
+| Observe: wait-for-grant refused (`COMPOSITION_CONTROLLER_RBAC_GRANT=wait`) | yes | a verdict on the grant this spec needs |
+| Observe: wait-for-grant pending or granter unavailable (conditions returned) | no | waiting, nothing judged; the runtime writes the returned conditions |
+| Observe: a failed first install is installed again and the retry did not start (`failInstallAgain`) | no | infrastructure, not the spec |
+| Create/Update: an install attempt failed (`recordInstallFailure`) | yes | the attempt installed this spec's render, and `Ready` records it |
+| Create: chart-inspector refusal, RBAC refused by the API server, grant refused (`createFailedOnDerivedRBAC`, `createOnGrant`) | yes | the runtime writes the returned conditions and has no hook for it, so the cdc persists the stamp (`recordJudgedGeneration`) |
+| Create: any other failure (chart-inspector gave no answer, a CRD not served, package info) | no | the runtime writes `Ready=Creating` and `ObserveFailed`/`ReconcileError`; nothing says anything about the spec |
+| Observe: a graceful pause in effect (`ReconcileGracefullyPaused` returned as conditions) | no | the pass was skipped; nothing was judged |
+| Observe: a pass that fails before the spec (package info refused by the chart repository, helm client, release name, values) | no | the runtime writes `Ready=Unknown/ObserveFailed`; the spec was not judged |
+| Observe: `PendingHelmOperation`, `RecoveryWithheldByPolicy` | no | waiting behind, or withholding the recovery of, an operation that is not this spec's |
+| Observe: `CreateWithheldByPolicy` (conditions returned) | no | written by the runtime, which has no hook for it: a known gap |
+| Update: any error returned (the runtime writes `Ready` on its own copy) | no | the same failure is met first by Observe's write above |
+| helm operation record, install recovery, hooks-unverified, interrupted-install marks | no | bookkeeping of the release; no `Ready` judged |
+
 ## Local vs remote targets
 
 With no `spec.deploy.targetRef`, everything (generated CRD, RBAC, CDC) is deployed
