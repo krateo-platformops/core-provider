@@ -57,11 +57,37 @@ see the history note in `helm/core-provider/values.yaml`).
    version this way.
 
    When the release ships a NEW Ready reason row (`docs/ready-reasons.json` or
-   `docs/cd-ready-reasons.json`), also raise `krateo.io/requires-portal` in
-   `helm/core-provider/Chart.yaml` to the first portal version that renders it; frontend
-   names that version when it adds the row. Do not tag until that version is published. A
-   portal that lacks a reason the controller writes shows it with no text and no action,
-   and only this chart knows which reasons it writes.
+   `docs/cd-ready-reasons.json`), decide whether `krateo.io/requires-portal` in
+   `helm/core-provider/Chart.yaml` must rise. Compare the row's class (`class` or
+   `verdict` in the JSON) with what the CURRENT floor portal's fallback gives an unmapped
+   reason of the same status. Read the fallback from the floor portal's published chart,
+   not from portal main:
+
+   ```sh
+   helm pull oci://ghcr.io/krateo-platformops/charts/portal --version <floor> --untar
+   less portal/templates/_ready-reasons.tpl      # compositions
+   less portal/templates/_cd-ready-reasons.tpl   # definitions
+   ```
+
+   The two fallbacks differ. For a composition, every Ready=False reason that is not in
+   `readyFalseConverging` is a failure; Ready=True is healthy, and Ready=Unknown is
+   failed only with Synced=False, else pending (`_ready-reasons.tpl`,
+   `_composition-state.tpl`). For a definition, an unmapped Ready reason is classed by its
+   status: False is failed, True healthy, anything else unevaluated, and it never reads
+   as converging (`_cd-ready-reasons.tpl`, `cdState`). Check the floor's own files; they
+   are the source, this paragraph is not.
+
+   - **They differ** (the older portal would show the wrong state, for example a
+     Ready=False row whose class is converging): raise the floor to the first published
+     portal that maps the row; frontend names that version when it adds the row. Do not
+     tag until that version is published and pullable.
+   - **They match** (the older portal shows the right state and only lacks the row's
+     title and action text): do not raise the floor. Tell frontend the rows so the title
+     and action text follow in a later portal, and record in the release-prep PR body, for
+     each new row: its class, the floor portal's fallback for it, and "floor unchanged".
+
+   Only this chart knows which reasons it writes. A missing title is a wording gap; a
+   wrong state is a correctness gap, and only the second holds a release.
 
 3. **Tag with plain semver — `X.Y.Z`, no `v` prefix — and make it ANNOTATED.** The
    release workflows trigger on `[0-9]+.[0-9]+.[0-9]+` only; a `v`-prefixed tag ships
