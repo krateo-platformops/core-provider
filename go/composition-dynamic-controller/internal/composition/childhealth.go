@@ -1161,7 +1161,8 @@ func krateoEval(obj *unstructured.Unstructured) childEval {
 			return is(childFailed)
 		case stringField(cm, "status") == "False" && (stringField(cm, "reason") == "SchemaDefaultContradiction" ||
 			stringField(cm, "reason") == "RemoteChartUnreachable" || stringField(cm, "reason") == "ValuesSchemaMissing" ||
-			stringField(cm, "reason") == "DerivedNameTooLong" || stringField(cm, "reason") == "TeardownAwaitingDecision"):
+			stringField(cm, "reason") == "DerivedNameTooLong" || stringField(cm, "reason") == "TeardownAwaitingDecision" ||
+			stringField(cm, "reason") == "ChartDigestMismatch" || stringField(cm, "reason") == "ChartVersionMismatch"):
 			// A CompositionDefinition child's own failures (core-provider internal/cdreason). installer's
 			// umbrella composition renders the definitions, so this rollup reads their Ready. Each is a
 			// config error only a changed chart fixes: a values.schema.json default that fails its own
@@ -1171,7 +1172,10 @@ func krateoEval(obj *unstructured.Unstructured) childEval {
 			// fell to the converging default and held the umbrella at Creating for as long as the chart
 			// stayed broken. TeardownAwaitingDecision (core-provider#779) is a definition being deleted whose
 			// remote target cannot be reached or read: held until a person restores the target or annotates
-			// the definition core.krateo.io/abandon-remote-seed, so failed too. Literals, matched against core-provider's
+			// the definition core.krateo.io/abandon-remote-seed, so failed too. ChartDigestMismatch and
+			// ChartVersionMismatch (core-provider, unreleased; rows only until the digest field emits them) are a
+			// chart pinned by digest whose fetched content or Chart.yaml version disagrees with the definition:
+			// only a changed definition or registry fixes them, so failed. Literals, matched against core-provider's
 			// strings: TestCompositionDefinitionReasonsRollUpAsDeclared reads docs/cd-ready-reasons.md
 			// and fails when a row's parent verdict and this rollup disagree.
 			return is(childFailed)

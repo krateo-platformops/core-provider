@@ -58,6 +58,13 @@ const (
 	// (the CRD version, the controller Deployment and its selector label, the controller Service)
 	// would be refused by the API server or silently truncated (#588). A config error in the chart.
 	ReasonDerivedNameTooLong = "DerivedNameTooLong"
+	// ChartDigestMismatch: the definition names its chart by digest (spec.chart.digest) and the
+	// registry answered with a manifest whose digest is not that one, so the content is not what the
+	// approval bound. A refusal of the fetch; nothing is generated or applied.
+	ReasonChartDigestMismatch = "ChartDigestMismatch"
+	// ChartVersionMismatch: the chart fetched by spec.chart.digest says, in its Chart.yaml, a version
+	// other than spec.chart.version. The digest is right, the declared version is not that build's.
+	ReasonChartVersionMismatch = "ChartVersionMismatch"
 	// TeardownAwaitingDecision: a remote definition is being deleted and its target cannot be reached
 	// or identified, so the teardown cannot tell what is safe to delete there (#779).
 	ReasonTeardownAwaitingDecision = "TeardownAwaitingDecision"
@@ -334,6 +341,14 @@ var (
 		"Observe: a name derived from the chart's name and Chart.yaml version does not fit Kubernetes' limits: the CRD version is not a DNS-1035 label, the controller Deployment's name (also its selector label) is over 63 characters, or, with cdc.metrics.enabled, the controller Service's is; the message names each name, its length and the problem. Nothing is applied, and a definition that worked before keeps what it has (#588)",
 		Clearance{Indefinite, "until the chart's name and Chart.yaml version yield names that fit"},
 		Doc{Since: "2.13.114", Action: "Shorten the chart's name or its version, then publish it again.", Actors: []Actor{ActorMaintainers}})
+	ChartDigestMismatch = ready(ReasonChartDigestMismatch, metav1.ConditionFalse, WriterCoreProvider, Failed,
+		"Observe: the definition names its chart by digest (spec.chart.digest) and the manifest the registry returned for it does not hash to that digest, so the content is not what was asked for; nothing is generated or applied, and a definition that worked before keeps what it has. The message names the requested and the received digest",
+		Clearance{Indefinite, "until the registry serves the manifest the digest names, or the digest is corrected"},
+		Doc{Since: Unreleased, Action: "The registry did not return the chart the digest names, so nothing was installed. Check the registry and the digest the blueprint carries.", Actors: []Actor{ActorAdmin, ActorMaintainers}})
+	ChartVersionMismatch = ready(ReasonChartVersionMismatch, metav1.ConditionFalse, WriterCoreProvider, Failed,
+		"Observe: the chart fetched by spec.chart.digest has a Chart.yaml version other than spec.chart.version, so the declared version names a different build than the digest; nothing is generated or applied, and a definition that worked before keeps what it has. The message names both versions",
+		Clearance{Indefinite, "until spec.chart.version and spec.chart.digest name the same build"},
+		Doc{Since: Unreleased, Action: "The blueprint's version is not the version of the chart its digest points to. Make the two name the same build.", Actors: []Actor{ActorMaintainers}})
 	Deleting = ready(rtv1.ReasonDeleting, metav1.ConditionFalse, WriterCoreProvider, Converging,
 		"Delete: the definition is being deleted",
 		Clearance{Indefinite, "until the deletion completes"},
@@ -674,7 +689,7 @@ func on(condType rtv1.ConditionType, reason rtv1.ConditionReason, status metav1.
 // a fixed order.
 func Table() []Reason {
 	return append([]Reason{
-		Available, ScaledToZero, Creating, Unavailable, RemoteChartUnreachable, SchemaDefaultContradiction, ValuesSchemaMissing, DerivedNameTooLong, Deleting, TeardownAwaitingDecision,
+		Available, ScaledToZero, Creating, Unavailable, RemoteChartUnreachable, SchemaDefaultContradiction, ValuesSchemaMissing, DerivedNameTooLong, ChartDigestMismatch, ChartVersionMismatch, Deleting, TeardownAwaitingDecision,
 		runtimeNotObserved, runtimeCreating, runtimeDeleting, runtimeCreateWithheld, runtimeUpdateWithheld,
 		runtimeSyncedSuccess, runtimeSyncedError, runtimeSyncedPaused, runtimeSyncedPolicyInvalid, runtimeSyncedDeletionPolicyInvalid,
 	}, nonReady()...)

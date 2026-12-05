@@ -304,6 +304,78 @@
     },
     {
       "condition": "Ready",
+      "reason": "ChartDigestMismatch",
+      "status": "False",
+      "verdict": "failed",
+      "writers": [
+        "core-provider"
+      ],
+      "clearance": {
+        "kind": "indefinite",
+        "detail": "until the registry serves the manifest the digest names, or the digest is corrected"
+      },
+      "sinceVersion": "unreleased",
+      "action": "The registry did not return the chart the digest names, so nothing was installed. Check the registry and the digest the blueprint carries.",
+      "actors": [
+        "admin",
+        "maintainers"
+      ],
+      "detailFields": [],
+      "cases": [
+        {
+          "writer": "core-provider",
+          "meaning": "Observe: the definition names its chart by digest (spec.chart.digest) and the manifest the registry returned for it does not hash to that digest, so the content is not what was asked for; nothing is generated or applied, and a definition that worked before keeps what it has. The message names the requested and the received digest",
+          "clearance": {
+            "kind": "indefinite",
+            "detail": "until the registry serves the manifest the digest names, or the digest is corrected"
+          },
+          "sinceVersion": "unreleased",
+          "action": "The registry did not return the chart the digest names, so nothing was installed. Check the registry and the digest the blueprint carries.",
+          "actors": [
+            "admin",
+            "maintainers"
+          ],
+          "detailFields": []
+        }
+      ]
+    },
+    {
+      "condition": "Ready",
+      "reason": "ChartVersionMismatch",
+      "status": "False",
+      "verdict": "failed",
+      "writers": [
+        "core-provider"
+      ],
+      "clearance": {
+        "kind": "indefinite",
+        "detail": "until spec.chart.version and spec.chart.digest name the same build"
+      },
+      "sinceVersion": "unreleased",
+      "action": "The blueprint's version is not the version of the chart its digest points to. Make the two name the same build.",
+      "actors": [
+        "maintainers"
+      ],
+      "detailFields": [],
+      "cases": [
+        {
+          "writer": "core-provider",
+          "meaning": "Observe: the chart fetched by spec.chart.digest has a Chart.yaml version other than spec.chart.version, so the declared version names a different build than the digest; nothing is generated or applied, and a definition that worked before keeps what it has. The message names both versions",
+          "clearance": {
+            "kind": "indefinite",
+            "detail": "until spec.chart.version and spec.chart.digest name the same build"
+          },
+          "sinceVersion": "unreleased",
+          "action": "The blueprint's version is not the version of the chart its digest points to. Make the two name the same build.",
+          "actors": [
+            "maintainers"
+          ],
+          "detailFields": []
+        }
+      ]
+    },
+    {
+      "condition": "Ready",
       "reason": "Deleting",
       "status": "False",
       "verdict": "converging",
