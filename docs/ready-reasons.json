@@ -113,6 +113,49 @@
     },
     {
       "condition": "Ready",
+      "reason": "ReconcileGracefullyPaused",
+      "status": "Unknown",
+      "verdict": "healthy",
+      "writers": [
+        "composition-dynamic-controller"
+      ],
+      "clearance": {
+        "kind": "indefinite",
+        "detail": "until the composition is resumed: the pause annotation is removed and the pending change is applied"
+      },
+      "sinceVersion": "unreleased",
+      "action": "Resume the composition (remove the pause annotation) to apply the pending change.",
+      "actors": [
+        "admin"
+      ],
+      "annotation": {
+        "name": "krateo.io/gracefully-paused",
+        "op": "remove"
+      },
+      "detailFields": [],
+      "cases": [
+        {
+          "writer": "composition-dynamic-controller",
+          "meaning": "Observe: krateo.io/gracefully-paused is in effect and the composition's generation is ahead of status.observedGeneration, so a spec change is pending behind the pause (status.observedGeneration is stamped in the same write; message: the pause and the pending change). Once written it stays until the pause is removed",
+          "clearance": {
+            "kind": "indefinite",
+            "detail": "until the composition is resumed: the pause annotation is removed and the pending change is applied"
+          },
+          "sinceVersion": "unreleased",
+          "action": "Resume the composition (remove the pause annotation) to apply the pending change.",
+          "actors": [
+            "admin"
+          ],
+          "annotation": {
+            "name": "krateo.io/gracefully-paused",
+            "op": "remove"
+          },
+          "detailFields": []
+        }
+      ]
+    },
+    {
+      "condition": "Ready",
       "reason": "Creating",
       "status": "False",
       "verdict": "converging",

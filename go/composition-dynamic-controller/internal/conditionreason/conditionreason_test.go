@@ -32,44 +32,59 @@ func TestReconcileGracefullyPausedIsReadyTrue(t *testing.T) {
 	}
 }
 
-// A reason that the cdc and the runtime both write carries ONE status, and it is the status the
-// runtime's own constructor builds. A consumer reading the reason must never need the writer.
-func TestOneStatusPerReasonAndItMatchesTheRuntime(t *testing.T) {
-	status := map[string]metav1.ConditionStatus{} // keyed type/reason: one reason string can live on two types
-	for _, r := range Table() {
-		key := r.Type() + "/" + r.String()
-		if s, ok := status[key]; ok && s != r.Status() {
-			t.Errorf("%s listed with status %s and %s", key, s, r.Status())
-		}
-		status[key] = r.Status()
-	}
-	ctors := RuntimeConstructors()
-	checked := 0
-	for _, c := range ctors {
-		reason := c.Reason
-		s, listed := status[c.Type+"/"+reason]
-		if !listed {
-			continue // a runtime constructor this module does not write (none today)
-		}
-		checked++
-		if c.Status != s {
-			t.Errorf("%s: listed %s, the runtime's constructor builds %s", reason, s, c.Status)
-		}
-	}
-	if checked != len(ctors) {
-		t.Errorf("checked %d of %d runtime constructors against the table", checked, len(ctors))
-	}
-}
-
-// Reasons are listed once per writer: a duplicate row would make the table lie about its size.
+// A row's identity is (condition, status, reason): one reason may be listed under two statuses
+// (Ready/True and Ready/Unknown ReconcileGracefullyPaused), and no row may repeat per writer.
 func TestNoDuplicateRows(t *testing.T) {
 	seen := map[string]bool{}
 	for _, r := range Table() {
-		k := string(r.Writer()) + "/" + r.Type() + "/" + r.String()
+		k := string(r.Writer()) + "/" + r.Type() + "/" + string(r.Status()) + "/" + r.String()
 		if seen[k] {
 			t.Errorf("duplicate row %s", k)
 		}
 		seen[k] = true
+	}
+}
+
+// What this protects, unchanged: a reason the runtime writes is listed with the status the runtime's own
+// constructor builds, so a consumer reading the table never needs the writer to know the status. It used to be
+// enforced by forbidding a second status for any reason; it is now enforced on the triple. Each runtime
+// constructor must find ITS (condition, status, reason) row (a status the runtime flips has no row and fails),
+// and the runtime must never be listed under two statuses of one
+// reason: only the cdc may add a second status.
+func TestEveryRowMatchesWhatTheCodeWrites(t *testing.T) {
+	rows := map[string]Reason{}
+	byReason := map[string][]Reason{}
+	for _, r := range Table() {
+		rows[r.Type()+"/"+string(r.Status())+"/"+r.String()] = r
+		k := r.Type() + "/" + r.String()
+		byReason[k] = append(byReason[k], r)
+	}
+	for _, c := range RuntimeConstructors() {
+		r, ok := rows[c.Type+"/"+string(c.Status)+"/"+c.Reason]
+		if !ok {
+			t.Errorf("%s/%s: the runtime's constructor builds status %s and no row lists that triple", c.Type, c.Reason, c.Status)
+			continue
+		}
+		_ = r
+	}
+	two := 0
+	for k, rs := range byReason {
+		if len(rs) < 2 {
+			continue
+		}
+		two++
+		runtime := map[metav1.ConditionStatus]bool{}
+		for _, r := range rs {
+			if r.Writer() == WriterRuntime {
+				runtime[r.Status()] = true
+			}
+		}
+		if len(runtime) > 1 {
+			t.Errorf("%s: the runtime is listed with two statuses", k)
+		}
+	}
+	if two == 0 {
+		t.Fatal("control: no reason is listed under two statuses; the check measured nothing")
 	}
 }
 
