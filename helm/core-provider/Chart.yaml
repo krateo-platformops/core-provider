@@ -65,12 +65,11 @@ annotations:
   krateo.io/maturity: stable
   krateoSupportedVersion: ">= 2.5.1"
   # Minimum portal version: the HIGHEST portal version that renders a reason this chart's
-  # controllers write. Today that is 1.8.251 (portal #621), the first portal carrying
-  # CreateOutcomeUnanswerable, the composition Ready reason core-provider 2.13.151 introduced
-  # (#737); measured on the published portal charts (present in 1.8.251, absent in 1.8.248, with
-  # CreateOutcomeUnresolved, present in both, as the control). It subsumes the earlier 1.8.133
-  # floor (the CD reason registry, #557, portal #457).
+  # controllers write. Today that is 1.8.283, the first portal that renders Degraded (mapped at
+  # the portal's _ready-reasons.tpl:25), the Ready reason shipping in core-provider 2.13.161. It
+  # subsumes the 1.8.251 floor (CreateOutcomeUnanswerable, #737, portal #621) and the earlier
+  # 1.8.133 floor (the CD reason registry, #557, portal #457).
   # installer's check-chart-requires-floors.py reads krateo.io/requires-<component> annotations on
   # this chart, and <component> must match installer's pin name exactly: portal. The value grammar
   # is comma-separated "<op> X.Y.Z" terms; anything else is refused by that gate.
-  krateo.io/requires-portal: ">= 1.8.251"
+  krateo.io/requires-portal: ">= 1.8.283"

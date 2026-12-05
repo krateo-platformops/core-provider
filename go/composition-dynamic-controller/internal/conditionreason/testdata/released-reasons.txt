@@ -55,3 +55,9 @@ Synced/True/ReconcileSuccess/unstructured-runtime	2.12.0
 Ready/False/CreateOutcomeUnresolved/unstructured-runtime	2.13.148
 Ready/False/DeletionWaitsOnCreateOutcome/unstructured-runtime	2.13.148
 Ready/False/CreateOutcomeUnanswerable/unstructured-runtime	2.13.151
+ChartRenderable/Unknown/GrantNotSettled/composition-dynamic-controller	2.13.161
+RBACComplete/False/GrantRefused/composition-dynamic-controller	2.13.161
+RBACComplete/Unknown/GrantPending/composition-dynamic-controller	2.13.161
+RBACComplete/Unknown/GrantorUnavailable/composition-dynamic-controller	2.13.161
+Ready/False/Degraded/composition-dynamic-controller	2.13.161
+Ready/Unknown/GrantNotSettled/composition-dynamic-controller	2.13.161

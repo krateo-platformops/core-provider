@@ -503,7 +503,7 @@
         "kind": "indefinite",
         "detail": "until the registry serves the manifest the digest names, or the digest is corrected"
       },
-      "sinceVersion": "unreleased",
+      "sinceVersion": "2.13.161",
       "action": "The registry did not return the chart the digest names, so nothing was installed. Check the registry and the digest the blueprint carries.",
       "actors": [
         "admin",
@@ -518,7 +518,7 @@
             "kind": "indefinite",
             "detail": "until the registry serves the manifest the digest names, or the digest is corrected"
           },
-          "sinceVersion": "unreleased",
+          "sinceVersion": "2.13.161",
           "action": "The registry did not return the chart the digest names, so nothing was installed. Check the registry and the digest the blueprint carries.",
           "actors": [
             "admin",
@@ -540,7 +540,7 @@
         "kind": "indefinite",
         "detail": "until spec.chart.version and spec.chart.digest name the same build"
       },
-      "sinceVersion": "unreleased",
+      "sinceVersion": "2.13.161",
       "action": "The blueprint's version is not the version of the chart its digest points to. Make the two name the same build.",
       "actors": [
         "maintainers"
@@ -554,7 +554,7 @@
             "kind": "indefinite",
             "detail": "until spec.chart.version and spec.chart.digest name the same build"
           },
-          "sinceVersion": "unreleased",
+          "sinceVersion": "2.13.161",
           "action": "The blueprint's version is not the version of the chart its digest points to. Make the two name the same build.",
           "actors": [
             "maintainers"
@@ -2374,7 +2374,7 @@
         "kind": "steady",
         "detail": "the healthy end state, until the chart changes"
       },
-      "sinceVersion": "unreleased",
+      "sinceVersion": "2.13.161",
       "action": "",
       "detailFields": [
         "status.chartImages"
@@ -2387,7 +2387,7 @@
             "kind": "steady",
             "detail": "the healthy end state, until the chart changes"
           },
-          "sinceVersion": "unreleased",
+          "sinceVersion": "2.13.161",
           "action": "",
           "detailFields": [
             "status.chartImages"
@@ -2407,7 +2407,7 @@
         "kind": "indefinite",
         "detail": "until the chart renders no more than 256 distinct images"
       },
-      "sinceVersion": "unreleased",
+      "sinceVersion": "2.13.161",
       "action": "The chart renders more distinct images than core-provider records, so none are recorded. Reduce the chart's images, or split the chart.",
       "actors": [
         "maintainers"
@@ -2421,7 +2421,7 @@
             "kind": "indefinite",
             "detail": "until the chart renders no more than 256 distinct images"
           },
-          "sinceVersion": "unreleased",
+          "sinceVersion": "2.13.161",
           "action": "The chart renders more distinct images than core-provider records, so none are recorded. Reduce the chart's images, or split the chart.",
           "actors": [
             "maintainers"
@@ -2442,7 +2442,7 @@
         "kind": "indefinite",
         "detail": "until the chart renders at its default values"
       },
-      "sinceVersion": "unreleased",
+      "sinceVersion": "2.13.161",
       "action": "Make the chart render at its default values, as the message says; until then its images are not recorded.",
       "actors": [
         "maintainers"
@@ -2456,7 +2456,7 @@
             "kind": "indefinite",
             "detail": "until the chart renders at its default values"
           },
-          "sinceVersion": "unreleased",
+          "sinceVersion": "2.13.161",
           "action": "Make the chart render at its default values, as the message says; until then its images are not recorded.",
           "actors": [
             "maintainers"
