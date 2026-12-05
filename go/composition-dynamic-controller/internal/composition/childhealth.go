@@ -1442,29 +1442,45 @@ func krateoEval(obj *unstructured.Unstructured) childEval {
 			// CreateRefusedPersistently). PartialFieldMergeUnavailable is NOT mapped: it clears on the
 			// next successful read, so it stays converging.
 			return childEval{state: childFailed, detail: stringField(cm, "reason")}
-		case stringField(cm, "reason") == condition.ReasonCreateOutcomeUnknown,
-			stringField(cm, "reason") == condition.ReasonCreateOutcomeUnanswerable,
+		case stringField(cm, "reason") == condition.ReasonCreateOutcomeUnanswerable,
 			stringField(cm, "reason") == condition.ReasonCreateOutcomeUnresolved,
 			stringField(cm, "reason") == condition.ReasonDeletionWaitsOnCreateOutcome:
-			// unstructured-runtime v1.37.0 (#140) adds two reasons that continue this state, and both
-			// are FAILED for the reason the runtime's own docs give
-			// (pkg/tools/unstructured/condition/condition.go:67-80 at v1.38.1): CreateOutcomeUnresolved
-			// is CreateOutcomeUnknown that outlasted Options.CreateOutcomeUnresolvedAfter ("The cdc
-			// reads it as failed, like CreateOutcomeUnknown"), and DeletionWaitsOnCreateOutcome is a
-			// delete held by the same unanswered marker ("Verdict: failed"). Without them here a child
-			// that escalated would fall to the converging default below and flip from failed to
-			// converging exactly when the runtime says it has waited too long.
-			// unstructured-runtime v1.40.0 (#154) splits a third out of CreateOutcomeUnknown:
-			// CreateOutcomeUnanswerable, the state where the handler declared the existence check can
-			// NEVER answer ("Verdict: failed", condition.go ReasonCreateOutcomeUnanswerable). It was
-			// CreateOutcomeUnknown (failed) before the split, and a human must act on it, so it stays
-			// failed rather than falling to the converging default.
-			// unstructured-runtime#93 (v1.21.0): a create the runtime refuses to repeat because its
-			// outcome cannot be determined. It stays until an existence check succeeds or a human,
-			// having verified the external state, clears krateo.io/external-create-pending: a parent
-			// counting it converging would wait forever on a child that needs a human (Diego,
-			// 2026-11-15: failed). Before v1.21.0 the same state was a bare Creating, read as converging.
+			// FAILED: each of these is a state where a human must act, and nothing a parent waits for
+			// will clear it by itself.
+			//
+			// CreateOutcomeUnresolved (unstructured-runtime v1.37.0, #140) is CreateOutcomeUnknown that
+			// outlasted Options.CreateOutcomeUnresolvedAfter (15m by default, and this controller does
+			// not set it): the existence check has had that long to answer and has not, so the runtime
+			// stops promising that it clears by itself. DeletionWaitsOnCreateOutcome is a delete held by
+			// the same unanswered marker ("Verdict: failed"). Without them here a child that escalated
+			// would fall to the converging default below and flip from failed to converging exactly when
+			// the runtime says it has waited too long.
+			//
+			// CreateOutcomeUnanswerable (unstructured-runtime v1.40.0, #154) is the state where the
+			// handler declared the existence check can NEVER answer ("Verdict: failed", condition.go
+			// ReasonCreateOutcomeUnanswerable). It was CreateOutcomeUnknown before the split, it never
+			// escalates, and a human must act on it, so it stays failed rather than falling to the
+			// converging default.
 			return is(childFailed)
+		case stringField(cm, "reason") == condition.ReasonCreateOutcomeUnknown:
+			// CONVERGING (Diego, 2026-12-05), and a CHANGE of class: it was failed from unstructured-runtime
+			// v1.21.0 (#93) until now. Diego's 2026-11-15 "failed" rested on "a parent would wait forever
+			// on a child that needs a human": CreateOutcomeUnknown is a create whose outcome the runtime
+			// cannot determine and refuses to repeat (krateo.io/external-create-pending set, the existence
+			// check failed), and it stays until a check succeeds or a human clears the marker. That reason
+			// no longer holds, because the wait is BOUNDED: since unstructured-runtime v1.37.0 (#140), once
+			// the marker is older than Options.CreateOutcomeUnresolvedAfter (15m by default) the runtime
+			// escalates the child to CreateOutcomeUnresolved, which is failed (the arm above). A parent
+			// that counts CreateOutcomeUnknown converging therefore waits at most that long before it reads
+			// Unavailable, and in the meantime the check is retried on every resync and a transient cause
+			// clears by itself, which is what "converging" says. Before v1.21.0 the same state was a bare
+			// Creating, read as converging as well.
+			//
+			// An ORDINARY arm, not left to the default: the default's behaviour is the same, but a reason
+			// that is named cannot be moved by an edit to the default, and TestCreateOutcomeUnknownReadsConverging
+			// pins the class so a move back is a visible change (docs/ready-reasons.md; Reclassified in
+			// internal/conditionreason).
+			return is(childConverging)
 		case stringField(cm, "status") == "Unknown" && stringField(cm, "reason") == conditionreason.ReasonGrantNotSettled:
 			// #812 (decision 2026-12-05). A child composition that was Ready, whose RBAC grant (core-provider's
 			// granter, COMPOSITION_CONTROLLER_RBAC_GRANT=wait) is pending or whose granter is away past the #577

@@ -1,0 +1,57 @@
+# The class (parent verdict) of every released reason, one per line: condition/status/reason/writer, a tab,
+# and the class the reason had in its last release. Read by TestReleasedClassesAreUnchanged.
+# A released row whose class in Table differs from the one recorded here fails the test unless the row's
+# Doc names the change: Reclassified{In: <release or Unreleased>, From: <the recorded class>}. That makes a
+# reclassification visible in the diff of the change that does it, and deliberate. The release that ships
+# it rewrites the class here (UPDATE_READY_REASONS=1 go test ./internal/composition/ -run
+# TestReleasedClassesAreUnchanged, docs/release.md) and appends the classes of the newly released reasons.
+ApiResolved/False/(authn's reason)/composition-dynamic-controller	—
+ApiResolved/False/ApiEmpty/composition-dynamic-controller	—
+ApiResolved/False/ApiPartiallyResolved/composition-dynamic-controller	—
+ApiResolved/False/AuthnError/composition-dynamic-controller	—
+ApiResolved/False/AuthnRejected/composition-dynamic-controller	—
+ApiResolved/False/AuthnUnreachable/composition-dynamic-controller	—
+ApiResolved/False/ResolveFailed/composition-dynamic-controller	—
+ApiResolved/True/Resolved/composition-dynamic-controller	—
+ApiResolved/Unknown/StageOutcomesUnknown/composition-dynamic-controller	—
+ChartRenderable/False/InspectorRejected/composition-dynamic-controller	—
+ChartRenderable/False/InspectorUnavailable/composition-dynamic-controller	—
+ChartRenderable/False/TemplateRefused/composition-dynamic-controller	—
+ChartRenderable/False/UnservedKind/composition-dynamic-controller	—
+ChartRenderable/False/ValuesSchemaViolation/composition-dynamic-controller	—
+ChartRenderable/True/Renderable/composition-dynamic-controller	—
+RBACComplete/False/ApplyFailed/composition-dynamic-controller	—
+RBACComplete/False/NamespaceTerminating/composition-dynamic-controller	—
+RBACComplete/True/Applied/composition-dynamic-controller	—
+RBACComplete/Unknown/NotEvaluated/composition-dynamic-controller	—
+Ready/False/CreateOutcomeUnanswerable/unstructured-runtime	failed
+Ready/False/CreateOutcomeUnknown/unstructured-runtime	failed
+Ready/False/CreateOutcomeUnresolved/unstructured-runtime	failed
+Ready/False/CreateWithheldByPolicy/composition-dynamic-controller	failed
+Ready/False/Creating/composition-dynamic-controller	converging
+Ready/False/Creating/unstructured-runtime	converging
+Ready/False/Deleting/unstructured-runtime	converging
+Ready/False/DeletionWaitsOnCreateOutcome/unstructured-runtime	failed
+Ready/False/HelmOperationInProgress/composition-dynamic-controller	converging
+Ready/False/HooksMayNotHaveRun/composition-dynamic-controller	failed
+Ready/False/InstallFailing/composition-dynamic-controller	failed
+Ready/False/PendingHelmOperation/composition-dynamic-controller	converging
+Ready/False/RecoveryWithheldByPolicy/composition-dynamic-controller	failed
+Ready/False/Unavailable/composition-dynamic-controller	failed
+Ready/True/Available/composition-dynamic-controller	healthy
+Ready/True/AvailablePartialCoverage/composition-dynamic-controller	healthy
+Ready/True/ReconcileGracefullyPaused/composition-dynamic-controller	healthy
+Ready/True/ReconcilePaused/unstructured-runtime	healthy
+Ready/True/UpdateWithheldByPolicy/composition-dynamic-controller	healthy
+Ready/Unknown/ChildrenForbidden/composition-dynamic-controller	converging
+Ready/Unknown/InventoryNotRecorded/composition-dynamic-controller	converging
+Ready/Unknown/ObserveFailed/unstructured-runtime	unevaluated (rolls up as healthy)
+Ready/Unknown/ZeroEvidence/composition-dynamic-controller	unevaluated (rolls up as healthy)
+Synced/False/DeletionPolicyInvalid/unstructured-runtime	—
+Synced/False/GracefulPausePending/composition-dynamic-controller	—
+Synced/False/ManagementPolicyInvalid/unstructured-runtime	—
+Synced/False/ReconcileDeferred/unstructured-runtime	—
+Synced/False/ReconcileError/unstructured-runtime	—
+Synced/False/ReconcileGracefullyPaused/composition-dynamic-controller	—
+Synced/False/ReconcilePaused/unstructured-runtime	—
+Synced/True/ReconcileSuccess/unstructured-runtime	—

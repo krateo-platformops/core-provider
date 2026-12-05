@@ -738,7 +738,7 @@
       "condition": "Ready",
       "reason": "CreateOutcomeUnknown",
       "status": "False",
-      "verdict": "failed",
+      "verdict": "converging",
       "writers": [
         "unstructured-runtime"
       ],
@@ -760,7 +760,7 @@
       "cases": [
         {
           "writer": "unstructured-runtime",
-          "meaning": "worker: a create whose outcome cannot be determined is not repeated (krateo.io/external-create-pending set, the existence check failed); reconciliation and deletion both wait on it; message: the cause, that it clears by itself once the check answers, and the remediation (unstructured-runtime#93, #107). Since unstructured-runtime v1.40.0 (#154) it means ONLY this incomplete state, checked again on every resync: a check the handler declared can never answer has its own reason, CreateOutcomeUnanswerable. Bounded since unstructured-runtime v1.37.0 (#140): once the marker is older than the escalation bound it is CreateOutcomeUnresolved instead",
+          "meaning": "worker: a create whose outcome cannot be determined is not repeated (krateo.io/external-create-pending set, the existence check failed); reconciliation and deletion both wait on it; message: the cause, that it clears by itself once the check answers, and the remediation (unstructured-runtime#93, #107). Since unstructured-runtime v1.40.0 (#154) it means ONLY this incomplete state, checked again on every resync: a check the handler declared can never answer has its own reason, CreateOutcomeUnanswerable. Bounded since unstructured-runtime v1.37.0 (#140): once the marker is older than the escalation bound it is CreateOutcomeUnresolved instead. A parent composition reads it as converging (it was failed until the 2026-12-05 decision, because the wait is bounded by that escalation to CreateOutcomeUnresolved, which is failed)",
           "clearance": {
             "kind": "indefinite",
             "detail": "until an existence check succeeds (retried every resync; a transient cause clears by itself) or a human, having verified the external state, removes krateo.io/external-create-pending; not forever as this reason: once the marker is older than the runtime's escalation bound (15m by default; this controller does not set it) it is reported as CreateOutcomeUnresolved instead"
