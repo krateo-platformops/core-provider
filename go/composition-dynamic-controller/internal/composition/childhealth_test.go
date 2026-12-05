@@ -73,6 +73,11 @@ func TestClassifyChild_Workloads(t *testing.T) {
 		u := &unstructured.Unstructured{Object: map[string]any{"apiVersion": "apps/v1", "kind": "Deployment"}}
 		_ = unstructured.SetNestedField(u.Object, desired, "spec", "replicas")
 		_ = unstructured.SetNestedField(u.Object, ready, "status", "readyReplicas")
+		// A settled Deployment publishes these too; kstatus reads them (#826).
+		_ = unstructured.SetNestedField(u.Object, desired, "status", "replicas")
+		_ = unstructured.SetNestedField(u.Object, desired, "status", "updatedReplicas")
+		_ = unstructured.SetNestedField(u.Object, ready, "status", "availableReplicas")
+		_ = unstructured.SetNestedSlice(u.Object, availableIf(ready), "status", "conditions")
 		return u
 	}
 	if got := classifyChild("apps", dep(3, 3)); got != childHealthy {
@@ -95,6 +100,7 @@ func TestClassifyChild_Workloads(t *testing.T) {
 	// #96: replicas met but some replica unavailable (mid-rollout / a pod flapping) -> converging.
 	depUnavail := dep(3, 3)
 	_ = unstructured.SetNestedField(depUnavail.Object, int64(1), "status", "unavailableReplicas")
+	_ = unstructured.SetNestedField(depUnavail.Object, int64(2), "status", "availableReplicas")
 	if got := classifyChild("apps", depUnavail); got != childConverging {
 		t.Errorf("deployment 3/3 with 1 unavailable: got %d want converging", got)
 	}
@@ -106,14 +112,19 @@ func TestClassifyChild_Workloads(t *testing.T) {
 		t.Errorf("statefulset 0/1: got %d want converging", got)
 	}
 	// DaemonSet path
-	ds := &unstructured.Unstructured{Object: map[string]any{"apiVersion": "apps/v1", "kind": "DaemonSet"}}
+	ds := &unstructured.Unstructured{Object: map[string]any{"apiVersion": "apps/v1", "kind": "DaemonSet",
+		"metadata": map[string]any{"generation": int64(1)}, "status": map[string]any{"observedGeneration": int64(1)}}}
 	_ = unstructured.SetNestedField(ds.Object, int64(2), "status", "desiredNumberScheduled")
 	_ = unstructured.SetNestedField(ds.Object, int64(2), "status", "numberReady")
+	for _, f := range []string{"currentNumberScheduled", "updatedNumberScheduled", "numberAvailable"} {
+		_ = unstructured.SetNestedField(ds.Object, int64(2), "status", f)
+	}
 	if got := classifyChild("apps", ds); got != childHealthy {
 		t.Errorf("daemonset 2/2: got %d want healthy", got)
 	}
 	// #96: DaemonSet with an unavailable node pod -> converging.
 	_ = unstructured.SetNestedField(ds.Object, int64(1), "status", "numberUnavailable")
+	_ = unstructured.SetNestedField(ds.Object, int64(1), "status", "numberAvailable")
 	if got := classifyChild("apps", ds); got != childConverging {
 		t.Errorf("daemonset 2/2 with 1 unavailable: got %d want converging", got)
 	}
