@@ -49,6 +49,13 @@ func chartWithFiles(t *testing.T, files map[string]string) string {
 	return srv.URL + "/p636-0.1.0.tgz"
 }
 
+func condStr(c *metav1.Condition) string {
+	if c == nil {
+		return "absent"
+	}
+	return string(c.Status) + "/" + c.Reason
+}
+
 // reportsReadiness is the promise, read off a stored object.
 func reportsReadiness(u *unstructured.Unstructured) (observedGeneration int64, ready *metav1.Condition) {
 	og, _, _ := unstructured.NestedInt64(u.Object, "status", "observedGeneration")
@@ -64,7 +71,7 @@ func TestEnvtest_ReportsReadiness_EveryRejectionLeavesObservedGenerationOrReady(
 		ann   map[string]string
 	}{
 		{
-			name: "values fail the chart's values.schema.json",
+			name: "chart-inspector accepts, then helm's own render rejects the values (values.schema.json)",
 			setup: func(t *testing.T, a *arm636) {
 				a.getter(func(g *getter636) {
 					g.url = chartWithFiles(t, map[string]string{"values.schema.json": valuesSchema, "templates/cm.yaml": chart636["app.yaml"]})
@@ -73,11 +80,25 @@ func TestEnvtest_ReportsReadiness_EveryRejectionLeavesObservedGenerationOrReady(
 			spec: map[string]any{"k": "far-too-long", "hookns": "x"},
 		},
 		{
-			name: "the chart fails to render",
+			name: "chart-inspector accepts, then helm's own render fails (a fail in a template)",
 			setup: func(t *testing.T, a *arm636) {
 				a.getter(func(g *getter636) {
 					g.url = chartWithFiles(t, map[string]string{"templates/cm.yaml": "{{ fail \"cannot render\" }}\n"})
 				})
+			},
+			spec: map[string]any{"k": "v1", "hookns": "x"},
+		},
+		{
+			name: "chart-inspector refuses: values violate the schema (400 ValuesSchemaViolation)",
+			setup: func(t *testing.T, a *arm636) {
+				a.inspector646(&failure646{http.StatusBadRequest, schemaViolationBody(t, "chart \"p636\": - at '/k': maxLength: got 12, want 2")})
+			},
+			spec: map[string]any{"k": "far-too-long", "hookns": "x"},
+		},
+		{
+			name: "chart-inspector refuses: a template fail (400 TemplateRefused)",
+			setup: func(t *testing.T, a *arm636) {
+				a.inspector646(&failure646{http.StatusBadRequest, templateRefusedBody(t, "execution error at (p636/templates/cm.yaml:1:3): cannot render")})
 			},
 			spec: map[string]any{"k": "v1", "hookns": "x"},
 		},
@@ -149,7 +170,7 @@ func TestEnvtest_ReportsReadiness_EveryRejectionLeavesObservedGenerationOrReady(
 			stop()
 			u := a.get()
 			og, ready := reportsReadiness(u)
-			t.Logf("SAMPLE generation=%d observedGeneration=%d ready=%+v conditions=%s", u.GetGeneration(), og, ready, a.conds646())
+			t.Logf("SAMPLE generation=%d observedGeneration=%d Ready=%s ChartRenderable=%s conditions=%s", u.GetGeneration(), og, condStr(ready), condStr(condOf(u, "ChartRenderable")), a.conds646())
 			if og == 0 && ready == nil {
 				t.Errorf("PROMISE BROKEN: the stored object has neither status.observedGeneration nor a Ready condition; conditions=%s", a.conds646())
 			}
