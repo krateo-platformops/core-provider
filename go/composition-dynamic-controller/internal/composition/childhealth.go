@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"github.com/krateo-platformops/composition-dynamic-controller/internal/conditionreason"
+	"github.com/krateo-platformops/plumbing/managementpolicy"
 	"strings"
 
 	kstatus "github.com/fluxcd/cli-utils/pkg/kstatus/status"
@@ -1450,6 +1451,21 @@ func krateoEval(obj *unstructured.Unstructured) childEval {
 			// reason, as CreateRefusedPersistently is: the two causes have different remedies and oasgen
 			// says a consumer picks the remedy by reason, never by parsing the message. The literals are
 			// pinned against oasgen 1.8.1 in testdata/oasgen-1.8.1-specchange-reasons.txt.
+			return childEval{state: childFailed, detail: stringField(cm, "reason")}
+		case stringField(cm, "status") == "False" && (stringField(cm, "reason") == managementpolicy.ReasonInvalid ||
+			stringField(cm, "reason") == managementpolicy.ReasonDeletionPolicyInvalid):
+			// provider-runtime (after #174) writes Ready=False/ManagementPolicyInvalid or
+			// Ready=False/DeletionPolicyInvalid on a managed resource whose krateo.io/management-policy
+			// or krateo.io/deletion-policy annotation does not parse. Plumbing's terminal table
+			// (conditions/terminal.go, needsFalse) lists both as terminal when False: nothing clears
+			// them but a human fixing the annotation. provider-runtime kinds are composition children
+			// (alert-provider Alerts), so without this arm the reason would fall to the converging
+			// default and hold the parent at Creating for ever. FAILED, named beside the child by its
+			// REASON (the same detail convention as CorrelationTokenMissing), so the parent says which
+			// child and which annotation. Reader before writer: this ships before provider-runtime.
+			//
+			// Status scope: ONLY False. True keeps the generic healthy path and Unknown is unchanged.
+			// These are CHILD reasons: the cdc never writes them on a composition.
 			return childEval{state: childFailed, detail: stringField(cm, "reason")}
 		case stringField(cm, "status") == "False" && stringField(cm, "reason") == "DispatchedButNotObserved",
 			stringField(cm, "status") == "False" && stringField(cm, "reason") == "CorrelationTokenMissing":
