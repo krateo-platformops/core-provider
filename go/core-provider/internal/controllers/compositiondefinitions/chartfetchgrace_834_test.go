@@ -130,8 +130,8 @@ func TestRetryableChartFetch_834_TypedSentinels(t *testing.T) {
 // The sentinels decide on their own, wrapped however the caller wraps them.
 func TestRetryableChartFetch_834_BareSentinels(t *testing.T) {
 	for name, err := range map[string]error{
-		"ErrChartNotFound":     fmt.Errorf("reading chart: %w", getter.ErrChartNotFound),
-		"ErrUnauthorized":      fmt.Errorf("reading chart: %w", getter.ErrUnauthorized),
+		"ErrChartNotFound":              fmt.Errorf("reading chart: %w", getter.ErrChartNotFound),
+		"ErrUnauthorized":               fmt.Errorf("reading chart: %w", getter.ErrUnauthorized),
 		"sentinel beside another error": fmt.Errorf("%w: %w", getter.ErrChartNotFound, errors.New("x")),
 	} {
 		t.Run(name, func(t *testing.T) {

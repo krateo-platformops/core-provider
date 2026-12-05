@@ -67,3 +67,8 @@ Synced/True/ReconcileSuccess/provider-runtime	—
 ValuesSchemaAuthored/False/InferredFromValues/core-provider	—
 ValuesSchemaAuthored/True/Authored/core-provider	—
 ValuesSchemaAuthored/Unknown/OwnedByAnotherDefinition/core-provider	—
+ChartImagesRecorded/False/TooManyImages/core-provider	—
+ChartImagesRecorded/True/Recorded/core-provider	—
+ChartImagesRecorded/Unknown/NotRendered/core-provider	—
+Ready/False/ChartDigestMismatch/core-provider	failed
+Ready/False/ChartVersionMismatch/core-provider	failed
