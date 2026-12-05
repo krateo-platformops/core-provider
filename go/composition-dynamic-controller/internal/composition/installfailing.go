@@ -142,6 +142,9 @@ func boundedError(err error) string {
 // Requested is always true: what a create did is judged by its error alone, as for a plain Create.
 func (h *handler) CreateWithResult(ctx context.Context, mg *unstructured.Unstructured) (controller.CreateResult, error) {
 	err := h.Create(ctx, mg)
+	if res, waiting := waitingCreateResult(err); waiting { // #812: waiting for the grant is not a failed create
+		return res, nil
+	}
 	return controller.CreateResult{Requested: true, Conditions: failedCreateConditions(err)}, err
 }
 

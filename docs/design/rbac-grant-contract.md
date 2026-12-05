@@ -1,7 +1,7 @@
 ---
 type: Decision
 title: "Contract: the RBAC grant marker between core-provider's granter and the composition controller"
-description: The annotation keys, state and digest format on the <release>-krateo-rbac ClusterRole, the heartbeat Lease, and the three RBACComplete reasons of #812 stage 2. Contract and reason rows only; nothing writes or reads them yet.
+description: The annotation keys, state and digest on the <release>-krateo-rbac ClusterRole, the heartbeat Lease, the wait rule, and the three RBACComplete reasons of #812 stage 2. The controller reads them behind COMPOSITION_CONTROLLER_RBAC_GRANT=wait (default off); the granter writes them.
 resource: ghcr.io/krateo-platformops/composition-dynamic-controller
 tags: [design, cdc, rbac, grant, contract, 812]
 status: approved
@@ -10,10 +10,10 @@ timestamp: 2026-12-05T00:00:00Z
 
 # Contract: the RBAC grant marker
 
-Part of [#812](https://github.com/krateo-platformops/core-provider/issues/812), stage 2, PR 1 of 6. This
-page and the three RBACComplete rows are the whole change: **nothing emits the reasons and nothing writes or
-reads the marker yet.** The granter (PR 2 and 3) and the controller's wait path (PR 4) come later, and each
-is written against the names below.
+Part of [#812](https://github.com/krateo-platformops/core-provider/issues/812), stage 2. PR 1 added this
+page and the three RBACComplete rows. PR 4 added the controller's wait path, which **reads** the marker and
+the heartbeat and emits the reasons, only with `COMPOSITION_CONTROLLER_RBAC_GRANT=wait` (default off, never
+rendered for a remote target). The granter (PR 2 and 3) writes them, and is written against the names below.
 
 ## The marker
 
@@ -36,6 +36,31 @@ from its desired copy and would erase the annotations on every pass, whereas it 
 The granter renews the coordination Lease `core-provider-rbac-granter` in core-provider's namespace. A
 stale renewTime is what separates a grant that is merely pending from a granter that is not running.
 
+The heartbeat is **fresh** while now is not after `spec.renewTime` + `spec.leaseDurationSeconds` (30 seconds
+when the Lease sets none). A missing Lease, or one never renewed, is stale. The controller reads the Lease
+only when the marker is not decisive, and reads a Lease it cannot read as an error, never as stale.
+
+## The wait rule
+
+The controller, once per pass and before any install or upgrade: reads the marker (one GET), computes the
+digest, and
+
+1. `Granted` and the digest equal: proceed. RBACComplete is `True`/`Applied`. The heartbeat is not read.
+2. `Refused`, and the marker's digest equal (or absent): RBACComplete `False`/`GrantRefused` with the
+   marker's message, Ready `False`/`Unavailable`. No install. (A `Refused` for another digest is stale, as below.)
+3. Otherwise (no ClusterRole, no or another state, or another digest): not granted. The heartbeat stale, or
+   the grant pending longer than 2 minutes: `Unknown`/`GrantorUnavailable`; else `Unknown`/`GrantPending`.
+   No install. The pending window starts at the first not-granted pass and is the transition time of the
+   stored RBACComplete condition, so a controller restart does not restart it.
+
+A composition that is already Ready (a stored Ready=True) keeps it while not granted for the existing
+5-minute grace (#577) from the same start, and is not reinstalled; after it, Ready is `Unknown`/`GrantNotSettled`
+(the release is live and untouched, so it is not "setting up"). A composition not yet Ready is `False`/`Creating`.
+
+While the grant is not in place (any of 2 and 3) ChartRenderable is `Unknown`/`GrantNotSettled`, because the
+chart is rendered by the granter, not by the controller; a stored ChartRenderable `False` is kept. With a
+matching grant it is `True`/`Renderable`.
+
 ## The RBACComplete reasons
 
 | Marker or heartbeat seen | RBACComplete | Reason | Ready (existing rows only) |
@@ -50,8 +75,40 @@ installer, the portal or anything else. The same holds for the `rbac.krateo.io/g
 that feeds it. Branch on the reason (and `grant-state`), never on text.
 
 Ready gets no new row. The rows are in [ready-reasons.md](../ready-reasons.md); they are `Since: unreleased`
-and no release emits them until PR 4 ships behind its flag. RBACComplete is not read by the parent
+and a release emits them only where `COMPOSITION_CONTROLLER_RBAC_GRANT=wait` is set (PR 4). RBACComplete is not read by the parent
 rollup (`childhealth.go` reads only a child's Ready), so none of the three changes a parent's verdict.
+
+## Exceptions: one list, two readers
+
+The chart value `cdcRBACPolicy.exceptions` has two consumers, and they read it almost alike.
+
+- **The ValidatingAdmissionPolicy** renders the list into a CEL variable
+  (`helm/core-provider/templates/cdc-rbac-policy.yaml`, the `exceptions` variable, `| default list | toJson`).
+- **The RBAC granter** gets the same rendered list in the ConfigMap key `CORE_PROVIDER_RBAC_GRANTER_EXCEPTIONS`
+  (`helm/core-provider/templates/configmap.yaml`, `| default list | toJson`), parsed by `ParseExceptions` and
+  asked through `Exceptions.Admits` (`go/core-provider/internal/tools/rbacgrant/compute.go`).
+
+What they share: the list, and an EXACT string match on `<Kind>/<namespace>/<name>/<release>`.
+
+The one difference is where `<release>` comes from.
+
+| Reader | `<release>` is | An object without a release |
+|---|---|---|
+| the policy | the written object's `meta.helm.sh/release-name` annotation | not exempt (the `exempt` variable is `false`) |
+| the granter | the composition's release name | not applicable: it is given the release |
+
+**The consequence.** The cdc's derived `<release>-krateo-rbac` roles are not helm-rendered and carry no
+`meta.helm.sh/release-name` annotation. An entry naming one, for example `ClusterRole//foo-krateo-rbac/foo`,
+is honoured by the granter but cannot exempt the cdc's own write of that role in the policy, for as long as
+the cdc still self-grants.
+
+- In shadow mode the granter's clamp verdict (`core_provider_rbac_granter_clamp_total`) can read `excepted`
+  for a role whose cdc write the policy still warns on.
+- The rule comparison itself is unaffected: both readers apply the same rules to the same rules.
+- The policy's `matchConditions` (`cdc-service-account-shape`) admit only a request whose username is a cdc
+  ServiceAccount (`<resource>-<version>-controller` or `cdc-pool-<pool>`), and core-provider's own
+  ServiceAccount is neither shape. So once core-provider writes the derived roles (stage 2 PR 5/6, #812),
+  the policy is not evaluated for those writes and the difference goes away. Until then it is real.
 
 ## Where the constants live
 
@@ -59,3 +116,63 @@ rollup (`childhealth.go` reads only a child's Ready), so none of the three chang
 modules and neither imports the other; plumbing was ruled out for this PR. This page is the shared
 source: the controller's test pins its constants to the literals on this page, and the PR that adds the
 granter to core-provider mirrors them and adds the same test.
+
+## The digest
+
+`rbac.krateo.io/grant-digest` is a function of eight inputs that the granter and the controller can each
+read for themselves, so the controller can compare its own digest with the marker's without asking the
+granter. Both sides MUST compute it exactly as below; a difference reads a correct grant as stale forever.
+
+**Inputs, in this order** (the order is part of the contract):
+
+| # | Name | Source | Encoding |
+|---|---|---|---|
+| 1 | `compositionUID` | the composition's `metadata.uid` | as is |
+| 2 | `compositionGeneration` | the composition's `metadata.generation` | decimal integer |
+| 3 | `releaseName` | the composition's `krateo.io/release-name` label | as is |
+| 4 | `definitionUID` | the CompositionDefinition's `metadata.uid` | as is |
+| 5 | `definitionGeneration` | the CompositionDefinition's `metadata.generation` | decimal integer |
+| 6 | `chartURL` | `spec.chart.url` | as is |
+| 7 | `chartVersion` | `spec.chart.version` | as is |
+| 8 | `chartDigest` | `spec.chart.digest` (optional) | as is; **absent is the empty string** |
+
+**Encoding.** The preimage is the UTF-8 bytes of eight lines, one per input in the order above, each
+`<name>=<value>` followed by a single line feed (`\n`), including after the last one. There is no other
+separator, no quoting and no trimming. An absent optional input keeps its line with an empty value
+(`chartDigest=` followed by the line feed), so "absent" and "empty" are the same thing and the line count is
+always eight. None of the values can contain a line feed.
+
+**Hash.** SHA-256 of the preimage, written as lowercase hexadecimal, 64 characters, no prefix (the format
+above).
+
+**Generation, and why it is an input.** A change of the composition's values bumps
+`metadata.generation`, so it changes the digest and forces a regrant before an upgrade proceeds. That is
+intended: the rules a chart renders can depend on values. The same holds for the definition's generation
+(a chart bump).
+
+**Golden vectors.** Each block lists the eight lines of the preimage and the expected digest. Both modules'
+tests compute the digest of every block on this page and compare.
+
+```digest-vector
+compositionUID=6f1c2a9e-0d3b-4c7a-9a55-2b8f1e4d7c10
+compositionGeneration=3
+releaseName=portal-xk2ab
+definitionUID=a1b2c3d4-0000-4000-8000-000000000001
+definitionGeneration=7
+chartURL=oci://ghcr.io/krateo/charts/portal
+chartVersion=1.8.70
+chartDigest=
+sha256=e7a573f8dedb23fad13a226b2b70a6c9654c9914ecc5e233f894245bf671e388
+```
+
+```digest-vector
+compositionUID=6f1c2a9e-0d3b-4c7a-9a55-2b8f1e4d7c10
+compositionGeneration=3
+releaseName=portal-xk2ab
+definitionUID=a1b2c3d4-0000-4000-8000-000000000001
+definitionGeneration=7
+chartURL=oci://ghcr.io/krateo/charts/portal
+chartVersion=1.8.70
+chartDigest=sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+sha256=c157c6ea252032698d5e531a59801466c0ff13f391a35ff4b943a760cc8882fd
+```

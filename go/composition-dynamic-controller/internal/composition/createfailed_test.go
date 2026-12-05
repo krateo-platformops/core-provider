@@ -261,6 +261,7 @@ func TestChartVerdict_EveryReasonIsClassified(t *testing.T) {
 		"UnservedKind":          false, // resolves itself once the CRD is served
 		"InspectorRejected":     false, // the cdc and chart-inspector disagree; says nothing of the chart
 		"InspectorUnavailable":  false, // chart-inspector failed, or gave no answer
+		"GrantNotSettled":       false, // not rendered here at all: core-provider's granter renders it, and no grant is in place
 	}
 	seen := map[string]bool{}
 	for _, r := range conditionreason.Table() {

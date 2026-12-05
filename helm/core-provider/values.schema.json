@@ -1059,12 +1059,25 @@
         },
         "exceptions": {
           "type": "array",
-          "title": "Objects exempt from the policy, each \"<Kind>/<namespace>/<name>/<release>\" (namespace empty for a cluster-scoped Kind; release is the object's meta.helm.sh/release-name annotation)",
+          "title": "Objects exempt from the policy, each \"<Kind>/<namespace>/<name>/<release>\" (namespace empty for a cluster-scoped Kind; release is the object's meta.helm.sh/release-name annotation for the admission policy, and the composition's release name for the RBAC granter; see docs/design/rbac-grant-contract.md)",
           "default": [],
           "items": {
             "type": "string",
             "pattern": "^(Role|ClusterRole|RoleBinding|ClusterRoleBinding)/[^/\\s]*/[^/\\s]+/[^/\\s]+$"
           }
+        }
+      }
+    },
+    "rbacGranter": {
+      "type": "object",
+      "title": "The RBAC granter: core-provider computes (and later writes) each composition's <release>-krateo-rbac roles (#812 stage 2)",
+      "additionalProperties": false,
+      "properties": {
+        "mode": {
+          "type": "string",
+          "title": "off (default): nothing runs. shadow: compute what would be granted and compare it with what each controller wrote; writes nothing.",
+          "enum": ["off", "shadow"],
+          "default": "off"
         }
       }
     },

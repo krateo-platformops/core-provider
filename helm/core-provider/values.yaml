@@ -233,9 +233,24 @@ compositionTypePolicy:
 # that is a decision to make, not a default. A ClusterRole with an aggregationRule is refused too (the rules
 # it aggregates are not inspected); kyverno and oasgen-provider render such roles and need an exception
 # decision.
+# The RBAC granter reads this same list, but takes <release> from the composition, not from an annotation:
+# see docs/design/rbac-grant-contract.md, "Exceptions: one list, two readers".
 cdcRBACPolicy:
   actions: Warn,Audit
   exceptions: []
+# rbacGranter (#812 stage 2): core-provider, not each composition controller, will create a composition's
+# <release>-krateo-rbac roles and bindings from chart-inspector's output. mode:
+#   off     (default) nothing runs: no controller, no watch, no chart-inspector call.
+#   shadow  for every local composition, compute the roles core-provider WOULD grant (it asks
+#           chart-inspector, as the controller does) and compare them with what the controller wrote.
+#           WRITES NOTHING: no Role, binding, annotation or heartbeat Lease. It logs one line per
+#           composition and counts core_provider_rbac_granter_* metrics. A wildcard on the
+#           rbac.authorization.k8s.io or composition.krateo.io groups is a clamp refusal unless
+#           cdcRBACPolicy.exceptions (below, the same list the admission policy uses) names the object.
+# Remote-target definitions are skipped: they keep the controller's self-grant. Later modes (write) arrive
+# with the granter's write path.
+rbacGranter:
+  mode: "off"
 # apiRefRBAC — auto-generate the RBAC that authorizes a CompositionDefinition's apiRef RESTAction
 # reads. When enabled, core-provider's pod gets a projected authn-audience token and an authn
 # allowlist mapping, and calls snowplow's /rbac (authenticated) to grant the per-composition group

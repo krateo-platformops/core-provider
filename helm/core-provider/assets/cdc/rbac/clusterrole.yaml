@@ -55,3 +55,10 @@ rules:
 - apiGroups: [""]
   resources: ["configmaps", "pods", "persistentvolumeclaims"]
   verbs: ["get", "list", "watch"]
+# #812 stage 2: with COMPOSITION_CONTROLLER_RBAC_GRANT=wait (default off) the controller reads core-provider's RBAC
+# granter's heartbeat Lease, only to tell a grant that is pending from a granter that is not running. One name,
+# get only; it lives in core-provider's namespace, which a namespaced Role of the controller's own cannot name.
+- apiGroups: ["coordination.k8s.io"]
+  resources: ["leases"]
+  verbs: ["get"]
+  resourceNames: ["core-provider-rbac-granter"]
