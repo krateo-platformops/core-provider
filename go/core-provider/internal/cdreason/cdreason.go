@@ -344,11 +344,11 @@ var (
 	ChartDigestMismatch = ready(ReasonChartDigestMismatch, metav1.ConditionFalse, WriterCoreProvider, Failed,
 		"Observe: the definition names its chart by digest (spec.chart.digest) and the manifest the registry returned for it does not hash to that digest, so the content is not what was asked for; nothing is generated or applied, and a definition that worked before keeps what it has. The message names the requested and the received digest",
 		Clearance{Indefinite, "until the registry serves the manifest the digest names, or the digest is corrected"},
-		Doc{Since: Unreleased, Action: "The registry did not return the chart the digest names, so nothing was installed. Check the registry and the digest the blueprint carries.", Actors: []Actor{ActorAdmin, ActorMaintainers}})
+		Doc{Since: "2.13.161", Action: "The registry did not return the chart the digest names, so nothing was installed. Check the registry and the digest the blueprint carries.", Actors: []Actor{ActorAdmin, ActorMaintainers}})
 	ChartVersionMismatch = ready(ReasonChartVersionMismatch, metav1.ConditionFalse, WriterCoreProvider, Failed,
 		"Observe: the chart fetched by spec.chart.digest has a Chart.yaml version other than spec.chart.version, so the declared version names a different build than the digest; nothing is generated or applied, and a definition that worked before keeps what it has. The message names both versions",
 		Clearance{Indefinite, "until spec.chart.version and spec.chart.digest name the same build"},
-		Doc{Since: Unreleased, Action: "The blueprint's version is not the version of the chart its digest points to. Make the two name the same build.", Actors: []Actor{ActorMaintainers}})
+		Doc{Since: "2.13.161", Action: "The blueprint's version is not the version of the chart its digest points to. Make the two name the same build.", Actors: []Actor{ActorMaintainers}})
 	Deleting = ready(rtv1.ReasonDeleting, metav1.ConditionFalse, WriterCoreProvider, Converging,
 		"Delete: the definition is being deleted",
 		Clearance{Indefinite, "until the deletion completes"},
@@ -549,15 +549,15 @@ var (
 	ChartImagesRecordedOK = on(TypeChartImagesRecorded, "Recorded", metav1.ConditionTrue, WriterCoreProvider,
 		"status.chartImages lists every distinct image the chart renders at its default values, and the digest of the chart manifest it was read from when the chart comes from an OCI registry; recorded when the chart (url, version or digest) changes, not on every pass",
 		Clearance{Steady, "the healthy end state, until the chart changes"},
-		Doc{Since: Unreleased, DetailFields: []string{"status.chartImages"}})
+		Doc{Since: "2.13.161", DetailFields: []string{"status.chartImages"}})
 	ChartImagesTooMany = on(TypeChartImagesRecorded, "TooManyImages", metav1.ConditionFalse, WriterCoreProvider,
 		"the chart renders more distinct images at its default values than the fixed cap (256, a constant) allows; NOTHING is recorded: status.chartImages is absent (a list from an earlier chart version is cleared), never a truncated list, and the message names the count and the cap",
 		Clearance{Indefinite, "until the chart renders no more than 256 distinct images"},
-		Doc{Since: Unreleased, Action: "The chart renders more distinct images than core-provider records, so none are recorded. Reduce the chart's images, or split the chart.", Actors: []Actor{ActorMaintainers}})
+		Doc{Since: "2.13.161", Action: "The chart renders more distinct images than core-provider records, so none are recorded. Reduce the chart's images, or split the chart.", Actors: []Actor{ActorMaintainers}})
 	ChartImagesNotRendered = on(TypeChartImagesRecorded, "NotRendered", metav1.ConditionUnknown, WriterCoreProvider,
 		"the chart does not render at its default values (a value it requires, a values.schema.json the defaults violate, a missing dependency) or an image reference in it cannot be recorded; NOTHING is recorded: status.chartImages is absent (a list from an earlier chart version is cleared), and the message says why",
 		Clearance{Indefinite, "until the chart renders at its default values"},
-		Doc{Since: Unreleased, Action: "Make the chart render at its default values, as the message says; until then its images are not recorded.", Actors: []Actor{ActorMaintainers}})
+		Doc{Since: "2.13.161", Action: "Make the chart render at its default values, as the message says; until then its images are not recorded.", Actors: []Actor{ActorMaintainers}})
 
 	MigratedValuesAllValid = on(TypeMigratedValuesValid, "AllValid", metav1.ConditionTrue, WriterCoreProvider,
 		"every instance on the served version satisfies its schema and CEL rules, judged as an update that keeps its values without ratcheting, after the last migration; nothing reopens this until the next migration",
