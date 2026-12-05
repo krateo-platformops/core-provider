@@ -14,6 +14,7 @@ import (
 
 	"k8s.io/apimachinery/pkg/runtime/serializer/json"
 
+	"github.com/krateo-platformops/plumbing/conditions"
 	"github.com/krateo-platformops/plumbing/crdgen"
 	hasher "github.com/krateo-platformops/plumbing/kubeutil/hasher"
 	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
@@ -312,7 +313,41 @@ func GenerateCRDWithWarnings(specSchema []byte, gvk schema.GroupVersionKind) (Ge
 	if err != nil {
 		return Generated{}, fmt.Errorf("error unmarshalling generated CRD: %w", err)
 	}
+	StampReportsReadiness(crd)
 	return Generated{CRD: crd, Warnings: res.warnings, Fresh: fresh}, nil
+}
+
+// StampReportsReadiness puts the label krateo.io/reports-readiness: "true" (plumbing
+// conditions.LabelReportsReadiness) on a composition CRD's own metadata, never on an object. It is the
+// declaration that this kind's controller (the composition-dynamic-controller) EVENTUALLY writes
+// status.observedGeneration or a Ready condition on EVERY composition of the kind, including one it
+// rejects, so a reader that waits on the kind (the Helm 4 waiter in plumbing/helm4) may treat an object
+// with neither as "not yet reconciled" instead of reading it by the kstatus default. The promise is
+// pinned by the cdc's TestEnvtest_ReportsReadiness_*. It reports whether the CRD changed.
+//
+// Stamped after the cache read, not inside crdgen's cached manifest, so every caller of
+// GenerateCRDWithWarnings gets it whatever the cache held.
+func StampReportsReadiness(crd *apiextensionsv1.CustomResourceDefinition) bool {
+	if crd.Labels[conditions.LabelReportsReadiness] == conditions.LabelReportsReadinessValue {
+		return false
+	}
+	if crd.Labels == nil {
+		crd.Labels = map[string]string{}
+	}
+	crd.Labels[conditions.LabelReportsReadiness] = conditions.LabelReportsReadinessValue
+	return true
+}
+
+// SyncReportsReadiness makes live carry the readiness label when the desired CRD does, and nothing
+// else. A CRD created before the label existed has no other difference from the generated one, so a
+// labels-only difference must be a write or a cluster upgraded from an older version never gets the
+// label. A desired CRD without the label (not one this generator produced) changes nothing, and a
+// label already on live that desired does not carry is left alone. It reports whether live changed.
+func SyncReportsReadiness(live, desired *apiextensionsv1.CustomResourceDefinition) bool {
+	if desired.Labels[conditions.LabelReportsReadiness] != conditions.LabelReportsReadinessValue {
+		return false
+	}
+	return StampReportsReadiness(live)
 }
 
 // crdGenResult is what the cache holds: the manifest AND its warnings, never one without the other.
