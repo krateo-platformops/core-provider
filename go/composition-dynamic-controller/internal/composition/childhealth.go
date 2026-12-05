@@ -6,9 +6,9 @@ import (
 	"github.com/krateo-platformops/composition-dynamic-controller/internal/conditionreason"
 	"strings"
 
+	kstatus "github.com/fluxcd/cli-utils/pkg/kstatus/status"
 	xcontext "github.com/krateo-platformops/unstructured-runtime/pkg/context"
 	"github.com/krateo-platformops/unstructured-runtime/pkg/tools/unstructured/condition"
-	appsv1 "k8s.io/api/apps/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -185,6 +185,10 @@ type healthVerdict struct {
 	// they are counted in status.unevaluatedChildren.notObserved; this names them in the Ready
 	// message, so a parent that reads green says which child could not be observed.
 	unobservable []string
+	// childProgress is the next status.childProgress (core-provider#498), set when the rollup walked the
+	// children; childProgressTracked says it did, so an early return writes nothing.
+	childProgress        []progressRecord
+	childProgressTracked bool
 	// absent names children recorded in status.managed that do not exist. A SUBSET of converging —
 	// readiness treats them identically — surfaced separately so Observe can report drift and let
 	// Update rewrite the recorded set (#261). Not part of the condition message.
@@ -290,12 +294,15 @@ func (h *handler) rollupManagedChildrenFrom(ctx context.Context, dyn dynamic.Int
 
 	var failing, converging []string
 	var absent, unreadable, unobservable []string
+	bound := newProgressBound(mg)
+	defer func() { verdict.childProgress, verdict.childProgressTracked = bound.next, true }()
 	for _, m := range managed {
 		ref, ok := m.(map[string]any)
 		if !ok {
 			continue
 		}
-		ev := h.childEvalOf(ctx, dyn, ref, reads)
+		ev, obj := h.childEvalObj(ctx, dyn, ref, reads)
+		ev = bound.apply(ctx, ref, obj, ev)
 		switch ev.state {
 		case childFailed:
 			id := childID(ref)
@@ -810,22 +817,28 @@ func availableReason(unevaluated, total int) string {
 // A child that reads has (the object Reconcile confirmed this pass) is classified from it and not
 // GOTTEN; any child absent from reads is GOTTEN, never assumed healthy or absent.
 func (h *handler) childEvalOf(ctx context.Context, dyn dynamic.Interface, ref map[string]any, reads *childReads) childEval {
+	ev, _ := h.childEvalObj(ctx, dyn, ref, reads)
+	return ev
+}
+
+// childEvalObj is childEvalOf that also returns the child it read, nil when it read none.
+func (h *handler) childEvalObj(ctx context.Context, dyn dynamic.Interface, ref map[string]any, reads *childReads) (childEval, *unstructured.Unstructured) {
 	apiVersion := stringField(ref, "apiVersion")
 	resource := stringField(ref, "resource")
 	name := stringField(ref, "name")
 	namespace := stringField(ref, "namespace")
 	if apiVersion == "" || resource == "" || name == "" {
-		return is(childHealthy)
+		return is(childHealthy), nil
 	}
 	gv, err := schema.ParseGroupVersion(apiVersion)
 	if err != nil {
-		return is(childHealthy)
+		return is(childHealthy), nil
 	}
 	gvr := gv.WithResource(resource)
 
 	if obj := reads.lookup(gvr, namespace, name); obj != nil {
 		reads.countReused()
-		return classifyChildEval(gv.Group, obj, h.crds.OwnedByRestDefinition(gv.Group, resource))
+		return classifyChildEval(gv.Group, obj, h.crds.OwnedByRestDefinition(gv.Group, resource)), obj
 	}
 	reads.countGotten()
 
@@ -839,7 +852,7 @@ func (h *handler) childEvalOf(ctx context.Context, dyn dynamic.Interface, ref ma
 		if apierrors.IsNotFound(err) {
 			// Rolls up as converging (never terminal) but is distinguishable, because this is also
 			// what a stale status.managed looks like — see childAbsent (#261).
-			return is(childAbsent)
+			return is(childAbsent), nil
 		}
 		if apierrors.IsForbidden(err) {
 			// #318. Still rolls up without failing the parent — a missing grant must never regress
@@ -848,7 +861,7 @@ func (h *handler) childEvalOf(ctx context.Context, dyn dynamic.Interface, ref ma
 			// we generate, and therefore the one case an operator can act on.
 			xcontext.Logger(ctx).Debug("child health: READ REFUSED by RBAC; counted unreadable, not healthy",
 				"child", childID(ref), "error", err.Error())
-			return is(childUnreadable)
+			return is(childUnreadable), nil
 		}
 		// No REST mapping, or a transient failure: degrade to healthy, unchanged, so a missing CRD
 		// or an apiserver blip can never regress a working composition. Deliberately NOT folded
@@ -856,9 +869,9 @@ func (h *handler) childEvalOf(ctx context.Context, dyn dynamic.Interface, ref ma
 		// count mean "something went wrong reading this" rather than "RBAC refused us", which is
 		// the only reading that tells an operator what to fix.
 		xcontext.Logger(ctx).Debug("child health: unreadable, counting healthy", "child", childID(ref), "error", err.Error())
-		return is(childHealthy)
+		return is(childHealthy), nil
 	}
-	return classifyChildEval(gv.Group, obj, h.crds.OwnedByRestDefinition(gv.Group, resource))
+	return classifyChildEval(gv.Group, obj, h.crds.OwnedByRestDefinition(gv.Group, resource)), obj
 }
 
 // classifyChildEval maps a live child to a health state with conservative, per-class predicates.
@@ -1145,6 +1158,12 @@ func krateoEval(obj *unstructured.Unstructured) childEval {
 			// implements no VerbDeclarer. Explicit so a change to the generic True arm cannot move it.
 			// MAPPED AHEAD OF ARRIVAL: until an oasgen release carries #1044 this arm is unreachable.
 			return is(childHealthy)
+		case stringField(cm, "status") == "True" && staleCondition(obj, cm):
+			// #826: a True written for an older generation of the child says nothing about its
+			// current spec, as for a third-party kind (thirdPartyEval). Measured: before this, only
+			// third-party kinds were gated, so a Krateo CR child whose observedGeneration lagged read
+			// healthy. A child that publishes no observedGeneration is never stale (staleCondition).
+			return is(childConverging)
 		case stringField(cm, "status") == "True":
 			return is(childHealthy)
 		case stringField(cm, "status") == "False" && stringField(cm, "reason") == conditionreason.ReasonDegraded:
@@ -1585,67 +1604,156 @@ func isWorkloadKind(kind string) bool {
 // k8s.io/kubernetes/pkg/controller/deployment/util/deployment_util.go.
 const reasonProgressDeadlineExceeded = "ProgressDeadlineExceeded"
 
-// workloadEval is workloadReady plus the one failure signal a workload kind declares itself (#771).
+// workloadEval classifies an apps/v1 workload (Deployment, StatefulSet, DaemonSet, ReplicaSet) by
+// deferring to kstatus (github.com/fluxcd/cli-utils/pkg/kstatus/status, the library Helm 4's waiter
+// uses), so this rollup and a Helm 4 wait agree on the same object by construction (#826).
 //
-// A Deployment that is not fully ready and whose Progressing condition is False with reason
-// ProgressDeadlineExceeded has been declared stalled by the Deployment controller itself, which is
-// an explicit statement and not an inference from replica counts. It is childFailed with detail
-// ProgressDeadlineExceeded. The #96 rule in workloadReady stays true: a CrashLoopBackOff pod INSIDE
-// the deadline holds Progressing=True and so remains converging.
+// kstatus reads what a replica-count check cannot: that the workload's controller has OBSERVED the
+// current generation (status.observedGeneration against metadata.generation), that a rollout is
+// complete (a Deployment's updatedReplicas, a StatefulSet's currentRevision against updateRevision, a
+// DaemonSet's updatedNumberScheduled), and the controller's own stalled verdict (a Deployment's
+// Progressing=False/ProgressDeadlineExceeded, #771). Before this, a workload patched by this very
+// reconcile still carried the previous generation's ready counts and read healthy, so the composition
+// stamped observedGeneration = generation with Ready=True before its child had taken the new spec.
 //
-// The kind is identified by obj.GetKind(), never by field presence. Exclusions: a fully ready
-// Deployment is healthy whatever stale condition it carries (readiness wins), and a paused
-// Deployment (spec.paused, or Progressing reason DeploymentPaused) is not failed by this rule.
-// StatefulSet, DaemonSet and ReplicaSet are unchanged: they have no progress deadline and no
-// equivalent condition, so they never reach the check.
+// The mapping, total over kstatus' statuses:
+//
+//	Current      -> childHealthy
+//	InProgress   -> childConverging
+//	Failed       -> childFailed (detail: kstatus' reason, ProgressDeadlineExceeded for a stalled Deployment)
+//	Terminating, NotFound, Unknown, or an error computing -> childConverging
+//
+// The last row is the safe direction: this function cannot say the workload is healthy, so it is not
+// reported ready, and it is never reported failed on a guess. A CrashLoopBackOff pod inside the
+// deadline is InProgress, so it stays converging, never failed (#96).
 func workloadEval(obj *unstructured.Unstructured) childEval {
-	st := workloadReady(obj)
-	if st == childHealthy || obj.GetKind() != "Deployment" {
-		return is(st)
+	if ev, ok := pausedDeploymentEval(obj); ok {
+		return ev
 	}
-	if paused, _, _ := unstructured.NestedBool(obj.Object, "spec", "paused"); paused {
-		return is(st)
+	if ev, ok := onDeleteDaemonSetEval(obj); ok {
+		return ev
 	}
-	conds, _, _ := unstructured.NestedSlice(obj.Object, "status", "conditions")
-	for _, c := range conds {
-		m, ok := c.(map[string]any)
-		if !ok || stringField(m, "type") != string(appsv1.DeploymentProgressing) {
-			continue
+	res, err := kstatus.Compute(obj)
+	if err != nil || res == nil {
+		return is(childConverging)
+	}
+	if res.Status == kstatus.FailedStatus && staleProgressDeadline(obj) {
+		// kstatus fails on the REASON alone. #771 fails only a Deployment that is not paused, not
+		// fully ready, and whose Progressing condition is False; for any other, judge it as if it
+		// carried no Progressing condition. The Deployment controller itself never leaves these
+		// combinations, so this only keeps the verdict of #771's own tests unchanged.
+		c := obj.DeepCopy()
+		conds, _, _ := unstructured.NestedSlice(c.Object, "status", "conditions")
+		kept := conds[:0:0]
+		for _, x := range conds {
+			if m, ok := x.(map[string]any); ok && stringField(m, "type") == "Progressing" {
+				continue
+			}
+			kept = append(kept, x)
 		}
-		// One Progressing condition carries one reason, so a paused Deployment (reason
-		// DeploymentPaused) cannot also carry ProgressDeadlineExceeded: the spec.paused check above
-		// and this reason match exclude it without a separate arm.
-		if stringField(m, "status") == "False" && stringField(m, "reason") == reasonProgressDeadlineExceeded {
-			return childEval{state: childFailed, detail: reasonProgressDeadlineExceeded}
+		_ = unstructured.SetNestedSlice(c.Object, kept, "status", "conditions")
+		if res, err = kstatus.Compute(c); err != nil || res == nil {
+			return is(childConverging)
 		}
 	}
-	return is(st)
+	switch res.Status {
+	case kstatus.CurrentStatus:
+		return is(childHealthy)
+	case kstatus.FailedStatus:
+		detail := "Failed"
+		if len(res.Conditions) > 0 && res.Conditions[0].Reason != "" {
+			detail = res.Conditions[0].Reason
+		}
+		return childEval{state: childFailed, detail: detail}
+	}
+	return is(childConverging)
 }
 
-// workloadReady classifies an apps/v1 workload by its replica counts. It is reached only for the
-// kinds isWorkloadKind admits, because it identifies the kind by WHICH STATUS FIELDS ARE PRESENT
-// rather than by the kind itself: a DaemonSet is recognised by status.desiredNumberScheduled, and
-// anything else is assumed Deployment-shaped. That inference is sound for the four kinds it models
-// and silently wrong for any other, which is why the caller gates it (#256).
-func workloadReady(obj *unstructured.Unstructured) childState {
-	// DaemonSet: readiness is per-node (desiredNumberScheduled vs numberReady); numberUnavailable>0
-	// means some node's pod is not ready (e.g. crashing).
-	if desired, found, _ := unstructured.NestedInt64(obj.Object, "status", "desiredNumberScheduled"); found {
-		ready, _, _ := unstructured.NestedInt64(obj.Object, "status", "numberReady")
-		unavailable, _, _ := unstructured.NestedInt64(obj.Object, "status", "numberUnavailable")
-		return boolState(ready >= desired && unavailable == 0)
+// pausedDeploymentEval judges a Deployment with spec.paused: true before kstatus does (#826).
+//
+// A pause is the owner's deliberate resting state, like TerminalByDesign, not motion (Diego,
+// 2026-12-05). kstatus reads a paused Deployment as InProgress forever (its Progressing condition is
+// Unknown/DeploymentPaused, never True/NewReplicaSetAvailable), which would hold a composition whose
+// chart ships a paused Deployment at Ready=False/Creating for good. So a paused Deployment that its
+// controller has observed at the current generation and whose counts are ready is healthy, as it was
+// before kstatus; one that is not serving, or has not observed its current spec, is converging.
+//
+// Helm 4 already skips a Deployment whose RENDERED manifest has spec.paused: true (helm v4.3.2
+// pkg/kube/statuswait.go:187; the legacy waiter does the same via PausedAsReady), so its wait never
+// wedges on one. This guard differs on purpose: it also requires ready counts, so a paused, NOT-serving
+// Deployment lets the Helm wait return while this rollup still says converging. That is intended: the
+// wait only bounds the operation, and the rollup reports health honestly.
+//
+// Unpaused Deployments, and every other kind, fall through to kstatus (ok=false).
+func pausedDeploymentEval(obj *unstructured.Unstructured) (childEval, bool) {
+	if obj.GetKind() != "Deployment" {
+		return childEval{}, false
 	}
-	// Deployment/StatefulSet/ReplicaSet: spec.replicas defaults to 1 when unset (Kubernetes' own
-	// default), so an omitted replicas must NOT read as desired=0 — which would call a 0-ready
-	// crashing workload "healthy". status.unavailableReplicas>0 is the direct "not serving" signal.
+	if paused, _, _ := unstructured.NestedBool(obj.Object, "spec", "paused"); !paused {
+		return childEval{}, false
+	}
+	if gen := obj.GetGeneration(); gen != 0 {
+		if og, found, _ := unstructured.NestedInt64(obj.Object, "status", "observedGeneration"); !found || og < gen {
+			return is(childConverging), true
+		}
+	}
 	desired := int64(1)
 	if d, found, _ := unstructured.NestedInt64(obj.Object, "spec", "replicas"); found {
 		desired = d
 	}
 	ready, _, _ := unstructured.NestedInt64(obj.Object, "status", "readyReplicas")
 	unavailable, _, _ := unstructured.NestedInt64(obj.Object, "status", "unavailableReplicas")
-	return boolState(ready >= desired && unavailable == 0)
+	if ready >= desired && unavailable == 0 {
+		return is(childHealthy), true
+	}
+	return is(childConverging), true
 }
+
+// onDeleteDaemonSetEval judges a DaemonSet whose updateStrategy is OnDelete the way kstatus judges a
+// StatefulSet with it (cli-utils core.go:88-93): the owner replaces pods by hand, so its rollout never
+// completes by itself and updatedNumberScheduled is not a readiness criterion (core-provider#498).
+// Healthy once the controller has observed the current generation and numberReady >= desired.
+// Everything else falls through to kstatus (ok=false).
+func onDeleteDaemonSetEval(obj *unstructured.Unstructured) (childEval, bool) {
+	if obj.GetKind() != "DaemonSet" || !onDeleteStrategy(obj) {
+		return childEval{}, false
+	}
+	if gen := obj.GetGeneration(); gen != 0 {
+		if og, found, _ := unstructured.NestedInt64(obj.Object, "status", "observedGeneration"); !found || og < gen {
+			return is(childConverging), true
+		}
+	}
+	desired, found, _ := unstructured.NestedInt64(obj.Object, "status", "desiredNumberScheduled")
+	ready, _, _ := unstructured.NestedInt64(obj.Object, "status", "numberReady")
+	return is(boolState(found && ready >= desired)), true
+}
+
+// staleProgressDeadline reports a Deployment whose ProgressDeadlineExceeded condition must not fail it
+// (#771): it is fully ready, or the condition's status is not False.
+func staleProgressDeadline(obj *unstructured.Unstructured) bool {
+	if obj.GetKind() != "Deployment" {
+		return false
+	}
+	desired := int64(1)
+	if d, found, _ := unstructured.NestedInt64(obj.Object, "spec", "replicas"); found {
+		desired = d
+	}
+	ready, _, _ := unstructured.NestedInt64(obj.Object, "status", "readyReplicas")
+	unavailable, _, _ := unstructured.NestedInt64(obj.Object, "status", "unavailableReplicas")
+	if ready >= desired && unavailable == 0 {
+		return true
+	}
+	conds, _, _ := unstructured.NestedSlice(obj.Object, "status", "conditions")
+	for _, x := range conds {
+		if m, ok := x.(map[string]any); ok && stringField(m, "type") == "Progressing" && stringField(m, "reason") == reasonProgressDeadlineExceeded {
+			return stringField(m, "status") != "False"
+		}
+	}
+	return false
+}
+
+// workloadReady is workloadEval's state.
+func workloadReady(obj *unstructured.Unstructured) childState { return workloadEval(obj).state }
 
 // cronJobReady: a CronJob is a SCHEDULE, not a unit of work, so it has nothing to complete and
 // "converging" never ends. It is healthy once it exists and is not suspended.

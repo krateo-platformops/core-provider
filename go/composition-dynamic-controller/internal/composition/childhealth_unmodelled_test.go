@@ -62,6 +62,11 @@ func TestClassifyChild_ModelledAppsKindsStillJudged(t *testing.T) {
 		t.Errorf("apps/DaemonSet 1/3 ready: got %d want converging", got)
 	}
 	_ = unstructured.SetNestedField(ds.Object, int64(3), "status", "numberReady")
+	for _, f := range []string{"currentNumberScheduled", "updatedNumberScheduled", "numberAvailable"} {
+		_ = unstructured.SetNestedField(ds.Object, int64(3), "status", f)
+	}
+	_ = unstructured.SetNestedField(ds.Object, int64(1), "metadata", "generation")
+	_ = unstructured.SetNestedField(ds.Object, int64(1), "status", "observedGeneration")
 	if got := classifyChild("apps", ds); got != childHealthy {
 		t.Errorf("apps/DaemonSet 3/3 ready: got %d want healthy", got)
 	}

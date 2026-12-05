@@ -36,16 +36,37 @@ const (
 	chartRetryMaximumDelay = 2 * time.Second
 )
 
-var chartGetter = getter.Get
+// chartGetter is the chart fetch: plumbing's getter.GetResolved, which also reports the OCI manifest
+// digest the chart came from (core-provider#534, plumbing#263).
+var chartGetter = getter.GetResolved
 var chartRetryWait = retry.Wait
 
 // cdNamespace is the CompositionDefinition's own namespace: a pullSecretRef in another namespace is
 // usable only when that Secret lists it.
 func ChartInfoFromSpec(ctx context.Context, dyn dynamic.Interface, nfo *v1alpha1.ChartInfo, cdNamespace string) (pkg fs.FS, rootDir string, err error) {
+	f, err := ChartFromSpec(ctx, dyn, nfo, cdNamespace)
+	if err != nil {
+		return nil, "", err
+	}
+	return f.FS, f.RootDir, nil
+}
+
+// FetchedChart is a chart read from its spec, and what the fetch resolved it to.
+type FetchedChart struct {
+	// FS and RootDir are the chart's files, as ChartInfoFromSpec returns them.
+	FS      fs.FS
+	RootDir string
+	// ManifestDigest is the sha256 digest of the OCI manifest the bytes came from, from the SAME fetch
+	// as FS. Empty for a chart not fetched from an OCI registry (a chart repository or a .tgz URL).
+	ManifestDigest string
+}
+
+// ChartFromSpec is ChartInfoFromSpec that also reports the manifest digest of the fetch (#534).
+func ChartFromSpec(ctx context.Context, dyn dynamic.Interface, nfo *v1alpha1.ChartInfo, cdNamespace string) (*FetchedChart, error) {
 	log := contexttools.LoggerFromCtx(ctx, logging.NewNopLogger())
 
 	if nfo == nil {
-		return nil, "", fmt.Errorf("chart infos cannot be nil")
+		return nil, fmt.Errorf("chart infos cannot be nil")
 	}
 	opts := []getter.Option{
 		getter.WithRepo(nfo.Repo),
@@ -54,19 +75,29 @@ func ChartInfoFromSpec(ctx context.Context, dyn dynamic.Interface, nfo *v1alpha1
 	}
 	credOpts, err := resolvers.ChartCredentialOptions(ctx, dyn, nfo, cdNamespace)
 	if err != nil {
-		return nil, "", err
+		return nil, err
 	}
 	opts = append(opts, credOpts...)
-	bData, err := chartBytesFromSpecWithRetry(ctx, nfo.Url, opts, log)
+	got, err := chartBytesFromSpecWithRetry(ctx, nfo.Url, opts, log)
 	if err != nil {
-		return nil, "", err
+		return nil, err
 	}
 
-	return ChartInfoFromBytes(ctx, bData)
+	pkg, rootDir, err := ChartInfoFromBytes(ctx, got.data)
+	if err != nil {
+		return nil, err
+	}
+	return &FetchedChart{FS: pkg, RootDir: rootDir, ManifestDigest: got.manifestDigest}, nil
 }
 
-func chartBytesFromSpecWithRetry(ctx context.Context, uri string, opts []getter.Option, log logging.Logger) ([]byte, error) {
-	bData, err := retry.Do[[]byte](ctx, retry.Config[[]byte]{
+// fetchedBytes is a chart archive and the manifest digest its fetch reported.
+type fetchedBytes struct {
+	data           []byte
+	manifestDigest string
+}
+
+func chartBytesFromSpecWithRetry(ctx context.Context, uri string, opts []getter.Option, log logging.Logger) (fetchedBytes, error) {
+	got, err := retry.Do[fetchedBytes](ctx, retry.Config[fetchedBytes]{
 		Attempts:     chartRetryAttempts,
 		InitialDelay: chartRetryInitialDelay,
 		MaximumDelay: chartRetryMaximumDelay,
@@ -75,27 +106,27 @@ func chartBytesFromSpecWithRetry(ctx context.Context, uri string, opts []getter.
 		OnRetry: func(attempt int, nextDelay time.Duration, err error) {
 			log.Warn("Retrying chart fetch", "uri", uri, "attempt", attempt, "next_delay", nextDelay, "error", err)
 		},
-	}, func(context.Context) ([]byte, error) {
-		dat, _, err := chartGetter(ctx, uri, opts...)
+	}, func(context.Context) (fetchedBytes, error) {
+		res, err := chartGetter(ctx, uri, opts...)
 		if err != nil {
-			return nil, fmt.Errorf("failed to get chart: %w", err)
+			return fetchedBytes{}, fmt.Errorf("failed to get chart: %w", err)
 		}
-		if dat == nil {
-			return nil, fmt.Errorf("failed to get chart: empty response reader")
+		if res == nil || res.Reader == nil {
+			return fetchedBytes{}, fmt.Errorf("failed to get chart: empty response reader")
 		}
 
-		bData, err := io.ReadAll(dat)
+		bData, err := io.ReadAll(res.Reader)
 		if err != nil {
-			return nil, fmt.Errorf("failed to read chart: %w", err)
+			return fetchedBytes{}, fmt.Errorf("failed to read chart: %w", err)
 		}
 
-		return bData, nil
+		return fetchedBytes{data: bData, manifestDigest: res.ManifestDigest}, nil
 	})
 	if err != nil {
-		return nil, fmt.Errorf("failed to get chart after %d attempts: %w", chartRetryAttempts, err)
+		return fetchedBytes{}, fmt.Errorf("failed to get chart after %d attempts: %w", chartRetryAttempts, err)
 	}
 
-	return bData, nil
+	return got, nil
 }
 
 func isRetryableChartError(err error) bool {

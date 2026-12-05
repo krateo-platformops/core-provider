@@ -140,6 +140,19 @@
         }
       }
     },
+    "childProgress": {
+      "type": "array",
+      "description": "The no-progress clock of each StatefulSet, DaemonSet and ReplicaSet child that is not ready yet, written by the composition controller (core-provider#498). One entry per converging child, at most 64 (a child past the cap has no clock and stays converging, never failed). child names it as status.managed does; fp is a hash of the rollout's structure (revisions, generation, updated and current counts); best is the highest ready or available count seen under that fp; progressedAt is when fp last changed or best last rose. A workload whose progressedAt is older than its deadline (krateo.io/progress-deadline-seconds on the workload, else 600s) reads failed, so Ready is False/Unavailable. An entry that is missing reads as first sight: the clock starts then, and the child stays converging.",
+      "items": {
+        "type": "object",
+        "properties": {
+          "child": {"type": "string"},
+          "fp": {"type": "string"},
+          "best": {"type": "integer", "format": "int64"},
+          "progressedAt": {"type": "string", "format": "date-time"}
+        }
+      }
+    },
     "installFailures": {
       "type": "object",
       "description": "The consecutive attempts of this composition's FIRST install that failed (#636), with the last error. Written when an attempt fails, read by Ready (InstallFailing from the 3rd), and removed once a revision is deployed. An interrupted attempt is not a failed one and does not count: status.installRecovery.count, which is cumulative, counts the automatic retries of both. The last error is readable here while a retry is running. NO DEFAULT: absent means none failed.",

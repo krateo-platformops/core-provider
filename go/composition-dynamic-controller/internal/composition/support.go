@@ -493,6 +493,12 @@ func (h *handler) deriveReadyFromHealth(ctx context.Context, mg *unstructured.Un
 		}
 	}
 
+	if rollupRan && v.childProgressTracked {
+		if err := writeChildProgress(mg, v.childProgress); err != nil {
+			return fmt.Errorf("setting status.childProgress: %w", err)
+		}
+	}
+
 	if opts.absentChildren != nil {
 		*opts.absentChildren = v.absent
 	}
