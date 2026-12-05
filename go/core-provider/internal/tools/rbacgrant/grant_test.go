@@ -9,6 +9,7 @@ import (
 	"os"
 	"reflect"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -214,9 +215,20 @@ func TestModeIsFailClosed(t *testing.T) {
 	}
 }
 
-type recordingLease struct{ renewed []time.Time }
+type recordingLease struct {
+	mu      sync.Mutex
+	renewed []time.Time
+}
+
+func (r *recordingLease) count() int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return len(r.renewed)
+}
 
 func (r *recordingLease) Renew(_ context.Context, _ types.NamespacedName, _ string, now time.Time) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	r.renewed = append(r.renewed, now)
 	return nil
 }
@@ -244,13 +256,13 @@ func TestHeartbeatIsNotBuiltInShadowMode(t *testing.T) {
 	hb.every = time.Millisecond
 	done := make(chan struct{})
 	go func() { _ = hb.Start(ctx); close(done) }()
-	for i := 0; i < 200 && len(w.renewed) < 2; i++ {
+	for i := 0; i < 200 && w.count() < 2; i++ {
 		time.Sleep(5 * time.Millisecond)
 	}
 	cancel()
 	<-done
-	if len(w.renewed) < 2 {
-		t.Errorf("the write-mode heartbeat renewed %d times", len(w.renewed))
+	if w.count() < 2 {
+		t.Errorf("the write-mode heartbeat renewed %d times", w.count())
 	}
 }
 
