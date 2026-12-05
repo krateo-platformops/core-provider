@@ -1068,6 +1068,19 @@
         }
       }
     },
+    "rbacGranter": {
+      "type": "object",
+      "title": "The RBAC granter: core-provider computes (and later writes) each composition's <release>-krateo-rbac roles (#812 stage 2)",
+      "additionalProperties": false,
+      "properties": {
+        "mode": {
+          "type": "string",
+          "title": "off (default): nothing runs. shadow: compute what would be granted and compare it with what each controller wrote; writes nothing.",
+          "enum": ["off", "shadow"],
+          "default": "off"
+        }
+      }
+    },
     "danglingControllerRBAC": {
       "type": "object",
       "title": "Bindings left by retired composition controllers (#414)",
