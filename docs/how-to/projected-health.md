@@ -24,7 +24,7 @@ krateo-core-provider#234, read by `readProjectedHealth` in
 | Field | Values | Meaning |
 |---|---|---|
 | `status.health.ready` | bool, or the string `"true"`/`"false"` (case-insensitive) | the author's verdict. **Absent** means the author has no opinion. |
-| `status.health.reason` | only `Creating` and `Degraded` are recognised (case-insensitive) | with `ready: false`: `Creating` = still converging; `Degraded` = some parts are not ready, honoured only for a composition that was Ready before (otherwise it reads `Creating`); anything else or absent = `Unavailable` (broken) |
+| `status.health.reason` | only `Creating` and `Degraded` are recognised (case-insensitive) | with `ready: false`: `Creating` = still converging; `Degraded` = some parts are not ready, honoured only when `status.firstReadyTime` is set, i.e. the composition was Ready before (otherwise it reads `Creating`); anything else or absent = `Unavailable` (broken) |
 | `status.health.message` | free text | stamped on `Ready` |
 
 ## What it decides
@@ -34,13 +34,22 @@ krateo-core-provider#234, read by `readProjectedHealth` in
 - **`ready: false`, `reason: Degraded`** → `Ready=False` / `Degraded`, with your message, **for a
   composition that was Ready before**. A parent composition reads that child as converging, never
   failed. The controller enforces "was Ready before", so a chart needs no marker of its own: project
-  `Degraded` whenever some parts are not ready. "Was Ready before" means that at the start of the
-  pass the stored `Ready` is `True`, or is `False` with reason `Degraded` (so it stays `Degraded`
-  across passes). A composition that was never Ready (a first install) gets `Ready=False` /
-  `Creating` instead, with the same message. `Degraded` lasts as long as the chart projects it, with
-  no deadline; it clears when the chart projects `ready: true` or withdraws the projection (`{}`),
-  and the normal rollup decides again. `Ready`'s `lastTransitionTime` is stamped once, at the move
-  from `True` to `False`, and does not move while the message changes.
+  `Degraded` whenever some parts are not ready. "Was Ready before" means `status.firstReadyTime` is
+  set: the controller writes it once, in the status write that stores `Ready=True` for the first
+  time, and never clears or overwrites it. (It does not read the stored `Ready`: a pass that dies
+  between writing `Ready=False` / `HelmOperationInProgress` and its final write leaves a `Ready` that
+  says nothing about the past, and `Degraded` must survive that.) A composition without the field
+  (a first install, never Ready) gets `Ready=False` / `Creating` instead, with the same message.
+  `Degraded` lasts as long as the chart projects it, with no deadline; it clears when the chart
+  projects `ready: true` or withdraws the projection (`{}`), and the normal rollup decides again.
+  `Ready`'s `lastTransitionTime` is stamped once, at the move from `True` to `False`, and does not
+  move while the message changes.
+- **Upgrading to the release that adds `status.firstReadyTime`.** On its first pass, every
+  composition whose stored `Ready` is `True` gets the field, backfilled from that condition's
+  `lastTransitionTime`. A composition that is **not** Ready at the upgrade gets it only when it next
+  becomes Ready, so **an absent field means "not Ready since this release", not "never Ready"**: one
+  that is `Degraded` (or anything else not Ready) at the upgrade reads `Creating` for a projected
+  `Degraded` until it is next Ready.
 - **`ready: false`, no or another reason** → `Ready=False` / `Unavailable`. A misspelled `Creating`
   lands here on purpose: the loud direction.
 - **A child the rollup positively observed as FAILED still wins** over a projected `ready: false`:
@@ -53,14 +62,14 @@ krateo-core-provider#234, read by `readProjectedHealth` in
 ### Example: a composition that was Ready, with part of it down
 
 ```yaml
-# the composition was Ready=True/Available; now one of two parts is not ready
+# the composition was Ready=True/Available (status.firstReadyTime is set); now one of two parts is not ready
 status:
   health: {ready: false, reason: Degraded, message: "1/2 child pods ready"}
 # the cdc stamps
 #   Ready: {status: "False", reason: Degraded, message: "1/2 child pods ready"}
 # and a later pass with {ready: false, reason: Degraded, message: "0/2 child pods ready"} keeps
 #   Ready=False/Degraded, with the new message and the same lastTransitionTime.
-# The same projection on a composition that was never Ready stamps Ready=False/Creating.
+# The same projection on a composition without status.firstReadyTime (never Ready) stamps Ready=False/Creating.
 # When the chart projects {} (or ready: true) Ready follows the rollup again, usually True/Available.
 ```
 

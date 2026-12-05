@@ -213,7 +213,7 @@
       "cases": [
         {
           "writer": "composition-dynamic-controller",
-          "meaning": "stampReady: the chart projects status.health {ready: false, reason: Degraded} (case-insensitive) and the composition was Ready before, which the cdc enforces: at the start of the pass the stored Ready is True, or False with reason Degraded (so it stays Degraded across passes); a composition that never was Ready gets Creating with the chart's message instead; a child the rollup observed as failed still wins, as Unavailable; the message is the chart's",
+          "meaning": "stampReady: the chart projects status.health {ready: false, reason: Degraded} (case-insensitive) and the composition was Ready before, which the cdc enforces: honoured only when status.firstReadyTime is set (the cdc writes it once, with the first Ready=True, and never clears it; a composition not Ready at the upgrade to the release that adds it gets it when it next becomes Ready); a composition without it gets Creating with the chart's message instead; a child the rollup observed as failed still wins, as Unavailable; the message is the chart's",
           "clearance": {
             "kind": "indefinite",
             "detail": "as long as the chart projects it; it clears when the chart projects ready or withdraws the projection (an empty object), and the rollup decides again"

@@ -2,7 +2,7 @@
 
 // A projected Degraded must survive a values change that takes Observe and then Update in one
 // reconcile. The runtime's handleUpdate FETCHES the stored object before calling Update
-// (unstructured-runtime pkg/controller/worker.go), so Update's readyBeforePass reads whatever
+// (unstructured-runtime pkg/controller/worker.go), so Update reads whatever
 // Observe left stored; the measurement is what that is, with every status write recorded.
 //
 //	Run: KUBEBUILDER_ASSETS=$(setup-envtest use -p path 1.36.0) \
@@ -20,6 +20,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -162,4 +163,109 @@ func trunc(v any) string {
 		m = m[:50]
 	}
 	return m
+}
+
+// status.firstReadyTime against a real apiserver (a GET each time): stamped by the first Ready, kept
+// through Degraded, a recovery and a second Degraded, back-filled on a Ready composition that lacks it,
+// and what makes a projected Degraded survive a stored Ready that says nothing about the past.
+func TestEnvtest_FirstReadyTime(t *testing.T) {
+	e := start636(t)
+	a := e.arm(t, "nsfirstready", getter636{url: valuesChart(t), version: "1.0.0"})
+	first := func() string {
+		v, _, _ := unstructured.NestedString(a.get().Object, "status", statusFirstReadyTime)
+		return v
+	}
+	project := func(health map[string]any) {
+		t.Helper()
+		hu := a.get()
+		_ = unstructured.SetNestedMap(hu.Object, health, "status", "health")
+		if _, err := e.dyn.Resource(gvr636).Namespace(a.ns).UpdateStatus(e.ctx, hu, metav1.UpdateOptions{}); err != nil {
+			t.Fatal(err)
+		}
+		if err := a.observe(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	degradedHealth := map[string]any{"ready": false, "reason": "Degraded", "message": "1/2 parts ready"}
+
+	u, err := e.dyn.Resource(gvr636).Namespace(a.ns).Create(e.ctx, &unstructured.Unstructured{Object: map[string]any{
+		"apiVersion": gvr636.GroupVersion().String(), "kind": "Firework",
+		"metadata": map[string]any{"name": "fw", "namespace": a.ns}, "spec": map[string]any{"k": "v1"},
+	}}, metav1.CreateOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := a.h.Create(e.ctx, u); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 6 && a.ready() != "True/Available"; i++ {
+		if first() != "" {
+			t.Fatalf("firstReadyTime %q set while Ready is %s", first(), a.ready())
+		}
+		if err := a.observe(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if a.ready() != "True/Available" {
+		t.Fatalf("control: Ready %s, want True/Available", a.ready())
+	}
+	stamped := first()
+	if stamped == "" {
+		t.Fatal("the first Ready=True did not stamp status.firstReadyTime")
+	}
+
+	// Degraded, recovery, Degraded again: the field does not move.
+	for _, step := range []struct {
+		health map[string]any
+		want   string
+	}{{degradedHealth, "False/Degraded"}, {map[string]any{}, "True/Available"}, {degradedHealth, "False/Degraded"}} {
+		time.Sleep(1100 * time.Millisecond)
+		project(step.health)
+		if a.ready() != step.want {
+			t.Fatalf("Ready %s, want %s", a.ready(), step.want)
+		}
+		if got := first(); got != stamped {
+			t.Fatalf("firstReadyTime moved from %q to %q (Ready %s)", stamped, got, a.ready())
+		}
+	}
+
+	// THE FAILED-PASS HOLE: the stored Ready names an operation, not the past; the field does.
+	hu := a.get()
+	conds, _, _ := unstructured.NestedSlice(hu.Object, "status", "conditions")
+	for _, c := range conds {
+		if m := c.(map[string]any); m["type"] == "Ready" {
+			m["status"], m["reason"], m["message"] = "False", "HelmOperationInProgress", "helm reconcile in progress"
+		}
+	}
+	_ = unstructured.SetNestedSlice(hu.Object, conds, "status", "conditions")
+	if _, err := e.dyn.Resource(gvr636).Namespace(a.ns).UpdateStatus(e.ctx, hu, metav1.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.observe(); err != nil {
+		t.Fatal(err)
+	}
+	if a.ready() != "False/Degraded" {
+		t.Errorf("stored Ready=False/HelmOperationInProgress with firstReadyTime set, projected Degraded: Ready %s, want False/Degraded", a.ready())
+	}
+
+	// A Ready composition from before the field: it appears on the next pass, from the condition's time.
+	project(map[string]any{})
+	if a.ready() != "True/Available" {
+		t.Fatalf("control: Ready %s, want True/Available", a.ready())
+	}
+	hu = a.get()
+	unstructured.RemoveNestedField(hu.Object, "status", statusFirstReadyTime)
+	if _, err := e.dyn.Resource(gvr636).Namespace(a.ns).UpdateStatus(e.ctx, hu, metav1.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if first() != "" {
+		t.Fatal("control: the field was not removed")
+	}
+	readyAt := condOf(a.get(), "Ready").LastTransitionTime.UTC().Format(time.RFC3339)
+	if err := a.observe(); err != nil {
+		t.Fatal(err)
+	}
+	if got := first(); got != readyAt {
+		t.Errorf("a Ready composition without the field got %q on its next pass, want Ready's lastTransitionTime %q", got, readyAt)
+	}
 }

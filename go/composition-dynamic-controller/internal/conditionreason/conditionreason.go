@@ -48,7 +48,7 @@ const (
 	// so there is nothing to assess.
 	ReasonInventoryNotRecorded = "InventoryNotRecorded"
 	// Degraded: a composition that was Ready, whose chart projects status.health {ready: false, reason: Degraded}.
-	// The cdc enforces "was Ready before"; a never-Ready composition reads Creating instead.
+	// The cdc enforces "was Ready before" through status.firstReadyTime; a composition without it reads Creating instead.
 	ReasonDegraded = "Degraded"
 	// HelmOperationInProgress: written before an install or uninstall starts (#410).
 	ReasonHelmOperationInProgress = "HelmOperationInProgress"
@@ -304,7 +304,7 @@ var (
 		"stampReady: the health verdict is failing; failObserveWithFinding: Observe failed, the message is the error; createFailedOnDerivedRBAC: a first render the chart or the values refuse, or RBAC the API server refuses, the message is the error (#646); any other failure there stays Creating", Clearance{Indefinite, "until the failing child, or the observation, recovers"},
 		Doc{Since: "2.12.0", Action: "Fix what the message names: a failing resource, values the chart refuses, or a missing permission.", Actors: []Actor{ActorYou, ActorAdmin}})
 	Degraded = ready(ReasonDegraded, metav1.ConditionFalse, WriterCDC,
-		"stampReady: the chart projects status.health {ready: false, reason: Degraded} (case-insensitive) and the composition was Ready before, which the cdc enforces: at the start of the pass the stored Ready is True, or False with reason Degraded (so it stays Degraded across passes); a composition that never was Ready gets Creating with the chart's message instead; a child the rollup observed as failed still wins, as Unavailable; the message is the chart's",
+		"stampReady: the chart projects status.health {ready: false, reason: Degraded} (case-insensitive) and the composition was Ready before, which the cdc enforces: honoured only when status.firstReadyTime is set (the cdc writes it once, with the first Ready=True, and never clears it; a composition not Ready at the upgrade to the release that adds it gets it when it next becomes Ready); a composition without it gets Creating with the chart's message instead; a child the rollup observed as failed still wins, as Unavailable; the message is the chart's",
 		Clearance{Indefinite, "as long as the chart projects it; it clears when the chart projects ready or withdraws the projection (an empty object), and the rollup decides again"},
 		Doc{Since: "unreleased", Action: "Wait: the chart reports some of its parts not ready; its message names which. It usually clears as they recover."})
 	HelmOperationInProgress = ready(ReasonHelmOperationInProgress, metav1.ConditionFalse, WriterCDC,

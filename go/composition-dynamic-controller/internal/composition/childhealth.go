@@ -517,10 +517,9 @@ type projectedHealth struct {
 	// nothing at all; see notReadyReason.
 	reason  string
 	message string
-	// readyBefore is whether the composition was Ready before this pass: the stored Ready was True,
-	// or False with reason Degraded, read at the start of the pass (readyBeforePass). The cdc
-	// enforces it so a chart never needs a marker of its own. Set by deriveReadyFromHealth, not by
-	// readProjectedHealth: it is a fact about the stored condition, not part of the projection.
+	// readyBefore is whether the composition was Ready before: status.firstReadyTime is set (hasFirstReadyTime).
+	// The cdc enforces it, so a chart needs no marker of its own. Set by deriveReadyFromHealth, not by
+	// readProjectedHealth: it is a fact about the stored status, not part of the projection.
 	readyBefore bool
 }
 

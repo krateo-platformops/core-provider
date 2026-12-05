@@ -29,6 +29,12 @@ func storedReady(status metav1.ConditionStatus, reason string) *unstructured.Uns
 	return mg
 }
 
+// once marks mg as having been Ready: status.firstReadyTime set, as the cdc stamps it.
+func once(mg *unstructured.Unstructured) *unstructured.Unstructured {
+	_ = unstructured.SetNestedField(mg.Object, "2026-12-01T10:00:00Z", "status", statusFirstReadyTime)
+	return mg
+}
+
 // degradedPass runs one pass through the real chain, deriveReadyFromHealth -> readProjectedHealth ->
 // resolveReady -> stampReady, with readiness taken the way Observe takes it: before the pass.
 func degradedPass(t *testing.T, mg *unstructured.Unstructured, health map[string]any) (string, string, string) {
@@ -39,7 +45,7 @@ func degradedPass(t *testing.T, mg *unstructured.Unstructured, health map[string
 		t.Fatal(err)
 	}
 	h := &handler{} // nil kubeconfig: the rollup is skipped, the projection decides
-	opts := &statusManagerOpts{message: readyMessageAvailable, readyBefore: readyBeforePass(mg)}
+	opts := &statusManagerOpts{message: readyMessageAvailable}
 	if err := h.deriveReadyFromHealth(context.Background(), mg, opts); err != nil {
 		t.Fatalf("deriveReadyFromHealth: %v", err)
 	}
@@ -74,7 +80,7 @@ func TestDegraded_StoredReadyTrueIsDegraded(t *testing.T) {
 }
 
 func TestDegraded_StaysDegradedAcrossPasses(t *testing.T) {
-	mg := storedReady(metav1.ConditionFalse, "Degraded")
+	mg := once(storedReady(metav1.ConditionFalse, "Degraded"))
 	for i := 0; i < 3; i++ {
 		if st, reason, _ := degradedPass(t, mg, degraded("Degraded")); st != "False" || reason != "Degraded" {
 			t.Fatalf("pass %d: got %s/%s, want False/Degraded", i, st, reason)
@@ -171,21 +177,90 @@ func TestDegraded_RoundTripsToParentConverging(t *testing.T) {
 	}
 }
 
-func TestReadyBeforePass(t *testing.T) {
-	for _, c := range []struct {
-		mg   *unstructured.Unstructured
-		want bool
-	}{
-		{storedReady("", ""), false},
-		{storedReady(metav1.ConditionTrue, "Available"), true},
-		{storedReady(metav1.ConditionFalse, "Degraded"), true},
-		{storedReady(metav1.ConditionFalse, "Creating"), false},
-		{storedReady(metav1.ConditionFalse, "Unavailable"), false},
-		{storedReady(metav1.ConditionFalse, "HelmOperationInProgress"), false},
-		{storedReady(metav1.ConditionUnknown, "Degraded"), false},
-	} {
-		if got := readyBeforePass(c.mg); got != c.want {
-			t.Errorf("%v: got %v, want %v", c.mg.Object, got, c.want)
+// THE FAILED-PASS HOLE: a pass that died after writing Ready=False/HelmOperationInProgress and before
+// its final write leaves a stored Ready that says nothing about the past. firstReadyTime does.
+func TestDegraded_HelmOperationInProgressWithFirstReadyTimeIsDegraded(t *testing.T) {
+	mg := once(storedReady(metav1.ConditionFalse, "HelmOperationInProgress"))
+	if st, reason, _ := degradedPass(t, mg, degraded("Degraded")); st != "False" || reason != "Degraded" {
+		t.Errorf("got %s/%s, want False/Degraded", st, reason)
+	}
+}
+
+// The control: the same stored Ready without the field is a composition not known to have been Ready.
+func TestDegraded_HelmOperationInProgressWithoutFirstReadyTimeIsCreating(t *testing.T) {
+	if _, reason, _ := degradedPass(t, storedReady(metav1.ConditionFalse, "HelmOperationInProgress"), degraded("Degraded")); reason != "Creating" {
+		t.Errorf("got %q, want Creating", reason)
+	}
+}
+
+// A composition that is Degraded at the upgrade, with no field, reads Creating until it is next Ready.
+func TestDegraded_DegradedWithoutFirstReadyTimeReadsCreating(t *testing.T) {
+	mg := storedReady(metav1.ConditionFalse, "Degraded")
+	if _, reason, _ := degradedPass(t, mg, degraded("Degraded")); reason != "Creating" {
+		t.Errorf("got %q, want Creating", reason)
+	}
+	if hasFirstReadyTime(mg) {
+		t.Error("firstReadyTime was set on a composition that is not Ready")
+	}
+	if st, reason, _ := degradedPass(t, mg, map[string]any{"ready": true}); st != "True" || reason != "Available" {
+		t.Fatalf("got %s/%s, want True/Available", st, reason)
+	}
+	if !hasFirstReadyTime(mg) {
+		t.Error("firstReadyTime not set when Ready=True was written")
+	}
+	if _, reason, _ := degradedPass(t, mg, degraded("Degraded")); reason != "Degraded" {
+		t.Errorf("after the first Ready: got %q, want Degraded", reason)
+	}
+}
+
+func TestFirstReadyTime(t *testing.T) {
+	get := func(mg *unstructured.Unstructured) string {
+		v, _, _ := unstructured.NestedString(mg.Object, "status", statusFirstReadyTime)
+		return v
+	}
+	// Stored Ready=True without the field (a composition from before this release): backfilled from the
+	// condition's lastTransitionTime, not from now.
+	mg := storedReady(metav1.ConditionTrue, "Available")
+	conds, _, _ := unstructured.NestedSlice(mg.Object, "status", "conditions")
+	conds[0].(map[string]any)["lastTransitionTime"] = "2026-01-02T03:04:05Z"
+	_ = unstructured.SetNestedSlice(mg.Object, conds, "status", "conditions")
+	stampFirstReadyTime(mg)
+	if got := get(mg); got != "2026-01-02T03:04:05Z" {
+		t.Errorf("backfill = %q, want the condition's lastTransitionTime", got)
+	}
+	// Never overwritten.
+	conds[0].(map[string]any)["lastTransitionTime"] = "2026-06-06T00:00:00Z"
+	_ = unstructured.SetNestedSlice(mg.Object, conds, "status", "conditions")
+	stampFirstReadyTime(mg)
+	if got := get(mg); got != "2026-01-02T03:04:05Z" {
+		t.Errorf("overwritten: %q", got)
+	}
+	// Not set for anything but Ready=True.
+	for _, c := range []*unstructured.Unstructured{storedReady("", ""), storedReady(metav1.ConditionFalse, "Degraded"),
+		storedReady(metav1.ConditionUnknown, "ZeroEvidence"), storedReady(metav1.ConditionFalse, "HelmOperationInProgress")} {
+		stampFirstReadyTime(c)
+		if hasFirstReadyTime(c) {
+			t.Errorf("set on %v", c.Object)
+		}
+	}
+}
+
+// Through the real chain: the pass that stores Ready=True for the first time stamps it, once.
+func TestFirstReadyTime_StampedByTheFirstReadyAndKept(t *testing.T) {
+	mg := storedReady(metav1.ConditionFalse, "Creating")
+	degradedPass(t, mg, map[string]any{"ready": false, "message": "x"})
+	if hasFirstReadyTime(mg) {
+		t.Fatal("set while not Ready")
+	}
+	degradedPass(t, mg, map[string]any{})
+	first, _, _ := unstructured.NestedString(mg.Object, "status", statusFirstReadyTime)
+	if first == "" {
+		t.Fatal("not stamped by the first Ready=True")
+	}
+	for _, h := range []map[string]any{degraded("Degraded"), {}, degraded("Degraded"), {"ready": false, "message": "x"}} {
+		degradedPass(t, mg, h)
+		if got, _, _ := unstructured.NestedString(mg.Object, "status", statusFirstReadyTime); got != first {
+			t.Fatalf("firstReadyTime moved: %q -> %q", first, got)
 		}
 	}
 }

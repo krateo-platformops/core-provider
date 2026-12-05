@@ -39,7 +39,7 @@ func TestEnvtest_Degraded_LastTransitionTimeIsStampedOnce(t *testing.T) {
 		}
 		h := &handler{}
 		if err := h.deriveReadyFromHealth(context.Background(), u,
-			&statusManagerOpts{message: readyMessageAvailable, readyBefore: readyBeforePass(u)}); err != nil {
+			&statusManagerOpts{message: readyMessageAvailable}); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := e.dyn.Resource(gvr636).Namespace(a.ns).UpdateStatus(e.ctx, u, metav1.UpdateOptions{}); err != nil {

@@ -103,6 +103,8 @@ func TestValidateStatusFields(t *testing.T) {
 		{"ok literal", []StatusField{{ForPath: "region", Expression: "eu-west"}}, ""},
 		{"reserved", []StatusField{{ForPath: "managed", Expression: `${ . }`}}, "reserved baseline"},
 		{"reserved nested", []StatusField{{ForPath: "conditions.foo", Expression: `${ . }`}}, "reserved baseline"},
+		{"reserved firstReadyTime", []StatusField{{ForPath: "firstReadyTime", Expression: `${ "2020-01-01T00:00:00Z" }`}}, "reserved baseline status field \"firstReadyTime\""},
+		{"reserved firstReadyTime nested", []StatusField{{ForPath: "firstReadyTime.x", Expression: `${ . }`}}, "reserved baseline"},
 		{"dup", []StatusField{{ForPath: "a", Expression: "x"}, {ForPath: "a", Expression: "y"}}, "duplicate"},
 		{"mutually exclusive", []StatusField{{ForPath: "a", Expression: "x", Type: "string", PreserveUnknownFields: true}}, "cannot be combined"},
 		{"schema+preserve", []StatusField{{ForPath: "a", Expression: "x", Schema: &apiextensionsv1.JSONSchemaProps{}, PreserveUnknownFields: true}}, "mutually exclusive"},

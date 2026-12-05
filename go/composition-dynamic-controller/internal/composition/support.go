@@ -183,11 +183,6 @@ type statusManagerOpts struct {
 	// Available verdict with UpdateWithheldByPolicy, and is appended to any other verdict's message.
 	updateWithheld string
 
-	// readyBefore says the composition was Ready before this pass began (readyBeforePass, taken at the
-	// top of Observe, Create and Update, before any of them rewrites Ready): a projected Degraded is
-	// honoured only then. The zero value, a never-Ready composition, reads Creating: the safe direction.
-	readyBefore bool
-
 	// recordManaged says this reconcile DECODED a release and may therefore write
 	// status.managed -- including writing `[]` when the render produced nothing. Observe leaves it
 	// false: it passes resources: nil on the assumption that Create/Update already recorded them,
@@ -395,17 +390,25 @@ func (h *handler) setStatus(ctx context.Context, mg *unstructured.Unstructured, 
 		return fmt.Errorf("setting observedGeneration: %w", gerr)
 	}
 
+	var serr error
 	switch opts.conditionType {
 	case ConditionTypeReconcileGracefullyPaused:
-		return setGracefullyPausedCondition(mg, opts.force)
+		serr = setGracefullyPausedCondition(mg, opts.force)
 	case ConditionTypeAvailable:
-		return h.deriveReadyFromHealth(ctx, mg, opts)
+		serr = h.deriveReadyFromHealth(ctx, mg, opts)
 	case ConditionTypeCreating:
-		return setCreatingStatus(mg, opts.message, opts.force)
+		serr = setCreatingStatus(mg, opts.message, opts.force)
 	case ConditionTypeUnavailable:
-		return setUnavailableStatus(mg, opts.message, opts.force)
+		serr = setUnavailableStatus(mg, opts.message, opts.force)
+	default:
+		return fmt.Errorf("unknown condition type: %s", opts.conditionType)
 	}
-	return fmt.Errorf("unknown condition type: %s", opts.conditionType)
+	if serr != nil {
+		return serr
+	}
+	// In the same status write that stores Ready=True for the first time.
+	stampFirstReadyTime(mg)
+	return nil
 }
 
 // deriveReadyFromHealth stamps the Ready condition from managed-child health (krateo-core-provider#72,
@@ -420,6 +423,9 @@ func (h *handler) setStatus(ctx context.Context, mg *unstructured.Unstructured, 
 // (#96). It is fail-safe: if children cannot be read (client build fails, a child GET is Forbidden,
 // etc.) the rollup degrades to Available, so it can only surface positively-observed failures.
 func (h *handler) deriveReadyFromHealth(ctx context.Context, mg *unstructured.Unstructured, opts *statusManagerOpts) error {
+	// A composition that was Ready before this field existed has none: take it from the Ready=True stored
+	// at the start of this pass, before anything below rewrites Ready.
+	stampFirstReadyTime(mg)
 	// Default the rollup to healthy so a missing/unusable client never regresses a working
 	// composition (fail-safe toward Available).
 	//
@@ -506,8 +512,13 @@ func (h *handler) deriveReadyFromHealth(ctx context.Context, mg *unstructured.Un
 	// defaultMsg resolveReady falls back to for the Available arm, so a per-phase string here would
 	// reach the condition even with the verdict fixed.
 	proj := readProjectedHealth(mg)
-	proj.readyBefore = opts.readyBefore
-	return stampReady(mg, withUpdateWithheld(withInstallHooksNotRun(withHooksUnverified(resolveReady(proj, readyMessageAvailable, v), mg), opts.installHooksNotRun), opts.updateWithheld), opts.force)
+	proj.readyBefore = hasFirstReadyTime(mg)
+	if err := stampReady(mg, withUpdateWithheld(withInstallHooksNotRun(withHooksUnverified(resolveReady(proj, readyMessageAvailable, v), mg), opts.installHooksNotRun), opts.updateWithheld), opts.force); err != nil {
+		return err
+	}
+	// In the same status write that stores Ready=True for the first time.
+	stampFirstReadyTime(mg)
+	return nil
 }
 
 // stampReady writes the Ready condition a readyOutcome calls for.
