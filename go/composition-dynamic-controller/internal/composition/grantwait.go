@@ -225,6 +225,15 @@ func (h *handler) settleOnGrant(ctx context.Context, mg *unstructured.Unstructur
 		return nil, err
 	}
 	setRBACCompleteCondition(ctx, mg, v.rbac)
+	if v.outcome == rbacgrant.Proceed {
+		// ChartRenderable is written where chart-inspector is asked (generateDerivedRBAC), and in wait mode
+		// the controller does not ask: the grantor does. A matching Granted marker means the grantor
+		// rendered this chart and derived its RBAC, so the controller reports the render as succeeded, as
+		// the self-grant path does. Without this the condition would never be written with the flag on.
+		// A refusal or a wait says nothing about renderability; the grantor's message reaches the user
+		// through RBACComplete (GrantRefused).
+		markChartRenderable(ctx, mg)
+	}
 	return v, nil
 }
 

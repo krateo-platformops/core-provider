@@ -386,3 +386,44 @@ func TestWaitingCreateResult(t *testing.T) {
 		t.Errorf("conditions %+v", res.Conditions)
 	}
 }
+
+// ChartRenderable is written where chart-inspector is asked, and with the flag on the grantor asks, not the
+// controller. A matching grant must therefore still leave the condition True on the composition; a grant that
+// is not in place must not claim a render. This fails if the wait path never writes the condition.
+func TestSettleOnGrant_WritesChartRenderableOnTheGrantedPath(t *testing.T) {
+	h := grantHandler(t)
+	good := expectedDigest(t, h, grantComposition())
+	fresh := leaseObject(grantNow.Add(-5*time.Second), 30)
+	for _, tc := range []struct {
+		name string
+		objs []runtime.Object
+		want bool
+	}{
+		{"granted", []runtime.Object{markerObject(rbacgrant.GrantStateGranted, good, "")}, true},
+		{"pending", []runtime.Object{fresh}, false},
+		{"refused", []runtime.Object{markerObject(rbacgrant.GrantStateRefused, good, "no")}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			mg := grantComposition()
+			if _, err := h.settleOnGrant(context.Background(), mg, grantPkg(), fakeCluster(tc.objs...), grantRelease); err != nil {
+				t.Fatal(err)
+			}
+			conds, _, _ := unstructured.NestedSlice(mg.Object, "status", "conditions")
+			var found map[string]any
+			for _, c := range conds {
+				if m, ok := c.(map[string]any); ok && m["type"] == ConditionTypeChartRenderable {
+					found = m
+				}
+			}
+			if !tc.want {
+				if found != nil {
+					t.Fatalf("ChartRenderable written without a grant: %v", found)
+				}
+				return
+			}
+			if found == nil || found["status"] != string(metav1.ConditionTrue) || found["reason"] != conditionreason.ReasonChartRenderable {
+				t.Fatalf("ChartRenderable = %v, want True/%s", found, conditionreason.ReasonChartRenderable)
+			}
+		})
+	}
+}
