@@ -49,7 +49,7 @@ func objOf(apiVersion, kind, ns, name string, extra map[string]any) *unstructure
 func deployObj(name string, ready int64) *unstructured.Unstructured {
 	return objOf("apps/v1", "Deployment", "ns", name, map[string]any{
 		"spec":   map[string]any{"replicas": int64(1)},
-		"status": map[string]any{"readyReplicas": ready},
+		"status": map[string]any{"replicas": int64(1), "updatedReplicas": int64(1), "availableReplicas": ready, "readyReplicas": ready, "conditions": availableIf(ready)},
 	})
 }
 func cmObj(name string) *unstructured.Unstructured { return objOf("v1", "ConfigMap", "ns", name, nil) }
@@ -372,4 +372,12 @@ func TestRollupReads_NeverLogsAReadObject(t *testing.T) {
 	if leaks(joined) {
 		t.Fatalf("a log line carries the Secret's content:\n%s", joined)
 	}
+}
+
+// availableIf is the Available condition a settled Deployment carries (kstatus reads it, #826).
+func availableIf(ready int64) []any {
+	if ready < 1 {
+		return []any{}
+	}
+	return []any{map[string]any{"type": "Available", "status": "True"}}
 }
