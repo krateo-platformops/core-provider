@@ -370,7 +370,8 @@ func TestAttribution_822_UnknownDefinitionMeansWait(t *testing.T) {
 		t.Errorf("an unattributed composition must not be mirrored anywhere")
 	}
 	ev := strings.Join(f.events(), "\n")
-	if !strings.Contains(ev, reasonCompositionsKept) || !strings.Contains(ev, "s10-comp-b") {
+	if !strings.Contains(ev, reasonCompositionsKept) || !strings.Contains(ev, "s10-comp-b") ||
+		!strings.Contains(ev, "remote definition(s) "+sharedNS+"/s10-remote-b have no status.kind yet, so the owner cannot be determined") {
 		t.Errorf("the unattributed composition must be reported like any other, got:\n%s", ev)
 	}
 

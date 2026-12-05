@@ -253,7 +253,7 @@ func (r *Reconciler) claimer(cd *compositiondefinitionsv1alpha1.CompositionDefin
 
 // reportUnattributed says, on the log (Warning, with the names) and as an Event on the definition, which
 // hub instances nobody owns: they are neither mirrored nor deleted (#795).
-func (r *Reconciler) reportUnattributed(cd *compositiondefinitionsv1alpha1.CompositionDefinition, gvr schema.GroupVersionResource, names []string) {
+func (r *Reconciler) reportUnattributed(cd *compositiondefinitionsv1alpha1.CompositionDefinition, gvr schema.GroupVersionResource, names, unknown []string) {
 	if len(names) == 0 {
 		return
 	}
@@ -261,7 +261,16 @@ func (r *Reconciler) reportUnattributed(cd *compositiondefinitionsv1alpha1.Compo
 	list := strings.Join(names, ", ")
 	r.log.Warn("compositionmirror: hub compositions with no attributable owner are neither mirrored nor deleted",
 		"cd", cd.Namespace+"/"+cd.Name, "gvr", gvr.String(), "count", len(names), "names", strings.Join(names, ","))
-	if r.rec != nil {
+	if r.rec != nil && len(unknown) > 0 {
+		// #822: the cause is a definition whose Kind is not known yet; say which, so the operator can find it.
+		qualified := make([]string, 0, len(unknown))
+		for _, u := range unknown {
+			qualified = append(qualified, cd.Namespace+"/"+u)
+		}
+		r.rec.Eventf(cd, corev1.EventTypeWarning, reasonCompositionsKept,
+			"%d hub composition(s) of %s in %s are not attributed, waiting: remote definition(s) %s have no status.kind yet, so the owner cannot be determined; they are neither mirrored nor deleted (%s)",
+			len(names), gvr.Resource, cd.Namespace, strings.Join(qualified, ", "), list)
+	} else if r.rec != nil {
 		r.rec.Eventf(cd, corev1.EventTypeWarning, reasonCompositionsKept,
 			"%d hub composition(s) of %s in %s have no attributable owner and are neither mirrored nor deleted: several definitions of this Kind match them, or none does (%s)",
 			len(names), gvr.Resource, cd.Namespace, list)

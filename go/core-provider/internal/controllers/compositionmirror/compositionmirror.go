@@ -251,10 +251,10 @@ func (r *Reconciler) Reconcile(ctx context.Context, req reconcile.Request) (reco
 		namespace:     cd.Namespace,
 		log:           r.log,
 	}); err != nil {
-		r.reportUnattributed(cd, gvr, unattributed)
+		r.reportUnattributed(cd, gvr, unattributed, defs.unknown)
 		return reconcile.Result{}, fmt.Errorf("compositionmirror: reflecting %s: %w", req, err)
 	}
-	r.reportUnattributed(cd, gvr, unattributed)
+	r.reportUnattributed(cd, gvr, unattributed, defs.unknown)
 
 	return reconcile.Result{RequeueAfter: requeueInterval}, nil
 }
