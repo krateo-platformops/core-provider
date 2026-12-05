@@ -185,6 +185,10 @@ type healthVerdict struct {
 	// they are counted in status.unevaluatedChildren.notObserved; this names them in the Ready
 	// message, so a parent that reads green says which child could not be observed.
 	unobservable []string
+	// childProgress is the next status.childProgress (core-provider#498), set when the rollup walked the
+	// children; childProgressTracked says it did, so an early return writes nothing.
+	childProgress        []progressRecord
+	childProgressTracked bool
 	// absent names children recorded in status.managed that do not exist. A SUBSET of converging —
 	// readiness treats them identically — surfaced separately so Observe can report drift and let
 	// Update rewrite the recorded set (#261). Not part of the condition message.
@@ -290,12 +294,15 @@ func (h *handler) rollupManagedChildrenFrom(ctx context.Context, dyn dynamic.Int
 
 	var failing, converging []string
 	var absent, unreadable, unobservable []string
+	bound := newProgressBound(mg)
+	defer func() { verdict.childProgress, verdict.childProgressTracked = bound.next, true }()
 	for _, m := range managed {
 		ref, ok := m.(map[string]any)
 		if !ok {
 			continue
 		}
-		ev := h.childEvalOf(ctx, dyn, ref, reads)
+		ev, obj := h.childEvalObj(ctx, dyn, ref, reads)
+		ev = bound.apply(ctx, ref, obj, ev)
 		switch ev.state {
 		case childFailed:
 			id := childID(ref)
@@ -517,6 +524,10 @@ type projectedHealth struct {
 	// nothing at all; see notReadyReason.
 	reason  string
 	message string
+	// readyBefore is whether the composition was Ready before: status.firstReadyTime is set (hasFirstReadyTime).
+	// The cdc enforces it, so a chart needs no marker of its own. Set by deriveReadyFromHealth, not by
+	// readProjectedHealth: it is a fact about the stored status, not part of the projection.
+	readyBefore bool
 }
 
 // notReadyReason maps a declared not-ready projection onto the Ready reason to stamp.
@@ -539,6 +550,15 @@ type projectedHealth struct {
 // pins both ends of that trip; a rename on either side fails there.
 func (p projectedHealth) notReadyReason() string {
 	if strings.EqualFold(p.reason, "Creating") {
+		return "Creating"
+	}
+	if strings.EqualFold(p.reason, "Degraded") {
+		// Degraded is honoured ONLY for a composition that was Ready before (docs/how-to/projected-health.md).
+		// Otherwise (a first install, never Ready) it is the chart's "not all up yet" before there was
+		// ever an up, which is Creating, with the chart's message.
+		if p.readyBefore {
+			return "Degraded"
+		}
 		return "Creating"
 	}
 	return "Unavailable"
@@ -797,22 +817,28 @@ func availableReason(unevaluated, total int) string {
 // A child that reads has (the object Reconcile confirmed this pass) is classified from it and not
 // GOTTEN; any child absent from reads is GOTTEN, never assumed healthy or absent.
 func (h *handler) childEvalOf(ctx context.Context, dyn dynamic.Interface, ref map[string]any, reads *childReads) childEval {
+	ev, _ := h.childEvalObj(ctx, dyn, ref, reads)
+	return ev
+}
+
+// childEvalObj is childEvalOf that also returns the child it read, nil when it read none.
+func (h *handler) childEvalObj(ctx context.Context, dyn dynamic.Interface, ref map[string]any, reads *childReads) (childEval, *unstructured.Unstructured) {
 	apiVersion := stringField(ref, "apiVersion")
 	resource := stringField(ref, "resource")
 	name := stringField(ref, "name")
 	namespace := stringField(ref, "namespace")
 	if apiVersion == "" || resource == "" || name == "" {
-		return is(childHealthy)
+		return is(childHealthy), nil
 	}
 	gv, err := schema.ParseGroupVersion(apiVersion)
 	if err != nil {
-		return is(childHealthy)
+		return is(childHealthy), nil
 	}
 	gvr := gv.WithResource(resource)
 
 	if obj := reads.lookup(gvr, namespace, name); obj != nil {
 		reads.countReused()
-		return classifyChildEval(gv.Group, obj, h.crds.OwnedByRestDefinition(gv.Group, resource))
+		return classifyChildEval(gv.Group, obj, h.crds.OwnedByRestDefinition(gv.Group, resource)), obj
 	}
 	reads.countGotten()
 
@@ -826,7 +852,7 @@ func (h *handler) childEvalOf(ctx context.Context, dyn dynamic.Interface, ref ma
 		if apierrors.IsNotFound(err) {
 			// Rolls up as converging (never terminal) but is distinguishable, because this is also
 			// what a stale status.managed looks like — see childAbsent (#261).
-			return is(childAbsent)
+			return is(childAbsent), nil
 		}
 		if apierrors.IsForbidden(err) {
 			// #318. Still rolls up without failing the parent — a missing grant must never regress
@@ -835,7 +861,7 @@ func (h *handler) childEvalOf(ctx context.Context, dyn dynamic.Interface, ref ma
 			// we generate, and therefore the one case an operator can act on.
 			xcontext.Logger(ctx).Debug("child health: READ REFUSED by RBAC; counted unreadable, not healthy",
 				"child", childID(ref), "error", err.Error())
-			return is(childUnreadable)
+			return is(childUnreadable), nil
 		}
 		// No REST mapping, or a transient failure: degrade to healthy, unchanged, so a missing CRD
 		// or an apiserver blip can never regress a working composition. Deliberately NOT folded
@@ -843,9 +869,9 @@ func (h *handler) childEvalOf(ctx context.Context, dyn dynamic.Interface, ref ma
 		// count mean "something went wrong reading this" rather than "RBAC refused us", which is
 		// the only reading that tells an operator what to fix.
 		xcontext.Logger(ctx).Debug("child health: unreadable, counting healthy", "child", childID(ref), "error", err.Error())
-		return is(childHealthy)
+		return is(childHealthy), nil
 	}
-	return classifyChildEval(gv.Group, obj, h.crds.OwnedByRestDefinition(gv.Group, resource))
+	return classifyChildEval(gv.Group, obj, h.crds.OwnedByRestDefinition(gv.Group, resource)), obj
 }
 
 // classifyChildEval maps a live child to a health state with conservative, per-class predicates.
@@ -1140,6 +1166,14 @@ func krateoEval(obj *unstructured.Unstructured) childEval {
 			return is(childConverging)
 		case stringField(cm, "status") == "True":
 			return is(childHealthy)
+		case stringField(cm, "status") == "False" && stringField(cm, "reason") == conditionreason.ReasonDegraded:
+			// A child composition of this controller that was Ready and whose chart projects
+			// ready: false, reason Degraded. CONVERGING, never failed: some of its parts are not ready and
+			// it usually clears as they recover. This is also what the default arm below answers, and the
+			// arm is explicit so that a change to the default cannot move it (TestDegraded_RollsUpAsConverging
+			// holds the control, an unmapped False reason, beside it). Unlike Unavailable it does not
+			// propagate a fault to the parent.
+			return is(childConverging)
 		case stringField(cm, "status") == "False" && stringField(cm, "reason") == "TerminalByDesign":
 			// #498 (Diego, 2026-11-14): the child DECLARES that resting at Ready=False is its
 			// healthy end state, so it is healthy here, and the stall deadline (when it ships) never
@@ -1596,6 +1630,9 @@ func workloadEval(obj *unstructured.Unstructured) childEval {
 	if ev, ok := pausedDeploymentEval(obj); ok {
 		return ev
 	}
+	if ev, ok := onDeleteDaemonSetEval(obj); ok {
+		return ev
+	}
 	res, err := kstatus.Compute(obj)
 	if err != nil || res == nil {
 		return is(childConverging)
@@ -1670,6 +1707,25 @@ func pausedDeploymentEval(obj *unstructured.Unstructured) (childEval, bool) {
 		return is(childHealthy), true
 	}
 	return is(childConverging), true
+}
+
+// onDeleteDaemonSetEval judges a DaemonSet whose updateStrategy is OnDelete the way kstatus judges a
+// StatefulSet with it (cli-utils core.go:88-93): the owner replaces pods by hand, so its rollout never
+// completes by itself and updatedNumberScheduled is not a readiness criterion (core-provider#498).
+// Healthy once the controller has observed the current generation and numberReady >= desired.
+// Everything else falls through to kstatus (ok=false).
+func onDeleteDaemonSetEval(obj *unstructured.Unstructured) (childEval, bool) {
+	if obj.GetKind() != "DaemonSet" || !onDeleteStrategy(obj) {
+		return childEval{}, false
+	}
+	if gen := obj.GetGeneration(); gen != 0 {
+		if og, found, _ := unstructured.NestedInt64(obj.Object, "status", "observedGeneration"); !found || og < gen {
+			return is(childConverging), true
+		}
+	}
+	desired, found, _ := unstructured.NestedInt64(obj.Object, "status", "desiredNumberScheduled")
+	ready, _, _ := unstructured.NestedInt64(obj.Object, "status", "numberReady")
+	return is(boolState(found && ready >= desired)), true
 }
 
 // staleProgressDeadline reports a Deployment whose ProgressDeadlineExceeded condition must not fail it

@@ -317,6 +317,10 @@ spec:
                   observedGeneration:
                     type: integer
                     format: int64
+              firstReadyTime:
+                type: string
+                format: date-time
+                description: 'When this composition was first Ready; written once.'
               writtenBy:
                 type: object
                 description: 'The binary that made the last status write (#669).'
@@ -327,6 +331,22 @@ spec:
                     type: string
                   commit:
                     type: string
+              childProgress:
+                type: array
+                description: 'The no-progress clock of each converging StatefulSet, DaemonSet and ReplicaSet child (#498).'
+                items:
+                  type: object
+                  properties:
+                    child:
+                      type: string
+                    fp:
+                      type: string
+                    best:
+                      type: integer
+                      format: int64
+                    progressedAt:
+                      type: string
+                      format: date-time
               installFailures:
                 type: object
                 description: 'The consecutive attempts of this composition''s first install that failed (#636). Removed once a revision is deployed.'

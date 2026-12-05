@@ -390,17 +390,25 @@ func (h *handler) setStatus(ctx context.Context, mg *unstructured.Unstructured, 
 		return fmt.Errorf("setting observedGeneration: %w", gerr)
 	}
 
+	var serr error
 	switch opts.conditionType {
 	case ConditionTypeReconcileGracefullyPaused:
-		return setGracefullyPausedCondition(mg, opts.force)
+		serr = setGracefullyPausedCondition(mg, opts.force)
 	case ConditionTypeAvailable:
-		return h.deriveReadyFromHealth(ctx, mg, opts)
+		serr = h.deriveReadyFromHealth(ctx, mg, opts)
 	case ConditionTypeCreating:
-		return setCreatingStatus(mg, opts.message, opts.force)
+		serr = setCreatingStatus(mg, opts.message, opts.force)
 	case ConditionTypeUnavailable:
-		return setUnavailableStatus(mg, opts.message, opts.force)
+		serr = setUnavailableStatus(mg, opts.message, opts.force)
+	default:
+		return fmt.Errorf("unknown condition type: %s", opts.conditionType)
 	}
-	return fmt.Errorf("unknown condition type: %s", opts.conditionType)
+	if serr != nil {
+		return serr
+	}
+	// In the same status write that stores Ready=True for the first time.
+	stampFirstReadyTime(mg)
+	return nil
 }
 
 // deriveReadyFromHealth stamps the Ready condition from managed-child health (krateo-core-provider#72,
@@ -415,6 +423,9 @@ func (h *handler) setStatus(ctx context.Context, mg *unstructured.Unstructured, 
 // (#96). It is fail-safe: if children cannot be read (client build fails, a child GET is Forbidden,
 // etc.) the rollup degrades to Available, so it can only surface positively-observed failures.
 func (h *handler) deriveReadyFromHealth(ctx context.Context, mg *unstructured.Unstructured, opts *statusManagerOpts) error {
+	// A composition that was Ready before this field existed has none: take it from the Ready=True stored
+	// at the start of this pass, before anything below rewrites Ready.
+	stampFirstReadyTime(mg)
 	// Default the rollup to healthy so a missing/unusable client never regresses a working
 	// composition (fail-safe toward Available).
 	//
@@ -482,6 +493,12 @@ func (h *handler) deriveReadyFromHealth(ctx context.Context, mg *unstructured.Un
 		}
 	}
 
+	if rollupRan && v.childProgressTracked {
+		if err := writeChildProgress(mg, v.childProgress); err != nil {
+			return fmt.Errorf("setting status.childProgress: %w", err)
+		}
+	}
+
 	if opts.absentChildren != nil {
 		*opts.absentChildren = v.absent
 	}
@@ -500,7 +517,14 @@ func (h *handler) deriveReadyFromHealth(ctx context.Context, mg *unstructured.Un
 	// readyMessageAvailable, not opts.message — same reason as the verdict above. This is the
 	// defaultMsg resolveReady falls back to for the Available arm, so a per-phase string here would
 	// reach the condition even with the verdict fixed.
-	return stampReady(mg, withUpdateWithheld(withInstallHooksNotRun(withHooksUnverified(resolveReady(readProjectedHealth(mg), readyMessageAvailable, v), mg), opts.installHooksNotRun), opts.updateWithheld), opts.force)
+	proj := readProjectedHealth(mg)
+	proj.readyBefore = hasFirstReadyTime(mg)
+	if err := stampReady(mg, withUpdateWithheld(withInstallHooksNotRun(withHooksUnverified(resolveReady(proj, readyMessageAvailable, v), mg), opts.installHooksNotRun), opts.updateWithheld), opts.force); err != nil {
+		return err
+	}
+	// In the same status write that stores Ready=True for the first time.
+	stampFirstReadyTime(mg)
+	return nil
 }
 
 // stampReady writes the Ready condition a readyOutcome calls for.
@@ -519,6 +543,9 @@ func stampReady(mg *unstructured.Unstructured, out readyOutcome, force bool) err
 		return setUnavailableStatus(mg, out.message, force)
 	case "Creating":
 		return setCreatingStatus(mg, out.message, force)
+	case "Degraded":
+		// A literal, as for the other arms, so stampready_exhaustive_test can walk it. Ready=False/Degraded: only reachable for a composition that was Ready before (notReadyReason).
+		return setReadyCondition(mg, conditionreason.Degraded, out.message, force)
 	case condition.ReasonZeroEvidence:
 		return setZeroEvidenceStatus(mg, out.message, force)
 	case ReasonChildrenForbidden:

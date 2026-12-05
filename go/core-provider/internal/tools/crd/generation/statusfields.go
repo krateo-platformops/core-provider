@@ -59,8 +59,11 @@ var reservedStatusFields = map[string]struct{}{
 	"unevaluatedChildren":     {},
 	// The projected fields a pass left stale (Diego, 2026-11-16). Reserved because the controller
 	// overwrites it on every projection; a blueprint mapping of the same name would be clobbered.
-	"unrefreshedFields":  {},
-	"conditions":         {},
+	"unrefreshedFields": {},
+	"conditions":        {},
+	// When the composition was first Ready, written once by the cdc and never overwritten; what a projected
+	// Degraded is checked against. Reserved so a statusDataTemplate cannot project over it.
+	"firstReadyTime":     {},
 	"observedGeneration": {},
 	// The resolved helm release name. Reserved as well as declared because a blueprint author
 	// would reasonably reach for `releaseName` as a forPath, and the controller overwrites it on
@@ -76,6 +79,9 @@ var reservedStatusFields = map[string]struct{}{
 	"installRecovery": {},
 	// #636: the consecutive failed attempts of a first install, which Ready's InstallFailing is read from.
 	"installFailures": {},
+	// core-provider#498: the no-progress clock of each converging StatefulSet/DaemonSet/ReplicaSet child.
+	// Reserved because the controller rewrites it on every rollup.
+	"childProgress": {},
 	// #669: the binary that made the last status write. Reserved because the controller rewrites it on
 	// every status write; a blueprint mapping of the same name would be overwritten.
 	"writtenBy": {},

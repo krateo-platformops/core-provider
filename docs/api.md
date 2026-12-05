@@ -287,6 +287,35 @@ composition CRD that predates it prunes it), means: read the table at `HEAD` and
 - `version` is written as the build carries it: release images are built with the bare git tag;
   it is never rewritten to look like one.
 
+### `status.childProgress`: the no-progress clock of a converging workload (#498)
+
+A StatefulSet, DaemonSet or ReplicaSet child that is not ready yet is bounded like a Deployment: one that
+makes **no progress** for longer than its deadline reads failed, so the composition is
+`Ready=False/Unavailable` and the message names the child with its counts, e.g.
+`managed children not healthy: statefulsets/ns/db (NoProgress: 1/3 ready, 1/3 updated, no change for 10m1s, deadline 10m0s)`.
+It is "no progress for N seconds", never "not finished within N": a large StatefulSet rolling slowly but
+steadily keeps changing and never fails. Kubernetes' own Deployment deadline is unchanged.
+
+`status.childProgress` is the clock, one entry per converging child: `child` (as `status.managed` names it),
+`fp` (a hash of the rollout's structure: generation, revisions, updated and current counts), `best` (the
+highest ready or available count seen under that `fp`) and `progressedAt` (when `fp` last changed or `best`
+last rose). A ready count that rises and falls under a crash loop is not progress; only a rise above `best` is.
+The entry goes when the child is ready, absent or no longer managed.
+
+- **The deadline** is 600s, the Deployment API's default, set per workload by the annotation
+  `krateo.io/progress-deadline-seconds` (a positive integer). Anything else is ignored with a log line naming
+  the child and the value; there is no value that disables the bound. The controller's default is
+  `COMPOSITION_CONTROLLER_WORKLOAD_PROGRESS_DEADLINE`.
+- **It fails at most one resync after the deadline** (the resync is 3m by default,
+  `COMPOSITION_CONTROLLER_RESYNC_INTERVAL`), because it is evaluated when the composition is observed.
+- **First sight never fails.** A child with no entry, after an upgrade, a restart, or a write the apiserver
+  pruned because the CRD did not declare the field yet, starts its clock then and reads converging.
+- **At most 64 entries.** A converging child past that has no clock: it stays converging, never failed.
+- **Exempt:** a StatefulSet or DaemonSet with `updateStrategy.type: OnDelete`, whose rollout does not progress
+  by itself. A DaemonSet with OnDelete is healthy once the controller has observed its generation and
+  `numberReady >= desiredNumberScheduled`, as kstatus judges an OnDelete StatefulSet.
+- A restart does not reset the clock: it is read from this field, never from memory.
+
 ### `status.chart`: who maintains the blueprint (#671)
 
 Every CompositionDefinition records its chart's own `Chart.yaml` maintainers and the chart version they
@@ -318,6 +347,50 @@ status:
   being deleted, leave `status.chart` as it was.
 - **Never a write of its own.** It is set on the object the pass writes anyway and only when it differs
   from what is stored: a pass that changes nothing else leaves `resourceVersion` unchanged.
+
+### `status.chartImages`: the images the chart renders (#534)
+
+The images a definition's chart runs, so a host can map a running pod's `containerStatuses.imageID` to
+the approved chart that renders that image (acmp's billing input):
+
+```yaml
+status:
+  chartImages:
+    chartDigest: sha256:...      # manifest digest of the OCI chart rendered; omitted for a non-OCI chart
+    renderedWith: defaults       # the chart's own default values only
+    images:                      # deduplicated by ref, sorted by ref
+    - ref: ghcr.io/org/app:1.2.3
+    - ref: ghcr.io/org/pinned@sha256:...
+      digest: sha256:...         # ONLY when the rendered ref itself is pinned; omitted otherwise
+```
+
+- **What is listed.** The `containers` and `initContainers` of every pod-bearing kind the render contains:
+  Deployment, StatefulSet, DaemonSet, ReplicaSet, Job, CronJob (its `jobTemplate`) and a bare Pod, items of
+  a `List` included, and **hooks included** (a hook's pod runs, so its image is an image the chart runs).
+  **`ephemeralContainers` are excluded**: they are added to a running pod by a person debugging it and a
+  chart never renders one. The kind is matched with its Kubernetes group, so a custom resource that is
+  called `Job` is not read.
+- **Defaults only.** A composition's own values can change an image, so a running pod may use an image
+  that is not listed. `ref` is exactly as rendered, not normalised; `digest` is set only when the ref
+  itself carries `@sha256:<64 hex>`, never inferred for a tag.
+- **`chartDigest` is the OCI manifest digest** of the chart as the registry returned it for the fetch the
+  render used. A chart fetched from a chart repository or a `.tgz` URL has no manifest digest, so the key is
+  **omitted**: such a chart cannot be indexed by digest, and a chart is approved for billing by its OCI
+  digest. When `spec.chart.digest` is set, `chartDigest` equals it (enforced where the chart is fetched).
+- **A fixed cap, never a truncation.** At most **256** distinct images (`ChartImagesMax`, a constant, not
+  configurable, and the CRD's `maxItems`). Real charts render well under 100; the cap bounds a runaway
+  chart and the status written on every definition (worst case about 150 KB, a tenth of etcd's object
+  limit). Over it, **nothing is recorded**: `status.chartImages` is absent (a list from an earlier chart
+  version is cleared, never kept) and `ChartImagesRecorded` is `False/TooManyImages` with a message naming
+  the count and the fixed cap of 256. A chart that does not render at its defaults, or that renders an
+  image reference over 512 bytes, is `Unknown/NotRendered`, and the field is likewise absent.
+  **Absent means unknown, never "no images"**: a chart that runs nothing has `images: []`.
+- **Read once.** It comes from the render that already produces `status.contents` (core-provider's own
+  offline render of the chart at its defaults, #599), memoised by the chart's files: no second fetch,
+  no second render. It is refreshed when the chart (url, version or digest) changes and writes nothing
+  while the chart is unchanged. chart-inspector is not involved: it renders per composition, with that
+  composition's values. It never affects Ready, and is not written for a definition being deleted.
+- The condition's rows are in [cd-ready-reasons.md](cd-ready-reasons.md) (`ChartImagesRecorded`).
 
 ### `status.schemaDefaults`: where the chart's schema and values.yaml defaults disagree (#686)
 
@@ -434,6 +507,24 @@ storage version; conversion is always `None`; instances get the
 `krateo.io/composition-version` label stamped by the chart-shipped
 `MutatingAdmissionPolicy`. Instances of these CRDs are Compositions, reconciled by
 the per-version CDC.
+
+### A composition's `status.firstReadyTime`: when it was first Ready
+
+| Field | Type | Meaning |
+|---|---|---|
+| `status.firstReadyTime` | RFC3339 date-time string | When the composition was **first Ready**. The composition-dynamic-controller writes it once, in the status write that stores `Ready=True` for the first time, and never clears or overwrites it. It is a reserved baseline key: a `statusDataTemplate` `forPath` of that name is rejected. |
+
+It is the controller's record of "was Ready before", which a projected `status.health` reason
+`Degraded` is checked against ([projected health](how-to/projected-health.md)): `Degraded` is honoured
+only when it is set, otherwise it reads `Creating`.
+
+- **On upgrade**, every composition whose stored `Ready` is `True` gets it on its first pass, taken
+  from that condition's `lastTransitionTime`.
+- A composition that is **not Ready** at the upgrade gets it only when it next becomes Ready. So
+  **absent means "not Ready since this release", not "never Ready"**; do not read an absent field as
+  proof that a composition never worked.
+- A composition that has been Ready and is not now keeps it, so it is the answer to "has this ever
+  been Ready", not to "is it Ready".
 
 ## HTTP surfaces
 

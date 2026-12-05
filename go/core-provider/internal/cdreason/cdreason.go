@@ -614,13 +614,13 @@ var (
 	ChartImagesRecordedOK = on(TypeChartImagesRecorded, "Recorded", metav1.ConditionTrue, WriterCoreProvider,
 		"status.chartImages lists every distinct image the chart renders at its default values, and the digest of the chart manifest it was read from when the chart comes from an OCI registry; recorded when the chart (url, version or digest) changes, not on every pass",
 		Clearance{Steady, "the healthy end state, until the chart changes"},
-		Doc{Since: Unreleased})
+		Doc{Since: Unreleased, DetailFields: []string{"status.chartImages"}})
 	ChartImagesTooMany = on(TypeChartImagesRecorded, "TooManyImages", metav1.ConditionFalse, WriterCoreProvider,
-		"the chart renders more distinct images at its default values than the cap (256) allows; status.chartImages is absent, never a truncated list, and the message names the count and the cap",
+		"the chart renders more distinct images at its default values than the fixed cap (256, a constant) allows; NOTHING is recorded: status.chartImages is absent (a list from an earlier chart version is cleared), never a truncated list, and the message names the count and the cap",
 		Clearance{Indefinite, "until the chart renders no more than 256 distinct images"},
 		Doc{Since: Unreleased, Action: "The chart renders more distinct images than core-provider records, so none are recorded. Reduce the chart's images, or split the chart.", Actors: []Actor{ActorMaintainers}})
 	ChartImagesNotRendered = on(TypeChartImagesRecorded, "NotRendered", metav1.ConditionUnknown, WriterCoreProvider,
-		"the chart does not render at its default values (a value it requires, a values.schema.json the defaults violate, a missing dependency) or an image reference in it cannot be recorded; status.chartImages is absent, and the message says why",
+		"the chart does not render at its default values (a value it requires, a values.schema.json the defaults violate, a missing dependency) or an image reference in it cannot be recorded; NOTHING is recorded: status.chartImages is absent (a list from an earlier chart version is cleared), and the message says why",
 		Clearance{Indefinite, "until the chart renders at its default values"},
 		Doc{Since: Unreleased, Action: "Make the chart render at its default values, as the message says; until then its images are not recorded.", Actors: []Actor{ActorMaintainers}})
 

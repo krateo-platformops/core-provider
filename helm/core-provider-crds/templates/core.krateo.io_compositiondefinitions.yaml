@@ -683,6 +683,62 @@ spec:
                 - consecutiveFailures
                 - firstFailureAt
                 type: object
+              chartImages:
+                description: |-
+                  ChartImages is the container images the chart renders at its DEFAULT values: the input to a
+                  host-side map from a running pod's containerStatuses.imageID to the approved chart that renders
+                  that image. Written from the same render as Contents, never from a second fetch, and only when
+                  the chart (url, version or digest) changes: an unchanged chart writes no status change. It never
+                  affects Ready; the ChartImagesRecorded condition says whether it is recorded. ABSENT: not recorded
+                  (the condition says why: the chart renders more than ChartImagesMax distinct images, or does not
+                  render at its defaults), or this core-provider is older than the field. A reader treats absent as
+                  "unknown", never as "no images".
+                properties:
+                  chartDigest:
+                    description: |-
+                      ChartDigest is the manifest digest (sha256:...) of the OCI chart the images were rendered from,
+                      as the registry returned it for the fetch the render used. OMITTED for a chart that is not
+                      fetched from an OCI registry (a chart repository or a .tgz URL has no manifest digest): such a
+                      chart cannot be indexed by digest, and approval of a chart for billing is by OCI digest.
+                    pattern: ^sha256:[a-f0-9]{64}$
+                    type: string
+                  images:
+                    description: |-
+                      Images is the distinct image references the render contains, as rendered, deduplicated by
+                      reference and sorted by reference (byte order), so an unchanged chart yields an identical list.
+                      At most ChartImagesMax entries; over it nothing is recorded (see ChartImagesMax).
+                    items:
+                      description: ChartImage is one image the chart renders.
+                      properties:
+                        digest:
+                          description: |-
+                            Digest is the sha256 digest the reference itself pins (the part after "@"). OMITTED when the
+                            rendered reference is not pinned: a tag names no content, so no digest is inferred for it.
+                          pattern: ^sha256:[a-f0-9]{64}$
+                          type: string
+                        ref:
+                          description: |-
+                            Ref is the image reference exactly as the chart renders it (registry/name:tag, registry/name@digest
+                            or registry/name:tag@digest), not normalised.
+                          maxLength: 512
+                          minLength: 1
+                          type: string
+                      required:
+                      - ref
+                      type: object
+                    maxItems: 256
+                    type: array
+                    x-kubernetes-list-type: atomic
+                  renderedWith:
+                    description: 'RenderedWith is always "defaults": the chart''s
+                      own default values, no composition''s.'
+                    enum:
+                    - defaults
+                    type: string
+                required:
+                - images
+                - renderedWith
+                type: object
               conditions:
                 description: Conditions of the resource.
                 items:

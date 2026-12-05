@@ -1096,10 +1096,11 @@ func (e *external) Observe(ctx context.Context, mg resource.Managed) (obs reconc
 	// Every chart-read failure below answers from status instead of returning bare, so an
 	// unresolved create handshake can still be resolved by the runtime (#235). See
 	// observeWithoutChart.
-	pkgInfo, dir, err := chart.ChartInfoFromSpec(ctx, e.mgmtDynamic, cr.Spec.Chart, cr.Namespace)
+	fetched, err := chart.ChartFromSpec(ctx, e.mgmtDynamic, cr.Spec.Chart, cr.Namespace)
 	if err != nil {
 		return e.observeWithoutChart(ctx, cr, fmt.Errorf("getting chart info: %w", err), log)
 	}
+	pkgInfo, dir := fetched.FS, fetched.RootDir
 
 	pkg, err := chartfs.ForSpec(ctx, e.mgmtDynamic, cr.Spec.Chart, cr.Namespace)
 	if err != nil {
@@ -1119,7 +1120,12 @@ func (e *external) Observe(ctx context.Context, mg resource.Managed) (obs reconc
 	// chart returns above and leaves them as they were. Never for a definition being deleted, and
 	// never a factor in Ready.
 	if !deleted {
-		recordChartContents(cr, chart.Contents(pkgInfo, dir))
+		// #534: the images the same render runs, with the manifest digest of the fetch it came from.
+		// One render serves both (it is memoised by the chart's files), so there is no second fetch
+		// and no second render, and nothing is written when the chart is unchanged.
+		rendered := chart.Render(pkgInfo, dir)
+		recordChartContents(cr, rendered.Contents)
+		recordChartImages(cr, rendered.Images, fetched.ManifestDigest)
 		// #671: the chart's own maintainers and version, from the same chart. A Chart.yaml that cannot
 		// be read leaves status.chart as it was; it is never a reason to fail the pass.
 		if info, err := chart.Info(pkgInfo, dir); err != nil {

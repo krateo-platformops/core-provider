@@ -259,6 +259,8 @@ While an install keeps failing it is retried at the controller's error backoff, 
 
 A first render the chart or the values refuse, or RBAC the API server refuses, is a verdict: `Ready=False/Unavailable` with the error, as on an installed composition (#646). Any other failure before the install starts (a kind not served yet, a chart-inspector that fails or does not answer, RBAC that could not be applied for another reason) reads `False/Creating`, with the error, and keeps `False/InstallFailing` if installs had already failed that often. `ChartRenderable` and `RBACComplete` say which it is. None of them is a failed install: nothing is counted.
 
+A StatefulSet, DaemonSet or ReplicaSet in your chart that stops making progress (a pod that crash-loops, an image that cannot be pulled) turns the composition `Ready=False/Unavailable`, naming the workload and its counts, once it has made no progress for 10 minutes; a Deployment already does through its own `progressDeadlineSeconds`. A rollout that keeps moving never fails, however long it takes. To change the 10 minutes for one workload, annotate it `krateo.io/progress-deadline-seconds: "1800"` (a positive integer; anything else is ignored). A workload with `updateStrategy.type: OnDelete` is exempt. The clock is `status.childProgress` ([api](api.md)).
+
 ### When it applies
 
 Only to a release that is **proven** never to have been deployed, and that **this controller installed**:

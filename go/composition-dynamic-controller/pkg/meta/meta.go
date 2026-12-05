@@ -56,6 +56,11 @@ const (
 	// hooks. For a child the hooks still need, such as an ExternalSecret whose target Secret a
 	// pre-delete Job reads. Any other value is ignored.
 	AnnotationKeyTeardown = "krateo.io/teardown"
+	// AnnotationKeyProgressDeadlineSeconds on a managed StatefulSet, DaemonSet or ReplicaSet sets how long
+	// its rollout may make NO progress before the composition reads it as failed (core-provider#498),
+	// mirroring a Deployment's spec.progressDeadlineSeconds. A positive integer; anything else is ignored
+	// and the default (600s) applies. It has no effect on a Deployment, which has its own field.
+	AnnotationKeyProgressDeadlineSeconds = "krateo.io/progress-deadline-seconds"
 	// AnnotationKeyHooksUnverified on a composition says the hooks of an interrupted or failed helm
 	// operation may not have run (core-provider#563): a release stuck pending with no deployed revision
 	// before it (a first install, rev 1) was rolled back to itself, which clears the lock and keeps what

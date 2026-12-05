@@ -806,6 +806,17 @@ type CompositionDefinitionStatus struct {
 	// +optional
 	Contents *ChartContents `json:"contents,omitempty"`
 
+	// ChartImages is the container images the chart renders at its DEFAULT values: the input to a
+	// host-side map from a running pod's containerStatuses.imageID to the approved chart that renders
+	// that image. Written from the same render as Contents, never from a second fetch, and only when
+	// the chart (url, version or digest) changes: an unchanged chart writes no status change. It never
+	// affects Ready; the ChartImagesRecorded condition says whether it is recorded. ABSENT: not recorded
+	// (the condition says why: the chart renders more than ChartImagesMax distinct images, or does not
+	// render at its defaults), or this core-provider is older than the field. A reader treats absent as
+	// "unknown", never as "no images".
+	// +optional
+	ChartImages *ChartImages `json:"chartImages,omitempty"`
+
 	// Chart is what core-provider read from the chart's own Chart.yaml when it read the chart for
 	// Contents (core-provider#671): who maintains the blueprint, and the chart version that was read.
 	// Written on the same pass and from the same loaded chart as Contents, never from a second fetch
@@ -1141,6 +1152,70 @@ type ChartContentsKind struct {
 	Kind string `json:"kind"`
 	// +kubebuilder:validation:Minimum=1
 	Count int `json:"count"`
+}
+
+// ChartImagesMax bounds ChartImages.Images, the CRD MaxItems below, and is the number the
+// ChartImagesRecorded=False/TooManyImages message names. It is a FIXED cap: a constant, not
+// configurable. Over it the list is REFUSED, never truncated, and NOTHING is recorded (a list from an
+// earlier chart version is cleared, never kept): a truncated list would be read as complete and an
+// image left out of it would be billed as unapproved.
+//
+// 256 because the largest charts that Krateo ships or umbrella-wraps render well under 100 distinct
+// images, so the cap is a bound on a runaway chart (a template that emits one image per generated
+// item), not one a real chart meets; and because it bounds the status written on every definition: at
+// the field's length limits (ref 512 bytes, digest 71) the list is at most about 150 KB, a tenth of
+// etcd's 1.5 MiB object limit, and a typical chart's few dozen refs are a few KB.
+const ChartImagesMax = 256
+
+// ChartImageRefMaxLength bounds ChartImage.Ref in bytes. A valid image reference is at most 255 bytes of
+// name (domain included), a 128-byte tag and a 71-byte digest, 456 with the separators; 512 leaves room
+// and is the CRD MaxLength. A longer reference is not a reference: the render is then NotRendered.
+const ChartImageRefMaxLength = 512
+
+// ChartImages is the images a definition's chart renders at its default values.
+//
+// Rendered with the chart's own default values only (RenderedWith is always "defaults"): a composition's
+// values can change an image, which is why a running pod may use an image not listed here.
+//
+// Included: the containers and the initContainers of every pod-bearing kind in the render, that is
+// Deployment, StatefulSet, DaemonSet, ReplicaSet, Job, CronJob (its jobTemplate) and a bare Pod, hooks
+// among them (a hook's pod runs, so its image is an image the chart runs). NOT included:
+// ephemeralContainers, which are added to a running pod by a person debugging it and are never
+// rendered by a chart.
+type ChartImages struct {
+	// ChartDigest is the manifest digest (sha256:...) of the OCI chart the images were rendered from,
+	// as the registry returned it for the fetch the render used. OMITTED for a chart that is not
+	// fetched from an OCI registry (a chart repository or a .tgz URL has no manifest digest): such a
+	// chart cannot be indexed by digest, and approval of a chart for billing is by OCI digest.
+	// +optional
+	// +kubebuilder:validation:Pattern=`^sha256:[a-f0-9]{64}$`
+	ChartDigest string `json:"chartDigest,omitempty"`
+
+	// RenderedWith is always "defaults": the chart's own default values, no composition's.
+	// +kubebuilder:validation:Enum=defaults
+	RenderedWith string `json:"renderedWith"`
+
+	// Images is the distinct image references the render contains, as rendered, deduplicated by
+	// reference and sorted by reference (byte order), so an unchanged chart yields an identical list.
+	// At most ChartImagesMax entries; over it nothing is recorded (see ChartImagesMax).
+	// +kubebuilder:validation:MaxItems=256
+	// +listType=atomic
+	Images []ChartImage `json:"images"`
+}
+
+// ChartImage is one image the chart renders.
+type ChartImage struct {
+	// Ref is the image reference exactly as the chart renders it (registry/name:tag, registry/name@digest
+	// or registry/name:tag@digest), not normalised.
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=512
+	Ref string `json:"ref"`
+
+	// Digest is the sha256 digest the reference itself pins (the part after "@"). OMITTED when the
+	// rendered reference is not pinned: a tag names no content, so no digest is inferred for it.
+	// +optional
+	// +kubebuilder:validation:Pattern=`^sha256:[a-f0-9]{64}$`
+	Digest string `json:"digest,omitempty"`
 }
 
 // SchemaDefaultKind says how one default of a chart's values.schema.json relates to its values.yaml.

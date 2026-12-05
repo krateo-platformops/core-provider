@@ -53,6 +53,11 @@
       "description": "Digest of the helm release that status.managed was decoded FROM, stamped by the phases that record the inventory (#273). Observe compares it against the current release's digest to answer whether the recorded set is still the inventory of what is rendered \u2014 status.digest tracks the CURRENT release because Observe rewrites it every reconcile, while status.managed tracks whatever Create/Update last decoded, and nothing else ties the two together. MUST BE DECLARED HERE: a structural CRD schema prunes fields it does not declare, and while this was missing the cdc wrote it on every reconcile, the apiserver stripped it, and the absent-stamp branch reported drift forever \u2014 502 drift reports across 30 of 30 inventoried compositions in 20 minutes on a fresh cluster (#293). Same failure as observedGeneration below.",
       "default": ""
     },
+    "firstReadyTime": {
+      "type": "string",
+      "format": "date-time",
+      "description": "When this composition was first Ready. The cdc writes it once, in the status write that stores Ready=True for the first time, and never clears or overwrites it. It is the record of 'was Ready before' that a projected status.health reason Degraded needs. A composition that was Ready before this field existed gets it on its first pass, from the Ready condition's lastTransitionTime; one that was not Ready at the upgrade gets it only when it next becomes Ready, so absent means 'not Ready since this release', not 'never Ready'."
+    },
     "observedGeneration": {
       "type": "integer",
       "description": "The .metadata.generation this status was produced from. The cdc writes it on every successful reconcile (unstructured-runtime SetObservedGeneration), but a structural CRD schema PRUNES fields it does not declare \u2014 so while this was missing, the write was silently stripped by the apiserver on every reconcile and the field read as permanently absent. Anything using it as a health signal therefore saw a false stall forever."
@@ -132,6 +137,19 @@
         "startedByProcess": {
           "type": "string",
           "description": "The process that started the operation, distinct across container restarts in the same pod: a record naming this pod but another process belongs to a process that is gone (the container restarted), so its pending release is orphaned."
+        }
+      }
+    },
+    "childProgress": {
+      "type": "array",
+      "description": "The no-progress clock of each StatefulSet, DaemonSet and ReplicaSet child that is not ready yet, written by the composition controller (core-provider#498). One entry per converging child, at most 64 (a child past the cap has no clock and stays converging, never failed). child names it as status.managed does; fp is a hash of the rollout's structure (revisions, generation, updated and current counts); best is the highest ready or available count seen under that fp; progressedAt is when fp last changed or best last rose. A workload whose progressedAt is older than its deadline (krateo.io/progress-deadline-seconds on the workload, else 600s) reads failed, so Ready is False/Unavailable. An entry that is missing reads as first sight: the clock starts then, and the child stays converging.",
+      "items": {
+        "type": "object",
+        "properties": {
+          "child": {"type": "string"},
+          "fp": {"type": "string"},
+          "best": {"type": "integer", "format": "int64"},
+          "progressedAt": {"type": "string", "format": "date-time"}
         }
       }
     },
