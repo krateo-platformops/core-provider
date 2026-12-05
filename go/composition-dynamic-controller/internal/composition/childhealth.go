@@ -1246,6 +1246,21 @@ func krateoEval(obj *unstructured.Unstructured) childEval {
 			return is(childHealthy)
 		case stringField(cm, "reason") == "Unavailable":
 			return is(childFailed)
+		case stringField(cm, "status") == "False" && stringField(cm, "reason") == "BlockedUntilSpecChange":
+			// Written by any Krateo provider, through plumbing's shared reason
+			// conditions.ReasonBlockedUntilSpecChange (added in plumbing v1.125.0; this module pins
+			// v1.124.0, so the LITERAL is used until the plumbing bump lands). The first adopter is
+			// oasgen-provider's RestDefinition render failure, a template that cannot render
+			// (oasgen#1113/#1131), which moves from Ready=False/Unavailable to this reason. Plumbing's
+			// conditions/terminal.go lists it as terminal when False. FAILED, because only a changed
+			// spec clears it: retrying will not help, and without this arm the rename would fall to the
+			// converging default and hold the parent at Creating for ever. A composition renders
+			// RestDefinitions, so this rollup reads them.
+			//
+			// Status scope: ONLY False. True and Unknown carrying this reason stay on their existing
+			// paths (this arm does not claim them). The Unavailable step-2 PR replaces these literals
+			// with plumbing's tables.
+			return is(childFailed)
 		case stringField(cm, "status") == "False" && (stringField(cm, "reason") == "SchemaDefaultContradiction" ||
 			stringField(cm, "reason") == "RemoteChartUnreachable" || stringField(cm, "reason") == "ValuesSchemaMissing" ||
 			stringField(cm, "reason") == "DerivedNameTooLong" || stringField(cm, "reason") == "TeardownAwaitingDecision" ||

@@ -207,7 +207,7 @@
         "kind": "indefinite",
         "detail": "as long as the chart projects it; it clears when the chart projects ready or withdraws the projection (an empty object), and the rollup decides again"
       },
-      "sinceVersion": "unreleased",
+      "sinceVersion": "2.13.161",
       "action": "Wait: the chart reports some of its parts not ready; its message names which. It usually clears as they recover.",
       "detailFields": [],
       "cases": [
@@ -218,7 +218,7 @@
             "kind": "indefinite",
             "detail": "as long as the chart projects it; it clears when the chart projects ready or withdraws the projection (an empty object), and the rollup decides again"
           },
-          "sinceVersion": "unreleased",
+          "sinceVersion": "2.13.161",
           "action": "Wait: the chart reports some of its parts not ready; its message names which. It usually clears as they recover.",
           "detailFields": []
         }
@@ -437,7 +437,7 @@
         "kind": "indefinite",
         "detail": "until core-provider records the grant (Ready is then stamped again from the children)"
       },
-      "sinceVersion": "unreleased",
+      "sinceVersion": "2.13.161",
       "action": "Read why core-provider's RBAC grant is not in place: the composition's RBAC status says. The running release is untouched.",
       "actors": [
         "admin"
@@ -451,7 +451,7 @@
             "kind": "indefinite",
             "detail": "until core-provider records the grant (Ready is then stamped again from the children)"
           },
-          "sinceVersion": "unreleased",
+          "sinceVersion": "2.13.161",
           "action": "Read why core-provider's RBAC grant is not in place: the composition's RBAC status says. The running release is untouched.",
           "actors": [
             "admin"
@@ -1488,7 +1488,7 @@
         "kind": "indefinite",
         "detail": "until a matching grant is in place, when it becomes Renderable; a False already stored is kept"
       },
-      "sinceVersion": "unreleased",
+      "sinceVersion": "2.13.161",
       "action": "The composition's RBAC status says why the grant is not in place. Nothing to fix in the chart unless the message says the grant was refused for the chart's RBAC.",
       "actors": [
         "admin"
@@ -1502,7 +1502,7 @@
             "kind": "indefinite",
             "detail": "until a matching grant is in place, when it becomes Renderable; a False already stored is kept"
           },
-          "sinceVersion": "unreleased",
+          "sinceVersion": "2.13.161",
           "action": "The composition's RBAC status says why the grant is not in place. Nothing to fix in the chart unless the message says the grant was refused for the chart's RBAC.",
           "actors": [
             "admin"
@@ -1647,7 +1647,7 @@
         "kind": "next pass",
         "detail": "rechecked every few seconds; clears when core-provider records the grant, or becomes GrantorUnavailable after two minutes without a live granter"
       },
-      "sinceVersion": "unreleased",
+      "sinceVersion": "2.13.161",
       "action": "Usually nothing: it is transient and clears once core-provider has granted the access. If it lasts past 2 minutes, an admin checks that the core-provider pod is running and reads its logs.",
       "actors": [
         "admin"
@@ -1661,7 +1661,7 @@
             "kind": "next pass",
             "detail": "rechecked every few seconds; clears when core-provider records the grant, or becomes GrantorUnavailable after two minutes without a live granter"
           },
-          "sinceVersion": "unreleased",
+          "sinceVersion": "2.13.161",
           "action": "Usually nothing: it is transient and clears once core-provider has granted the access. If it lasts past 2 minutes, an admin checks that the core-provider pod is running and reads its logs.",
           "actors": [
             "admin"
@@ -1682,7 +1682,7 @@
         "kind": "indefinite",
         "detail": "until the values or the chart change, or an admin approves the rule as an exception"
       },
-      "sinceVersion": "unreleased",
+      "sinceVersion": "2.13.161",
       "action": "The chart asks for permissions outside core-provider's policy. Change the values or the chart; or, if the permission is needed, an admin decides whether to approve it by adding it to cdcRBACPolicy.exceptions in core-provider's values (an approval decision, not a routine fix).",
       "actors": [
         "you",
@@ -1698,7 +1698,7 @@
             "kind": "indefinite",
             "detail": "until the values or the chart change, or an admin approves the rule as an exception"
           },
-          "sinceVersion": "unreleased",
+          "sinceVersion": "2.13.161",
           "action": "The chart asks for permissions outside core-provider's policy. Change the values or the chart; or, if the permission is needed, an admin decides whether to approve it by adding it to cdcRBACPolicy.exceptions in core-provider's values (an approval decision, not a routine fix).",
           "actors": [
             "you",
@@ -1721,7 +1721,7 @@
         "kind": "indefinite",
         "detail": "until core-provider's granter is running again and records the grant"
       },
-      "sinceVersion": "unreleased",
+      "sinceVersion": "2.13.161",
       "action": "An admin checks core-provider's pod and reads its logs; grants already in place keep working meanwhile.",
       "actors": [
         "admin"
@@ -1735,7 +1735,7 @@
             "kind": "indefinite",
             "detail": "until core-provider's granter is running again and records the grant"
           },
-          "sinceVersion": "unreleased",
+          "sinceVersion": "2.13.161",
           "action": "An admin checks core-provider's pod and reads its logs; grants already in place keep working meanwhile.",
           "actors": [
             "admin"

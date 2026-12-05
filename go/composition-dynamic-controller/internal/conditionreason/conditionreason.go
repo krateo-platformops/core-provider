@@ -352,7 +352,7 @@ var (
 	Degraded = ready(ReasonDegraded, metav1.ConditionFalse, WriterCDC,
 		"stampReady: the chart projects status.health {ready: false, reason: Degraded} (case-insensitive) and the composition was Ready before, which the cdc enforces: honoured only when status.firstReadyTime is set (the cdc writes it once, with the first Ready=True, and never clears it; a composition not Ready at the upgrade to the release that adds it gets it when it next becomes Ready); a composition without it gets Creating with the chart's message instead; a child the rollup observed as failed still wins, as Unavailable; the message is the chart's",
 		Clearance{Indefinite, "as long as the chart projects it; it clears when the chart projects ready or withdraws the projection (an empty object), and the rollup decides again"},
-		Doc{Since: "unreleased", Action: "Wait: the chart reports some of its parts not ready; its message names which. It usually clears as they recover."})
+		Doc{Since: "2.13.161", Action: "Wait: the chart reports some of its parts not ready; its message names which. It usually clears as they recover."})
 	HelmOperationInProgress = ready(ReasonHelmOperationInProgress, metav1.ConditionFalse, WriterCDC,
 		"recordHelmOperation, before an install or uninstall (#410); the message names the start time and the per-hook bound", Clearance{Timer, "until the install or uninstall returns; each hook and each wait must finish within {helmOperationTimeout}, and the message carries the start time"},
 		Doc{Since: "2.13.81", Action: "Wait: it clears when the install or uninstall returns.", DetailFields: []string{"status.helmOperation.phase", "status.helmOperation.startedAt", "status.helmOperation.startedBy"}})
@@ -376,7 +376,7 @@ var (
 	GrantNotSettled = ready(ReasonGrantNotSettled, metav1.ConditionUnknown, WriterCDC,
 		"Observe, with COMPOSITION_CONTROLLER_RBAC_GRANT=wait: the composition was Ready, core-provider's RBAC grant has been pending or its granter away for longer than the 5-minute grace, and the running release is left as it is (message: the grant state and since when)",
 		Clearance{Indefinite, "until core-provider records the grant (Ready is then stamped again from the children)"},
-		Doc{Since: Unreleased, Action: "Read why core-provider's RBAC grant is not in place: the composition's RBAC status says. The running release is untouched.", Actors: []Actor{ActorAdmin}})
+		Doc{Since: "2.13.161", Action: "Read why core-provider's RBAC grant is not in place: the composition's RBAC status says. The running release is untouched.", Actors: []Actor{ActorAdmin}})
 	ChildrenForbidden = ready(ReasonChildrenForbidden, metav1.ConditionUnknown, WriterCDC,
 		"stampReady: no child could be assessed, and at least one read was refused by RBAC (#318)", Clearance{Indefinite, "until the controller may read its children (an RBAC change)"},
 		Doc{Since: "2.13.61", Action: "An admin lets the composition's controller read its resources.", Actors: []Actor{ActorAdmin}, DetailFields: []string{"status.managedChildrenCount", "status.unreadableChildrenCount"}})
@@ -579,22 +579,22 @@ var (
 	RBACGrantPending = on(TypeRBACComplete, ReasonRBACGrantPending, metav1.ConditionUnknown, WriterCDC,
 		"core-provider has not yet granted the RBAC the chart needs, so no release is installed or upgraded until it does (message: what is awaited, and for how long; the reason is the contract, the message wording is not stable and must not be matched on)",
 		Clearance{NextPass, "rechecked every few seconds; clears when core-provider records the grant, or becomes GrantorUnavailable after two minutes without a live granter"},
-		Doc{Since: Unreleased, Action: "Usually nothing: it is transient and clears once core-provider has granted the access. If it lasts past 2 minutes, an admin checks that the core-provider pod is running and reads its logs.", Actors: []Actor{ActorAdmin}})
+		Doc{Since: "2.13.161", Action: "Usually nothing: it is transient and clears once core-provider has granted the access. If it lasts past 2 minutes, an admin checks that the core-provider pod is running and reads its logs.", Actors: []Actor{ActorAdmin}})
 	RBACGrantRefused = on(TypeRBACComplete, ReasonRBACGrantRefused, metav1.ConditionFalse, WriterCDC,
 		"core-provider refused to grant the RBAC the chart needs (message: why: a chart or values it will not render, a kind it does not serve, or a rule wider than policy allows; the message names the refused rules and the chart or release, but the reason is the contract: the message wording and layout are not stable and must not be matched on)",
 		Clearance{Indefinite, "until the values or the chart change, or an admin approves the rule as an exception"},
-		Doc{Since: Unreleased, Action: "The chart asks for permissions outside core-provider's policy. Change the values or the chart; or, if the permission is needed, an admin decides whether to approve it by adding it to cdcRBACPolicy.exceptions in core-provider's values (an approval decision, not a routine fix).", Actors: []Actor{ActorYou, ActorMaintainers, ActorAdmin}})
+		Doc{Since: "2.13.161", Action: "The chart asks for permissions outside core-provider's policy. Change the values or the chart; or, if the permission is needed, an admin decides whether to approve it by adding it to cdcRBACPolicy.exceptions in core-provider's values (an approval decision, not a routine fix).", Actors: []Actor{ActorYou, ActorMaintainers, ActorAdmin}})
 	RBACGrantorUnavailable = on(TypeRBACComplete, ReasonRBACGrantorUnavailable, metav1.ConditionUnknown, WriterCDC,
 		"core-provider's RBAC granter is not running or not answering: its heartbeat is stale, or the grant stayed pending past two minutes (message: how stale; the reason is the contract, the message wording is not stable and must not be matched on); grants already in place keep working",
 		Clearance{Indefinite, "until core-provider's granter is running again and records the grant"},
-		Doc{Since: Unreleased, Action: "An admin checks core-provider's pod and reads its logs; grants already in place keep working meanwhile.", Actors: []Actor{ActorAdmin}})
+		Doc{Since: "2.13.161", Action: "An admin checks core-provider's pod and reads its logs; grants already in place keep working meanwhile.", Actors: []Actor{ActorAdmin}})
 	// ChartGrantNotSettled: with COMPOSITION_CONTROLLER_RBAC_GRANT=wait the chart is rendered by core-provider's
 	// granter, not by this controller, so a ChartRenderable stored earlier is not re-confirmed while the grant
 	// is pending, refused or the granter is away. A False (a finding about the chart) is kept.
 	ChartGrantNotSettled = on(TypeChartRenderable, ReasonGrantNotSettled, metav1.ConditionUnknown, WriterCDC,
 		"the chart's render is core-provider's granter's to do (COMPOSITION_CONTROLLER_RBAC_GRANT=wait) and no matching grant exists, so this controller cannot say whether the chart renders (message: the grant state, and for a refusal the grantor's message; the reason is the contract, the message wording is not stable and must not be matched on)",
 		Clearance{Indefinite, "until a matching grant is in place, when it becomes Renderable; a False already stored is kept"},
-		Doc{Since: Unreleased, Action: "The composition's RBAC status says why the grant is not in place. Nothing to fix in the chart unless the message says the grant was refused for the chart's RBAC.", Actors: []Actor{ActorAdmin}})
+		Doc{Since: "2.13.161", Action: "The composition's RBAC status says why the grant is not in place. Nothing to fix in the chart unless the message says the grant was refused for the chart's RBAC.", Actors: []Actor{ActorAdmin}})
 )
 
 // ApiResolved, written by the cdc when the CompositionDefinition has an apiRef (apiresolved.go).
