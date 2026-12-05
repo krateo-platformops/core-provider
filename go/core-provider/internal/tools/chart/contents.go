@@ -44,24 +44,46 @@ var contentsKubeVersion = chartutil.KubeVersion{Version: "v1.36.0", Major: "1", 
 // digest of every file under dir, so a chart is rendered once, not on every reconcile, and a changed
 // file is never served a stale result.
 func Contents(fsys fs.FS, dir string) v1alpha1.ChartContents {
-	files, key, err := chartFiles(fsys, dir)
-	if err != nil {
-		return v1alpha1.ChartContents{Values: ContentsValues, Unknown: fmt.Sprintf("the chart's files cannot be read: %v", err)}
-	}
-	if c, ok := contentsCache.get(key); ok {
-		return copyContents(c)
-	}
-	c := renderContents(files)
-	contentsCache.put(key, c)
-	return copyContents(c)
+	return Render(fsys, dir).Contents
 }
 
-// copyContents keeps the memoised value from being mutated through a caller's copy.
-func copyContents(c v1alpha1.ChartContents) v1alpha1.ChartContents {
-	if c.Kinds != nil {
-		c.Kinds = append([]v1alpha1.ChartContentsKind(nil), c.Kinds...)
+// Rendered is what one offline render of a chart yields: the kinds it creates (status.contents) and
+// the images its pods run (status.chartImages, core-provider#534). Both come from the same render of
+// the same files, memoised together, so the images are never read from a second fetch or a second
+// render, and a chart is rendered once, not on every reconcile.
+type Rendered struct {
+	Contents v1alpha1.ChartContents
+	Images   ImagesResult
+}
+
+// Render is the render Contents describes, with the images of the same render. It never fails: see
+// Contents.
+func Render(fsys fs.FS, dir string) Rendered {
+	files, key, err := chartFiles(fsys, dir)
+	if err != nil {
+		msg := fmt.Sprintf("the chart's files cannot be read: %v", err)
+		return Rendered{
+			Contents: v1alpha1.ChartContents{Values: ContentsValues, Unknown: msg},
+			Images:   ImagesResult{Unknown: capUnknown(msg)},
+		}
 	}
-	return c
+	if r, ok := contentsCache.get(key); ok {
+		return copyRendered(r)
+	}
+	r := renderChart(files)
+	contentsCache.put(key, r)
+	return copyRendered(r)
+}
+
+// copyRendered keeps the memoised value from being mutated through a caller's copy.
+func copyRendered(r Rendered) Rendered {
+	if r.Contents.Kinds != nil {
+		r.Contents.Kinds = append([]v1alpha1.ChartContentsKind(nil), r.Contents.Kinds...)
+	}
+	if r.Images.Images != nil {
+		r.Images.Images = append([]v1alpha1.ChartImage(nil), r.Images.Images...)
+	}
+	return r
 }
 
 // chartFiles reads every regular file under dir, with paths relative to dir, and their digest.
@@ -87,7 +109,7 @@ func chartFiles(fsys fs.FS, dir string) ([]*loader.BufferedFile, string, error) 
 	}
 	sort.Slice(files, func(i, j int) bool { return files[i].Name < files[j].Name })
 	h := sha256.New()
-	fmt.Fprintf(h, "max=%d kube=%s\n", v1alpha1.ChartContentsMaxKinds, contentsKubeVersion.Version)
+	fmt.Fprintf(h, "max=%d images=%d kube=%s\n", v1alpha1.ChartContentsMaxKinds, v1alpha1.ChartImagesMax, contentsKubeVersion.Version)
 	for _, f := range files {
 		fmt.Fprintf(h, "%s %d\n", f.Name, len(f.Data))
 		h.Write(f.Data)
@@ -95,10 +117,14 @@ func chartFiles(fsys fs.FS, dir string) ([]*loader.BufferedFile, string, error) 
 	return files, hex.EncodeToString(h.Sum(nil)), nil
 }
 
-// renderContents is the uncached render, a pure function of the files.
-func renderContents(files []*loader.BufferedFile) v1alpha1.ChartContents {
-	unknown := func(version, format string, a ...any) v1alpha1.ChartContents {
-		return v1alpha1.ChartContents{ChartVersion: version, Values: ContentsValues, Unknown: capUnknown(fmt.Sprintf(format, a...))}
+// renderChart is the uncached render, a pure function of the files.
+func renderChart(files []*loader.BufferedFile) Rendered {
+	unknown := func(version, format string, a ...any) Rendered {
+		msg := capUnknown(fmt.Sprintf(format, a...))
+		return Rendered{
+			Contents: v1alpha1.ChartContents{ChartVersion: version, Values: ContentsValues, Unknown: msg},
+			Images:   ImagesResult{Unknown: msg},
+		}
 	}
 	chrt, err := loader.LoadFiles(files)
 	if err != nil {
@@ -137,7 +163,7 @@ func renderContents(files []*loader.BufferedFile) v1alpha1.ChartContents {
 		}
 	}
 	// helm's own split: hooks are kept out of the release manifest.
-	_, manifests, err := releaseutil.SortManifests(rendered, caps.APIVersions, releaseutil.InstallOrder)
+	hooks, manifests, err := releaseutil.SortManifests(rendered, caps.APIVersions, releaseutil.InstallOrder)
 	if err != nil {
 		return unknown(version, "the rendered chart is not valid Kubernetes YAML: %v", err)
 	}
@@ -147,7 +173,17 @@ func renderContents(files []*loader.BufferedFile) v1alpha1.ChartContents {
 			return unknown(version, "the rendered %s cannot be read: %v", path.Base(m.Name), err)
 		}
 	}
-	return summarise(version, counts)
+	// The images are those of every rendered object, hooks included: a hook's pod runs, so its image is
+	// an image the chart runs, though helm keeps the hook out of the release manifest (and out of the
+	// counts above).
+	docs := make([]string, 0, len(manifests)+len(hooks))
+	for _, m := range manifests {
+		docs = append(docs, m.Content)
+	}
+	for _, h := range hooks {
+		docs = append(docs, h.Manifest)
+	}
+	return Rendered{Contents: summarise(version, counts), Images: ExtractImages(docs)}
 }
 
 // countManifest counts one rendered document: its own kind, or each item of a List.
@@ -208,14 +244,14 @@ type contentsLRU struct {
 	mu    sync.Mutex
 	max   int
 	order []string
-	items map[string]v1alpha1.ChartContents
+	items map[string]Rendered
 }
 
 func newContentsLRU(max int) *contentsLRU {
-	return &contentsLRU{max: max, items: map[string]v1alpha1.ChartContents{}}
+	return &contentsLRU{max: max, items: map[string]Rendered{}}
 }
 
-func (c *contentsLRU) get(k string) (v1alpha1.ChartContents, bool) {
+func (c *contentsLRU) get(k string) (Rendered, bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	v, ok := c.items[k]
@@ -225,7 +261,7 @@ func (c *contentsLRU) get(k string) (v1alpha1.ChartContents, bool) {
 	return v, ok
 }
 
-func (c *contentsLRU) put(k string, v v1alpha1.ChartContents) {
+func (c *contentsLRU) put(k string, v Rendered) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if _, ok := c.items[k]; !ok && len(c.items) >= c.max {
