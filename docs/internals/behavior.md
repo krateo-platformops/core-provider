@@ -333,19 +333,34 @@ stored. Every status write path of the cdc, and its decision:
 | Observe: RBAC the API server refused (Forbidden, Invalid) | yes | a verdict on the derived RBAC of this spec |
 | Observe: derived RBAC failed otherwise (chart-inspector 5xx, no answer after the grace, a kind not served yet) | no | says nothing a retry may not change (`isCreateVerdict`) |
 | Observe: chart-inspector gave no answer, inside the grace (`failObserveKeepingReady`) | no | `Ready` is kept as last assessed; nothing was judged |
-| Observe: helm `Reconcile` failed (render `fail`, `values.schema.json`, an apply refused) (`failObserveWithFinding`) | yes | the render of this spec failed; a lookup on a kind being added or pruned (`deferOnTransientLookup`) writes nothing |
+| Observe: helm `Reconcile` failed with a typed refusal of the spec (`ErrValuesSchema`, `ErrTemplateExecution`, an API Forbidden/Invalid) (`judgedReconcileFailure`) | yes | the render of this spec failed; a lookup on a kind being added or pruned (`deferOnTransientLookup`) writes nothing |
+| Observe or Create/Update: helm `Reconcile` failed any other way, including every chart FETCH failure (404, 5xx, 401/403, network, a version the index lacks) | no | the chart URL, version and credentials come from the CompositionDefinition, not from this composition's spec: nothing says anything about the spec. An allow-list on typed errors, never message text |
 | Observe: wait-for-grant refused (`COMPOSITION_CONTROLLER_RBAC_GRANT=wait`) | yes | a verdict on the grant this spec needs |
 | Observe: wait-for-grant pending or granter unavailable (conditions returned) | no | waiting, nothing judged; the runtime writes the returned conditions |
 | Observe: a failed first install is installed again and the retry did not start (`failInstallAgain`) | no | infrastructure, not the spec |
 | Create/Update: an install attempt failed (`recordInstallFailure`) | yes | the attempt installed this spec's render, and `Ready` records it |
 | Create: chart-inspector refusal, RBAC refused by the API server, grant refused (`createFailedOnDerivedRBAC`, `createOnGrant`) | yes | the runtime writes the returned conditions and has no hook for it, so the cdc persists the stamp (`recordJudgedGeneration`) |
 | Create: any other failure (chart-inspector gave no answer, a CRD not served, package info) | no | the runtime writes `Ready=Creating` and `ObserveFailed`/`ReconcileError`; nothing says anything about the spec |
-| Observe: a graceful pause in effect (`ReconcileGracefullyPaused` returned as conditions) | no | the pass was skipped; nothing was judged |
+| Observe: a graceful pause in effect, a spec change pending behind it (generation ahead of `observedGeneration`, or the stored `Ready` already the Unknown below) (`recordPausePending`) | yes | `Ready=Unknown/ReconcileGracefullyPaused` and the stamp are written in ONE status write by the cdc (the runtime cannot carry the stamp); the message says the change is pending until resumed. One reason, two statuses: not a second row of the reason table |
+| Observe: a graceful pause in effect, nothing pending (`ReconcileGracefullyPaused` returned as conditions, `Ready=True`) | no | the pass was skipped; nothing was judged |
 | Observe: a pass that fails before the spec (package info refused by the chart repository, helm client, release name, values) | no | the runtime writes `Ready=Unknown/ObserveFailed`; the spec was not judged |
 | Observe: `PendingHelmOperation`, `RecoveryWithheldByPolicy` | no | waiting behind, or withholding the recovery of, an operation that is not this spec's |
 | Observe: `CreateWithheldByPolicy` (conditions returned) | no | written by the runtime, which has no hook for it: a known gap |
+| `krateo.io/paused` (the runtime's own `Ready=True/ReconcilePaused`, the handler never runs) | no | owned by unstructured-runtime: a known gap, to be fixed there |
 | Update: any error returned (the runtime writes `Ready` on its own copy) | no | the same failure is met first by Observe's write above |
 | helm operation record, install recovery, hooks-unverified, interrupted-install marks | no | bookkeeping of the release; no `Ready` judged |
+
+**One write.** `observedGeneration` is only persisted in the same status write as the `Ready` it describes
+(`recordJudgedGeneration` takes the verdict conditions and writes them with the stamp; `TestEnvtest_831_...`
+watches every write and fails if the first state that carries the new generation does not carry its `Ready`).
+The condition-level `observedGeneration` is not set: the runtime's `GetConditions` drops it on every
+round trip.
+
+**Hub copy of a remote composition.** The spoke counts its own generations, so `mirrorStatusUp` no longer
+copies the spoke's `observedGeneration` onto the hub object. `mirrorDown` records the hub generation of the
+spec it wrote (annotation `compositionmirror.krateo.io/hub-generation`, same request as the spec), and the hub
+takes that number only when the spoke's `observedGeneration` equals the spoke mirror's generation; otherwise it
+keeps its own, and it never goes down.
 
 ## Local vs remote targets
 

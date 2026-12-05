@@ -136,6 +136,7 @@ func TestEnvtest_ReportsReadiness_EveryRejectionLeavesObservedGenerationOrReady(
 				compositionMeta.AnnotationKeyReconciliationGracefullyPaused:     "true",
 				compositionMeta.AnnotationKeyReconciliationGracefullyPausedTime: "2026-10-29T23:08:23Z",
 			},
+			judged: true, // #831: generation 1 waits behind the pause: Ready=Unknown/ReconcileGracefullyPaused, with the stamp
 		},
 	}
 	for i, tc := range cases {

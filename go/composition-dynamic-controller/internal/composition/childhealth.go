@@ -1465,6 +1465,14 @@ func krateoEval(obj *unstructured.Unstructured) childEval {
 			// counting it converging would wait forever on a child that needs a human (Diego,
 			// 2026-11-15: failed). Before v1.21.0 the same state was a bare Creating, read as converging.
 			return is(childFailed)
+		case stringField(cm, "status") == "Unknown" && (stringField(cm, "reason") == conditionreason.ReconcileGracefullyPaused.String() ||
+			stringField(cm, "reason") == condition.ReasonReconcilePausedReady):
+			// #831 (Diego, 2026-12-05). A child composition that is paused (graceful, or krateo.io/paused) with a
+			// spec change waiting behind the pause. HEALTHY, as the same pause is when nothing waits (the True
+			// form falls to the generic True arm below): a deliberate operator state, neither failed nor
+			// converging. Converging would hold this parent at Creating for as long as the child is paused.
+			// Keyed on the Unknown status AND the reason, never on bare Unknown.
+			return is(childHealthy)
 		case stringField(cm, "status") == "Unknown" && stringField(cm, "reason") == conditionreason.ReasonGrantNotSettled:
 			// #812 (decision 2026-12-05). A child composition that was Ready, whose RBAC grant (core-provider's
 			// granter, COMPOSITION_CONTROLLER_RBAC_GRANT=wait) is pending or whose granter is away past the #577

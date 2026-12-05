@@ -412,6 +412,22 @@ func (h *handler) Observe(ctx context.Context, mg *unstructured.Unstructured) (o
 		// whatever the handler returned on the up-to-date path — which is the path this return
 		// takes — so this condition would have been overwritten on the same reconcile. That is
 		// why #241 could not be implemented here alone.
+		// #831: with a spec change waiting behind the pause, Ready is written HERE, with the generation, in one
+		// status write (see pausepending.go), and only Synced is returned: the runtime applies returned
+		// conditions on the object it re-fetches AFTER this write, so a returned Ready would put True back.
+		if pausePending(mg) {
+			if perr := recordPausePending(ctx, mg, updateOpts); perr == nil {
+				return controller.ExternalObservation{
+					ResourceExists:   true,
+					ResourceUpToDate: true,
+					Conditions:       []metav1.Condition{conditionreason.SyncedGracefullyPaused.Condition()},
+				}, nil
+			} else if errors.Is(perr, tools.ErrStatusConflict) {
+				return controller.ExternalObservation{}, perr // computed from a stale read: requeued quietly, recomputed
+			} else {
+				log.Debug("Could not record the change pending behind the pause; reporting the pause as before", "error", perr.Error())
+			}
+		}
 		return controller.ExternalObservation{
 			ResourceExists:   true,
 			ResourceUpToDate: true,

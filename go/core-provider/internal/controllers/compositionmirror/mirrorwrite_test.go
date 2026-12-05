@@ -50,15 +50,15 @@ func TestMirrorDownWritesOnlyWhatDiffers(t *testing.T) {
 		{
 			name: "mirror matches the hub: unchanged, no request",
 			hub:  withLabels(portal("p", map[string]interface{}{"replicas": int64(2)}, false), hubLabels),
-			spoke: []runtime.Object{withLabels(portal("p", map[string]interface{}{"replicas": int64(2)}, true),
-				hubLabels)},
+			spoke: []runtime.Object{withHubGen(withLabels(portal("p", map[string]interface{}{"replicas": int64(2)}, true),
+				hubLabels), "0")},
 			want: mirrorUnchanged,
 		},
 		{
 			name: "a label the spoke added is kept and is not a difference",
 			hub:  withLabels(portal("p", map[string]interface{}{"replicas": int64(2)}, false), hubLabels),
-			spoke: []runtime.Object{withLabels(portal("p", map[string]interface{}{"replicas": int64(2)}, true),
-				map[string]string{"krateo.io/composition-version": "v1-0-0", "spoke-added": "x"})},
+			spoke: []runtime.Object{withHubGen(withLabels(portal("p", map[string]interface{}{"replicas": int64(2)}, true),
+				map[string]string{"krateo.io/composition-version": "v1-0-0", "spoke-added": "x"}), "0")},
 			want: mirrorUnchanged,
 		},
 		{
