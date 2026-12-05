@@ -317,7 +317,7 @@ func TestEnvtest_649_UnreadableChartAndCRD(t *testing.T) {
 		if _, err := d.pass(); err == nil || !strings.Contains(err.Error(), "injected") {
 			t.Fatalf("premise: the CRD read must fail the pass, got %v", err)
 		}
-		d.want("chart and CRD unreadable", 2, 2, "False/Unavailable")
+		d.want("chart and CRD unreadable", 2, 2, "False/ChartUnreadable")
 		if m := d.message("Ready"); !strings.Contains(m, "chart could not be read") {
 			t.Errorf("Ready message = %q", m)
 		}

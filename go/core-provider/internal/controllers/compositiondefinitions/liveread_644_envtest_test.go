@@ -141,7 +141,7 @@ func TestEnvtest_644_LiveReadHoldsNoRemovedField(t *testing.T) {
 			if _, err := e.Observe(ctx, observed); err != nil && !reconciler.IsReadyAssessed(err) {
 				t.Fatalf("Observe: %v", err)
 			}
-			if observed.GetCondition(rtv1.TypeReady).Reason != "Unavailable" {
+			if observed.GetCondition(rtv1.TypeReady).Reason != "ChartUnreadable" {
 				t.Fatalf("premise: Observe must have run to the chart read; Ready=%+v", observed.GetCondition(rtv1.TypeReady))
 			}
 			if !tc.gone(observed) {

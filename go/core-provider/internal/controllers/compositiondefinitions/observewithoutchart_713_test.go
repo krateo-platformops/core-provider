@@ -74,8 +74,8 @@ func TestObserveWithoutChart_713_InputStates(t *testing.T) {
 			e := &external{kube: cli}
 			obs, err := e.observeWithoutChart(context.Background(), tc.cd, cause, logging.NewNopLogger())
 
-			if got := tc.cd.GetCondition("Ready"); got.Reason != "Unavailable" || got.Status != metav1.ConditionFalse || !strings.Contains(got.Message, "registry.invalid") {
-				t.Errorf("Ready = %s/%s (%q), want False/Unavailable naming the cause", got.Status, got.Reason, got.Message)
+			if got := tc.cd.GetCondition("Ready"); got.Reason != "ChartUnreadable" || got.Status != metav1.ConditionFalse || !strings.Contains(got.Message, "registry.invalid") {
+				t.Errorf("Ready = %s/%s (%q), want False/ChartUnreadable naming the cause", got.Status, got.Reason, got.Message)
 			}
 			if tc.wantRefused {
 				if err == nil || !reconciler.IsReadyAssessed(err) {
@@ -126,8 +126,8 @@ func TestObserveWithoutChart_713_RefusalLine(t *testing.T) {
 				t.Fatalf("%d %q lines, want %d: %v", len(lines), RefusalMessage, tc.wantLines, buf.raw())
 			}
 			if tc.wantLines == 1 {
-				if lines[0]["reason"] != "Unavailable" || lines[0]["verdict"] != "failed" {
-					t.Errorf("line = %v, want reason %s verdict failed", lines[0], "Unavailable")
+				if lines[0]["reason"] != "ChartUnreadable" || lines[0]["verdict"] != "failed" {
+					t.Errorf("line = %v, want reason %s verdict failed", lines[0], "ChartUnreadable")
 				}
 			}
 		})

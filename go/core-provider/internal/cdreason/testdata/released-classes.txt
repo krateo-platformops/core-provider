@@ -1,0 +1,69 @@
+# The class (parent verdict) of every released reason, one per line: condition/status/reason/writer, a tab,
+# and the class the reason had in its last release. Read by TestReleasedClassesAreUnchanged.
+# A released row whose class in Table differs from the one recorded here fails the test unless the row's
+# Doc names the change: Reclassified{In: <release or Unreleased>, From: <the recorded class>}. That makes a
+# reclassification (the Unavailable split, step 3) visible in the diff of the change that does it, and
+# deliberate. The release that ships it rewrites the class here (TestReasonTablesAreReleaseReady with
+# UPDATE_READY_REASONS=1, docs/release.md) and appends the classes of the newly released reasons.
+ApiRefRBACComplete/False/ExtrasTooLarge/core-provider	—
+ApiRefRBACComplete/False/InvalidApiRef/core-provider	—
+ApiRefRBACComplete/False/RESTActionForbidden/core-provider	—
+ApiRefRBACComplete/False/RESTActionNotFound/core-provider	—
+ApiRefRBACComplete/False/SnowplowError/core-provider	—
+ApiRefRBACComplete/False/SnowplowNotConfigured/core-provider	—
+ApiRefRBACComplete/False/SnowplowUnavailable/core-provider	—
+ApiRefRBACComplete/False/StageUnresolvable/core-provider	—
+ApiRefRBACComplete/False/Unauthorized/core-provider	—
+ApiRefRBACComplete/True/ClusterWideRows/core-provider	—
+ApiRefRBACComplete/True/ReadSetResolved/core-provider	—
+ApiRefRBACComplete/Unknown/RolesNotDetermined/core-provider	—
+AuthnDelegation/False/DelegationUnsupported/core-provider	—
+AuthnDelegation/True/Rendered/core-provider	—
+AuthnMappingApplied/False/AuthnNotInstalled/core-provider	—
+AuthnMappingApplied/False/MappingMissing/core-provider	—
+AuthnMappingApplied/True/Applied/core-provider	—
+AuthnMappingApplied/Unknown/NotObserved/core-provider	—
+ControllerActive/False/ScaledToZero/core-provider	—
+ControllerActive/False/Unavailable/core-provider	—
+ControllerActive/True/Running/core-provider	—
+ControllerActive/Unknown/NotObserved/core-provider	—
+MigratedValuesValid/False/ValuesRefusedByNewVersion/core-provider	—
+MigratedValuesValid/True/AllValid/core-provider	—
+MigratedValuesValid/Unknown/ValidationIncomplete/core-provider	—
+NumberOrStringPolicyChecked/False/TypeCheckFailed/core-provider	—
+NumberOrStringPolicyChecked/True/Checked/core-provider	—
+NumberOrStringPolicyChecked/Unknown/NotChecked/core-provider	—
+Ready/False/CreateWithheldByPolicy/provider-runtime	failed
+Ready/False/Creating/core-provider	converging
+Ready/False/Creating/provider-runtime	converging
+Ready/False/Deleting/core-provider	converging
+Ready/False/Deleting/provider-runtime	converging
+Ready/False/DerivedNameTooLong/core-provider	failed
+Ready/False/RemoteChartUnreachable/core-provider	failed
+Ready/False/SchemaDefaultContradiction/core-provider	failed
+Ready/False/TeardownAwaitingDecision/core-provider	failed
+Ready/False/Unavailable/core-provider	failed
+Ready/False/ValuesSchemaMissing/core-provider	failed
+Ready/True/Available/core-provider	healthy
+Ready/True/ScaledToZero/core-provider	healthy
+Ready/True/UpdateWithheldByPolicy/provider-runtime	healthy
+Ready/Unknown/NotObserved/provider-runtime	unevaluated (rolls up as healthy)
+SchemaDefaultsMatchValues/False/SchemaDefaultsDiffer/core-provider	—
+SchemaDefaultsMatchValues/True/Aligned/core-provider	—
+SchemaDefaultsMatchValues/Unknown/OwnedByAnotherDefinition/core-provider	—
+SchemaFullyEnforced/False/ConstraintsNotEnforced/core-provider	—
+SchemaFullyEnforced/True/FullyEnforced/core-provider	—
+SchemaFullyEnforced/Unknown/OwnedByAnotherDefinition/core-provider	—
+SchemaFullyEnforced/Unknown/SchemaInferred/core-provider	—
+SpecSchemaCurrent/False/GeneratedSchemaNotLooser/core-provider	—
+SpecSchemaCurrent/False/LooserSchemaPending/core-provider	—
+SpecSchemaCurrent/True/Current/core-provider	—
+SpecSchemaCurrent/Unknown/OwnedByAnotherDefinition/core-provider	—
+Synced/False/DeletionPolicyInvalid/provider-runtime	—
+Synced/False/ManagementPolicyInvalid/provider-runtime	—
+Synced/False/ReconcileError/provider-runtime	—
+Synced/False/ReconcilePaused/provider-runtime	—
+Synced/True/ReconcileSuccess/provider-runtime	—
+ValuesSchemaAuthored/False/InferredFromValues/core-provider	—
+ValuesSchemaAuthored/True/Authored/core-provider	—
+ValuesSchemaAuthored/Unknown/OwnedByAnotherDefinition/core-provider	—

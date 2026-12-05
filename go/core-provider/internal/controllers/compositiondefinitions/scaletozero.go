@@ -43,9 +43,10 @@ func scaleToZeroOptedIn(cr *compositiondefinitionsv1alpha1.CompositionDefinition
 //
 //	replicas > 0, rolled out           Ready Available           ControllerActive True  Running
 //	replicas > 0, rolling out          Ready False Creating       ControllerActive True  Running
-//	replicas > 0, given up or lost     Ready False Unavailable    ControllerActive True  Running
+//	replicas > 0, gave up (rollout)    Ready False ControllerRolloutFailed ControllerActive True Running
+//	replicas > 0, lost availability    Ready False Unavailable, then ControllerNotRunning after 3 passes AND 2 minutes (status.controllerAvailability); ControllerActive True Running
 //	0, opted in (declared)             Ready True ScaledToZero    ControllerActive False ScaledToZero
-//	0, NOT opted in (undeclared)       Ready False Unavailable    ControllerActive False Unavailable
+//	0, NOT opted in (undeclared)       Ready False ScaledToZeroUndeclared ControllerActive False Unavailable
 //	Deployment absent                  Ready False Creating       ControllerActive Unknown NotObserved
 //	Deployment unreadable              (Observe errors: Ready NotObserved) ControllerActive Unknown NotObserved
 //
@@ -93,7 +94,7 @@ func controllerReadiness(cr *compositiondefinitionsv1alpha1.CompositionDefinitio
 			return cdreason.ScaledToZero.WithMessage(msg), cdreason.ControllerScaledToZero.WithMessage(msg)
 		}
 		msg := "the controller has 0 replicas, but this definition has not opted into scale-to-zero: nothing reconciles " + kind
-		return cdreason.Unavailable.WithMessage(msg), cdreason.ControllerUnavailable.WithMessage(msg)
+		return cdreason.ScaledToZeroUndeclared.WithMessage(msg), cdreason.ControllerUnavailable.WithMessage(msg)
 	}
 
 	msg := "controller running"
@@ -117,7 +118,7 @@ func controllerReadiness(cr *compositiondefinitionsv1alpha1.CompositionDefinitio
 	case rolloutInProgress:
 		return cdreason.Creating.WithMessage("the controller Deployment " + name + " is rolling out"), running
 	case rolloutGaveUp:
-		return cdreason.Unavailable.WithMessage("the controller Deployment " + name + " gave up its rollout: " + why), running
+		return cdreason.ControllerRolloutFailed.WithMessage("the controller Deployment " + name + " gave up its rollout: " + why), running
 	case rolloutLost:
 		msg := "the controller Deployment " + name + " lost availability after a completed rollout: " + why
 		if pods != nil {
@@ -224,11 +225,13 @@ func (e *external) controllerConditions(ctx context.Context, cr *compositiondefi
 	switch {
 	case apierrors.IsNotFound(err):
 		ready, active = controllerReadiness(cr, cr.Status.Kind, nil, nil, nil)
+		trackControllerAvailability(cr, false, ready, e.now()) // no Deployment: no loss to count
 	case err != nil:
 		ready, active = controllerReadiness(cr, cr.Status.Kind, nil, err, nil)
 		return ready, active, true, fmt.Errorf("reading the controller Deployment: %w", err)
 	default:
 		ready, active = controllerReadiness(cr, cr.Status.Kind, &dep, nil, e.controllerPods(ctx, &dep))
+		ready = trackControllerAvailability(cr, controllerLost(&dep), ready, e.now())
 	}
 	if placement.Mode != compositiondefinitionsv1alpha1.ControllerModePool || e.leases == nil {
 		e.requeue.set(client.ObjectKeyFromObject(cr), time.Time{}) // not (or no longer) a pool member

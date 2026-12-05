@@ -65,6 +65,23 @@ const (
 	// ChartVersionMismatch: the chart fetched by spec.chart.digest says, in its Chart.yaml, a version
 	// other than spec.chart.version. The digest is right, the declared version is not that build's.
 	ReasonChartVersionMismatch = "ChartVersionMismatch"
+	// ChartUnreadable: the chart cannot be read and a retry will not cure it: an HTTP 401, 403 or 404,
+	// an invalid chart, or an error nobody classified. Before the Unavailable split these read
+	// Ready=False/Unavailable, which now means transient.
+	ReasonChartUnreadable = "ChartUnreadable"
+	// ScaledToZeroUndeclared: the controller has 0 replicas and the definition did not opt into
+	// scale-to-zero, so nothing reconciles its Kind.
+	ReasonScaledToZeroUndeclared = "ScaledToZeroUndeclared"
+	// ControllerRolloutFailed: the controller Deployment gave up its rollout
+	// (Progressing=False/ProgressDeadlineExceeded).
+	ReasonControllerRolloutFailed = "ControllerRolloutFailed"
+	// ControllerNotRunning: the controller stayed unavailable after a completed rollout for 3
+	// consecutive passes over at least 2 minutes (status.controllerAvailability). The Ready reason
+	// string; the ControllerActive constant with the identifier ControllerUnavailable is another row.
+	ReasonControllerNotRunning = "ControllerNotRunning"
+	// ServedVersionRefused: adding the new API version is refused, because the older versions that
+	// must stay served would make the CRD too large for the cluster's store.
+	ReasonServedVersionRefused = "ServedVersionRefused"
 	// TeardownAwaitingDecision: a remote definition is being deleted and its target cannot be reached
 	// or identified, so the teardown cannot tell what is safe to delete there (#779).
 	ReasonTeardownAwaitingDecision = "TeardownAwaitingDecision"
@@ -158,6 +175,18 @@ type Doc struct {
 	// DetailFields are JSON paths of the CompositionDefinition status fields written with the reason,
 	// beyond the condition's own message. Each must be a field of CompositionDefinitionStatus.
 	DetailFields []string
+	// Reclassified is set on a row whose class (its parent verdict) changed after a release carried it.
+	// TestReleasedClassesAreUnchanged fails a released row whose class differs from
+	// testdata/released-classes.txt unless this names the change, so a reclassification is visible
+	// and deliberate: consumers vendor the class and a silent change breaks their gates.
+	Reclassified *Reclassified
+}
+
+// Reclassified records that a released row's class changed: In is the release that ships the new
+// class (or Unreleased), From the class the last release recorded.
+type Reclassified struct {
+	In   string
+	From Verdict
 }
 
 // Clears is how long the reason is expected to last.
@@ -165,6 +194,15 @@ func (r Reason) Clears() Clearance { return r.clears }
 
 // Since is the first release carrying the reason, or Unreleased.
 func (r Reason) Since() string { return r.docOf().Since }
+
+// Reclassified is how the row's class changed after a release carried it, or nil.
+func (r Reason) Reclassified() *Reclassified {
+	if c := r.docOf().Reclassified; c != nil {
+		cp := *c
+		return &cp
+	}
+	return nil
+}
 
 // Action is what a person does on seeing it.
 func (r Reason) Action() string { return r.docOf().Action }
@@ -322,9 +360,36 @@ var (
 		Clearance{Indefinite, "until the CRD is Established and the controller Deployment has rolled out; no deadline of its own"},
 		Doc{Since: "2.0.0", Action: "Wait: it clears when the CRD is established and the controller has rolled out."})
 	Unavailable = ready(rtv1.ReasonUnavailable, metav1.ConditionFalse, WriterCoreProvider, Failed,
-		"Observe: the chart cannot be read (a non-retryable failure at once: 401, 403, 404, an invalid chart, anything unclassified; a retryable one, a timeout, connection reset or refused, DNS temporary failure, registry or plain-https chart repo 5xx or 429, only after 3 in a row or 2 minutes since the first, while Ready keeps its value, #773), the controller has 0 replicas without opting into scale-to-zero, the controller Deployment gave up its rollout (ProgressDeadlineExceeded) or lost availability after a completed one, a pool member's controller is not running in its pool (its ownership Lease not held by the pool for G or more, #653), or adding the served version is refused (a held version, no room); the message says which, and for lost availability ends with the first not-ready pod's cause, e.g. \"; pod <name>: restarting (last exit: Error)\" (#559)",
-		Clearance{Indefinite, "until the cause the message names is fixed"},
-		Doc{Since: "2.0.0", Action: "Fix what the message names: the chart, the controller's replicas or rollout, or the served version that cannot be added.", Actors: []Actor{ActorAdmin, ActorMaintainers}})
+		"Observe: a transient cause: a retryable chart-fetch failure (a timeout, connection reset or refused, DNS temporary failure, registry or plain-https chart repo 5xx or 429) that has lasted past its grace of 3 in a row or 2 minutes since the first (while Ready keeps its value, #773); a pool member's controller not running in its pool (its ownership Lease not held by the pool for G or more, #653); or the controller Deployment having just lost availability after a completed rollout, for the first passes of the run in status.controllerAvailability, ending with the first not-ready pod's cause, e.g. \"; pod <name>: restarting (last exit: Error)\" (#559). "+
+			"The permanent causes it used to carry have their own reasons: ChartUnreadable, ScaledToZeroUndeclared, ControllerRolloutFailed, ControllerNotRunning and ServedVersionRefused. "+
+			"Its class is still failed in this release; it is reclassified converging in a later one (the Unavailable split, step 3). "+
+			"From core-provider V, the release that ships this row (TODO: write the version number here at release) a CompositionDefinition's Unavailable is written only for those transient causes; before V it also meant the permanent ones. "+
+			"Readers tell the two meanings apart by the object's own status.writtenBy.version, not by the cluster's core-provider version: an object keeps an OLDER writtenBy, and so its older, possibly permanent, Unavailable, when it is never written by this release. "+
+			"That happens for a blueprint whose management policy withholds updates (its controller never gets the new image), for a remote target that cannot pull the new image, and for a paused blueprint (a paused definition is not reconciled, so its Ready and its writtenBy stay as they were). "+
+			"A reader that used only the cluster version would read such a real FAILURE as transient, which is the unsafe direction. "+
+			"The rule applies to group `composition.krateo.io` (any kind) and `core.krateo.io/CompositionDefinition`; objects of every other group (provider-runtime, oasgen-provider, identity-lifecycle and other writers) never carry writtenBy, so it does not apply to them, and their Unavailable becomes converging at step 3, with no field to key on",
+		Clearance{Indefinite, "until the transient cause passes; a chart fetch that keeps failing past its grace, a pool member's Lease the pool does not hold, or a controller that stays unavailable (which becomes ControllerNotRunning)"},
+		Doc{Since: "2.0.0", Action: "Fix what the message names: the chart's registry, the pool or the controller's pods. A transient cause often passes on its own.", Actors: []Actor{ActorAdmin, ActorMaintainers}})
+	ChartUnreadable = ready(ReasonChartUnreadable, metav1.ConditionFalse, WriterCoreProvider, Failed,
+		"Observe: the chart cannot be read: 401, 403, 404, an invalid chart, or an unclassified error; the message names the cause. A retryable fetch failure is Unavailable until it passes its grace (#773)",
+		Clearance{Indefinite, "until the chart can be read: the registry credentials or the chart's URL are fixed"},
+		Doc{Since: Unreleased, Action: "Give the chart's registry credentials or fix its URL.", Actors: []Actor{ActorAdmin, ActorMaintainers}})
+	ScaledToZeroUndeclared = ready(ReasonScaledToZeroUndeclared, metav1.ConditionFalse, WriterCoreProvider, Failed,
+		"Observe: the controller has 0 replicas and the definition did not opt into scale-to-zero, so nothing reconciles its Kind (ControllerActive says ControllerUnavailable on the same pass)",
+		Clearance{Indefinite, "until the controller has replicas or the definition opts into scale-to-zero"},
+		Doc{Since: Unreleased, Action: "Scale the controller up, or opt the blueprint into idle scaling.", Actors: []Actor{ActorAdmin}})
+	ControllerRolloutFailed = ready(ReasonControllerRolloutFailed, metav1.ConditionFalse, WriterCoreProvider, Failed,
+		"Observe: the controller Deployment gave up its rollout (Progressing=False/ProgressDeadlineExceeded); the message names the Deployment's reason",
+		Clearance{Indefinite, "until the rollout the message names is fixed"},
+		Doc{Since: Unreleased, Action: "Fix what the rollout message names.", Actors: []Actor{ActorAdmin}})
+	ReadyControllerNotRunning = ready(ReasonControllerNotRunning, metav1.ConditionFalse, WriterCoreProvider, Failed,
+		"Observe: the controller has stayed unavailable for 3 consecutive passes over at least 2 minutes after a completed rollout (status.controllerAvailability: count and firstAt, kept on status so a restart does not restart the count); the message ends with the first not-ready pod's cause. Before that the definition reads Unavailable",
+		Clearance{Indefinite, "until the controller Deployment is available again"},
+		Doc{Since: Unreleased, Action: "Fix what keeps the controller from running; its pods' events name it.", Actors: []Actor{ActorAdmin}, DetailFields: []string{"status.controllerAvailability.count", "status.controllerAvailability.firstAt"}})
+	ServedVersionRefused = ready(ReasonServedVersionRefused, metav1.ConditionFalse, WriterCoreProvider, Failed,
+		"Observe: adding the new API version is refused because older versions that must stay served would make the definition too large for the cluster's store. A version is held while something still uses it (a parent composition's release, existing instances, another definition); the message names each held version and what holds it (#494)",
+		Clearance{Indefinite, "until the held versions are released, which nothing clears on its own"},
+		Doc{Since: Unreleased, Action: "Release the held versions (for example re-render the parent composition), then retry.", Actors: []Actor{ActorAdmin, ActorMaintainers}, DetailFields: []string{"status.servedVersionsHeld"}})
 	RemoteChartUnreachable = ready(ReasonRemoteChartUnreachable, metav1.ConditionFalse, WriterCoreProvider, Failed,
 		"remote seed: the chart's URL is cluster-local to the management cluster, so the remote target cannot fetch it",
 		Clearance{Indefinite, "until the chart's URL is one the remote target can fetch"},
@@ -708,7 +773,7 @@ func on(condType rtv1.ConditionType, reason rtv1.ConditionReason, status metav1.
 // a fixed order.
 func Table() []Reason {
 	return append([]Reason{
-		Available, ScaledToZero, Creating, Unavailable, RemoteChartUnreachable, SchemaDefaultContradiction, ValuesSchemaMissing, DerivedNameTooLong, ChartDigestMismatch, ChartVersionMismatch, Deleting, TeardownAwaitingDecision,
+		Available, ScaledToZero, Creating, Unavailable, ChartUnreadable, ScaledToZeroUndeclared, ControllerRolloutFailed, ReadyControllerNotRunning, ServedVersionRefused, RemoteChartUnreachable, SchemaDefaultContradiction, ValuesSchemaMissing, DerivedNameTooLong, ChartDigestMismatch, ChartVersionMismatch, Deleting, TeardownAwaitingDecision,
 		runtimeNotObserved, runtimeCreating, runtimeDeleting, runtimeCreateWithheld, runtimeUpdateWithheld,
 		runtimeSyncedSuccess, runtimeSyncedError, runtimeSyncedPaused, runtimeSyncedPolicyInvalid, runtimeSyncedDeletionPolicyInvalid,
 	}, nonReady()...)

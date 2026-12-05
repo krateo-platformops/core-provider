@@ -73,7 +73,7 @@ func TestControllerReadiness(t *testing.T) {
 			"True", "Available", "True", "Running", "kept running: default/b"},
 		{"declared zero", cd(&yes, &compositiondefinitionsv1alpha1.ScaleToZeroStatus{Reason: "Idle", LastSeen: &seen}), r(0), nil,
 			"True", "ScaledToZero", "False", "ScaledToZero", "since 2026-11-11T09:00:00Z; wakes on the first"},
-		{"undeclared zero (not opted in)", cd(&no, nil), r(0), nil, "False", "Unavailable", "False", "Unavailable", "has not opted into scale-to-zero"},
+		{"undeclared zero (not opted in)", cd(&no, nil), r(0), nil, "False", "ScaledToZeroUndeclared", "False", "Unavailable", "has not opted into scale-to-zero"},
 		// Unreadable: the caller returns the error from Observe (NotObserved); the Ready here is unused.
 		{"Deployment unreadable", cd(&yes, nil), nil, errors.New("boom"), "False", "Creating", "Unknown", "NotObserved", "could not be read: boom"},
 		{"Deployment absent", cd(&yes, nil), nil, nil, "False", "Creating", "Unknown", "NotObserved", "not found"},
@@ -160,12 +160,12 @@ func TestControllerRollout(t *testing.T) {
 			setCond(d, appsv1.DeploymentAvailable, corev1.ConditionFalse, "MinimumReplicasUnavailable", "Deployment does not have minimum availability.")
 			return d
 		}, "Creating", metav1.ConditionFalse, "is rolling out"},
-		{"rollout gave up: Unavailable, naming ProgressDeadlineExceeded", func() *appsv1.Deployment {
+		{"rollout gave up: ControllerRolloutFailed, naming ProgressDeadlineExceeded", func() *appsv1.Deployment {
 			d := rolledOut(1)
 			d.Status.AvailableReplicas = 0
 			setCond(d, appsv1.DeploymentProgressing, corev1.ConditionFalse, "ProgressDeadlineExceeded", `ReplicaSet "x-1" has timed out progressing.`)
 			return d
-		}, "Unavailable", metav1.ConditionFalse, `gave up its rollout: ProgressDeadlineExceeded: ReplicaSet "x-1" has timed out progressing.`},
+		}, "ControllerRolloutFailed", metav1.ConditionFalse, `gave up its rollout: ProgressDeadlineExceeded: ReplicaSet "x-1" has timed out progressing.`},
 		{"availability lost after a completed rollout: Unavailable", func() *appsv1.Deployment {
 			d := rolledOut(1)
 			d.Status.AvailableReplicas = 0

@@ -572,7 +572,7 @@ func TestEnvtest_644_RefusalsAreAboutThisSpec(t *testing.T) {
 		to          func(*cd644)
 		ready       string
 	}{
-		{"the chart cannot be read", "unreadable", func(d *cd644) { d.repoint("9.9.9") }, "False/Unavailable"},
+		{"the chart cannot be read", "unreadable", func(d *cd644) { d.repoint("9.9.9") }, "False/ChartUnreadable"},
 		{"no values.schema.json", "schemaless", func(d *cd644) { d.bump("2.0.0", noSchema644) }, "False/ValuesSchemaMissing"},
 		{"a contradicting default", "contradict", func(d *cd644) { d.bump("2.0.0", contradicting644) }, "False/SchemaDefaultContradiction"},
 		{"a derived name too long", "derivedname", func(d *cd644) { d.bump("2.0.0-"+strings.Repeat("a", 45), `{"type":"object"}`) }, "False/DerivedNameTooLong"},
@@ -622,7 +622,7 @@ func TestEnvtest_644_RefusalsAreAboutThisSpec(t *testing.T) {
 		for i := 0; i < 2; i++ {
 			_, _ = d2.pass()
 		}
-		d2.want("unreadable, refused", 1, 1, "False/Unavailable")
+		d2.want("unreadable, refused", 1, 1, "False/ChartUnreadable")
 	})
 
 	// The CRD serves the version and is not Established yet.
@@ -662,7 +662,7 @@ func TestEnvtest_644_RefusalsAreAboutThisSpec(t *testing.T) {
 		if _, err := d.pass(); err != nil {
 			t.Fatal(err)
 		}
-		d.want("refused", 3, 3, "False/Unavailable")
+		d.want("refused", 3, 3, "False/ServedVersionRefused")
 		if m := d.message("Ready"); !strings.Contains(m, "held by") {
 			t.Errorf("premise: Ready must be the refused add, got %q", m)
 		}

@@ -812,6 +812,29 @@ spec:
                 - mode
                 - namespace
                 type: object
+              controllerAvailability:
+                description: |-
+                  ControllerAvailability is the run of consecutive reconcile passes that found the controller's
+                  Deployment unavailable AFTER a completed rollout (a lost pod, an eviction, a node drain). Ready is
+                  False/Unavailable (transient: converging) for the first passes, and False/ControllerNotRunning
+                  (failed) once the run holds 3 consecutive passes AND 2 minutes have gone by since the first. Kept on
+                  status so a controller restart does not restart the count. ABSENT whenever the Deployment is
+                  available, being rolled out, or gave up its rollout: absent is "no run in progress".
+                properties:
+                  count:
+                    description: 'Count: how many consecutive passes the run holds,
+                      the first included.'
+                    minimum: 1
+                    type: integer
+                  firstAt:
+                    description: 'FirstAt: when the first pass of the run observed
+                      the controller unavailable.'
+                    format: date-time
+                    type: string
+                required:
+                - count
+                - firstAt
+                type: object
               digest:
                 description: 'Digest: the digest of the managed resources'
                 type: string

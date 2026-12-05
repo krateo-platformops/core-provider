@@ -3,13 +3,16 @@ package compositiondefinitions
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net"
 	"net/http"
 	"syscall"
 	"time"
 
 	compositiondefinitionsv1alpha1 "github.com/krateo-platformops/core-provider/apis/compositiondefinitions/v1alpha1"
+	"github.com/krateo-platformops/core-provider/internal/cdreason"
 	"github.com/krateo-platformops/plumbing/helm/getter"
+	rtv1 "github.com/krateo-platformops/provider-runtime/apis/common/v1"
 	"github.com/krateo-platformops/provider-runtime/pkg/logging"
 	"github.com/krateo-platformops/provider-runtime/pkg/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -75,6 +78,19 @@ func retryableChartFetch(err error) bool {
 		return true
 	}
 	return errors.Is(err, syscall.ECONNREFUSED) || errors.Is(err, syscall.ECONNRESET)
+}
+
+// chartUnreadableCondition is the Ready the chart-read failure cause is written as, once the grace has
+// not held it. A failure a retry would cure (retryableChartFetch) that is past its grace of 3 failures
+// or 2 minutes stays Unavailable, which now means transient; one that no retry cures (401, 403, 404, an
+// invalid chart, or an error nobody classified) is ChartUnreadable, a failure, at once. The message
+// names the cause in both.
+func chartUnreadableCondition(cause error) rtv1.Condition {
+	msg := fmt.Sprintf("chart could not be read: %v", cause)
+	if retryableChartFetch(cause) {
+		return cdreason.Unavailable.WithMessage(msg)
+	}
+	return cdreason.ChartUnreadable.WithMessage(msg)
 }
 
 // now is the controller's clock, injectable so a test moves it.
