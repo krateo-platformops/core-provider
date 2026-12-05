@@ -317,6 +317,13 @@ var (
 	ZeroEvidence = ready(condition.ReasonZeroEvidence, metav1.ConditionUnknown, WriterCDC,
 		"stampReady: no child could be assessed at all (#165)", Clearance{Indefinite, "until at least one child can be assessed"},
 		Doc{Since: "2.13.36", Action: "None of its resources could be checked yet. Check that they exist and report their state; it clears once one can be checked.", Actors: []Actor{ActorYou}, DetailFields: []string{"status.managedChildrenCount", "status.healthEvaluatedChildren", "status.unevaluatedChildren"}})
+	// GrantNotSettled: an already-Ready composition whose RBAC grant (COMPOSITION_CONTROLLER_RBAC_GRANT=wait) is
+	// pending or the granter away, past the 5-minute grace (#577). Unknown, not Creating: the release is live
+	// and untouched, and Creating would read "setting up" and hide its address.
+	GrantNotSettled = ready(ReasonGrantNotSettled, metav1.ConditionUnknown, WriterCDC,
+		"Observe, with COMPOSITION_CONTROLLER_RBAC_GRANT=wait: the composition was Ready, core-provider's RBAC grant has been pending or its granter away for longer than the 5-minute grace, and the running release is left as it is (message: the grant state and since when)",
+		Clearance{Indefinite, "until core-provider records the grant (Ready is then stamped again from the children)"},
+		Doc{Since: Unreleased, Action: "Read why core-provider's RBAC grant is not in place: the composition's RBAC status says. The running release is untouched.", Actors: []Actor{ActorAdmin}})
 	ChildrenForbidden = ready(ReasonChildrenForbidden, metav1.ConditionUnknown, WriterCDC,
 		"stampReady: no child could be assessed, and at least one read was refused by RBAC (#318)", Clearance{Indefinite, "until the controller may read its children (an RBAC change)"},
 		Doc{Since: "2.13.61", Action: "An admin lets the composition's controller read its resources.", Actors: []Actor{ActorAdmin}, DetailFields: []string{"status.managedChildrenCount", "status.unreadableChildrenCount"}})
@@ -408,20 +415,25 @@ const (
 	ReasonRBACApplyFailed          = "ApplyFailed"
 	ReasonRBACNotEvaluated         = "NotEvaluated"
 	// GrantPending, GrantRefused and GrantorUnavailable (core-provider#812 stage 2, approved by Diego
-	// 2026-12-05). DECLARED AHEAD OF THEIR WRITER: nothing emits them until the cdc's wait path ships
-	// (#812 PR 4, behind a flag); TestNoGrantEmitterYet pins that. The rows ship first so installer and
-	// frontend hear of the values before any release writes one.
+	// 2026-12-05). Written ONLY by the cdc's wait-for-grant path (internal/composition/grantwait.go,
+	// #812 PR 4), which runs only with COMPOSITION_CONTROLLER_RBAC_GRANT=wait (default off), so a release
+	// emits them only where that is set; TestGrantReasonsAreEmittedOnlyFromTheWaitPath pins it. The rows
+	// shipped first so installer and frontend hear of the values before any release writes one.
 	ReasonRBACGrantPending       = "GrantPending"
 	ReasonRBACGrantRefused       = "GrantRefused"
 	ReasonRBACGrantorUnavailable = "GrantorUnavailable"
-	ReasonApiResolved            = "Resolved"
-	ReasonApiEmpty               = "ApiEmpty"
-	ReasonAuthnUnreachable       = "AuthnUnreachable"
-	ReasonAuthnError             = "AuthnError"
-	ReasonAuthnRejected          = "AuthnRejected"
-	ReasonResolveFailed          = "ResolveFailed"
-	ReasonApiPartiallyResolved   = "ApiPartiallyResolved"
-	ReasonStageOutcomesUnknown   = "StageOutcomesUnknown"
+	// ReasonGrantNotSettled is on two types: ChartRenderable (the wait path did not render the chart, and
+	// no matching grant says it was rendered) and Ready (an already-Ready composition whose grant is not
+	// in place past the #577 grace).
+	ReasonGrantNotSettled      = "GrantNotSettled"
+	ReasonApiResolved          = "Resolved"
+	ReasonApiEmpty             = "ApiEmpty"
+	ReasonAuthnUnreachable     = "AuthnUnreachable"
+	ReasonAuthnError           = "AuthnError"
+	ReasonAuthnRejected        = "AuthnRejected"
+	ReasonResolveFailed        = "ResolveFailed"
+	ReasonApiPartiallyResolved = "ApiPartiallyResolved"
+	ReasonStageOutcomesUnknown = "StageOutcomesUnknown"
 )
 
 // Synced, written by the cdc (the graceful pause) and by unstructured-runtime.
@@ -505,7 +517,8 @@ var (
 	// off core-provider's grant marker on the <release>-krateo-rbac ClusterRole. RBACComplete is not
 	// read by the health rollup, so none of them changes a parent's Ready: the composition's own Ready
 	// carries the consequence, and it reuses existing rows (converging Creating while pending, Unavailable
-	// when refused), so Ready gets no row for them.
+	// when refused), except an already-Ready composition past the grace, which reads Unknown/GrantNotSettled
+	// (below: a running release is not "setting up").
 	RBACGrantPending = on(TypeRBACComplete, ReasonRBACGrantPending, metav1.ConditionUnknown, WriterCDC,
 		"core-provider has not yet granted the RBAC the chart needs, so no release is installed or upgraded until it does (message: what is awaited, and for how long; the reason is the contract, the message wording is not stable and must not be matched on)",
 		Clearance{NextPass, "rechecked every few seconds; clears when core-provider records the grant, or becomes GrantorUnavailable after two minutes without a live granter"},
@@ -518,6 +531,13 @@ var (
 		"core-provider's RBAC granter is not running or not answering: its heartbeat is stale, or the grant stayed pending past two minutes (message: how stale; the reason is the contract, the message wording is not stable and must not be matched on); grants already in place keep working",
 		Clearance{Indefinite, "until core-provider's granter is running again and records the grant"},
 		Doc{Since: Unreleased, Action: "An admin checks core-provider's pod and reads its logs; grants already in place keep working meanwhile.", Actors: []Actor{ActorAdmin}})
+	// ChartGrantNotSettled: with COMPOSITION_CONTROLLER_RBAC_GRANT=wait the chart is rendered by core-provider's
+	// granter, not by this controller, so a ChartRenderable stored earlier is not re-confirmed while the grant
+	// is pending, refused or the granter is away. A False (a finding about the chart) is kept.
+	ChartGrantNotSettled = on(TypeChartRenderable, ReasonGrantNotSettled, metav1.ConditionUnknown, WriterCDC,
+		"the chart's render is core-provider's granter's to do (COMPOSITION_CONTROLLER_RBAC_GRANT=wait) and no matching grant exists, so this controller cannot say whether the chart renders (message: the grant state, and for a refusal the grantor's message; the reason is the contract, the message wording is not stable and must not be matched on)",
+		Clearance{Indefinite, "until a matching grant is in place, when it becomes Renderable; a False already stored is kept"},
+		Doc{Since: Unreleased, Action: "The composition's RBAC status says why the grant is not in place. Nothing to fix in the chart unless the message says the grant was refused for the chart's RBAC.", Actors: []Actor{ActorAdmin}})
 )
 
 // ApiResolved, written by the cdc when the CompositionDefinition has an apiRef (apiresolved.go).
@@ -588,12 +608,12 @@ func Table() []Reason {
 	return []Reason{
 		Available, AvailablePartialCoverage, ReconcileGracefullyPaused,
 		Creating, Unavailable, HelmOperationInProgress, InstallFailing, PendingHelmOperation, HooksMayNotHaveRun,
-		ZeroEvidence, ChildrenForbidden, InventoryNotRecorded, CreateWithheldByPolicy, UpdateWithheldByPolicy, RecoveryWithheldByPolicy,
+		ZeroEvidence, GrantNotSettled, ChildrenForbidden, InventoryNotRecorded, CreateWithheldByPolicy, UpdateWithheldByPolicy, RecoveryWithheldByPolicy,
 		runtimeReadyPaused, runtimeCreating, runtimeObserveFailed, runtimeCreateOutcomeUnknown, runtimeCreateOutcomeUnanswerable, runtimeCreateOutcomeUnresolved, runtimeDeletionWaitsOnCreateOutcome, runtimeDeleting,
 		SyncedGracefullyPaused, SyncedGracefulPausePending,
 		runtimeSyncedSuccess, runtimeSyncedError, runtimeSyncedPaused, runtimeSyncedDeferred,
 		runtimeSyncedPolicyInvalid, runtimeSyncedDeletionPolicyInvalid,
-		ChartRenderable, ChartUnservedKind, ChartValuesSchemaViolation, ChartTemplateRefused, ChartInspectorRejected, ChartInspectorUnavailable,
+		ChartRenderable, ChartUnservedKind, ChartValuesSchemaViolation, ChartTemplateRefused, ChartInspectorRejected, ChartInspectorUnavailable, ChartGrantNotSettled,
 		RBACApplied, RBACApplyFailed, RBACNamespaceTerminating, RBACNotEvaluated, RBACGrantPending, RBACGrantRefused, RBACGrantorUnavailable,
 		ApiResolved, ApiPartiallyResolved, ApiStageOutcomesUnknown, ApiEmpty, ApiAuthnUnreachable, ApiAuthnError, ApiAuthnRejected, ApiResolveFailed, apiAuthnPassthrough,
 	}

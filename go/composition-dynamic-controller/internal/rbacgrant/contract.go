@@ -2,8 +2,10 @@
 // controller's wait path (core-provider#812 stage 2): the names and formats of the commit marker the
 // granter writes on the cluster-scoped ClusterRole "<release>-krateo-rbac", and of the heartbeat Lease.
 //
-// Nothing in this repository reads or writes the marker yet. The granter (#812 PR 2/3) and the cdc's
-// wait path (PR 4) are later PRs; this package exists so both are written against one definition.
+// The cdc's wait path (#812 PR 4, internal/composition/grantwait.go, behind COMPOSITION_CONTROLLER_RBAC_GRANT=wait)
+// READS the marker and the heartbeat and never writes either; the granter (#812 PR 2/3) writes them. This
+// package is the one definition both are written against: the names here, the digest (digest.go) and the
+// wait rule (wait.go).
 // core-provider cannot import this package (a separate module, and an internal path), so it mirrors
 // the literals in the PR that adds the granter, and a test there reads docs/design/rbac-grant-contract.md
 // as this package's test does. The document is the shared source; TestContractMatchesTheDocument pins

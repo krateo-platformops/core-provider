@@ -1,7 +1,7 @@
 ---
 type: Decision
 title: "Contract: the RBAC grant marker between core-provider's granter and the composition controller"
-description: The annotation keys, state and digest format on the <release>-krateo-rbac ClusterRole, the heartbeat Lease, and the three RBACComplete reasons of #812 stage 2. Contract and reason rows only; nothing writes or reads them yet.
+description: The annotation keys, state and digest on the <release>-krateo-rbac ClusterRole, the heartbeat Lease, the wait rule, and the three RBACComplete reasons of #812 stage 2. The controller reads them behind COMPOSITION_CONTROLLER_RBAC_GRANT=wait (default off); the granter writes them.
 resource: ghcr.io/krateo-platformops/composition-dynamic-controller
 tags: [design, cdc, rbac, grant, contract, 812]
 status: approved
@@ -10,10 +10,10 @@ timestamp: 2026-12-05T00:00:00Z
 
 # Contract: the RBAC grant marker
 
-Part of [#812](https://github.com/krateo-platformops/core-provider/issues/812), stage 2, PR 1 of 6. This
-page and the three RBACComplete rows are the whole change: **nothing emits the reasons and nothing writes or
-reads the marker yet.** The granter (PR 2 and 3) and the controller's wait path (PR 4) come later, and each
-is written against the names below.
+Part of [#812](https://github.com/krateo-platformops/core-provider/issues/812), stage 2. PR 1 added this
+page and the three RBACComplete rows. PR 4 added the controller's wait path, which **reads** the marker and
+the heartbeat and emits the reasons, only with `COMPOSITION_CONTROLLER_RBAC_GRANT=wait` (default off, never
+rendered for a remote target). The granter (PR 2 and 3) writes them, and is written against the names below.
 
 ## The marker
 
@@ -36,6 +36,31 @@ from its desired copy and would erase the annotations on every pass, whereas it 
 The granter renews the coordination Lease `core-provider-rbac-granter` in core-provider's namespace. A
 stale renewTime is what separates a grant that is merely pending from a granter that is not running.
 
+The heartbeat is **fresh** while now is not after `spec.renewTime` + `spec.leaseDurationSeconds` (30 seconds
+when the Lease sets none). A missing Lease, or one never renewed, is stale. The controller reads the Lease
+only when the marker is not decisive, and reads a Lease it cannot read as an error, never as stale.
+
+## The wait rule
+
+The controller, once per pass and before any install or upgrade: reads the marker (one GET), computes the
+digest, and
+
+1. `Granted` and the digest equal: proceed. RBACComplete is `True`/`Applied`. The heartbeat is not read.
+2. `Refused`, and the marker's digest equal (or absent): RBACComplete `False`/`GrantRefused` with the
+   marker's message, Ready `False`/`Unavailable`. No install. (A `Refused` for another digest is stale, as below.)
+3. Otherwise (no ClusterRole, no or another state, or another digest): not granted. The heartbeat stale, or
+   the grant pending longer than 2 minutes: `Unknown`/`GrantorUnavailable`; else `Unknown`/`GrantPending`.
+   No install. The pending window starts at the first not-granted pass and is the transition time of the
+   stored RBACComplete condition, so a controller restart does not restart it.
+
+A composition that is already Ready (a stored Ready=True) keeps it while not granted for the existing
+5-minute grace (#577) from the same start, and is not reinstalled; after it, Ready is `Unknown`/`GrantNotSettled`
+(the release is live and untouched, so it is not "setting up"). A composition not yet Ready is `False`/`Creating`.
+
+While the grant is not in place (any of 2 and 3) ChartRenderable is `Unknown`/`GrantNotSettled`, because the
+chart is rendered by the granter, not by the controller; a stored ChartRenderable `False` is kept. With a
+matching grant it is `True`/`Renderable`.
+
 ## The RBACComplete reasons
 
 | Marker or heartbeat seen | RBACComplete | Reason | Ready (existing rows only) |
@@ -50,7 +75,7 @@ installer, the portal or anything else. The same holds for the `rbac.krateo.io/g
 that feeds it. Branch on the reason (and `grant-state`), never on text.
 
 Ready gets no new row. The rows are in [ready-reasons.md](../ready-reasons.md); they are `Since: unreleased`
-and no release emits them until PR 4 ships behind its flag. RBACComplete is not read by the parent
+and a release emits them only where `COMPOSITION_CONTROLLER_RBAC_GRANT=wait` is set (PR 4). RBACComplete is not read by the parent
 rollup (`childhealth.go` reads only a child's Ready), so none of the three changes a parent's verdict.
 
 ## Exceptions: one list, two readers

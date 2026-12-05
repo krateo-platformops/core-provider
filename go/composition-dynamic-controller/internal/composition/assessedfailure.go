@@ -71,14 +71,21 @@ func keepReadyWhileInspectorUnreachable(mg *unstructured.Unstructured, cause err
 	if !chartinspector.IsUnreachable(cause) {
 		return false, time.Time{}
 	}
-	if !hasCondition(mg, condition.TypeReady) {
-		return false, time.Time{}
-	}
 	cr := unstructuredtools.GetCondition(mg, conditionreason.ChartInspectorUnavailable.Type(), conditionreason.ChartInspectorUnavailable.String())
 	if cr == nil || cr.Status != metav1.ConditionFalse {
 		return false, time.Time{}
 	}
-	deadline := cr.LastTransitionTime.Add(inspectorUnreachableGrace)
+	return keepReadyWithin(mg, cr.LastTransitionTime.Time, now)
+}
+
+// keepReadyWithin is the grace itself, shared by every cause that may leave Ready as last assessed: a stored
+// Ready, and now before anchor + inspectorUnreachableGrace. The anchor is the cause's own, stored on the
+// object (chart-inspector's ChartRenderable transition for #577; the first not-granted pass for #812).
+func keepReadyWithin(mg *unstructured.Unstructured, anchor, now time.Time) (bool, time.Time) {
+	if !hasCondition(mg, condition.TypeReady) {
+		return false, time.Time{}
+	}
+	deadline := anchor.Add(inspectorUnreachableGrace)
 	return now.Before(deadline), deadline
 }
 
