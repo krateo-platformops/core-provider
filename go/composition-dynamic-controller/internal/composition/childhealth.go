@@ -1217,7 +1217,10 @@ func krateoEval(obj *unstructured.Unstructured) childEval {
 		case stringField(cm, "status") == "False" && (stringField(cm, "reason") == "SchemaDefaultContradiction" ||
 			stringField(cm, "reason") == "RemoteChartUnreachable" || stringField(cm, "reason") == "ValuesSchemaMissing" ||
 			stringField(cm, "reason") == "DerivedNameTooLong" || stringField(cm, "reason") == "TeardownAwaitingDecision" ||
-			stringField(cm, "reason") == "ChartDigestMismatch" || stringField(cm, "reason") == "ChartVersionMismatch"):
+			stringField(cm, "reason") == "ChartDigestMismatch" || stringField(cm, "reason") == "ChartVersionMismatch" ||
+			stringField(cm, "reason") == "ChartUnreadable" || stringField(cm, "reason") == "ScaledToZeroUndeclared" ||
+			stringField(cm, "reason") == "ControllerRolloutFailed" || stringField(cm, "reason") == "ControllerNotRunning" ||
+			stringField(cm, "reason") == "ServedVersionRefused"):
 			// A CompositionDefinition child's own failures (core-provider internal/cdreason). installer's
 			// umbrella composition renders the definitions, so this rollup reads their Ready. Each is a
 			// config error only a changed chart fixes: a values.schema.json default that fails its own
@@ -1233,6 +1236,19 @@ func krateoEval(obj *unstructured.Unstructured) childEval {
 			// only a changed definition or registry fixes them, so failed. Literals, matched against core-provider's
 			// strings: TestCompositionDefinitionReasonsRollUpAsDeclared reads docs/cd-ready-reasons.md
 			// and fails when a row's parent verdict and this rollup disagree.
+			//
+			// The five permanent causes split out of Unavailable (the Unavailable split; Unavailable itself
+			// stays failed through its own arm above in this release). ChartUnreadable: the chart cannot be
+			// read (401, 403, 404, an invalid chart or an unclassified error), so only a changed definition or
+			// registry fixes it; a retryable fetch failure stays Unavailable until its grace passes.
+			// ScaledToZeroUndeclared: the controller has 0 replicas and the definition did not opt into
+			// scale-to-zero, so nothing reconciles its Kind until a person scales it up or declares the opt-in.
+			// ControllerRolloutFailed: the controller Deployment gave up its rollout (ProgressDeadlineExceeded),
+			// which a retry does not undo. ControllerNotRunning: the controller stayed unavailable for 3
+			// consecutive passes over at least 2 minutes after a completed rollout, so it is not a blip.
+			// ServedVersionRefused: adding the new API version is refused because the older versions that must
+			// stay served would make the definition too large for the cluster's store, so only a changed
+			// definition fixes it.
 			return is(childFailed)
 		case stringField(cm, "status") == "False" && stringField(cm, "reason") == "HooksMayNotHaveRun":
 			// A child composition of this controller whose interrupted first install was rolled back

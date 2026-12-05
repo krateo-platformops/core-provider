@@ -877,6 +877,15 @@ type CompositionDefinitionStatus struct {
 	// +optional
 	ChartFetch *ChartFetchStatus `json:"chartFetch,omitempty"`
 
+	// ControllerAvailability is the run of consecutive reconcile passes that found the controller's
+	// Deployment unavailable AFTER a completed rollout (a lost pod, an eviction, a node drain). Ready is
+	// False/Unavailable (transient: converging) for the first passes, and False/ControllerNotRunning
+	// (failed) once the run holds 3 consecutive passes AND 2 minutes have gone by since the first. Kept on
+	// status so a controller restart does not restart the count. ABSENT whenever the Deployment is
+	// available, being rolled out, or gave up its rollout: absent is "no run in progress".
+	// +optional
+	ControllerAvailability *ControllerAvailabilityStatus `json:"controllerAvailability,omitempty"`
+
 	// WrittenBy: the binary that made this definition's last status write (core-provider#669). Its
 	// name is "core-provider", whose conditions are listed in docs/cd-ready-reasons.json, and its
 	// version is the core-provider repository tag to read that table at. It names the LAST status
@@ -1055,10 +1064,25 @@ type CompositionDefinition struct {
 
 	Spec   CompositionDefinitionSpec   `json:"spec,omitempty"`
 	Status CompositionDefinitionStatus `json:"status,omitempty"`
+
+	// PassReadyAsserted is in-memory only (never serialised, and an exported field because the unstructured converter refuses an unexported one): whether SetConditions was given a Ready condition since
+	// ResetReadyAsserted. Observe uses it to stamp status.writtenBy only on a pass that decided Ready.
+	PassReadyAsserted bool `json:"-"`
 }
+
+// ResetReadyAsserted starts the "was Ready decided on this pass" record.
+func (mg *CompositionDefinition) ResetReadyAsserted() { mg.PassReadyAsserted = false }
+
+// ReadyAsserted reports whether a Ready condition was set since ResetReadyAsserted.
+func (mg *CompositionDefinition) ReadyAsserted() bool { return mg.PassReadyAsserted }
 
 // SetConditions of this CompositionDefinition.
 func (mg *CompositionDefinition) SetConditions(c ...rtv1.Condition) {
+	for _, cond := range c {
+		if cond.Type == rtv1.TypeReady {
+			mg.PassReadyAsserted = true
+		}
+	}
 	mg.Status.SetConditions(c...)
 }
 
@@ -1242,6 +1266,17 @@ type SchemaDefaultDifference struct {
 	// Kind is valueDiffers, schemaDefaultWithoutValuesKey or valuesValueInvalid.
 	// +kubebuilder:validation:Enum=valueDiffers;schemaDefaultWithoutValuesKey;valuesValueInvalid
 	Kind SchemaDefaultKind `json:"kind"`
+}
+
+// ControllerAvailabilityStatus is the run of consecutive passes that found the controller unavailable
+// after a completed rollout.
+type ControllerAvailabilityStatus struct {
+	// FirstAt: when the first pass of the run observed the controller unavailable.
+	FirstAt metav1.Time `json:"firstAt"`
+
+	// Count: how many consecutive passes the run holds, the first included.
+	// +kubebuilder:validation:Minimum=1
+	Count int `json:"count"`
 }
 
 // ChartFetchStatus is the run of consecutive retryable chart-fetch failures (core-provider#773).

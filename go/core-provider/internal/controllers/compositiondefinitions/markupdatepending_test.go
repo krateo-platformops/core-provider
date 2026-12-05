@@ -151,7 +151,7 @@ func setsReady(call *ast.CallExpr) bool {
 		// Every Ready condition is built from internal/cdreason (TestNoReadyConditionBuiltOutsideCdreason).
 		if x, ok := s.X.(*ast.Ident); ok && x.Name == "cdreason" {
 			switch s.Sel.Name {
-			case "Available", "ScaledToZero", "Creating", "Unavailable", "RemoteChartUnreachable", "SchemaDefaultContradiction", "Deleting":
+			case "Available", "ScaledToZero", "Creating", "Unavailable", "ChartUnreadable", "ScaledToZeroUndeclared", "ControllerRolloutFailed", "ReadyControllerNotRunning", "ServedVersionRefused", "RemoteChartUnreachable", "SchemaDefaultContradiction", "Deleting":
 				found = true
 			}
 		}
