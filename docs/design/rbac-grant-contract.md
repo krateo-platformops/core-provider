@@ -53,6 +53,38 @@ Ready gets no new row. The rows are in [ready-reasons.md](../ready-reasons.md); 
 and no release emits them until PR 4 ships behind its flag. RBACComplete is not read by the parent
 rollup (`childhealth.go` reads only a child's Ready), so none of the three changes a parent's verdict.
 
+## Exceptions: one list, two readers
+
+The chart value `cdcRBACPolicy.exceptions` has two consumers, and they read it almost alike.
+
+- **The ValidatingAdmissionPolicy** renders the list into a CEL variable
+  (`helm/core-provider/templates/cdc-rbac-policy.yaml`, the `exceptions` variable, `| default list | toJson`).
+- **The RBAC granter** gets the same rendered list in the ConfigMap key `CORE_PROVIDER_RBAC_GRANTER_EXCEPTIONS`
+  (`helm/core-provider/templates/configmap.yaml`, `| default list | toJson`), parsed by `ParseExceptions` and
+  asked through `Exceptions.Admits` (`go/core-provider/internal/tools/rbacgrant/compute.go`).
+
+What they share: the list, and an EXACT string match on `<Kind>/<namespace>/<name>/<release>`.
+
+The one difference is where `<release>` comes from.
+
+| Reader | `<release>` is | An object without a release |
+|---|---|---|
+| the policy | the written object's `meta.helm.sh/release-name` annotation | not exempt (the `exempt` variable is `false`) |
+| the granter | the composition's release name | not applicable: it is given the release |
+
+**The consequence.** The cdc's derived `<release>-krateo-rbac` roles are not helm-rendered and carry no
+`meta.helm.sh/release-name` annotation. An entry naming one, for example `ClusterRole//foo-krateo-rbac/foo`,
+is honoured by the granter but cannot exempt the cdc's own write of that role in the policy, for as long as
+the cdc still self-grants.
+
+- In shadow mode the granter's clamp verdict (`core_provider_rbac_granter_clamp_total`) can read `excepted`
+  for a role whose cdc write the policy still warns on.
+- The rule comparison itself is unaffected: both readers apply the same rules to the same rules.
+- The policy's `matchConditions` (`cdc-service-account-shape`) admit only a request whose username is a cdc
+  ServiceAccount (`<resource>-<version>-controller` or `cdc-pool-<pool>`), and core-provider's own
+  ServiceAccount is neither shape. So once core-provider writes the derived roles (stage 2 PR 5/6, #812),
+  the policy is not evaluated for those writes and the difference goes away. Until then it is real.
+
 ## Where the constants live
 
 `go/composition-dynamic-controller/internal/rbacgrant`. core-provider and the controller are separate Go

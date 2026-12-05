@@ -1059,7 +1059,7 @@
         },
         "exceptions": {
           "type": "array",
-          "title": "Objects exempt from the policy, each \"<Kind>/<namespace>/<name>/<release>\" (namespace empty for a cluster-scoped Kind; release is the object's meta.helm.sh/release-name annotation)",
+          "title": "Objects exempt from the policy, each \"<Kind>/<namespace>/<name>/<release>\" (namespace empty for a cluster-scoped Kind; release is the object's meta.helm.sh/release-name annotation for the admission policy, and the composition's release name for the RBAC granter; see docs/design/rbac-grant-contract.md)",
           "default": [],
           "items": {
             "type": "string",
