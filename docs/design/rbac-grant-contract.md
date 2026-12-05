@@ -54,8 +54,12 @@ digest, and
    stored RBACComplete condition, so a controller restart does not restart it.
 
 A composition that is already Ready (a stored Ready=True) keeps it while not granted for the existing
-5-minute grace (#577) from the same start, and is not reinstalled; after it, and for any composition not yet
-Ready, Ready is `False`/`Creating`.
+5-minute grace (#577) from the same start, and is not reinstalled; after it, Ready is `Unknown`/`GrantNotSettled`
+(the release is live and untouched, so it is not "setting up"). A composition not yet Ready is `False`/`Creating`.
+
+While the grant is not in place (any of 2 and 3) ChartRenderable is `Unknown`/`GrantNotSettled`, because the
+chart is rendered by the granter, not by the controller; a stored ChartRenderable `False` is kept. With a
+matching grant it is `True`/`Renderable`.
 
 ## The RBACComplete reasons
 

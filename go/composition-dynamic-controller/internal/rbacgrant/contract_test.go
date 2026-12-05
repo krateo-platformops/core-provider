@@ -62,13 +62,20 @@ func TestGrantReasonsAreEmittedOnlyFromTheWaitPath(t *testing.T) {
 	reasons := []string{
 		"RBACGrantPending", "RBACGrantRefused", "RBACGrantorUnavailable",
 		"ReasonRBACGrant", `"GrantPending"`, `"GrantRefused"`, `"GrantorUnavailable"`,
+		"GrantNotSettled",
 	}
 	contract := []string{"rbac.krateo.io/grant-", "core-provider-rbac-granter", "internal/rbacgrant"}
 	const (
 		registry = "go/composition-dynamic-controller/internal/conditionreason/conditionreason.go"
 		waitPath = "go/composition-dynamic-controller/internal/composition/grantwait.go"
 		flagMain = "go/composition-dynamic-controller/main.go"
-		pkgDir   = "go/composition-dynamic-controller/internal/rbacgrant/"
+		// the cdc's own child rollup READS a child's Ready=Unknown/GrantNotSettled (it emits nothing).
+		rollup = "go/composition-dynamic-controller/internal/composition/childhealth.go"
+		// PR 2 (the granter in shadow mode): core-provider's mirror of the contract constants may name the
+		// marker keys, the Lease and the cdc package path (it says it mirrors it). It may NOT name a reason:
+		// shadow mode emits no condition.
+		mirror = "go/core-provider/internal/tools/rbacgrant/contract.go"
+		pkgDir = "go/composition-dynamic-controller/internal/rbacgrant/"
 	)
 	// May this file name this needle?
 	allowed := func(rel, needle string, isReason bool) bool {
@@ -81,6 +88,10 @@ func TestGrantReasonsAreEmittedOnlyFromTheWaitPath(t *testing.T) {
 			return true
 		case rel == flagMain:
 			return !isReason && needle == "internal/rbacgrant"
+		case rel == rollup:
+			return isReason && needle == "GrantNotSettled"
+		case rel == mirror:
+			return !isReason
 		}
 		return false
 	}
@@ -115,7 +126,7 @@ func TestGrantReasonsAreEmittedOnlyFromTheWaitPath(t *testing.T) {
 					if !strings.Contains(string(b), n) {
 						continue
 					}
-					if rel == registry || rel == waitPath || strings.HasPrefix(rel, pkgDir) {
+					if rel == registry || rel == waitPath || rel == mirror || strings.HasPrefix(rel, pkgDir) {
 						controlHits++
 					}
 					if rel == waitPath && group.isReason {

@@ -58,6 +58,13 @@ const (
 	// (the CRD version, the controller Deployment and its selector label, the controller Service)
 	// would be refused by the API server or silently truncated (#588). A config error in the chart.
 	ReasonDerivedNameTooLong = "DerivedNameTooLong"
+	// ChartDigestMismatch: the definition names its chart by digest (spec.chart.digest) and the
+	// registry answered with a manifest whose digest is not that one, so the content is not what the
+	// approval bound. A refusal of the fetch; nothing is generated or applied.
+	ReasonChartDigestMismatch = "ChartDigestMismatch"
+	// ChartVersionMismatch: the chart fetched by spec.chart.digest says, in its Chart.yaml, a version
+	// other than spec.chart.version. The digest is right, the declared version is not that build's.
+	ReasonChartVersionMismatch = "ChartVersionMismatch"
 	// TeardownAwaitingDecision: a remote definition is being deleted and its target cannot be reached
 	// or identified, so the teardown cannot tell what is safe to delete there (#779).
 	ReasonTeardownAwaitingDecision = "TeardownAwaitingDecision"
@@ -334,6 +341,14 @@ var (
 		"Observe: a name derived from the chart's name and Chart.yaml version does not fit Kubernetes' limits: the CRD version is not a DNS-1035 label, the controller Deployment's name (also its selector label) is over 63 characters, or, with cdc.metrics.enabled, the controller Service's is; the message names each name, its length and the problem. Nothing is applied, and a definition that worked before keeps what it has (#588)",
 		Clearance{Indefinite, "until the chart's name and Chart.yaml version yield names that fit"},
 		Doc{Since: "2.13.114", Action: "Shorten the chart's name or its version, then publish it again.", Actors: []Actor{ActorMaintainers}})
+	ChartDigestMismatch = ready(ReasonChartDigestMismatch, metav1.ConditionFalse, WriterCoreProvider, Failed,
+		"Observe: the definition names its chart by digest (spec.chart.digest) and the manifest the registry returned for it does not hash to that digest, so the content is not what was asked for; nothing is generated or applied, and a definition that worked before keeps what it has. The message names the requested and the received digest",
+		Clearance{Indefinite, "until the registry serves the manifest the digest names, or the digest is corrected"},
+		Doc{Since: Unreleased, Action: "The registry did not return the chart the digest names, so nothing was installed. Check the registry and the digest the blueprint carries.", Actors: []Actor{ActorAdmin, ActorMaintainers}})
+	ChartVersionMismatch = ready(ReasonChartVersionMismatch, metav1.ConditionFalse, WriterCoreProvider, Failed,
+		"Observe: the chart fetched by spec.chart.digest has a Chart.yaml version other than spec.chart.version, so the declared version names a different build than the digest; nothing is generated or applied, and a definition that worked before keeps what it has. The message names both versions",
+		Clearance{Indefinite, "until spec.chart.version and spec.chart.digest name the same build"},
+		Doc{Since: Unreleased, Action: "The blueprint's version is not the version of the chart its digest points to. Make the two name the same build.", Actors: []Actor{ActorMaintainers}})
 	Deleting = ready(rtv1.ReasonDeleting, metav1.ConditionFalse, WriterCoreProvider, Converging,
 		"Delete: the definition is being deleted",
 		Clearance{Indefinite, "until the deletion completes"},
@@ -389,6 +404,11 @@ const (
 	// With failurePolicy Fail a policy that does not type-check can refuse every write of the kind,
 	// which is why this is reported. Ready is unaffected.
 	TypeNumberOrStringPolicyChecked rtv1.ConditionType = "NumberOrStringPolicyChecked"
+	// TypeChartImagesRecorded: whether status.chartImages, the images the chart renders at its default
+	// values (the input to a host-side billing map from a running pod's imageID to the approved chart,
+	// Diego 2026-12-05), is recorded. Present once the chart has been rendered. Ready is unaffected: an
+	// unrecorded image list never stops a definition from serving.
+	TypeChartImagesRecorded rtv1.ConditionType = "ChartImagesRecorded"
 )
 
 // The reasons of those types, each with the one status it is written with.
@@ -526,6 +546,19 @@ var (
 		Clearance{NextPass, "the next pass writes the policy; the apiserver type-checks it shortly after"},
 		Doc{Since: "2.13.157", Action: "Wait: it clears on the next pass. If it lasts, the sync error says why."})
 
+	ChartImagesRecordedOK = on(TypeChartImagesRecorded, "Recorded", metav1.ConditionTrue, WriterCoreProvider,
+		"status.chartImages lists every distinct image the chart renders at its default values, and the digest of the chart manifest it was read from when the chart comes from an OCI registry; recorded when the chart (url, version or digest) changes, not on every pass",
+		Clearance{Steady, "the healthy end state, until the chart changes"},
+		Doc{Since: Unreleased})
+	ChartImagesTooMany = on(TypeChartImagesRecorded, "TooManyImages", metav1.ConditionFalse, WriterCoreProvider,
+		"the chart renders more distinct images at its default values than the cap (256) allows; status.chartImages is absent, never a truncated list, and the message names the count and the cap",
+		Clearance{Indefinite, "until the chart renders no more than 256 distinct images"},
+		Doc{Since: Unreleased, Action: "The chart renders more distinct images than core-provider records, so none are recorded. Reduce the chart's images, or split the chart.", Actors: []Actor{ActorMaintainers}})
+	ChartImagesNotRendered = on(TypeChartImagesRecorded, "NotRendered", metav1.ConditionUnknown, WriterCoreProvider,
+		"the chart does not render at its default values (a value it requires, a values.schema.json the defaults violate, a missing dependency) or an image reference in it cannot be recorded; status.chartImages is absent, and the message says why",
+		Clearance{Indefinite, "until the chart renders at its default values"},
+		Doc{Since: Unreleased, Action: "Make the chart render at its default values, as the message says; until then its images are not recorded.", Actors: []Actor{ActorMaintainers}})
+
 	MigratedValuesAllValid = on(TypeMigratedValuesValid, "AllValid", metav1.ConditionTrue, WriterCoreProvider,
 		"every instance on the served version satisfies its schema and CEL rules, judged as an update that keeps its values without ratcheting, after the last migration; nothing reopens this until the next migration",
 		Clearance{Steady, "until the next migration"},
@@ -607,7 +640,8 @@ func nonReady() []Reason {
 		ValuesSchemaAuthored, ValuesSchemaInferred, ValuesSchemaOwnedElsewhere,
 		SchemaDefaultsAligned, SchemaDefaultsDiffer, SchemaDefaultsOwnedElsewhere,
 		MigratedValuesAllValid, MigratedValuesRefused, MigratedValuesUnchecked,
-		NumberOrStringPolicyChecked, NumberOrStringPolicyTypeCheckFailed, NumberOrStringPolicyNotChecked)
+		NumberOrStringPolicyChecked, NumberOrStringPolicyTypeCheckFailed, NumberOrStringPolicyNotChecked,
+		ChartImagesRecordedOK, ChartImagesTooMany, ChartImagesNotRendered)
 }
 
 // The reasons provider-runtime's managed reconciler writes on the same objects. Unexported: core-provider
@@ -674,7 +708,7 @@ func on(condType rtv1.ConditionType, reason rtv1.ConditionReason, status metav1.
 // a fixed order.
 func Table() []Reason {
 	return append([]Reason{
-		Available, ScaledToZero, Creating, Unavailable, RemoteChartUnreachable, SchemaDefaultContradiction, ValuesSchemaMissing, DerivedNameTooLong, Deleting, TeardownAwaitingDecision,
+		Available, ScaledToZero, Creating, Unavailable, RemoteChartUnreachable, SchemaDefaultContradiction, ValuesSchemaMissing, DerivedNameTooLong, ChartDigestMismatch, ChartVersionMismatch, Deleting, TeardownAwaitingDecision,
 		runtimeNotObserved, runtimeCreating, runtimeDeleting, runtimeCreateWithheld, runtimeUpdateWithheld,
 		runtimeSyncedSuccess, runtimeSyncedError, runtimeSyncedPaused, runtimeSyncedPolicyInvalid, runtimeSyncedDeletionPolicyInvalid,
 	}, nonReady()...)

@@ -27,6 +27,10 @@ data:
   {{- include "core-provider.ownershipLeaseEnv" . | nindent 2 }}
   # #414: false is a dry run; core-provider logs the bindings it would remove.
   CORE_PROVIDER_REMOVE_DANGLING_CONTROLLER_RBAC: "{{ .Values.danglingControllerRBAC.remove }}"
+  # #812 stage 2: the RBAC granter (off, or shadow: computes and compares, writes nothing) and the clamp's
+  # exception list, which is the same cdcRBACPolicy.exceptions the admission policy renders.
+  CORE_PROVIDER_RBAC_GRANTER_MODE: {{ (.Values.rbacGranter | default dict).mode | default "off" | quote }}
+  CORE_PROVIDER_RBAC_GRANTER_EXCEPTIONS: {{ (.Values.cdcRBACPolicy | default dict).exceptions | default list | toJson | quote }}
   {{- if hasKey (.Values.env | default dict) "COMPOSITION_TYPE_POLICY_ACTIONS" }}
   {{- fail "env.COMPOSITION_TYPE_POLICY_ACTIONS is rendered from the typed value compositionTypePolicy.actions (Deny, Warn or Warn,Audit); remove it from env and set compositionTypePolicy.actions, or the ConfigMap would carry the key twice" }}
   {{- end }}
