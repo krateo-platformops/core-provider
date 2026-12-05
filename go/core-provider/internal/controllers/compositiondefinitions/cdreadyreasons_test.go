@@ -36,8 +36,8 @@ func TestServedVersionAddReady(t *testing.T) {
 		{"a bump waiting for a prune grace keeps Available", &available, servedVersionAddPlan{wait: wait}, rtv1.ReasonAvailable, metav1.ConditionTrue, ""},
 		{"a bump with no earlier verdict is Creating, update pending", nil, servedVersionAddPlan{}, rtv1.ReasonCreating, metav1.ConditionFalse, "update pending: adding served version v1-2-4"},
 		{"a wait with no earlier verdict is Creating and says why", nil, servedVersionAddPlan{wait: wait}, rtv1.ReasonCreating, metav1.ConditionFalse, "prune grace"},
-		{"a refused add is Unavailable, over Available", &available, servedVersionAddPlan{tooLarge: tooLarge}, rtv1.ReasonUnavailable, metav1.ConditionFalse, "held by helm release fw rev 3"},
-		{"a refused add is Unavailable with no earlier verdict", nil, servedVersionAddPlan{tooLarge: tooLarge}, rtv1.ReasonUnavailable, metav1.ConditionFalse, "budget"},
+		{"a refused add is ServedVersionRefused, over Available", &available, servedVersionAddPlan{tooLarge: tooLarge}, "ServedVersionRefused", metav1.ConditionFalse, "held by helm release fw rev 3"},
+		{"a refused add is ServedVersionRefused with no earlier verdict", nil, servedVersionAddPlan{tooLarge: tooLarge}, "ServedVersionRefused", metav1.ConditionFalse, "budget"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			cr := &compositiondefinitionsv1alpha1.CompositionDefinition{}

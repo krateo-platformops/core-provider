@@ -430,11 +430,13 @@ func (c *connector) Connect(ctx context.Context, mg resource.Managed) (reconcile
 	// status at the end of every pass that reaches it, including one whose Connect fails (a remote
 	// target that cannot be reached). Stamped here so that write names this binary too. Observe
 	// stamps again after its live re-read, which replaces the object this one was put on.
+	storedStamp := cr.Status.WrittenBy.DeepCopy()
 	writtenby.Set(cr, c.writtenBy)
 
 	ext := &external{
 		connectedTarget: targetNameOf(cr.Spec.Deploy),
 		writtenBy:       c.writtenBy,
+		storedStamp:     storedStamp,
 
 		audit:       c.audit,
 		planner:     c.planner,
@@ -546,6 +548,10 @@ type external struct {
 
 	// writtenBy is this binary's stamp (#669, Options.WrittenBy).
 	writtenBy compositiondefinitionsv1alpha1.WrittenBy
+
+	// storedStamp is status.writtenBy as Connect read it, before it stamped: what Observe puts back when
+	// its pass does not re-assert Ready (see Observe).
+	storedStamp *compositiondefinitionsv1alpha1.WrittenBy
 }
 
 // setTargetStatus records where the controller is deployed and whether that cluster is
@@ -994,7 +1000,7 @@ func markUpdatePending(cr *compositiondefinitionsv1alpha1.CompositionDefinition,
 // updatePendingPrefix starts every message markUpdatePending writes, which is how it recognises its own.
 const updatePendingPrefix = "update pending: "
 
-func (e *external) Observe(ctx context.Context, mg resource.Managed) (reconciler.ExternalObservation, error) {
+func (e *external) Observe(ctx context.Context, mg resource.Managed) (obs reconciler.ExternalObservation, obsErr error) {
 	cr, ok := mg.(*compositiondefinitionsv1alpha1.CompositionDefinition)
 	if !ok {
 		return reconciler.ExternalObservation{}, fmt.Errorf(errNotCR)
@@ -1026,17 +1032,39 @@ func (e *external) Observe(ctx context.Context, mg resource.Managed) (reconciler
 	// current spec. Best-effort: on error we keep the cached copy rather than fail the reconcile.
 	// A field the live object no longer has does not survive in the copy: the typed client zeroes its
 	// target before decoding (TestEnvtest_644_LiveReadHoldsNoRemovedField).
+	// storedStamp is status.writtenBy as stored, before Connect's stamp: what an unstamped pass leaves.
+	storedStamp := e.storedStamp
 	if e.apiReader != nil {
 		fresh := cr.DeepCopy()
 		if err := e.apiReader.Get(ctx, client.ObjectKeyFromObject(cr), fresh); err != nil {
 			log.Debug("fresh CR re-read failed; using cached copy", "error", err)
 		} else {
+			storedStamp = fresh.Status.WrittenBy.DeepCopy()
 			fresh.DeepCopyInto(cr)
 		}
 	}
 	// #669: on the object the rest of the pass builds its status on, so whatever status this pass
 	// writes names this binary. The re-read above replaced the stamp Connect put on.
+	//
+	// THE STAMP IS KEPT ONLY ON A WRITE THAT RE-ASSERTS READY (the Unavailable split): a reader tells the
+	// two meanings of Ready=False/Unavailable apart by status.writtenBy.version, so an object that
+	// carries this binary's stamp must carry a Ready this binary decided in the same write, or an older
+	// binary's permanent Unavailable would sit under a new stamp and read as transient. Ready is decided
+	// when a Ready condition is set on this pass (cr.ReadyAsserted), or when the runtime writes it
+	// itself after an Observe error it was not told was assessed (NotObserved, or Deleting). The
+	// other passes, which keep the stored Ready (a held chart fetch, an update pending with no earlier
+	// verdict), put the stored stamp back. A paused definition never reaches here: the runtime does not
+	// call Connect for it, so it keeps both as they were.
+	cr.ResetReadyAsserted()
 	writtenby.Set(cr, e.writtenBy)
+	defer func() {
+		if obsErr != nil && !reconciler.IsReadyAssessed(obsErr) {
+			return // the runtime writes Ready (NotObserved, or Deleting) in the same status write
+		}
+		if !cr.ReadyAsserted() {
+			cr.Status.WrittenBy = storedStamp
+		}
+	}()
 	deleted := meta.WasDeleted(cr)
 
 	log.Info("Observing CompositionDefinition")
@@ -2660,8 +2688,7 @@ func (e *external) observeWithoutChart(ctx context.Context, cr *compositiondefin
 		e.requeue.set(client.ObjectKeyFromObject(cr), time.Time{})
 	}
 
-	cr.SetConditions(cdreason.Unavailable.
-		WithMessage(fmt.Sprintf("chart could not be read: %v", cause)))
+	cr.SetConditions(chartUnreadableCondition(cause))
 
 	if !ok && refusesUnreadableChart(cr) {
 		// #713: never reconciled, and the runtime WOULD call Create. Create fails on the same chart and

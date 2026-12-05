@@ -22,9 +22,9 @@ import (
 	"github.com/krateo-platformops/plumbing/helm/getter"
 	"github.com/krateo-platformops/plumbing/versionname"
 	"github.com/krateo-platformops/provider-runtime/pkg/logging"
-	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/dynamic"
+	"oras.land/oras-go/v2/registry/remote/errcode"
 	"sigs.k8s.io/yaml"
 )
 
@@ -129,6 +129,21 @@ func chartBytesFromSpecWithRetry(ctx context.Context, uri string, opts []getter.
 	return got, nil
 }
 
+// isRetryableChartError is the INNER retry's verdict (chartRetryAttempts tries, ~2 s apart at most) on
+// a failure of the getter or of reading its body. Only getter errors reach it (the credentials are
+// resolved before the retry, so no Kubernetes API error does; the apierrors checks that stood here
+// could never match and are gone).
+//
+//   - getter.ErrChartNotFound and getter.ErrUnauthorized (plumbing >= v1.128.0) never retry: the
+//     answer is final, and retrying a 404 or 401 five times only delays the verdict.
+//   - a typed HTTP status (*getter.HTTPStatusError, oras *errcode.ErrorResponse) retries 5xx and 429
+//     only; every other 4xx is the server's final answer.
+//   - a deadline or timeout retries.
+//   - UNKNOWN errors DO retry here, unlike the outer grace (retryableChartFetch), which does not hold
+//     them. The inner loop is cheap and bounded, and what reaches it untyped is mostly transient: a
+//     body truncated mid-read (io.ErrUnexpectedEOF), an empty reader, a connection dropped in a way
+//     the net package did not type. The verdict on the definition is the outer grace's, not this loop's:
+//     an error that survives these attempts is classified there.
 func isRetryableChartError(err error) bool {
 	if err == nil {
 		return false
@@ -142,30 +157,25 @@ func isRetryableChartError(err error) bool {
 		return true
 	}
 
-	if isNonRetryableChartError(err) {
+	if errors.Is(err, getter.ErrChartNotFound) || errors.Is(err, getter.ErrUnauthorized) {
 		return false
 	}
 
+	var resp *errcode.ErrorResponse
+	if errors.As(err, &resp) {
+		return resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= http.StatusInternalServerError
+	}
+	var httpErr *getter.HTTPStatusError
+	if errors.As(err, &httpErr) {
+		return httpErr.StatusCode == http.StatusTooManyRequests || httpErr.StatusCode >= http.StatusInternalServerError
+	}
+
 	var netErr net.Error
-	if errors.As(err, &netErr) && (netErr.Timeout() || netErr.Temporary()) {
+	if errors.As(err, &netErr) && netErr.Timeout() {
 		return true
 	}
 
 	return true
-}
-
-func isNonRetryableChartError(err error) bool {
-	if apierrors.IsForbidden(err) || apierrors.IsUnauthorized(err) || apierrors.IsNotFound(err) || apierrors.IsInvalid(err) || apierrors.IsBadRequest(err) {
-		return true
-	}
-	if statusErr, ok := err.(*apierrors.StatusError); ok {
-		switch statusErr.ErrStatus.Code {
-		case http.StatusUnauthorized, http.StatusForbidden, http.StatusNotFound, http.StatusUnprocessableEntity, http.StatusBadRequest:
-			return true
-		}
-	}
-
-	return false
 }
 
 func ChartInfoFromBytes(ctx context.Context, bin []byte) (pkg fs.FS, rootDir string, err error) {
