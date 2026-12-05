@@ -329,6 +329,7 @@ func (h *handler) Observe(ctx context.Context, mg *unstructured.Unstructured) (o
 	// so the body (and every guard test that reads it) stays where it was.
 	defer func() { observation, rerr = withGracefulPausePending(mg, observation, rerr) }()
 	mg = mg.DeepCopy()
+	wasReady := readyBeforePass(mg) // before this pass rewrites Ready: a projected Degraded is honoured only then
 
 	log := xcontext.Logger(ctx)
 
@@ -1006,6 +1007,7 @@ func (h *handler) Observe(ctx context.Context, mg *unstructured.Unstructured) (o
 		force:          false,
 		resources:      nil, // we don't need to set resources here as they are already set when a resource is created/updated
 		absentChildren: &absentChildren,
+		readyBefore:    wasReady,
 		reads:          reconcileReadsOf(reconcileRes, nil), // #697: the error returned above, so nil here; a steady pass's reads replace the rollup's GETs
 		previousDigest: previousDigest,
 		digest:         digest,
@@ -1105,6 +1107,7 @@ func (h *handler) Observe(ctx context.Context, mg *unstructured.Unstructured) (o
 }
 
 func (h *handler) Create(ctx context.Context, mg *unstructured.Unstructured) (err error) {
+	wasReady := readyBeforePass(mg) // before this pass rewrites Ready: a projected Degraded is honoured only then
 	// WHETHER A FAILED CREATE MAY BE RETRIED AT ONCE (unstructured-runtime#97, v1.22.0). The runtime
 	// re-creates immediately only after a failure the handler classified as not committed; any
 	// other failure is confirmed absent first (Observe), and an absent release waits out a 2m grace.
@@ -1371,6 +1374,7 @@ func (h *handler) Create(ctx context.Context, mg *unstructured.Unstructured) (er
 		force:           true,
 		resources:       all,
 		recordManaged:   true,
+		readyBefore:     wasReady,
 		previousDigest:  "",
 		digest:          digest,
 		message:         readyMessageAvailable,
@@ -1407,6 +1411,7 @@ func (h *handler) Create(ctx context.Context, mg *unstructured.Unstructured) (er
 func (h *handler) Update(ctx context.Context, mg *unstructured.Unstructured) error {
 	ctx = h.withPassContext(ctx)
 	mg = mg.DeepCopy()
+	wasReady := readyBeforePass(mg) // before this pass rewrites Ready (HelmOperationInProgress): a projected Degraded is honoured only then
 	markOperation(ctx, operationUpdate)
 
 	// RESOLVED, NOT READ OFF THE LABEL (#335). This read the label, and on #303's adoption path the
@@ -1679,6 +1684,7 @@ func (h *handler) Update(ctx context.Context, mg *unstructured.Unstructured) err
 		releaseRevision: upgradedRel.Revision,
 		releaseName:     upgradedRel.Name,
 		conditionType:   convergedConditionType(paused),
+		readyBefore:     wasReady,
 	}
 	err = h.setStatus(ctx, mg, statusOpts)
 	if err != nil {

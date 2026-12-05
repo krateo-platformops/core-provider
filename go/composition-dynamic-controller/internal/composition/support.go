@@ -183,6 +183,11 @@ type statusManagerOpts struct {
 	// Available verdict with UpdateWithheldByPolicy, and is appended to any other verdict's message.
 	updateWithheld string
 
+	// readyBefore says the composition was Ready before this pass began (readyBeforePass, taken at the
+	// top of Observe, Create and Update, before any of them rewrites Ready): a projected Degraded is
+	// honoured only then. The zero value, a never-Ready composition, reads Creating: the safe direction.
+	readyBefore bool
+
 	// recordManaged says this reconcile DECODED a release and may therefore write
 	// status.managed -- including writing `[]` when the render produced nothing. Observe leaves it
 	// false: it passes resources: nil on the assumption that Create/Update already recorded them,
@@ -500,7 +505,9 @@ func (h *handler) deriveReadyFromHealth(ctx context.Context, mg *unstructured.Un
 	// readyMessageAvailable, not opts.message — same reason as the verdict above. This is the
 	// defaultMsg resolveReady falls back to for the Available arm, so a per-phase string here would
 	// reach the condition even with the verdict fixed.
-	return stampReady(mg, withUpdateWithheld(withInstallHooksNotRun(withHooksUnverified(resolveReady(readProjectedHealth(mg), readyMessageAvailable, v), mg), opts.installHooksNotRun), opts.updateWithheld), opts.force)
+	proj := readProjectedHealth(mg)
+	proj.readyBefore = opts.readyBefore
+	return stampReady(mg, withUpdateWithheld(withInstallHooksNotRun(withHooksUnverified(resolveReady(proj, readyMessageAvailable, v), mg), opts.installHooksNotRun), opts.updateWithheld), opts.force)
 }
 
 // stampReady writes the Ready condition a readyOutcome calls for.
@@ -519,6 +526,9 @@ func stampReady(mg *unstructured.Unstructured, out readyOutcome, force bool) err
 		return setUnavailableStatus(mg, out.message, force)
 	case "Creating":
 		return setCreatingStatus(mg, out.message, force)
+	case "Degraded":
+		// A literal, as for the other arms, so stampready_exhaustive_test can walk it. Ready=False/Degraded: only reachable for a composition that was Ready before (notReadyReason).
+		return setReadyCondition(mg, conditionreason.Degraded, out.message, force)
 	case condition.ReasonZeroEvidence:
 		return setZeroEvidenceStatus(mg, out.message, force)
 	case ReasonChildrenForbidden:

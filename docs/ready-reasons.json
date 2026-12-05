@@ -197,6 +197,35 @@
     },
     {
       "condition": "Ready",
+      "reason": "Degraded",
+      "status": "False",
+      "verdict": "converging",
+      "writers": [
+        "composition-dynamic-controller"
+      ],
+      "clearance": {
+        "kind": "indefinite",
+        "detail": "as long as the chart projects it; it clears when the chart projects ready or withdraws the projection (an empty object), and the rollup decides again"
+      },
+      "sinceVersion": "unreleased",
+      "action": "Wait: the chart reports some of its parts not ready; its message names which. It usually clears as they recover.",
+      "detailFields": [],
+      "cases": [
+        {
+          "writer": "composition-dynamic-controller",
+          "meaning": "stampReady: the chart projects status.health {ready: false, reason: Degraded} (case-insensitive) and the composition was Ready before, which the cdc enforces: at the start of the pass the stored Ready is True, or False with reason Degraded (so it stays Degraded across passes); a composition that never was Ready gets Creating with the chart's message instead; a child the rollup observed as failed still wins, as Unavailable; the message is the chart's",
+          "clearance": {
+            "kind": "indefinite",
+            "detail": "as long as the chart projects it; it clears when the chart projects ready or withdraws the projection (an empty object), and the rollup decides again"
+          },
+          "sinceVersion": "unreleased",
+          "action": "Wait: the chart reports some of its parts not ready; its message names which. It usually clears as they recover.",
+          "detailFields": []
+        }
+      ]
+    },
+    {
+      "condition": "Ready",
       "reason": "HelmOperationInProgress",
       "status": "False",
       "verdict": "converging",
