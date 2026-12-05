@@ -64,6 +64,9 @@ type Process struct {
 	SAName            string
 	SANamespace       string
 	SafeReleaseName   bool
+	// RBACGrantWait is COMPOSITION_CONTROLLER_RBAC_GRANT=wait (core-provider#812 stage 2): the controllers
+	// apply no RBAC of their own and install only against core-provider's grant. Off by default.
+	RBACGrantWait bool
 	// AuditLogs is the audit records' own OTLP provider (nil: none), shared by every member's
 	// recorder.
 	AuditLogs otellog.LoggerProvider
@@ -163,6 +166,7 @@ func (p Process) handlerOptions(m Member, audit *auditrec.Recorder, mx *metrics.
 		Audit:              audit,
 		Metrics:            mx,
 		WrittenBy:          p.WrittenBy,
+		RBACGrantWait:      p.RBACGrantWait,
 	}
 }
 

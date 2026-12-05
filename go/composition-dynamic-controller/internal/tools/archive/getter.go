@@ -57,6 +57,10 @@ type Info struct {
 	// instead would read a migration as a genuine delete and uninstall (#461).
 	DefinitionVersion string `json:"definitionVersion,omitempty"`
 
+	// ChartDigest is the CompositionDefinition's spec.chart.digest, "" when unset (it is optional). It is an
+	// input of the RBAC grant digest (docs/design/rbac-grant-contract.md).
+	ChartDigest string `json:"chartDigest,omitempty"`
+
 	// Repo is the repository name.
 	Repo string `json:"repo,omitempty"`
 
@@ -319,8 +323,14 @@ func (g *dynamicGetter) get(uns *unstructured.Unstructured, withCredentials bool
 		return nil, fmt.Errorf("converting GVK to GVR for composition definition: %w", err)
 	}
 
+	chartDigest, _, err := unstructured.NestedString(compositionDefinition.UnstructuredContent(), "spec", "chart", "digest")
+	if err != nil {
+		return nil, fmt.Errorf("resolving 'spec.chart.digest': %w", err)
+	}
+
 	return &Info{
 		URL:                   packageUrl,
+		ChartDigest:           chartDigest,
 		Version:               packageVersion,
 		DefinitionVersion:     definitionVersion,
 		Repo:                  repo,

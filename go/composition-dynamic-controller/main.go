@@ -27,6 +27,7 @@ import (
 	"github.com/krateo-platformops/composition-dynamic-controller/internal/manager"
 	"github.com/krateo-platformops/composition-dynamic-controller/internal/metrics"
 	"github.com/krateo-platformops/composition-dynamic-controller/internal/ownership"
+	"github.com/krateo-platformops/composition-dynamic-controller/internal/rbacgrant"
 	"github.com/krateo-platformops/composition-dynamic-controller/internal/snowplow"
 	"github.com/krateo-platformops/composition-dynamic-controller/internal/tools/archive"
 	"github.com/krateo-platformops/composition-dynamic-controller/internal/tools/dynamic"
@@ -154,6 +155,9 @@ func main() {
 		"Max time to let in-flight reconciles finish after SIGTERM before the process exits. Must be set below the pod's terminationGracePeriodSeconds. 0 disables the drain (abrupt shutdown); negative waits indefinitely.")
 	safeReleaseName := flag.Bool("safe-release-name",
 		env.Bool("COMPOSITION_CONTROLLER_SAFE_RELEASE_NAME", true), "If disabled the randmom suffix is not appended in the Helm release name. This can be useful for avoid having problems with complex helm charts. The use of this option is highly discouraged, as it can lead to release name collisions.")
+	rbacGrant := flag.String("rbac-grant",
+		env.String(rbacgrant.EnvMode, rbacgrant.ModeSelf),
+		"Who grants this controller's derived RBAC (core-provider#812 stage 2): 'self' (default) derives and applies it here; 'wait' applies none and installs or upgrades only once core-provider's granter has recorded the grant. core-provider renders 'wait' per target and never for a remote one.")
 	otelEnabled := flag.Bool("otel-enabled", env.Bool("OTEL_ENABLED", false), "Enable OTLP metrics export for provider-runtime telemetry.")
 	otelTracingEnabled := flag.Bool("otel-tracing-enabled", env.Bool("OTEL_TRACING_ENABLED", false), "Enable OTLP trace export (distributed reconcile traces).")
 	otelLogsEnabled := flag.Bool("otel-logs-enabled", env.Bool("OTEL_LOGS_ENABLED", false), "Enable OTLP log export (logs as a first-class OTel signal, in addition to the stderr JSON stream).")
@@ -293,6 +297,7 @@ func main() {
 		WithValues("metricsServerPort", *metricsServerPort).
 		WithValues("healthProbePort", *healthProbePort).
 		WithValues("safeReleaseName", *safeReleaseName).
+		WithValues("rbacGrant", rbacgrant.ParseMode(*rbacGrant)).
 		WithValues("saturationEnabled", *saturationEnabled).
 		WithValues("cpuPressureThreshold", *cpuPressureThreshold).
 		Info("Starting composition dynamic controller.")
@@ -428,6 +433,7 @@ func main() {
 		SAName:                  *saName,
 		SANamespace:             *saNamespace,
 		SafeReleaseName:         *safeReleaseName,
+		RBACGrantWait:           rbacgrant.ParseMode(*rbacGrant) == rbacgrant.ModeWait,
 		AuditLogs:               auditLogs,
 		TelemetryMetrics:        telemetryMetrics,
 		Governor:                gov,

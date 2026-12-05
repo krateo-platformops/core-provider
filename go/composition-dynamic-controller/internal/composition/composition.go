@@ -177,6 +177,10 @@ type HandlerOptions struct {
 	// WrittenBy is this binary's build stamp (core-provider#669), put on every composition status
 	// the handler writes as status.writtenBy. Zero leaves the field as it is.
 	WrittenBy writtenby.Stamp
+	// RBACGrantWait switches the wait-for-grant path on (COMPOSITION_CONTROLLER_RBAC_GRANT=wait, #812 stage 2):
+	// the controller applies no RBAC and installs only against core-provider's marker. Off (the zero value):
+	// it derives and applies its own, as before.
+	RBACGrantWait bool
 }
 
 // APIResolver resolves the apiRef's RESTAction (via snowplow, under the CDC's authn identity)
@@ -205,6 +209,7 @@ func NewHandler(opts *HandlerOptions) controller.ExternalClient {
 		writtenBy:          opts.WrittenBy,
 		cachedClients:      newHelmCachedClients(opts.Kubeconfig),
 		derivedRBAC:        newProductionDerivedRBACCache(derivedRBACEnabled),
+		grant:              grantGateFor(opts.RBACGrantWait),
 	}
 }
 
@@ -240,6 +245,9 @@ type handler struct {
 	// derivedRBAC is what the last chart-inspector answer for each composition was and what it was
 	// computed under (#697). nil: every Observe asks chart-inspector, as before.
 	derivedRBAC *derivedRBACCache
+	// grant is the wait-for-grant path (#812 stage 2, grantwait.go). nil: the flag is off and the controller
+	// self-grants exactly as before.
+	grant *grantGate
 	// lookupGrace is how long each (composition, kind) has been failing a chart lookup on a kind the
 	// apiserver is adding or pruning (#797). In memory: a restart restarts the grace.
 	lookupGrace lookupGrace
@@ -416,6 +424,9 @@ func (h *handler) Observe(ctx context.Context, mg *unstructured.Unstructured) (o
 	// minted from that UID matches no release, so GetRelease below returns nil, Observe reports
 	// ResourceExists=false, and the runtime installs a SECOND release beside the first (#303).
 	// resolveReleaseName adopts the existing one instead, which makes this an upgrade.
+	// Whether the stored object carries the label, read BEFORE it is set in memory: a release found for an
+	// object without one is the adoption path (#303), which the wait-for-grant gate persists (see observeOnGrant).
+	hadReleaseNameLabel := compositionMeta.GetReleaseName(mg) != ""
 	resolved, err := h.resolveReleaseName(ctx, mg)
 	if err != nil {
 		return controller.ExternalObservation{}, fmt.Errorf("resolving release name: %w", err)
@@ -512,6 +523,18 @@ func (h *handler) Observe(ctx context.Context, mg *unstructured.Unstructured) (o
 		return controller.ExternalObservation{}, ferr
 	}
 
+	// #812 stage 2, behind COMPOSITION_CONTROLLER_RBAC_GRANT=wait (h.grant is nil, and this is skipped, when
+	// it is off): the grant is read BEFORE Observe declares an act, because nothing below this point may run
+	// without it, and a pass that waits applies nothing to mark. See observeOnGrant.
+	if h.grant != nil {
+		var done bool
+		var gobs controller.ExternalObservation
+		mg, gobs, done, err = h.observeOnGrant(ctx, mg, pkg, dyn, releaseName, !hadReleaseNameLabel, updateOpts)
+		if done {
+			return gobs, err
+		}
+	}
+
 	// unstructured-runtime#77. From here Observe APPLIES changes (derived RBAC, the stuck-release
 	// recovery, helm Reconcile), so this is where it declares its act. For the first act on a new
 	// krateo.io/traceparent value, StartAct writes the continuation marker and joins the upstream
@@ -545,12 +568,15 @@ func (h *handler) Observe(ctx context.Context, mg *unstructured.Unstructured) (o
 	// composition for 22 hours, because the one block able to re-subject it was sequenced behind the
 	// operation that needed it. ApplyRBAC can always fix this: the static baseline grants
 	// rbac.authorization.k8s.io/{roles,rolebindings,clusterroles,clusterrolebindings}.
-	written, err := h.applyDerivedRBACWith(ctx, mg, pkg, dyn, releaseName, &rbacCacheUse{revision: rel.Revision})
-	if written > 0 {
-		markWrote(ctx, writeDerivedRBAC) // RBAC created or changed, possibly before an error
-	}
-	if err != nil {
-		return controller.ExternalObservation{}, failObserveOnDerivedRBAC(ctx, mg, err, time.Now(), updateOpts)
+	// With the wait path on, the grant was settled above and this controller applies no RBAC at all.
+	if h.grant == nil {
+		written, err := h.applyDerivedRBACWith(ctx, mg, pkg, dyn, releaseName, &rbacCacheUse{revision: rel.Revision})
+		if written > 0 {
+			markWrote(ctx, writeDerivedRBAC) // RBAC created or changed, possibly before an error
+		}
+		if err != nil {
+			return controller.ExternalObservation{}, failObserveOnDerivedRBAC(ctx, mg, err, time.Now(), updateOpts)
+		}
 	}
 
 	var recovered stuckRecovery
@@ -1179,7 +1205,15 @@ func (h *handler) Create(ctx context.Context, mg *unstructured.Unstructured) (er
 	// Behaviour preserved deliberately: the error text differs ("applying rbac" rather than
 	// "installing rbac") and nothing matches on it -- checked, no test or consumer greps either
 	// string.
-	_, rbacErr := h.applyDerivedRBAC(ctx, mg, pkg, dyn, releaseName)
+	var rbacErr error
+	if h.grant != nil {
+		// #812 stage 2: no RBAC is applied here. Waiting or refused ends the Create before any helm call.
+		if gerr := h.createOnGrant(ctx, mg, pkg, dyn, releaseName); gerr != nil {
+			return gerr
+		}
+	} else {
+		_, rbacErr = h.applyDerivedRBAC(ctx, mg, pkg, dyn, releaseName)
+	}
 	// #646: from here every failure returns what this computed. Read off mg now: a later annotation patch
 	// replaces mg with the stored object, which does not carry it.
 	computed := derivedRBACConditions(mg)
@@ -1829,10 +1863,15 @@ func (h *handler) Delete(ctx context.Context, mg *unstructured.Unstructured) err
 	// Deliberately NOT fatal, unlike the Observe path. A teardown must not become impossible because
 	// chart-inspector is unavailable — that trades one wedge for another. Say so and carry on with
 	// whatever grants are already in place; the uninstall may well succeed on them.
-	if _, err := h.applyDerivedRBAC(ctx, mg, pkg, dyn, releaseName); err != nil {
-		log.Info("Could not refresh derived RBAC before teardown; continuing with the grants already in place",
-			"release", releaseName, "error", err.Error())
-		h.eventRecorder.Event(mg, event.Warning(reasonRBACRefreshSkipped, "Delete", err))
+	//
+	// With the wait path on (#812 stage 2) there is nothing to refresh: this controller never writes the
+	// grants, core-provider's granter does, and it never revokes while the composition exists.
+	if h.grant == nil {
+		if _, err := h.applyDerivedRBAC(ctx, mg, pkg, dyn, releaseName); err != nil {
+			log.Info("Could not refresh derived RBAC before teardown; continuing with the grants already in place",
+				"release", releaseName, "error", err.Error())
+			h.eventRecorder.Event(mg, event.Warning(reasonRBACRefreshSkipped, "Delete", err))
+		}
 	}
 
 	// A release stuck mid-uninstall (a prior Delete that died after helm began the uninstall) can never

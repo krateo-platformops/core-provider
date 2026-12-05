@@ -408,9 +408,10 @@ const (
 	ReasonRBACApplyFailed          = "ApplyFailed"
 	ReasonRBACNotEvaluated         = "NotEvaluated"
 	// GrantPending, GrantRefused and GrantorUnavailable (core-provider#812 stage 2, approved by Diego
-	// 2026-12-05). DECLARED AHEAD OF THEIR WRITER: nothing emits them until the cdc's wait path ships
-	// (#812 PR 4, behind a flag); TestNoGrantEmitterYet pins that. The rows ship first so installer and
-	// frontend hear of the values before any release writes one.
+	// 2026-12-05). Written ONLY by the cdc's wait-for-grant path (internal/composition/grantwait.go,
+	// #812 PR 4), which runs only with COMPOSITION_CONTROLLER_RBAC_GRANT=wait (default off), so a release
+	// emits them only where that is set; TestGrantReasonsAreEmittedOnlyFromTheWaitPath pins it. The rows
+	// shipped first so installer and frontend hear of the values before any release writes one.
 	ReasonRBACGrantPending       = "GrantPending"
 	ReasonRBACGrantRefused       = "GrantRefused"
 	ReasonRBACGrantorUnavailable = "GrantorUnavailable"
