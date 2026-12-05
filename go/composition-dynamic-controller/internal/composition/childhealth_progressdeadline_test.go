@@ -12,7 +12,11 @@ import (
 // agentiko-mcp-server sat Ready=False/Creating for an hour on a pod in CreateContainerConfigError.
 
 func workloadObj(kind string, ready int64, spec map[string]any, conds ...map[string]any) *unstructured.Unstructured {
-	cs := make([]any, 0, len(conds))
+	cs := make([]any, 0, len(conds)+1)
+	if ready >= 1 {
+		// The Deployment controller publishes Available=True beside the counts; kstatus reads it (#826).
+		cs = append(cs, map[string]any{"type": "Available", "status": "True"})
+	}
 	for _, c := range conds {
 		cs = append(cs, c)
 	}
@@ -25,6 +29,7 @@ func workloadObj(kind string, ready int64, spec map[string]any, conds ...map[str
 		"metadata": map[string]any{"name": "web", "namespace": "ns"},
 		"spec":     sp,
 		"status": map[string]any{
+			"replicas": int64(1), "updatedReplicas": int64(1), "availableReplicas": ready,
 			"readyReplicas": ready, "unavailableReplicas": int64(1) - ready, "conditions": cs,
 		},
 	}}
