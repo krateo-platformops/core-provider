@@ -45,7 +45,7 @@ func pausePending(mg *unstructured.Unstructured) bool {
 		return true
 	}
 	for _, c := range unstructuredtools.GetConditions(mg) {
-		if c.Type == condition.TypeReady && c.Reason == conditionreason.ReconcileGracefullyPaused.String() &&
+		if c.Type == condition.TypeReady && c.Reason == "ReconcileGracefullyPaused" && // plumbing v1.127.0: conditions.ReasonReconcileGracefullyPaused (core-provider#835)
 			c.Status == metav1.ConditionUnknown {
 			return true
 		}
