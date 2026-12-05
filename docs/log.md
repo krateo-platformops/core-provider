@@ -153,3 +153,7 @@ the upstream roadmap and set the direction for everything below.
   the `CredentialUseUnavailable` event, the `core-provider-credential-use` ClusterRole, and the namespaces `list`/`watch` in
   the chart ClusterRole. Kept: the provider-runtime v1.22.0 bump (without a `CredentialRefsProvider` the runtime does
   nothing credential-use).
+
+## A definition without a Kind is a candidate, not an absence (#822, 2026-12-05)
+
+- **The mirror no longer attributes a hub composition while a remote definition of its namespace has no Kind yet.** acmp's kind run of 2.13.160 found `s10-comp-b` (annotated for target B) stamped with `s10-remote-a`'s owner labels: B had no `status.kind` when A reconciled, so A saw itself as the Kind's only definition and the single-definition fallback credited it; the stamp is permanent. Now such a definition is an unknown candidate, and the instance is unattributed for that pass (reported like any unattributed one, retried on the next). Existing wrong stamps are not repaired automatically (a recorded owner stays authoritative, Diego 2026-12-05); the detect and relabel recipe is in `design/remote-composition-mirror.md` (section 5).
