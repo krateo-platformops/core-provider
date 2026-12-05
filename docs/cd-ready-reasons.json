@@ -2172,6 +2172,105 @@
           "detailFields": []
         }
       ]
+    },
+    {
+      "condition": "ChartImagesRecorded",
+      "reason": "Recorded",
+      "status": "True",
+      "verdict": null,
+      "writers": [
+        "core-provider"
+      ],
+      "clearance": {
+        "kind": "steady",
+        "detail": "the healthy end state, until the chart changes"
+      },
+      "sinceVersion": "unreleased",
+      "action": "",
+      "detailFields": [],
+      "cases": [
+        {
+          "writer": "core-provider",
+          "meaning": "status.chartImages lists every distinct image the chart renders at its default values, and the digest of the chart manifest it was read from when the chart comes from an OCI registry; recorded when the chart (url, version or digest) changes, not on every pass",
+          "clearance": {
+            "kind": "steady",
+            "detail": "the healthy end state, until the chart changes"
+          },
+          "sinceVersion": "unreleased",
+          "action": "",
+          "detailFields": []
+        }
+      ]
+    },
+    {
+      "condition": "ChartImagesRecorded",
+      "reason": "TooManyImages",
+      "status": "False",
+      "verdict": null,
+      "writers": [
+        "core-provider"
+      ],
+      "clearance": {
+        "kind": "indefinite",
+        "detail": "until the chart renders no more than 256 distinct images"
+      },
+      "sinceVersion": "unreleased",
+      "action": "The chart renders more distinct images than core-provider records, so none are recorded. Reduce the chart's images, or split the chart.",
+      "actors": [
+        "maintainers"
+      ],
+      "detailFields": [],
+      "cases": [
+        {
+          "writer": "core-provider",
+          "meaning": "the chart renders more distinct images at its default values than the cap (256) allows; status.chartImages is absent, never a truncated list, and the message names the count and the cap",
+          "clearance": {
+            "kind": "indefinite",
+            "detail": "until the chart renders no more than 256 distinct images"
+          },
+          "sinceVersion": "unreleased",
+          "action": "The chart renders more distinct images than core-provider records, so none are recorded. Reduce the chart's images, or split the chart.",
+          "actors": [
+            "maintainers"
+          ],
+          "detailFields": []
+        }
+      ]
+    },
+    {
+      "condition": "ChartImagesRecorded",
+      "reason": "NotRendered",
+      "status": "Unknown",
+      "verdict": null,
+      "writers": [
+        "core-provider"
+      ],
+      "clearance": {
+        "kind": "indefinite",
+        "detail": "until the chart renders at its default values"
+      },
+      "sinceVersion": "unreleased",
+      "action": "Make the chart render at its default values, as the message says; until then its images are not recorded.",
+      "actors": [
+        "maintainers"
+      ],
+      "detailFields": [],
+      "cases": [
+        {
+          "writer": "core-provider",
+          "meaning": "the chart does not render at its default values (a value it requires, a values.schema.json the defaults violate, a missing dependency) or an image reference in it cannot be recorded; status.chartImages is absent, and the message says why",
+          "clearance": {
+            "kind": "indefinite",
+            "detail": "until the chart renders at its default values"
+          },
+          "sinceVersion": "unreleased",
+          "action": "Make the chart render at its default values, as the message says; until then its images are not recorded.",
+          "actors": [
+            "maintainers"
+          ],
+          "detailFields": []
+        }
+      ]
     }
   ],
   "deprecated": []
