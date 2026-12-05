@@ -236,7 +236,7 @@ func (r *Reconciler) Reconcile(ctx context.Context, req reconcile.Request) (reco
 	if err != nil {
 		return reconcile.Result{}, fmt.Errorf("compositionmirror: attributing hub compositions for %s: %w", req, err)
 	}
-	var unattributed []string
+	var unattributed notAttributed
 	if err := reflectInstances(ctx, reflectParams{
 		claim:         r.claimer(cd, gvr, defs, &unattributed),
 		hub:           r.hubDynamic,

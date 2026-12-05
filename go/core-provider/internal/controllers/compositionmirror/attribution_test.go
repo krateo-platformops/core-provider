@@ -403,3 +403,35 @@ func TestAttribution_822_TeardownKeepsWhileUnknown(t *testing.T) {
 		t.Errorf("an unlabelled composition must not be deleted by a teardown while another definition's Kind is unknown")
 	}
 }
+
+// core-provider#822: each instance is reported under its own cause. A half-labelled one (one owner label
+// of two) keeps the message of an unattributable instance while an unknown definition exists, and the
+// unlabelled one that waits names the definition with no Kind.
+func TestAttribution_822_ReportSplitsByCause(t *testing.T) {
+	half := inst("half", "target-a")
+	half.SetLabels(map[string]string{
+		labels.CompositionVersionLabel:        testGVR.Version,
+		labels.CompositionDefinitionNameLabel: "def-a",
+	})
+	f := newFixture(t,
+		map[string]string{"def-a": "target-a", "def-b": "target-b"},
+		[]runtime.Object{half, inst("plain", "target-a")})
+	f.setStatus("def-b", false)
+	f.reconcile("def-a")
+
+	var waiting, other []string
+	for _, e := range f.events() {
+		switch {
+		case strings.Contains(e, "waiting: remote definition(s) "+sharedNS+"/def-b have no status.kind yet"):
+			waiting = append(waiting, e)
+		case strings.Contains(e, "have no attributable owner"):
+			other = append(other, e)
+		}
+	}
+	if len(waiting) != 1 || !strings.Contains(waiting[0], "(plain)") || strings.Contains(waiting[0], "half") {
+		t.Errorf("the unlabelled instance must be reported as waiting, alone, got %v", waiting)
+	}
+	if len(other) != 1 || !strings.Contains(other[0], "(half)") || strings.Contains(other[0], "plain") {
+		t.Errorf("the half-labelled instance must keep its own message, alone, got %v", other)
+	}
+}

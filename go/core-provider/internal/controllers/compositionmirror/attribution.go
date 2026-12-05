@@ -114,6 +114,8 @@ type verdict struct {
 	// reportOn names the definitions that should say so when the instance is unattributed: the
 	// candidates when several match, else every definition of the Kind.
 	reportOn []string
+	// waiting: unattributed only because a remote definition of the namespace has no Kind yet (#822).
+	waiting bool
 }
 
 // attribute applies the rule above. c is what remoteDefinitionsOfKind returned for the instance's Kind in
@@ -136,7 +138,7 @@ func attribute(inst *unstructured.Unstructured, c candidates) verdict {
 	if len(c.unknown) > 0 {
 		// #822: a definition whose Kind is not known yet may be the owner, so neither the target match nor
 		// the single-definition fallback nor "the only definition" can be trusted: wait.
-		return verdict{reportOn: all}
+		return verdict{reportOn: all, waiting: true}
 	}
 
 	var matches []*compositiondefinitionsv1alpha1.CompositionDefinition
@@ -225,14 +227,18 @@ func (r *Reconciler) stampOwner(ctx context.Context, gvr schema.GroupVersionReso
 
 // claimer returns the reflectInstances filter for cd: it claims the hub instances owned by cd, stamping
 // the owner labels on those attributed but not yet labelled, and refuses everything else. The names of
-// instances nobody owns and that cd should report are appended to *unattributed.
-func (r *Reconciler) claimer(cd *compositiondefinitionsv1alpha1.CompositionDefinition, gvr schema.GroupVersionResource, defs candidates, unattributed *[]string) func(context.Context, *unstructured.Unstructured) bool {
+// instances nobody owns and that cd should report are appended to unattributed, by cause.
+func (r *Reconciler) claimer(cd *compositiondefinitionsv1alpha1.CompositionDefinition, gvr schema.GroupVersionResource, defs candidates, unattributed *notAttributed) func(context.Context, *unstructured.Unstructured) bool {
 	me := getters.DefinitionRef{Name: cd.Name, Namespace: cd.Namespace}
 	return func(ctx context.Context, inst *unstructured.Unstructured) bool {
 		v := attribute(inst, defs)
 		if !v.attributed {
 			if contains(v.reportOn, cd.Name) {
-				*unattributed = append(*unattributed, inst.GetName())
+				if v.waiting {
+					unattributed.waiting = append(unattributed.waiting, inst.GetName())
+				} else {
+					unattributed.other = append(unattributed.other, inst.GetName())
+				}
 			}
 			return false
 		}
@@ -251,29 +257,46 @@ func (r *Reconciler) claimer(cd *compositiondefinitionsv1alpha1.CompositionDefin
 	}
 }
 
+// notAttributed collects, per cause, the instances a definition should report as unattributed (#795, #822).
+type notAttributed struct {
+	// other: several definitions match, none does, or the instance is half-labelled.
+	other []string
+	// waiting: a remote definition of the namespace has no Kind yet, so the owner cannot be determined.
+	waiting []string
+}
+
 // reportUnattributed says, on the log (Warning, with the names) and as an Event on the definition, which
-// hub instances nobody owns: they are neither mirrored nor deleted (#795).
-func (r *Reconciler) reportUnattributed(cd *compositiondefinitionsv1alpha1.CompositionDefinition, gvr schema.GroupVersionResource, names, unknown []string) {
-	if len(names) == 0 {
-		return
+// hub instances nobody owns: they are neither mirrored nor deleted (#795). Each instance is listed under
+// its own cause: unknown names the definitions with no Kind yet (#822), so an operator can find them.
+func (r *Reconciler) reportUnattributed(cd *compositiondefinitionsv1alpha1.CompositionDefinition, gvr schema.GroupVersionResource, n notAttributed, unknown []string) {
+	if len(n.other) > 0 {
+		names := n.other
+		sort.Strings(names)
+		list := strings.Join(names, ", ")
+		r.log.Warn("compositionmirror: hub compositions with no attributable owner are neither mirrored nor deleted",
+			"cd", cd.Namespace+"/"+cd.Name, "gvr", gvr.String(), "count", len(names), "names", strings.Join(names, ","))
+		if r.rec != nil {
+			r.rec.Eventf(cd, corev1.EventTypeWarning, reasonCompositionsKept,
+				"%d hub composition(s) of %s in %s have no attributable owner and are neither mirrored nor deleted: several definitions of this Kind match them, or none does (%s)",
+				len(names), gvr.Resource, cd.Namespace, list)
+		}
 	}
-	sort.Strings(names)
-	list := strings.Join(names, ", ")
-	r.log.Warn("compositionmirror: hub compositions with no attributable owner are neither mirrored nor deleted",
-		"cd", cd.Namespace+"/"+cd.Name, "gvr", gvr.String(), "count", len(names), "names", strings.Join(names, ","))
-	if r.rec != nil && len(unknown) > 0 {
-		// #822: the cause is a definition whose Kind is not known yet; say which, so the operator can find it.
+	if len(n.waiting) > 0 {
+		names := n.waiting
+		sort.Strings(names)
+		list := strings.Join(names, ", ")
 		qualified := make([]string, 0, len(unknown))
 		for _, u := range unknown {
 			qualified = append(qualified, cd.Namespace+"/"+u)
 		}
-		r.rec.Eventf(cd, corev1.EventTypeWarning, reasonCompositionsKept,
-			"%d hub composition(s) of %s in %s are not attributed, waiting: remote definition(s) %s have no status.kind yet, so the owner cannot be determined; they are neither mirrored nor deleted (%s)",
-			len(names), gvr.Resource, cd.Namespace, strings.Join(qualified, ", "), list)
-	} else if r.rec != nil {
-		r.rec.Eventf(cd, corev1.EventTypeWarning, reasonCompositionsKept,
-			"%d hub composition(s) of %s in %s have no attributable owner and are neither mirrored nor deleted: several definitions of this Kind match them, or none does (%s)",
-			len(names), gvr.Resource, cd.Namespace, list)
+		r.log.Warn("compositionmirror: hub compositions are not attributed while a remote definition has no Kind yet",
+			"cd", cd.Namespace+"/"+cd.Name, "gvr", gvr.String(), "count", len(names), "names", strings.Join(names, ","),
+			"unknownDefinitions", strings.Join(qualified, ","))
+		if r.rec != nil {
+			r.rec.Eventf(cd, corev1.EventTypeWarning, reasonCompositionsKept,
+				"%d hub composition(s) of %s in %s are not attributed, waiting: remote definition(s) %s have no status.kind yet, so the owner cannot be determined; they are neither mirrored nor deleted (%s)",
+				len(names), gvr.Resource, cd.Namespace, strings.Join(qualified, ", "), list)
+		}
 	}
 }
 
