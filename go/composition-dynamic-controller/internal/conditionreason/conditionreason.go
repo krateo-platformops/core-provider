@@ -407,14 +407,21 @@ const (
 	ReasonRBACNamespaceTerminating = "NamespaceTerminating"
 	ReasonRBACApplyFailed          = "ApplyFailed"
 	ReasonRBACNotEvaluated         = "NotEvaluated"
-	ReasonApiResolved              = "Resolved"
-	ReasonApiEmpty                 = "ApiEmpty"
-	ReasonAuthnUnreachable         = "AuthnUnreachable"
-	ReasonAuthnError               = "AuthnError"
-	ReasonAuthnRejected            = "AuthnRejected"
-	ReasonResolveFailed            = "ResolveFailed"
-	ReasonApiPartiallyResolved     = "ApiPartiallyResolved"
-	ReasonStageOutcomesUnknown     = "StageOutcomesUnknown"
+	// GrantPending, GrantRefused and GrantorUnavailable (core-provider#812 stage 2, approved by Diego
+	// 2026-12-05). DECLARED AHEAD OF THEIR WRITER: nothing emits them until the cdc's wait path ships
+	// (#812 PR 4, behind a flag); TestNoGrantEmitterYet pins that. The rows ship first so installer and
+	// frontend hear of the values before any release writes one.
+	ReasonRBACGrantPending       = "GrantPending"
+	ReasonRBACGrantRefused       = "GrantRefused"
+	ReasonRBACGrantorUnavailable = "GrantorUnavailable"
+	ReasonApiResolved            = "Resolved"
+	ReasonApiEmpty               = "ApiEmpty"
+	ReasonAuthnUnreachable       = "AuthnUnreachable"
+	ReasonAuthnError             = "AuthnError"
+	ReasonAuthnRejected          = "AuthnRejected"
+	ReasonResolveFailed          = "ResolveFailed"
+	ReasonApiPartiallyResolved   = "ApiPartiallyResolved"
+	ReasonStageOutcomesUnknown   = "StageOutcomesUnknown"
 )
 
 // Synced, written by the cdc (the graceful pause) and by unstructured-runtime.
@@ -494,6 +501,23 @@ var (
 		"RBAC was not applied this reconcile: the chart could not be rendered (see ChartRenderable)",
 		Clearance{Indefinite, "follows ChartRenderable: clears once the chart renders"},
 		Doc{Since: "2.13.67", Action: "Fix the chart problem first: this check waits for it.", Actors: []Actor{ActorYou, ActorMaintainers}})
+	// The three grant reasons (core-provider#812, docs/design/rbac-grant-contract.md). They are read
+	// off core-provider's grant marker on the <release>-krateo-rbac ClusterRole. RBACComplete is not
+	// read by the health rollup, so none of them changes a parent's Ready: the composition's own Ready
+	// carries the consequence, and it reuses existing rows (converging Creating while pending, Unavailable
+	// when refused), so Ready gets no row for them.
+	RBACGrantPending = on(TypeRBACComplete, ReasonRBACGrantPending, metav1.ConditionUnknown, WriterCDC,
+		"core-provider has not yet granted the RBAC the chart needs, so no release is installed or upgraded until it does (message: what is awaited, and for how long; the reason is the contract, the message wording is not stable and must not be matched on)",
+		Clearance{NextPass, "rechecked every few seconds; clears when core-provider records the grant, or becomes GrantorUnavailable after two minutes without a live granter"},
+		Doc{Since: Unreleased, Action: "Usually nothing: it is transient and clears once core-provider has granted the access. If it lasts past 2 minutes, an admin checks that the core-provider pod is running and reads its logs.", Actors: []Actor{ActorAdmin}})
+	RBACGrantRefused = on(TypeRBACComplete, ReasonRBACGrantRefused, metav1.ConditionFalse, WriterCDC,
+		"core-provider refused to grant the RBAC the chart needs (message: why: a chart or values it will not render, a kind it does not serve, or a rule wider than policy allows; the message names the refused rules and the chart or release, but the reason is the contract: the message wording and layout are not stable and must not be matched on)",
+		Clearance{Indefinite, "until the values or the chart change, or an admin approves the rule as an exception"},
+		Doc{Since: Unreleased, Action: "The chart asks for permissions outside core-provider's policy. Change the values or the chart; or, if the permission is needed, an admin decides whether to approve it by adding it to cdcRBACPolicy.exceptions in core-provider's values (an approval decision, not a routine fix).", Actors: []Actor{ActorYou, ActorMaintainers, ActorAdmin}})
+	RBACGrantorUnavailable = on(TypeRBACComplete, ReasonRBACGrantorUnavailable, metav1.ConditionUnknown, WriterCDC,
+		"core-provider's RBAC granter is not running or not answering: its heartbeat is stale, or the grant stayed pending past two minutes (message: how stale; the reason is the contract, the message wording is not stable and must not be matched on); grants already in place keep working",
+		Clearance{Indefinite, "until core-provider's granter is running again and records the grant"},
+		Doc{Since: Unreleased, Action: "An admin checks core-provider's pod and reads its logs; grants already in place keep working meanwhile.", Actors: []Actor{ActorAdmin}})
 )
 
 // ApiResolved, written by the cdc when the CompositionDefinition has an apiRef (apiresolved.go).
@@ -570,7 +594,7 @@ func Table() []Reason {
 		runtimeSyncedSuccess, runtimeSyncedError, runtimeSyncedPaused, runtimeSyncedDeferred,
 		runtimeSyncedPolicyInvalid, runtimeSyncedDeletionPolicyInvalid,
 		ChartRenderable, ChartUnservedKind, ChartValuesSchemaViolation, ChartTemplateRefused, ChartInspectorRejected, ChartInspectorUnavailable,
-		RBACApplied, RBACApplyFailed, RBACNamespaceTerminating, RBACNotEvaluated,
+		RBACApplied, RBACApplyFailed, RBACNamespaceTerminating, RBACNotEvaluated, RBACGrantPending, RBACGrantRefused, RBACGrantorUnavailable,
 		ApiResolved, ApiPartiallyResolved, ApiStageOutcomesUnknown, ApiEmpty, ApiAuthnUnreachable, ApiAuthnError, ApiAuthnRejected, ApiResolveFailed, apiAuthnPassthrough,
 	}
 }
