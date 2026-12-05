@@ -282,6 +282,20 @@ func TestCheckGrant_AlreadyReadyKeepsItForTheGrace(t *testing.T) {
 			if got := v.ready != nil; got != tc.wantReady {
 				t.Errorf("Ready returned = %v, want %v", got, tc.wantReady)
 			}
+			if tc.wantReady {
+				// An already-Ready composition past the grace is Unknown/GrantNotSettled (it is running, not
+				// "setting up"); one that never was Ready, or whose Ready is False, stays False/Creating.
+				wantR, wantS := conditionreason.ReasonGrantNotSettled, metav1.ConditionUnknown
+				if tc.ready != metav1.ConditionTrue {
+					wantR, wantS = conditionreason.Creating.String(), metav1.ConditionFalse
+				}
+				if v.ready.Reason != wantR || v.ready.Status != wantS {
+					t.Errorf("Ready = %s/%s, want %s/%s", v.ready.Status, v.ready.Reason, wantS, wantR)
+				}
+				if tc.ready == metav1.ConditionTrue && !strings.Contains(v.ready.Message, "not settled since") {
+					t.Errorf("message %q does not say since when", v.ready.Message)
+				}
+			}
 			if v.rbac.Reason != conditionreason.ReasonRBACGrantorUnavailable {
 				t.Errorf("RBACComplete reason %s, want %s: the grace is Ready's, RBACComplete always says so", v.rbac.Reason, conditionreason.ReasonRBACGrantorUnavailable)
 			}
@@ -416,8 +430,9 @@ func TestSettleOnGrant_WritesChartRenderableOnTheGrantedPath(t *testing.T) {
 				}
 			}
 			if !tc.want {
-				if found != nil {
-					t.Fatalf("ChartRenderable written without a grant: %v", found)
+				// Not granted: ChartRenderable is not claimed True; it reads Unknown/GrantNotSettled.
+				if found == nil || found["status"] != string(metav1.ConditionUnknown) || found["reason"] != conditionreason.ReasonGrantNotSettled {
+					t.Fatalf("ChartRenderable = %v, want Unknown/%s", found, conditionreason.ReasonGrantNotSettled)
 				}
 				return
 			}
@@ -425,5 +440,75 @@ func TestSettleOnGrant_WritesChartRenderableOnTheGrantedPath(t *testing.T) {
 				t.Fatalf("ChartRenderable = %v, want True/%s", found, conditionreason.ReasonChartRenderable)
 			}
 		})
+	}
+}
+
+// A ChartRenderable=True written earlier (self-grant path, or a previous grant) must not outlive the grant:
+// while the grant is pending, refused or the grantor is away nothing re-renders the chart, and a True beside
+// GrantRefused is a stale claim. A False is a finding about the chart and stays.
+func TestSettleOnGrant_StaleChartRenderableTrueBecomesUnknown(t *testing.T) {
+	h := grantHandler(t)
+	good := expectedDigest(t, h, grantComposition())
+	fresh := leaseObject(grantNow.Add(-5*time.Second), 30)
+	stale := leaseObject(grantNow.Add(-5*time.Minute), 30)
+	status := func(mg *unstructured.Unstructured) string {
+		conds, _, _ := unstructured.NestedSlice(mg.Object, "status", "conditions")
+		for _, c := range conds {
+			if m, ok := c.(map[string]any); ok && m["type"] == ConditionTypeChartRenderable {
+				return m["status"].(string)
+			}
+		}
+		return ""
+	}
+	cr := func(s metav1.ConditionStatus) metav1.Condition {
+		return metav1.Condition{Type: ConditionTypeChartRenderable, Status: s, Reason: conditionreason.ReasonChartRenderable, LastTransitionTime: metav1.NewTime(grantNow)}
+	}
+	for _, tc := range []struct {
+		name string
+		objs []runtime.Object
+	}{
+		{"refused", []runtime.Object{markerObject(rbacgrant.GrantStateRefused, good, "the chart no longer renders")}},
+		{"pending", []runtime.Object{fresh}},
+		{"grantor away", []runtime.Object{stale}},
+	} {
+		t.Run(tc.name+" replaces a True", func(t *testing.T) {
+			mg := grantComposition(cr(metav1.ConditionTrue))
+			if got := status(mg); got != "True" {
+				t.Fatalf("setup: ChartRenderable %q", got)
+			}
+			if _, err := h.settleOnGrant(context.Background(), mg, grantPkg(), fakeCluster(tc.objs...), grantRelease); err != nil {
+				t.Fatal(err)
+			}
+			if got := status(mg); got != "Unknown" {
+				t.Fatalf("ChartRenderable %q after a %s grant, want Unknown (GrantNotSettled)", got, tc.name)
+			}
+		})
+		t.Run(tc.name+" keeps a False", func(t *testing.T) {
+			mg := grantComposition(cr(metav1.ConditionFalse))
+			if _, err := h.settleOnGrant(context.Background(), mg, grantPkg(), fakeCluster(tc.objs...), grantRelease); err != nil {
+				t.Fatal(err)
+			}
+			if got := status(mg); got != "False" {
+				t.Fatalf("ChartRenderable %q, want the False kept", got)
+			}
+		})
+	}
+}
+
+// The cdc's own child rollup must read a child composition at Ready=Unknown/GrantNotSettled as UNEVALUATED
+// (rolls up as healthy), the verdict docs/ready-reasons.md declares for the row: not converging (the default
+// arm, which would hold this parent at Creating for as long as the granter is away) and not failed.
+func TestKrateoEval_GrantNotSettledChildIsUnevaluated(t *testing.T) {
+	child := func(status, reason string) *unstructured.Unstructured {
+		return &unstructured.Unstructured{Object: map[string]any{"status": map[string]any{"conditions": []any{
+			map[string]any{"type": "Ready", "status": status, "reason": reason},
+		}}}}
+	}
+	if ev := krateoEval(child("Unknown", conditionreason.ReasonGrantNotSettled)); ev.state != childUnevaluated {
+		t.Fatalf("Ready=Unknown/GrantNotSettled rolls up as %v, want unevaluated", ev.state)
+	}
+	// control: the same reason on a False is not this row, and an unmapped Unknown reason is converging.
+	if ev := krateoEval(child("Unknown", "SomethingUnmapped")); ev.state != childConverging {
+		t.Fatalf("control: an unmapped Unknown rolled up as %v, want converging (the default)", ev.state)
 	}
 }

@@ -426,7 +426,7 @@ func (h *handler) Observe(ctx context.Context, mg *unstructured.Unstructured) (o
 	// resolveReleaseName adopts the existing one instead, which makes this an upgrade.
 	// Whether the stored object carries the label, read BEFORE it is set in memory: a release found for an
 	// object without one is the adoption path (#303), which the wait-for-grant gate persists (see observeOnGrant).
-	hadReleaseNameLabel := compositionMeta.GetReleaseName(mg) != ""
+	hadReleaseNameLabel := mg.GetLabels()[compositionMeta.ReleaseNameLabel] != ""
 	resolved, err := h.resolveReleaseName(ctx, mg)
 	if err != nil {
 		return controller.ExternalObservation{}, fmt.Errorf("resolving release name: %w", err)

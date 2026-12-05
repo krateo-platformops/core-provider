@@ -401,7 +401,7 @@ func TestEnvtest_812_ObserveTimings(t *testing.T) {
 	g.clock.advance(10 * time.Second)
 	cs = observe("5m05s")
 	wantCond(t, "5m05s", cs, ConditionTypeRBACComplete, metav1.ConditionUnknown, conditionreason.ReasonRBACGrantorUnavailable)
-	wantCond(t, "5m05s", cs, "Ready", metav1.ConditionFalse, conditionreason.Creating.String())
+	wantCond(t, "5m05s", cs, "Ready", metav1.ConditionUnknown, conditionreason.ReasonGrantNotSettled)
 
 	// A stale heartbeat reads GrantorUnavailable at once, whatever the window.
 	g.heartbeat(time.Hour, 30)
@@ -517,5 +517,74 @@ func TestEnvtest_812_RuntimeWaitsAndThenInstalls(t *testing.T) {
 	}
 	if got := g.selfGranted(rel); got != "ClusterRole" {
 		t.Errorf("the controller wrote RBAC objects: %q", got)
+	}
+}
+
+// A ChartRenderable=True stored by the self-grant path must not survive a refused grant: it must be STORED as
+// Unknown/GrantNotSettled by the real reconcile (failObserveWithCondition's status write), not just changed on
+// the in-memory object. The control proves the True is stored first.
+func TestEnvtest_812_RefusedGrantStoresChartRenderableUnknown(t *testing.T) {
+	g := startGrant(t, false)
+	g.firstInstall(false) // flag off: the self-grant path stores ChartRenderable=True
+	rel := g.relName()
+	storedChart := func() *metav1.Condition {
+		return condsOf(unstructuredtools.GetConditions(g.get()), ConditionTypeChartRenderable)
+	}
+	if c := storedChart(); c == nil || c.Status != metav1.ConditionTrue {
+		t.Fatalf("control: ChartRenderable stored as %+v, want True", c)
+	}
+	g.wait()
+	g.edit(func(u *unstructured.Unstructured) {
+		u.Object["spec"] = map[string]any{"k": "v2", "hookns": g.ns, "both": true}
+	})
+	const why = "the chart no longer renders"
+	g.mark(rel, rbacgrant.GrantStateRefused, g.digest(rel), why)
+
+	if _, err := g.h.Observe(g.e.ctx, g.get()); err == nil {
+		t.Fatal("a refusal must fail the observation")
+	}
+	wantCond(t, "refused", unstructuredtools.GetConditions(g.get()), ConditionTypeRBACComplete, metav1.ConditionFalse, conditionreason.ReasonRBACGrantRefused)
+	c := storedChart()
+	if c == nil || c.Status != metav1.ConditionUnknown || c.Reason != conditionreason.ReasonGrantNotSettled {
+		t.Fatalf("stored ChartRenderable %+v, want Unknown/%s", c, conditionreason.ReasonGrantNotSettled)
+	}
+	if !strings.Contains(c.Message, why) {
+		t.Errorf("ChartRenderable message %q does not carry the grantor's message", c.Message)
+	}
+}
+
+// THROUGH THE REAL RUNTIME, an already-Ready composition whose grant has been pending past the 5-minute grace:
+// the STORED Ready is Unknown/GrantNotSettled (not False/Creating), ChartRenderable is Unknown/GrantNotSettled,
+// RBACComplete is GrantorUnavailable, and the release is untouched. The clock is the injected one the grace tests
+// use: the pending anchor is seeded ten minutes behind it.
+func TestEnvtest_812_AlreadyReadyPastTheGraceStoresReadyUnknown(t *testing.T) {
+	g := startGrant(t, false)
+	g.firstInstall(false)
+	g.wait()
+	g.heartbeat(0, 3600)
+	start := g.clock.now()
+	u := g.get()
+	if err := unstructuredtools.SetConditions(u,
+		metav1.Condition{Type: ConditionTypeRBACComplete, Status: metav1.ConditionUnknown, Reason: conditionreason.ReasonRBACGrantPending, LastTransitionTime: metav1.NewTime(start.Add(-10 * time.Minute))},
+		metav1.Condition{Type: "Ready", Status: metav1.ConditionTrue, Reason: "Available", LastTransitionTime: metav1.NewTime(start.Add(-time.Hour))}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := g.e.dyn.Resource(gvr636).Namespace(g.ns).UpdateStatus(g.e.ctx, u, metav1.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	stop := g.run636()
+	defer stop()
+	waitUntil(t, "Ready=Unknown/GrantNotSettled stored", 90*time.Second, func() bool {
+		return g.has646("Ready", "Unknown/"+conditionreason.ReasonGrantNotSettled)
+	})
+	t.Logf("SAMPLE already-Ready past the grace: %s", g.conds646())
+	if !g.has646("ChartRenderable", "Unknown/"+conditionreason.ReasonGrantNotSettled) {
+		t.Errorf("ChartRenderable: %s", g.conds646())
+	}
+	if !g.has646("RBACComplete", "Unknown/"+conditionreason.ReasonRBACGrantorUnavailable) {
+		t.Errorf("RBACComplete: %s", g.conds646())
+	}
+	if got := g.history(); got != "1:deployed" || g.cm("upgrade-ran") {
+		t.Errorf("the running release was touched: %q", got)
 	}
 }

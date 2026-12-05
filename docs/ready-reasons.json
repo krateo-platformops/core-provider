@@ -397,6 +397,42 @@
     },
     {
       "condition": "Ready",
+      "reason": "GrantNotSettled",
+      "status": "Unknown",
+      "verdict": "unevaluated",
+      "rollsUpAs": "healthy",
+      "writers": [
+        "composition-dynamic-controller"
+      ],
+      "clearance": {
+        "kind": "next pass",
+        "detail": "until core-provider records the grant (Ready is then stamped again from the children)"
+      },
+      "sinceVersion": "unreleased",
+      "action": "Read why core-provider's RBAC grant is not in place: the composition's RBAC status says. The running release is untouched.",
+      "actors": [
+        "admin"
+      ],
+      "detailFields": [],
+      "cases": [
+        {
+          "writer": "composition-dynamic-controller",
+          "meaning": "Observe, with COMPOSITION_CONTROLLER_RBAC_GRANT=wait: the composition was Ready, core-provider's RBAC grant has been pending or its granter away for longer than the 5-minute grace, and the running release is left as it is (message: the grant state and since when)",
+          "clearance": {
+            "kind": "next pass",
+            "detail": "until core-provider records the grant (Ready is then stamped again from the children)"
+          },
+          "sinceVersion": "unreleased",
+          "action": "Read why core-provider's RBAC grant is not in place: the composition's RBAC status says. The running release is untouched.",
+          "actors": [
+            "admin"
+          ],
+          "detailFields": []
+        }
+      ]
+    },
+    {
+      "condition": "Ready",
       "reason": "ChildrenForbidden",
       "status": "Unknown",
       "verdict": "converging",
@@ -1364,6 +1400,41 @@
           },
           "sinceVersion": "2.13.47",
           "action": "Wait: it is retried. If it lasts, an admin checks that chart-inspector is running.",
+          "detailFields": []
+        }
+      ]
+    },
+    {
+      "condition": "ChartRenderable",
+      "reason": "GrantNotSettled",
+      "status": "Unknown",
+      "verdict": null,
+      "writers": [
+        "composition-dynamic-controller"
+      ],
+      "clearance": {
+        "kind": "next pass",
+        "detail": "until a matching grant is in place, when it becomes Renderable; a False already stored is kept"
+      },
+      "sinceVersion": "unreleased",
+      "action": "The composition's RBAC status says why the grant is not in place. Nothing to fix in the chart unless the message says the grant was refused for the chart's RBAC.",
+      "actors": [
+        "admin"
+      ],
+      "detailFields": [],
+      "cases": [
+        {
+          "writer": "composition-dynamic-controller",
+          "meaning": "the chart's render is core-provider's granter's to do (COMPOSITION_CONTROLLER_RBAC_GRANT=wait) and no matching grant exists, so this controller cannot say whether the chart renders (message: the grant state, and for a refusal the grantor's message; the reason is the contract, the message wording is not stable and must not be matched on)",
+          "clearance": {
+            "kind": "next pass",
+            "detail": "until a matching grant is in place, when it becomes Renderable; a False already stored is kept"
+          },
+          "sinceVersion": "unreleased",
+          "action": "The composition's RBAC status says why the grant is not in place. Nothing to fix in the chart unless the message says the grant was refused for the chart's RBAC.",
+          "actors": [
+            "admin"
+          ],
           "detailFields": []
         }
       ]

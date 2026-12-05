@@ -12,6 +12,7 @@ import (
 	compositionMeta "github.com/krateo-platformops/composition-dynamic-controller/pkg/meta"
 	"github.com/krateo-platformops/unstructured-runtime/pkg/controller"
 	"github.com/krateo-platformops/unstructured-runtime/pkg/tools"
+	unstructuredtools "github.com/krateo-platformops/unstructured-runtime/pkg/tools/unstructured"
 	"github.com/krateo-platformops/unstructured-runtime/pkg/tools/unstructured/condition"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -62,6 +63,9 @@ type grantVerdict struct {
 	// ready is the Ready to record with it, where the outcome writes one: Creating while waiting (unless an
 	// already-Ready composition is inside its grace), Unavailable when refused. nil: Ready is left as it is.
 	ready *metav1.Condition
+	// chart is the ChartRenderable=Unknown/GrantNotSettled to record while the grant is not in place; nil when
+	// the grant is in place or ChartRenderable is a False the grant says nothing about.
+	chart *metav1.Condition
 	// recheck is when to look again; zero for Proceed and Refused.
 	recheck time.Duration
 	message string
@@ -72,6 +76,9 @@ func (v *grantVerdict) conditions() []metav1.Condition {
 	out := []metav1.Condition{v.rbac}
 	if v.ready != nil {
 		out = append(out, *v.ready)
+	}
+	if v.chart != nil {
+		out = append(out, *v.chart)
 	}
 	return out
 }
@@ -210,11 +217,36 @@ func (h *handler) checkGrant(ctx context.Context, mg *unstructured.Unstructured,
 			v.rbac = conditionreason.RBACGrantorUnavailable.WithMessage(d.Message)
 		}
 		if !keepReadyWhileGrantorAway(mg, anchor, now) {
+			// A composition that was Ready is running: Unknown/GrantNotSettled, not "setting up".
+			// One that never was stays Creating.
 			c := conditionreason.Creating.WithMessage(d.Message)
+			if hasReadyTrue(mg) {
+				c = conditionreason.GrantNotSettled.WithMessage(fmt.Sprintf("%s (not settled since %s)", d.Message, anchor.UTC().Format(time.RFC3339)))
+			}
 			v.ready = &c
 		}
 	}
+	if v.outcome != rbacgrant.Proceed && !chartRenderableIsFalse(mg) {
+		c := conditionreason.ChartGrantNotSettled.WithMessage("the chart is rendered by core-provider's granter and no matching grant is in place: " + d.Message)
+		v.chart = &c
+	}
 	return v, nil
+}
+
+// hasReadyTrue reports a stored Ready=True: the composition was Ready.
+func hasReadyTrue(mg *unstructured.Unstructured) bool {
+	ready := conditionsOn(mg, condition.TypeReady)
+	return len(ready) == 1 && ready[0].Status == metav1.ConditionTrue
+}
+
+// chartRenderableIsFalse reports a stored ChartRenderable=False: a finding about the chart, kept.
+func chartRenderableIsFalse(mg *unstructured.Unstructured) bool {
+	for _, c := range conditionsOn(mg, ConditionTypeChartRenderable) {
+		if c.Status == metav1.ConditionFalse {
+			return true
+		}
+	}
+	return false
 }
 
 // settleOnGrant is the wait path's replacement for applyDerivedRBAC: it checks the grant, records the
@@ -233,6 +265,8 @@ func (h *handler) settleOnGrant(ctx context.Context, mg *unstructured.Unstructur
 		// A refusal or a wait says nothing about renderability; the grantor's message reaches the user
 		// through RBACComplete (GrantRefused).
 		markChartRenderable(ctx, mg)
+	} else if v.chart != nil {
+		_ = unstructuredtools.SetConditions(mg, *v.chart) // best-effort, like markChartRenderable: a report
 	}
 	return v, nil
 }

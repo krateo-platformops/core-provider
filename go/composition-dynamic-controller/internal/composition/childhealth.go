@@ -1421,6 +1421,15 @@ func krateoEval(obj *unstructured.Unstructured) childEval {
 			// counting it converging would wait forever on a child that needs a human (Diego,
 			// 2026-11-15: failed). Before v1.21.0 the same state was a bare Creating, read as converging.
 			return is(childFailed)
+		case stringField(cm, "status") == "Unknown" && stringField(cm, "reason") == conditionreason.ReasonGrantNotSettled:
+			// #812 (decision 2026-12-05). A child composition that was Ready, whose RBAC grant (core-provider's
+			// granter, COMPOSITION_CONTROLLER_RBAC_GRANT=wait) is pending or whose granter is away past the #577
+			// grace. Neither failed (its release is live and untouched) nor converging (nothing is progressing
+			// here, and converging would hold this parent at Creating for as long as the granter is away, which
+			// is the default arm below): UNEVALUATED, which rolls up as healthy, like ZeroEvidence. Counted under
+			// noEvidenceBelow, the cause that already means "nothing below says" so status.unevaluatedChildren
+			// gains no field.
+			return unevaluatedBecause(causeNoEvidenceBelow)
 		case stringField(cm, "reason") == condition.ReasonZeroEvidence,
 			stringField(cm, "reason") == "NotObserved",
 			stringField(cm, "reason") == "ObserveFailed":
