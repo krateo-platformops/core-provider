@@ -13,7 +13,7 @@ require (
 	github.com/itchyny/gojq v0.12.17
 	github.com/krateo-platformops/audit v0.15.0
 	github.com/krateo-platformops/plumbing v1.124.0
-	github.com/krateo-platformops/provider-runtime v1.28.0
+	github.com/krateo-platformops/provider-runtime v1.29.0
 	github.com/opencontainers/go-digest v1.0.0
 	github.com/opencontainers/image-spec v1.1.1
 	github.com/stoewer/go-strcase v1.3.1
