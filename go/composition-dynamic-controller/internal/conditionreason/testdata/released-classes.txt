@@ -55,3 +55,9 @@ Synced/False/ReconcileError/unstructured-runtime	—
 Synced/False/ReconcileGracefullyPaused/composition-dynamic-controller	—
 Synced/False/ReconcilePaused/unstructured-runtime	—
 Synced/True/ReconcileSuccess/unstructured-runtime	—
+ChartRenderable/Unknown/GrantNotSettled/composition-dynamic-controller	—
+RBACComplete/False/GrantRefused/composition-dynamic-controller	—
+RBACComplete/Unknown/GrantPending/composition-dynamic-controller	—
+RBACComplete/Unknown/GrantorUnavailable/composition-dynamic-controller	—
+Ready/False/Degraded/composition-dynamic-controller	converging
+Ready/Unknown/GrantNotSettled/composition-dynamic-controller	unevaluated (rolls up as healthy)
