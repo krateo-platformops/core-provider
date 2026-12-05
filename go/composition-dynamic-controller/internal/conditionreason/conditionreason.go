@@ -322,7 +322,7 @@ var (
 	// and untouched, and Creating would read "setting up" and hide its address.
 	GrantNotSettled = ready(ReasonGrantNotSettled, metav1.ConditionUnknown, WriterCDC,
 		"Observe, with COMPOSITION_CONTROLLER_RBAC_GRANT=wait: the composition was Ready, core-provider's RBAC grant has been pending or its granter away for longer than the 5-minute grace, and the running release is left as it is (message: the grant state and since when)",
-		Clearance{NextPass, "until core-provider records the grant (Ready is then stamped again from the children)"},
+		Clearance{Indefinite, "until core-provider records the grant (Ready is then stamped again from the children)"},
 		Doc{Since: Unreleased, Action: "Read why core-provider's RBAC grant is not in place: the composition's RBAC status says. The running release is untouched.", Actors: []Actor{ActorAdmin}})
 	ChildrenForbidden = ready(ReasonChildrenForbidden, metav1.ConditionUnknown, WriterCDC,
 		"stampReady: no child could be assessed, and at least one read was refused by RBAC (#318)", Clearance{Indefinite, "until the controller may read its children (an RBAC change)"},
@@ -536,7 +536,7 @@ var (
 	// is pending, refused or the granter is away. A False (a finding about the chart) is kept.
 	ChartGrantNotSettled = on(TypeChartRenderable, ReasonGrantNotSettled, metav1.ConditionUnknown, WriterCDC,
 		"the chart's render is core-provider's granter's to do (COMPOSITION_CONTROLLER_RBAC_GRANT=wait) and no matching grant exists, so this controller cannot say whether the chart renders (message: the grant state, and for a refusal the grantor's message; the reason is the contract, the message wording is not stable and must not be matched on)",
-		Clearance{NextPass, "until a matching grant is in place, when it becomes Renderable; a False already stored is kept"},
+		Clearance{Indefinite, "until a matching grant is in place, when it becomes Renderable; a False already stored is kept"},
 		Doc{Since: Unreleased, Action: "The composition's RBAC status says why the grant is not in place. Nothing to fix in the chart unless the message says the grant was refused for the chart's RBAC.", Actors: []Actor{ActorAdmin}})
 )
 
