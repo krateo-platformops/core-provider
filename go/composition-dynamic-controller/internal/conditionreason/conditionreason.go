@@ -47,6 +47,9 @@ const (
 	// InventoryNotRecorded: the composition's managed-children inventory has never been recorded,
 	// so there is nothing to assess.
 	ReasonInventoryNotRecorded = "InventoryNotRecorded"
+	// Degraded: a composition that was Ready, whose chart projects status.health {ready: false, reason: Degraded}.
+	// The cdc enforces "was Ready before"; a never-Ready composition reads Creating instead.
+	ReasonDegraded = "Degraded"
 	// HelmOperationInProgress: written before an install or uninstall starts (#410).
 	ReasonHelmOperationInProgress = "HelmOperationInProgress"
 	// InstallFailing (core-provider#636, Diego 2026-11-23): a first install has failed three times or more
@@ -300,6 +303,10 @@ var (
 	Unavailable = ready(condition.ReasonUnavailable, metav1.ConditionFalse, WriterCDC,
 		"stampReady: the health verdict is failing; failObserveWithFinding: Observe failed, the message is the error; createFailedOnDerivedRBAC: a first render the chart or the values refuse, or RBAC the API server refuses, the message is the error (#646); any other failure there stays Creating", Clearance{Indefinite, "until the failing child, or the observation, recovers"},
 		Doc{Since: "2.12.0", Action: "Fix what the message names: a failing resource, values the chart refuses, or a missing permission.", Actors: []Actor{ActorYou, ActorAdmin}})
+	Degraded = ready(ReasonDegraded, metav1.ConditionFalse, WriterCDC,
+		"stampReady: the chart projects status.health {ready: false, reason: Degraded} (case-insensitive) and the composition was Ready before, which the cdc enforces: at the start of the pass the stored Ready is True, or False with reason Degraded (so it stays Degraded across passes); a composition that never was Ready gets Creating with the chart's message instead; a child the rollup observed as failed still wins, as Unavailable; the message is the chart's",
+		Clearance{Indefinite, "as long as the chart projects it; it clears when the chart projects ready or withdraws the projection (an empty object), and the rollup decides again"},
+		Doc{Since: "unreleased", Action: "Wait: the chart reports some of its parts not ready; its message names which. It usually clears as they recover."})
 	HelmOperationInProgress = ready(ReasonHelmOperationInProgress, metav1.ConditionFalse, WriterCDC,
 		"recordHelmOperation, before an install or uninstall (#410); the message names the start time and the per-hook bound", Clearance{Timer, "until the install or uninstall returns; each hook and each wait must finish within {helmOperationTimeout}, and the message carries the start time"},
 		Doc{Since: "2.13.81", Action: "Wait: it clears when the install or uninstall returns.", DetailFields: []string{"status.helmOperation.phase", "status.helmOperation.startedAt", "status.helmOperation.startedBy"}})
@@ -607,7 +614,7 @@ func (r Reason) ReasonFrom() string {
 func Table() []Reason {
 	return []Reason{
 		Available, AvailablePartialCoverage, ReconcileGracefullyPaused,
-		Creating, Unavailable, HelmOperationInProgress, InstallFailing, PendingHelmOperation, HooksMayNotHaveRun,
+		Creating, Unavailable, Degraded, HelmOperationInProgress, InstallFailing, PendingHelmOperation, HooksMayNotHaveRun,
 		ZeroEvidence, GrantNotSettled, ChildrenForbidden, InventoryNotRecorded, CreateWithheldByPolicy, UpdateWithheldByPolicy, RecoveryWithheldByPolicy,
 		runtimeReadyPaused, runtimeCreating, runtimeObserveFailed, runtimeCreateOutcomeUnknown, runtimeCreateOutcomeUnanswerable, runtimeCreateOutcomeUnresolved, runtimeDeletionWaitsOnCreateOutcome, runtimeDeleting,
 		SyncedGracefullyPaused, SyncedGracefulPausePending,

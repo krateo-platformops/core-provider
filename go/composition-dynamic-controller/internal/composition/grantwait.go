@@ -239,6 +239,19 @@ func hasReadyTrue(mg *unstructured.Unstructured) bool {
 	return len(ready) == 1 && ready[0].Status == metav1.ConditionTrue
 }
 
+// readyBeforePass reports whether the composition was Ready before this pass: the stored Ready is
+// True, or False with reason Degraded (so a Degraded composition stays Degraded across passes). Take
+// it at the TOP of a phase: later in the pass Ready may already have been rewritten (for example
+// HelmOperationInProgress before an upgrade), and a once-Ready composition would read as never Ready.
+func readyBeforePass(mg *unstructured.Unstructured) bool {
+	ready := conditionsOn(mg, condition.TypeReady)
+	if len(ready) != 1 {
+		return false
+	}
+	return ready[0].Status == metav1.ConditionTrue ||
+		(ready[0].Status == metav1.ConditionFalse && ready[0].Reason == conditionreason.ReasonDegraded)
+}
+
 // chartRenderableIsFalse reports a stored ChartRenderable=False: a finding about the chart, kept.
 func chartRenderableIsFalse(mg *unstructured.Unstructured) bool {
 	for _, c := range conditionsOn(mg, ConditionTypeChartRenderable) {

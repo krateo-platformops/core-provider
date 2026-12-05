@@ -517,6 +517,11 @@ type projectedHealth struct {
 	// nothing at all; see notReadyReason.
 	reason  string
 	message string
+	// readyBefore is whether the composition was Ready before this pass: the stored Ready was True,
+	// or False with reason Degraded, read at the start of the pass (readyBeforePass). The cdc
+	// enforces it so a chart never needs a marker of its own. Set by deriveReadyFromHealth, not by
+	// readProjectedHealth: it is a fact about the stored condition, not part of the projection.
+	readyBefore bool
 }
 
 // notReadyReason maps a declared not-ready projection onto the Ready reason to stamp.
@@ -539,6 +544,15 @@ type projectedHealth struct {
 // pins both ends of that trip; a rename on either side fails there.
 func (p projectedHealth) notReadyReason() string {
 	if strings.EqualFold(p.reason, "Creating") {
+		return "Creating"
+	}
+	if strings.EqualFold(p.reason, "Degraded") {
+		// Degraded is honoured ONLY for a composition that was Ready before (docs/how-to/projected-health.md).
+		// Otherwise (a first install, never Ready) it is the chart's "not all up yet" before there was
+		// ever an up, which is Creating, with the chart's message.
+		if p.readyBefore {
+			return "Degraded"
+		}
 		return "Creating"
 	}
 	return "Unavailable"
@@ -1134,6 +1148,14 @@ func krateoEval(obj *unstructured.Unstructured) childEval {
 			return is(childHealthy)
 		case stringField(cm, "status") == "True":
 			return is(childHealthy)
+		case stringField(cm, "status") == "False" && stringField(cm, "reason") == conditionreason.ReasonDegraded:
+			// A child composition of this controller that was Ready and whose chart projects
+			// ready: false, reason Degraded. CONVERGING, never failed: some of its parts are not ready and
+			// it usually clears as they recover. This is also what the default arm below answers, and the
+			// arm is explicit so that a change to the default cannot move it (TestDegraded_RollsUpAsConverging
+			// holds the control, an unmapped False reason, beside it). Unlike Unavailable it does not
+			// propagate a fault to the parent.
+			return is(childConverging)
 		case stringField(cm, "status") == "False" && stringField(cm, "reason") == "TerminalByDesign":
 			// #498 (Diego, 2026-11-14): the child DECLARES that resting at Ready=False is its
 			// healthy end state, so it is healthy here, and the stall deadline (when it ships) never
