@@ -3,11 +3,15 @@
 package composition
 
 import (
+	"context"
 	"net/http"
+	"net/http/httptest"
+	"sync"
 	"testing"
 	"time"
 
 	compositionMeta "github.com/krateo-platformops/composition-dynamic-controller/pkg/meta"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 )
 
@@ -24,6 +28,63 @@ import (
 func (a *arm636) obsGen831() int64 {
 	og, _, _ := unstructured.NestedInt64(a.get().Object, "status", "observedGeneration")
 	return og
+}
+
+// write831 is one stored state the apiserver served: one status write.
+type write831 struct {
+	obsGen int64
+	ready  string // Ready's reason
+}
+
+// watchWrites831 records every state the apiserver serves for the composition until the returned func is
+// called. Each event is one write, so what a reader could have seen between two writes is in the list.
+func (a *arm636) watchWrites831() func() []write831 {
+	a.t.Helper()
+	ctx, cancel := context.WithCancel(a.e.ctx)
+	w, err := a.e.dyn.Resource(gvr636).Namespace(a.ns).Watch(ctx, metav1.ListOptions{})
+	if err != nil {
+		cancel()
+		a.t.Fatal(err)
+	}
+	var mu sync.Mutex
+	var seen []write831
+	stop, done := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(done)
+		for {
+			select {
+			case ev := <-w.ResultChan():
+				if u, ok := ev.Object.(*unstructured.Unstructured); ok {
+					og, _, _ := unstructured.NestedInt64(u.Object, "status", "observedGeneration")
+					r := ""
+					if c := condOf(u, "Ready"); c != nil {
+						r = c.Reason
+					}
+					mu.Lock()
+					seen = append(seen, write831{og, r})
+					mu.Unlock()
+				}
+			case <-stop:
+				return
+			}
+		}
+	}()
+	return func() []write831 {
+		close(stop)
+		<-done
+		cancel()
+		mu.Lock()
+		defer mu.Unlock()
+		return append([]write831(nil), seen...)
+	}
+}
+
+// fetchFails831 serves a chart URL whose fetch answers status.
+func fetchFails831(t *testing.T, status int) string {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(status) }))
+	t.Cleanup(srv.Close)
+	return srv.URL + "/p636-0.1.0.tgz"
 }
 
 func TestEnvtest_831_ObservedGenerationIsTheGenerationTheConditionsDescribe(t *testing.T) {
@@ -102,6 +163,20 @@ func TestEnvtest_831_ObservedGenerationIsTheGenerationTheConditionsDescribe(t *t
 			},
 		},
 		{
+			name: "the chart cannot be fetched: its URL answers 404 (the chart and version come from the definition, not this spec)",
+			arm: func(t *testing.T, a *arm636) {
+				a.getter(func(g *getter636) { g.url = fetchFails831(t, http.StatusNotFound) })
+			},
+			spec: map[string]any{"k": "v2", "hookns": "x"}, ready: "Unavailable",
+		},
+		{
+			name: "the chart cannot be fetched: its URL answers 500",
+			arm: func(t *testing.T, a *arm636) {
+				a.getter(func(g *getter636) { g.url = fetchFails831(t, http.StatusInternalServerError) })
+			},
+			spec: map[string]any{"k": "v2", "hookns": "x"}, ready: "Unavailable",
+		},
+		{
 			name: "a graceful pause in effect (ReconcileGracefullyPaused)",
 			arm: func(t *testing.T, a *arm636) {
 				a.setAnnotation(compositionMeta.AnnotationKeyReconciliationGracefullyPaused, "true")
@@ -138,6 +213,7 @@ func TestEnvtest_831_ObservedGenerationIsTheGenerationTheConditionsDescribe(t *t
 			if g2 <= g1 {
 				t.Fatalf("control: the edit did not advance generation: %d -> %d", g1, g2)
 			}
+			stopWatch := a.watchWrites831()
 			stop = a.run636()
 			waitUntil(t, "the second pass's own write", 90*time.Second, func() bool {
 				if tc.waitFor != nil {
@@ -148,6 +224,7 @@ func TestEnvtest_831_ObservedGenerationIsTheGenerationTheConditionsDescribe(t *t
 			})
 			time.Sleep(3 * time.Second) // several passes: none may move it either way
 			stop()
+			writes := stopWatch()
 
 			u := a.get()
 			og, ready := reportsReadiness(u)
@@ -159,6 +236,19 @@ func TestEnvtest_831_ObservedGenerationIsTheGenerationTheConditionsDescribe(t *t
 			if og != want {
 				t.Errorf("observedGeneration = %d, want %d (generation %d; the write %s the spec)", og, want, u.GetGeneration(),
 					map[bool]string{true: "judged", false: "did not judge"}[tc.judged])
+			}
+
+			// ONE WRITE: the first state that carries the new observedGeneration already carries the Ready it
+			// describes. A stamp written apart would show here as generation 2 beside the Ready of generation 1.
+			if tc.judged {
+				for _, w := range writes {
+					if w.obsGen == g2 {
+						if w.ready != tc.ready {
+							t.Errorf("the first write carrying observedGeneration %d has Ready %q, want %q: the stamp was persisted apart from its Ready (%v)", g2, w.ready, tc.ready, writes)
+						}
+						break
+					}
+				}
 			}
 			if tc.judged && (ready == nil || ready.Reason != tc.ready) {
 				t.Errorf("Ready = %s, want reason %s", condStr(ready), tc.ready)

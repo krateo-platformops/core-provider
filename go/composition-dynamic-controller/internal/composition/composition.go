@@ -874,7 +874,7 @@ func (h *handler) Observe(ctx context.Context, mg *unstructured.Unstructured) (o
 			if deferred, ok := h.deferOnTransientLookup(log, mg.GetUID(), err); ok {
 				return controller.ExternalObservation{}, deferred
 			}
-			return controller.ExternalObservation{}, failObserveWithFinding(ctx, mg, fmt.Errorf("reconciling helm chart: %w", err), true, updateOpts)
+			return controller.ExternalObservation{}, failObserveWithFinding(ctx, mg, fmt.Errorf("reconciling helm chart: %w", err), judgedReconcileFailure(err), updateOpts)
 		}
 	}
 	h.lookupGrace.clear(mg.GetUID()) // a render succeeded: the next lookup failure starts a new grace (#797)
@@ -1213,7 +1213,7 @@ func (h *handler) Create(ctx context.Context, mg *unstructured.Unstructured) (er
 		if gerr := h.createOnGrant(ctx, mg, pkg, dyn, releaseName); gerr != nil {
 			var refused *createFailed
 			if errors.As(gerr, &refused) { // #831: a refusal is a verdict on this spec; waiting is not
-				recordJudgedGeneration(ctx, mg, updateOpts)
+				recordJudgedGeneration(ctx, mg, refused.conds, updateOpts)
 			}
 			return gerr
 		}
@@ -1232,7 +1232,7 @@ func (h *handler) Create(ctx context.Context, mg *unstructured.Unstructured) (er
 			// #831: the Ready this returns is a verdict on the spec (the chart or values refused, or RBAC the
 			// API server refused). The runtime writes it and has no hook for observedGeneration, so it is
 			// persisted here; a chart-inspector that gave no answer is not a verdict and stamps nothing.
-			recordJudgedGeneration(ctx, mg, updateOpts)
+			recordJudgedGeneration(ctx, mg, computed, updateOpts)
 		}
 		return err
 	}
