@@ -72,6 +72,10 @@ func TestEnvtest_ReportsReadiness_EveryRejectionLeavesObservedGenerationOrReady(
 		// judged: the stored object carries observedGeneration (#831), because the Ready it carries describes this
 		// generation. Not judged: a chart-inspector that gave no answer, a repository that refused the package, a pause.
 		judged bool
+		// oneWrite: the case runs through Create's recordJudgedGeneration (a refused first create), the one site
+		// that persists the stamp outside the runtime's own write. The first state carrying the stamp must carry
+		// its Ready.
+		oneWrite bool
 	}{
 		{
 			name: "chart-inspector accepts, then helm's own render rejects the values (values.schema.json)",
@@ -110,7 +114,7 @@ func TestEnvtest_ReportsReadiness_EveryRejectionLeavesObservedGenerationOrReady(
 			setup: func(t *testing.T, a *arm636) {
 				a.inspector646(refused646(t))
 			},
-			spec: map[string]any{"k": "v1", "hookns": "x"}, judged: true,
+			spec: map[string]any{"k": "v1", "hookns": "x"}, judged: true, oneWrite: true,
 		},
 		{
 			name: "chart-inspector is unreachable",
@@ -159,6 +163,7 @@ func TestEnvtest_ReportsReadiness_EveryRejectionLeavesObservedGenerationOrReady(
 			}}, metav1.CreateOptions{}); err != nil {
 				t.Fatal(err)
 			}
+			stopWatch := a.watchWrites831()
 			stop := a.run636()
 			// Wait for the controller to have written anything, then for several more passes.
 			deadline := time.Now().Add(30 * time.Second)
@@ -172,6 +177,7 @@ func TestEnvtest_ReportsReadiness_EveryRejectionLeavesObservedGenerationOrReady(
 			}
 			time.Sleep(4 * time.Second)
 			stop()
+			writes := stopWatch()
 			u := a.get()
 			og, ready := reportsReadiness(u)
 			t.Logf("SAMPLE generation=%d observedGeneration=%d Ready=%s ChartRenderable=%s conditions=%s", u.GetGeneration(), og, condStr(ready), condStr(condOf(u, "ChartRenderable")), a.conds646())
@@ -182,6 +188,22 @@ func TestEnvtest_ReportsReadiness_EveryRejectionLeavesObservedGenerationOrReady(
 			// the spec (no answer from chart-inspector, a repository that refused, a pause) leaves it 0 here.
 			if tc.judged && og != u.GetGeneration() {
 				t.Errorf("#831: observedGeneration = %d, want %d: the Ready this rejection carries describes the current spec", og, u.GetGeneration())
+			}
+			if tc.oneWrite {
+				want := condStr(ready)
+				seenStamp := false
+				for _, w := range writes {
+					if w.obsGen == u.GetGeneration() {
+						seenStamp = true
+						if w.ready != want {
+							t.Errorf("#831 one write: the first state carrying observedGeneration %d has Ready %q, want %q: recordJudgedGeneration persisted the stamp apart from its Ready (%v)", w.obsGen, w.ready, want, writes)
+						}
+						break
+					}
+				}
+				if !seenStamp {
+					t.Errorf("#831 one write: no observed state carried observedGeneration %d (%v): the watch saw nothing", u.GetGeneration(), writes)
+				}
 			}
 			if !tc.judged && og != 0 {
 				t.Errorf("#831: observedGeneration = %d, want 0: nothing here judged the spec", og)
