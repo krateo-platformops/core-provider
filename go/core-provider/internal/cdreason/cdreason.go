@@ -404,6 +404,11 @@ const (
 	// With failurePolicy Fail a policy that does not type-check can refuse every write of the kind,
 	// which is why this is reported. Ready is unaffected.
 	TypeNumberOrStringPolicyChecked rtv1.ConditionType = "NumberOrStringPolicyChecked"
+	// TypeChartImagesRecorded: whether status.chartImages, the images the chart renders at its default
+	// values (the input to a host-side billing map from a running pod's imageID to the approved chart,
+	// Diego 2026-12-05), is recorded. Present once the chart has been rendered. Ready is unaffected: an
+	// unrecorded image list never stops a definition from serving.
+	TypeChartImagesRecorded rtv1.ConditionType = "ChartImagesRecorded"
 )
 
 // The reasons of those types, each with the one status it is written with.
@@ -541,6 +546,19 @@ var (
 		Clearance{NextPass, "the next pass writes the policy; the apiserver type-checks it shortly after"},
 		Doc{Since: "2.13.157", Action: "Wait: it clears on the next pass. If it lasts, the sync error says why."})
 
+	ChartImagesRecordedOK = on(TypeChartImagesRecorded, "Recorded", metav1.ConditionTrue, WriterCoreProvider,
+		"status.chartImages lists every distinct image the chart renders at its default values, and the digest of the chart manifest it was read from when the chart comes from an OCI registry; recorded when the chart (url, version or digest) changes, not on every pass",
+		Clearance{Steady, "the healthy end state, until the chart changes"},
+		Doc{Since: Unreleased})
+	ChartImagesTooMany = on(TypeChartImagesRecorded, "TooManyImages", metav1.ConditionFalse, WriterCoreProvider,
+		"the chart renders more distinct images at its default values than the cap (256) allows; status.chartImages is absent, never a truncated list, and the message names the count and the cap",
+		Clearance{Indefinite, "until the chart renders no more than 256 distinct images"},
+		Doc{Since: Unreleased, Action: "The chart renders more distinct images than core-provider records, so none are recorded. Reduce the chart's images, or split the chart.", Actors: []Actor{ActorMaintainers}})
+	ChartImagesNotRendered = on(TypeChartImagesRecorded, "NotRendered", metav1.ConditionUnknown, WriterCoreProvider,
+		"the chart does not render at its default values (a value it requires, a values.schema.json the defaults violate, a missing dependency) or an image reference in it cannot be recorded; status.chartImages is absent, and the message says why",
+		Clearance{Indefinite, "until the chart renders at its default values"},
+		Doc{Since: Unreleased, Action: "Make the chart render at its default values, as the message says; until then its images are not recorded.", Actors: []Actor{ActorMaintainers}})
+
 	MigratedValuesAllValid = on(TypeMigratedValuesValid, "AllValid", metav1.ConditionTrue, WriterCoreProvider,
 		"every instance on the served version satisfies its schema and CEL rules, judged as an update that keeps its values without ratcheting, after the last migration; nothing reopens this until the next migration",
 		Clearance{Steady, "until the next migration"},
@@ -622,7 +640,8 @@ func nonReady() []Reason {
 		ValuesSchemaAuthored, ValuesSchemaInferred, ValuesSchemaOwnedElsewhere,
 		SchemaDefaultsAligned, SchemaDefaultsDiffer, SchemaDefaultsOwnedElsewhere,
 		MigratedValuesAllValid, MigratedValuesRefused, MigratedValuesUnchecked,
-		NumberOrStringPolicyChecked, NumberOrStringPolicyTypeCheckFailed, NumberOrStringPolicyNotChecked)
+		NumberOrStringPolicyChecked, NumberOrStringPolicyTypeCheckFailed, NumberOrStringPolicyNotChecked,
+		ChartImagesRecordedOK, ChartImagesTooMany, ChartImagesNotRendered)
 }
 
 // The reasons provider-runtime's managed reconciler writes on the same objects. Unexported: core-provider

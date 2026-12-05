@@ -262,7 +262,7 @@ func TestTableIsWellFormed(t *testing.T) {
 				t.Errorf("%s: a True Ready rolls up healthy, declared %q", key, r.ParentVerdict())
 			}
 		case rtv1.TypeSynced, TypeControllerActive, TypeSchemaFullyEnforced, TypeSpecSchemaCurrent,
-			TypeApiRefRBACComplete, TypeAuthnDelegation, TypeAuthnMappingApplied, TypeValuesSchemaAuthored, TypeSchemaDefaultsMatchValues, TypeMigratedValuesValid, TypeNumberOrStringPolicyChecked:
+			TypeApiRefRBACComplete, TypeAuthnDelegation, TypeAuthnMappingApplied, TypeValuesSchemaAuthored, TypeSchemaDefaultsMatchValues, TypeMigratedValuesValid, TypeNumberOrStringPolicyChecked, TypeChartImagesRecorded:
 			if r.ParentVerdict() != NotRead {
 				t.Errorf("%s: the rollup reads only Ready, declared %q", key, r.ParentVerdict())
 			}
