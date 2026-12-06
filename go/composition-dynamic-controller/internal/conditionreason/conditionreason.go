@@ -395,7 +395,7 @@ var (
 		Doc{Since: "2.13.161", Action: "Read why core-provider's RBAC grant is not in place: the composition's RBAC status says. The running release is untouched.", Actors: []Actor{ActorAdmin}})
 	ChildrenForbidden = ready(ReasonChildrenForbidden, metav1.ConditionUnknown, WriterCDC,
 		"stampReady: no child could be assessed, and at least one read was refused by RBAC (#318)", Clearance{Indefinite, "until the controller may read its children (an RBAC change)"},
-		Doc{Since: "2.13.61", Action: "An admin lets the composition's controller read its resources.", Actors: []Actor{ActorAdmin}, DetailFields: []string{"status.managedChildrenCount", "status.unreadableChildrenCount"}})
+		Doc{Since: "2.13.61", Reclassified: &Reclassified{In: Unreleased, From: Converging}, Action: "An admin lets the composition's controller read its resources.", Actors: []Actor{ActorAdmin}, DetailFields: []string{"status.managedChildrenCount", "status.unreadableChildrenCount"}})
 	ChildrenNotObserved = ready(ReasonChildrenNotObserved, metav1.ConditionUnknown, WriterCDC,
 		"stampReady: no child could be assessed, and at least one was unassessable because its own controller reports it could not observe it (ObserveFailed, #574; reachable ONLY via ObserveFailed since 2026-12-06, when a child at NotObserved became converging and so holds the parent at Creating instead); none was refused by RBAC, which would be ChildrenForbidden; the message names those children",
 		Clearance{Indefinite, "until the children's own controllers observe them again"},

@@ -400,23 +400,23 @@ func (h *handler) rollupManagedChildrenFrom(ctx context.Context, dyn dynamic.Int
 		// composition with 3 unreadable and 2 unevaluated children reporting Available with zero
 		// evidence behind it, which is the defect wearing a different mix.
 		//
-		// WHY THE REASON MATTERS MORE THAN USUAL HERE: installer's gate accepts Ready=Unknown ONLY
-		// with reason exactly ZeroEvidence, with no else-arm (chart/templates/_helpers.tpl,
-		// inst.readyFromConditions, verified independently by two sessions against the live repo).
-		// So this reason string decides whether dependents are held back, and installer has
-		// allowlisted ChildrenForbidden ahead of this landing (their #646, 8bbeb81) — the safe
-		// ordering, since a reason nothing emits is never matched. A near-miss spelling BLOCKS
-		// rather than silently claiming readiness, which is why their test asserts
-		// `Unknown/Forbidden` must block.
+		// WHY THE REASON MATTERS MORE THAN USUAL HERE: installer's gate has no else-arm, so this
+		// reason string decides whether dependents are held back. installer allowlisted
+		// ChildrenForbidden ahead of this landing (their #646, 8bbeb81), and no longer does since
+		// 0.3.759 (#851): it is class failed, so it blocks like any reason the gate does not know. A
+		// near-miss spelling BLOCKS rather than silently claiming readiness, which is why their test
+		// asserts `Unknown/Forbidden` must block.
 		//
 		// THREE REASONS NOW, in this precedence (Diego, 2026-12-05):
 		//
 		//	ChildrenForbidden    at least one read was refused by RBAC. Ours to fix, and it outranks the rest.
+		//	                     Class FAILED since #851 (owner decision, 2026-12-06): nothing clears it
+		//	                     without an RBAC fix, so a parent reads it failed (krateoEval), status Unknown.
 		//	ChildrenNotObserved  else, at least one child is unassessable because ITS OWN controller reports
 		//	                     ObserveFailed (#574). Since 2026-12-06 a child at NotObserved is CONVERGING
 		//	                     and never reaches here, so this is reachable only via ObserveFailed. Not ours to fix
 		//	                     and not "nothing to judge": a controller is failing to look, and the message
-		//	                     names those children. Read as converging by a parent, like ChildrenForbidden.
+		//	                     names those children. Read as converging by a parent (default arm of krateoEval).
 		//	ZeroEvidence         else: the children read fine and expose no readiness signal. Nothing to judge.
 		//
 		// Before the split a child that nobody could observe and a child that publishes no readiness
@@ -797,13 +797,18 @@ const ReasonAvailablePartialCoverage = conditionreason.ReasonAvailablePartialCov
 // ReasonChildrenForbidden is Ready=Unknown where NOT ONE child could be assessed and at least one
 // of them was REFUSED a read by RBAC (#318).
 //
+// Class FAILED (#851, owner decision 2026-12-06): the status stays Unknown, but the controller's
+// ServiceAccount was refused a read, which no later pass clears without an RBAC fix
+// (permission-propagation lag is GrantNotSettled). A parent composition reading a child at it reads
+// it failed (krateoEval). installer (0.3.759), plumbing (v1.134.0, terminal table) and portal
+// (#720) moved first.
+//
 // A CROSS-REPO CONTRACT, matched as an exact string by installer's dependency gate
 // (chart/templates/_helpers.tpl, inst.readyFromConditions) and by hack/ready-classify.sh and
 // .github/scripts/check-ready-gate.py. The gate has no else-arm: Ready=True, or Unknown with a
-// reason it allowlists, and everything else blocks. installer allowlisted this string BEFORE
-// anything emitted it, which is the safe ordering — a reason nothing emits is never matched — and
-// their test asserts that the near-miss `Unknown/Forbidden` still BLOCKS, so a misspelling fails
-// visibly instead of silently claiming readiness.
+// reason it allowlists, and everything else blocks. installer used to allowlist this string and no
+// longer does (0.3.759), and their test asserts that the near-miss `Unknown/Forbidden` still
+// BLOCKS, so a misspelling fails visibly instead of silently claiming readiness.
 //
 // Do not rename it here alone, and do not "normalise" it to Forbidden. See
 // reasoncontract_test.go, which pins the value for exactly this reason.
@@ -815,7 +820,7 @@ const ReasonChildrenForbidden = conditionreason.ReasonChildrenForbidden
 // means only that the children read fine and expose no readiness signal.
 //
 // A parent composition that reads a child at this reason reads it converging (the default arm of
-// krateoEval), like ChildrenForbidden. A NEW Unknown reason: installer's gate has no else-arm and
+// krateoEval). A NEW Unknown reason: installer's gate has no else-arm and
 // blocks on a reason it does not know, so installer must hear of it before a release writes it.
 const ReasonChildrenNotObserved = conditionreason.ReasonChildrenNotObserved
 
@@ -1247,6 +1252,14 @@ func krateoEval(obj *unstructured.Unstructured) childEval {
 			// withhold a composition carrying it); a test pins that too.
 			return is(childHealthy)
 		case stringField(cm, "reason") == "Unavailable":
+			return is(childFailed)
+		case stringField(cm, "status") == "Unknown" && stringField(cm, "reason") == ReasonChildrenForbidden:
+			// #851 (owner decision, 2026-12-06): a child composition at Unknown/ChildrenForbidden reads
+			// FAILED, like Unavailable. Its controller's ServiceAccount was refused a read of its own
+			// children, a defect in the RBAC core-provider generates, and permission-propagation lag has
+			// its own reason (GrantNotSettled), so no later pass clears it without a fix. Converging
+			// would hold this parent at Creating for ever. The status stays Unknown; only the class is
+			// failed. ZeroEvidence, InventoryNotRecorded and ChildrenNotObserved are NOT claimed here.
 			return is(childFailed)
 		case stringField(cm, "status") == "False" && stringField(cm, "reason") == "BlockedUntilSpecChange":
 			// Written by any Krateo provider, through plumbing's shared reason

@@ -536,7 +536,7 @@
       "condition": "Ready",
       "reason": "ChildrenForbidden",
       "status": "Unknown",
-      "verdict": "converging",
+      "verdict": "failed",
       "writers": [
         "composition-dynamic-controller"
       ],
