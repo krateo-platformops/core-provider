@@ -328,6 +328,12 @@ func (h *handler) Observe(ctx context.Context, mg *unstructured.Unstructured) (o
 	// #381: on every return, say so when a graceful pause is requested but not yet in effect. Deferred,
 	// so the body (and every guard test that reads it) stays where it was.
 	defer func() { observation, rerr = withGracefulPausePending(mg, observation, rerr) }()
+	// #842: a pass that is not gracefully paused retracts the cdc's stored pause conditions in its one status
+	// write (updateStatus); a pass that returns without any write persists the reset here, from the object the
+	// pass started from.
+	ctx, resumed := withResumeState(ctx)
+	input := mg.DeepCopy()
+	defer func() { rerr = h.persistResumeReset(ctx, resumed, input, rerr) }()
 	ctx = withPassGeneration(ctx, mg) // #831: the generation this pass judges
 	mg = mg.DeepCopy()
 

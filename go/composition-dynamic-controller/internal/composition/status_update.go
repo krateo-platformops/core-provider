@@ -37,6 +37,13 @@ import (
 // apiserver records nothing. Not on mg earlier in the pass: a main-resource Update in between
 // (tools.Update) returns the stored status and would drop a stamp put on before it.
 func updateStatus(ctx context.Context, mg *unstructured.Unstructured, opts tools.UpdateOptions) (*unstructured.Unstructured, error) {
+	noteStatusWrite(ctx)
+	// #842: a pass that is not gracefully paused never writes a pause Ready it did not stamp itself. A pass that
+	// stamped a real Ready has replaced it by now, so this finds nothing; one that did not gets
+	// Ready=Unknown/NotObserved in this same write.
+	if _, err := applyResumeReset(mg); err != nil {
+		return nil, err
+	}
 	if err := writtenby.FromContext(ctx).Set(mg); err != nil {
 		return nil, fmt.Errorf("setting status.writtenBy: %w", err)
 	}

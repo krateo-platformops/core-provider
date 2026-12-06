@@ -156,6 +156,36 @@
     },
     {
       "condition": "Ready",
+      "reason": "NotObserved",
+      "status": "Unknown",
+      "verdict": "unevaluated",
+      "rollsUpAs": "healthy",
+      "writers": [
+        "composition-dynamic-controller"
+      ],
+      "clearance": {
+        "kind": "next pass",
+        "detail": "the next pass that observes the composition stamps Ready"
+      },
+      "sinceVersion": "unreleased",
+      "action": "Wait: the composition was resumed and has not been assessed since; the next successful pass records its health. If this lasts, the controller's events say why the pass fails.",
+      "detailFields": [],
+      "cases": [
+        {
+          "writer": "composition-dynamic-controller",
+          "meaning": "resumeReset: the composition was gracefully paused and krateo.io/gracefully-paused is gone, so the pause Ready (ReconcileGracefullyPaused, True or Unknown) was retracted in the first pass that is not paused, and that pass has not stamped a verdict yet (#842); written together with Synced=Unknown/NotObserved, with no status.observedGeneration stamp; a pass that stamps a real Ready never writes it",
+          "clearance": {
+            "kind": "next pass",
+            "detail": "the next pass that observes the composition stamps Ready"
+          },
+          "sinceVersion": "unreleased",
+          "action": "Wait: the composition was resumed and has not been assessed since; the next successful pass records its health. If this lasts, the controller's events say why the pass fails.",
+          "detailFields": []
+        }
+      ]
+    },
+    {
+      "condition": "Ready",
       "reason": "Creating",
       "status": "False",
       "verdict": "converging",
@@ -1097,6 +1127,35 @@
           },
           "sinceVersion": "2.13.75",
           "action": "Wait: the pause takes effect after the next change to the composition is applied.",
+          "detailFields": []
+        }
+      ]
+    },
+    {
+      "condition": "Synced",
+      "reason": "NotObserved",
+      "status": "Unknown",
+      "verdict": null,
+      "writers": [
+        "composition-dynamic-controller"
+      ],
+      "clearance": {
+        "kind": "next pass",
+        "detail": "the runtime writes Synced when the pass completes or fails"
+      },
+      "sinceVersion": "unreleased",
+      "action": "Wait: the composition was resumed and its next pass reports whether it is in sync.",
+      "detailFields": [],
+      "cases": [
+        {
+          "writer": "composition-dynamic-controller",
+          "meaning": "resumeReset: written with Ready=Unknown/NotObserved, in place of Synced=False/ReconcileGracefullyPaused (#842)",
+          "clearance": {
+            "kind": "next pass",
+            "detail": "the runtime writes Synced when the pass completes or fails"
+          },
+          "sinceVersion": "unreleased",
+          "action": "Wait: the composition was resumed and its next pass reports whether it is in sync.",
           "detailFields": []
         }
       ]
