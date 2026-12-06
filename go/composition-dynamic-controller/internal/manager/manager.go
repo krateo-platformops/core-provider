@@ -177,10 +177,13 @@ func (p Process) handlerOptions(m Member, audit *auditrec.Recorder, mx *metrics.
 // the reconciler only at the next resync. Each of these clears a condition row a person is waiting on
 // (internal/conditionreason Clearance): a set one is noticed to take effect, a removed one to release.
 //
-// Not watched, on purpose: krateo.io/gracefully-paused-time, interrupted-install-reinstalls and
-// release-never-deployed are written by this controller itself, so watching them would re-trigger its
-// own passes; and the RBAC grant marker's annotations are read by grantwait.go from the ClusterRole
-// <release>-krateo-rbac, not from the composition, so watching them here would do nothing.
+// Since unstructured-runtime v1.47.0 (#171) the runtime's default watch set covers every key of plumbing's
+// judged-annotations list, OnAny -> Observe, so krateo.io/gracefully-paused-time (written by this controller
+// when a pause takes effect, removed on resume) is watched whether or not it is named here: the controller's own
+// write costs one extra Observe, which finds stamp == live and changes nothing (plumbing conditions/judged.go);
+// it happens once per transition, never per pass. Interrupted-install-reinstalls and release-never-deployed are
+// not judged keys and stay unwatched, and the RBAC grant marker's annotations are read by grantwait.go from the
+// ClusterRole <release>-krateo-rbac, not from the composition, so watching them here would do nothing.
 //
 // builder.WithWatchAnnotations adds with overwrite per annotation key, so naming these two leaves the
 // runtime's four in place.

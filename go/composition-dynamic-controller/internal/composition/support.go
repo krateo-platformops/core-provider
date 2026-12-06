@@ -416,6 +416,8 @@ func (h *handler) setStatus(ctx context.Context, mg *unstructured.Unstructured, 
 	if serr != nil {
 		return serr
 	}
+	// #843: the Ready just set is a verdict the pass reached with its annotations in view (an unchanged one included).
+	markVerdict(ctx, mg)
 	// In the same status write that stores Ready=True for the first time.
 	stampFirstReadyTime(mg)
 	return nil

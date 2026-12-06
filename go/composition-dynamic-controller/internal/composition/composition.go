@@ -335,6 +335,7 @@ func (h *handler) Observe(ctx context.Context, mg *unstructured.Unstructured) (o
 	input := mg.DeepCopy()
 	defer func() { rerr = h.persistResumeReset(ctx, resumed, input, rerr) }()
 	ctx = withPassGeneration(ctx, mg) // #831: the generation this pass judges
+	ctx = withPassDigest(ctx, mg)     // #843: the annotations this pass judges
 	mg = mg.DeepCopy()
 
 	log := xcontext.Logger(ctx)
@@ -442,6 +443,7 @@ func (h *handler) Observe(ctx context.Context, mg *unstructured.Unstructured) (o
 				conditionreason.ReconcileGracefullyPaused.Condition(),
 				conditionreason.SyncedGracefullyPaused.Condition(),
 			},
+			ObservedAnnotationsDigest: passDigest(ctx), // #843: the Ready above is a verdict on these annotations
 		}, nil
 	}
 	// RESOLVED, not minted. On a CR whose UID is new — which is what a recreation produces — a name
@@ -468,6 +470,7 @@ func (h *handler) Observe(ctx context.Context, mg *unstructured.Unstructured) (o
 	// the steady-state Observe writes nothing.
 	if paused {
 		meta.RemoveAnnotations(mg, compositionMeta.AnnotationKeyReconciliationGracefullyPausedTime)
+		notePassAnnotation(ctx, mg, compositionMeta.AnnotationKeyReconciliationGracefullyPausedTime) // #843
 		if mg, err = tools.Update(ctx, mg, updateOpts); err != nil {
 			return controller.ExternalObservation{}, fmt.Errorf("clearing stale paused annotation: %w", err)
 		}
@@ -528,9 +531,10 @@ func (h *handler) Observe(ctx context.Context, mg *unstructured.Unstructured) (o
 			log.Info("Release not found, and the management policy withholds create; nothing installed",
 				"policy", policyValue(mg))
 			return controller.ExternalObservation{
-				ResourceExists:   false,
-				ResourceUpToDate: false,
-				Conditions:       []metav1.Condition{conditionreason.CreateWithheldByPolicy.WithMessage(createWithheldMessage(mg, decision))},
+				ResourceExists:            false,
+				ResourceUpToDate:          false,
+				Conditions:                []metav1.Condition{conditionreason.CreateWithheldByPolicy.WithMessage(createWithheldMessage(mg, decision))},
+				ObservedAnnotationsDigest: passDigest(ctx), // #843
 			}, nil
 		}
 		log.Debug("Release not found.")
@@ -677,6 +681,7 @@ func (h *handler) Observe(ctx context.Context, mg *unstructured.Unstructured) (o
 				"status", string(rel.Status), "pendingFor", pendingFor.String(), "orphan", orphan, "policy", policyValue(mg))
 			unstructuredtools.SetConditions(mg, conditionreason.RecoveryWithheldByPolicy.WithMessage(
 				recoveryWithheldMessage(mg, decision, string(rel.Status), pendingFor, orphan, why)))
+			markVerdict(ctx, mg) // #843: a policy refusal is a verdict
 			_, uerr := updateStatus(ctx, mg, updateOpts)
 			if err := pendingConditionWriteOutcome(uerr); err != nil {
 				return controller.ExternalObservation{}, err
@@ -1144,6 +1149,7 @@ func (h *handler) Create(ctx context.Context, mg *unstructured.Unstructured) (er
 	}()
 	ctx = h.withPassContext(ctx)
 	ctx = withPassGeneration(ctx, mg) // #831
+	ctx = withPassDigest(ctx, mg)     // #843: the annotations this pass judges
 	mg = mg.DeepCopy()
 	markOperation(ctx, operationCreate)
 
@@ -1431,6 +1437,7 @@ func (h *handler) Create(ctx context.Context, mg *unstructured.Unstructured) (er
 	}
 
 	meta.RemoveAnnotations(mg, compositionMeta.AnnotationKeyReconciliationGracefullyPausedTime)
+	notePassAnnotation(ctx, mg, compositionMeta.AnnotationKeyReconciliationGracefullyPausedTime) // #843
 	_, err = tools.Update(ctx, mg, updateOpts)
 	if err != nil {
 		return fmt.Errorf("updating cr with values: %w", err)
@@ -1442,6 +1449,7 @@ func (h *handler) Create(ctx context.Context, mg *unstructured.Unstructured) (er
 func (h *handler) Update(ctx context.Context, mg *unstructured.Unstructured) error {
 	ctx = h.withPassContext(ctx)
 	ctx = withPassGeneration(ctx, mg) // #831
+	ctx = withPassDigest(ctx, mg)     // #843: the annotations this pass judges
 	mg = mg.DeepCopy()
 	markOperation(ctx, operationUpdate)
 
@@ -1735,10 +1743,12 @@ func (h *handler) Update(ctx context.Context, mg *unstructured.Unstructured) err
 	// silently dropped, and only edits applied to the returned object survive tools.Update below.
 	if paused {
 		compositionMeta.SetGracefullyPausedTime(mg, time.Now())
+		notePassAnnotation(ctx, mg, compositionMeta.AnnotationKeyReconciliationGracefullyPausedTime) // #843
 		log.Debug("Composition gracefully paused.")
 		h.eventRecorder.Event(mg, event.Normal(reasonReconciliationGracefullyPaused, "Update", "Reconciliation paused via the gracefully paused annotation."))
 	} else {
 		meta.RemoveAnnotations(mg, compositionMeta.AnnotationKeyReconciliationGracefullyPausedTime)
+		notePassAnnotation(ctx, mg, compositionMeta.AnnotationKeyReconciliationGracefullyPausedTime) // #843
 	}
 
 	mg, err = tools.Update(ctx, mg, updateOpts)
@@ -2102,6 +2112,7 @@ func (h *handler) finishTeardown(ctx context.Context, mg *unstructured.Unstructu
 	h.eventRecorder.Event(mg, event.Normal(reasonDeleted, "Delete", fmt.Sprintf("Deleted composition: %s", mg.GetName())))
 	log.Debug("Composition package removed.", "package", pkg.URL)
 	meta.RemoveAnnotations(mg, compositionMeta.AnnotationKeyReconciliationGracefullyPausedTime)
+	notePassAnnotation(ctx, mg, compositionMeta.AnnotationKeyReconciliationGracefullyPausedTime) // #843
 
 	_, err = tools.Update(ctx, mg, updateOpts)
 	if err != nil {

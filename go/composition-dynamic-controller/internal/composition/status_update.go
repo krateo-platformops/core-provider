@@ -43,11 +43,14 @@ func updateStatus(ctx context.Context, mg *unstructured.Unstructured, opts tools
 	if _, err := applyResumeReset(mg); err != nil {
 		return nil, err
 	}
+	// #843: the stamp is set or removed here, and only where this write sets Ready.
+	commitDigest := applyObservedAnnotationsDigest(ctx, mg)
 	if err := writtenby.FromContext(ctx).Set(mg); err != nil {
 		return nil, fmt.Errorf("setting status.writtenBy: %w", err)
 	}
 	updated, err := tools.UpdateStatus(ctx, mg, opts)
 	if err == nil {
+		commitDigest()
 		noteStatusWrite(ctx)
 	}
 	if apierrors.IsConflict(err) {
