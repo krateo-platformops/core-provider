@@ -179,8 +179,8 @@ func (p Process) handlerOptions(m Member, audit *auditrec.Recorder, mx *metrics.
 //
 // Not watched, on purpose: krateo.io/gracefully-paused-time, interrupted-install-reinstalls and
 // release-never-deployed are written by this controller itself, so watching them would re-trigger its
-// own passes; and rbac.krateo.io/grant-* live on the ClusterRole <release>-krateo-rbac, not on the
-// composition, so a watch on the composition's annotations could never see them.
+// own passes; and the RBAC grant marker's annotations are read by grantwait.go from the ClusterRole
+// <release>-krateo-rbac, not from the composition, so watching them here would do nothing.
 //
 // builder.WithWatchAnnotations adds with overwrite per annotation key, so naming these two leaves the
 // runtime's four in place.
