@@ -62,7 +62,8 @@ func TestRollup_NotObservedIsIndistinguishableFromZeroEvidence(t *testing.T) {
 	}
 
 	zero := run(namedKrateoCR("zero-ev", string(metav1.ConditionUnknown), "ZeroEvidence", true), "zero-ev")
-	notObs := run(notObservedChild(t, "not-obs"), "not-obs")
+	// ObserveFailed is the unevaluated twin since 2026-12-06 (NotObserved is converging).
+	notObs := run(namedKrateoCR("not-obs", "False", "ObserveFailed", true), "not-obs")
 
 	// CONTROL FIRST: the ZeroEvidence arm must itself be the healthy-parent case, or the equality
 	// below could hold with both arms wrong together.
@@ -103,7 +104,7 @@ func TestRollup_NotObservedIsIndistinguishableFromZeroEvidence(t *testing.T) {
 // the partial case above. The full split, with its precedence, is TestRollup_NothingAssessedSplitsIntoThreeReasons.
 func TestRollup_AllChildrenNotObservedIsChildrenNotObserved(t *testing.T) {
 	h := &handler{}
-	a, b := notObservedChild(t, "child-a"), notObservedChild(t, "child-b")
+	a, b := namedKrateoCR("child-a", "False", "ObserveFailed", true), namedKrateoCR("child-b", "False", "ObserveFailed", true)
 	mg := &unstructured.Unstructured{Object: map[string]any{}}
 	setManaged(mg, krateoRef("child-a"), krateoRef("child-b"))
 
@@ -138,8 +139,8 @@ func TestKrateoReady_NotObservedExactlyAndNothingNear(t *testing.T) {
 	}{
 		{
 			name: "Unknown + NotObserved", status: string(metav1.ConditionUnknown),
-			reason: "NotObserved", want: childUnevaluated,
-			why: "the case provider-runtime v1.8.0 introduces",
+			reason: "NotObserved", want: childConverging,
+			why: "owner decision 2026-12-06: no current verdict is not settled",
 		},
 		{
 			name: "Unknown + ZeroEvidence", status: string(metav1.ConditionUnknown),
@@ -163,7 +164,7 @@ func TestKrateoReady_NotObservedExactlyAndNothingNear(t *testing.T) {
 		},
 		{
 			name: "False + NotObserved", status: "False",
-			reason: "NotObserved", want: childUnevaluated,
+			reason: "NotObserved", want: childConverging,
 			why: "keyed on the reason, not the status: provider-runtime promises Unknown, but a " +
 				"consumer that only honoured Unknown would regress if that ever changed",
 		},

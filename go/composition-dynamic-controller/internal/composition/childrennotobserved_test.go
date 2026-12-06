@@ -14,8 +14,11 @@ import (
 //
 //	any child unreadable (Forbidden)                 -> Unknown/ChildrenForbidden   (unchanged, outranks)
 //	else any child its own controller could not
-//	observe (NotObserved / ObserveFailed, #574)      -> Unknown/ChildrenNotObserved (new)
+//	observe (ObserveFailed, #574)                    -> Unknown/ChildrenNotObserved (new)
 //	else                                             -> Unknown/ZeroEvidence        (only "nothing to judge")
+//
+// Owner decision 2026-12-06: a child at NotObserved is CONVERGING, so it is no longer "unassessable": any
+// NotObserved child makes the parent False/Creating, and ChildrenNotObserved is reachable only via ObserveFailed.
 //
 // Asserted through rollupManagedChildren, whose reason is what resolveReady and stampReady act on.
 func TestRollup_NothingAssessedSplitsIntoThreeReasons(t *testing.T) {
@@ -30,12 +33,13 @@ func TestRollup_NothingAssessedSplitsIntoThreeReasons(t *testing.T) {
 		objs      []*unstructured.Unstructured
 		want      string
 	}{
-		{"all children NotObserved", nil, []*unstructured.Unstructured{notObs("a"), notObs("b")}, "ChildrenNotObserved"},
+		{"all children NotObserved (converging since 2026-12-06)", nil, []*unstructured.Unstructured{notObs("a"), notObs("b")}, "Creating"},
 		{"all children ObserveFailed", nil, []*unstructured.Unstructured{obsFailed("a"), obsFailed("b")}, "ChildrenNotObserved"},
 		{"all children noReadyCondition", nil, []*unstructured.Unstructured{opaque("a"), opaque("b")}, "ZeroEvidence"},
-		{"mixed NotObserved and noReadyCondition", nil, []*unstructured.Unstructured{notObs("a"), opaque("b")}, "ChildrenNotObserved"},
-		{"mixed Forbidden and NotObserved", []string{"a"}, []*unstructured.Unstructured{notObs("b")}, "ChildrenForbidden"},
-		{"mixed Forbidden, NotObserved and noReadyCondition", []string{"a"}, []*unstructured.Unstructured{notObs("b"), opaque("c")}, "ChildrenForbidden"},
+		{"mixed NotObserved and noReadyCondition", nil, []*unstructured.Unstructured{notObs("a"), opaque("b")}, "Creating"},
+		{"mixed ObserveFailed and noReadyCondition", nil, []*unstructured.Unstructured{obsFailed("a"), opaque("b")}, "ChildrenNotObserved"},
+		{"mixed Forbidden and ObserveFailed", []string{"a"}, []*unstructured.Unstructured{obsFailed("b")}, "ChildrenForbidden"},
+		{"mixed Forbidden, ObserveFailed and noReadyCondition", []string{"a"}, []*unstructured.Unstructured{obsFailed("b"), opaque("c")}, "ChildrenForbidden"},
 		{"Forbidden and noReadyCondition", []string{"a"}, []*unstructured.Unstructured{opaque("b")}, "ChildrenForbidden"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -67,7 +71,7 @@ func TestChildrenNotObservedReachesTheConditionAsUnknownAndNamesTheChildren(t *t
 		"kind": "Portal", "metadata": map[string]any{"name": "p", "namespace": "ns"}}}
 	setManaged(mg, krateoRef("stuck-one"), krateoRef("stuck-two"), krateoRef("opaque"))
 	v := h.rollupManagedChildren(context.Background(), fakeDynWith(
-		namedKrateoCR("stuck-one", "Unknown", "NotObserved", true),
+		namedKrateoCR("stuck-one", "False", "ObserveFailed", true),
 		namedKrateoCR("stuck-two", "False", "ObserveFailed", true),
 		namedKrateoCR("opaque", "", "", false)), mg)
 	if v.reason != ReasonChildrenNotObserved {
@@ -102,14 +106,15 @@ func TestChildrenNotObservedReachesTheConditionAsUnknownAndNamesTheChildren(t *t
 	}
 }
 
-// CONTROL: below the all-or-nothing case the verdict does not move. A NotObserved child beside an
-// assessed healthy one stays Available, and the not-observed child is still named.
-func TestRollup_ANotObservedChildBesideAHealthyOneStaysAvailable(t *testing.T) {
+// CONTROL: below the all-or-nothing case the verdict does not move. An ObserveFailed child beside an
+// assessed healthy one stays Available, and the not-observed child is still named. (A NotObserved child
+// no longer does: it is converging, see TestRollup_ANotObservedChildHoldsTheParentAtCreating.)
+func TestRollup_AnObserveFailedChildBesideAHealthyOneStaysAvailable(t *testing.T) {
 	h := &handler{}
 	mg := &unstructured.Unstructured{Object: map[string]any{}}
 	setManaged(mg, krateoRef("stuck"), krateoRef("good"))
 	v := h.rollupManagedChildren(context.Background(), fakeDynWith(
-		namedKrateoCR("stuck", "Unknown", "NotObserved", true),
+		namedKrateoCR("stuck", "False", "ObserveFailed", true),
 		namedKrateoCR("good", "True", "Available", true)), mg)
 	if !v.ready || v.reason != "Available" {
 		t.Fatalf("ready=%v reason=%q, want Available", v.ready, v.reason)
@@ -145,4 +150,40 @@ func TestParentReadsAChildAtChildrenNotObservedAsConverging(t *testing.T) {
 		}
 	}
 	t.Fatal("control: ChildrenNotObserved is not in Table")
+}
+
+// Owner decision 2026-12-06: a child at Ready=Unknown/NotObserved is CONVERGING, whoever wrote it. A healthy
+// sibling does not change that: the parent is held at False/Creating until a pass judges the child.
+func TestRollup_ANotObservedChildHoldsTheParentAtCreating(t *testing.T) {
+	h := &handler{}
+	mg := &unstructured.Unstructured{Object: map[string]any{}}
+	setManaged(mg, krateoRef("stuck"), krateoRef("good"))
+	v := h.rollupManagedChildren(context.Background(), fakeDynWith(
+		notObservedChild(t, "stuck"),
+		namedKrateoCR("good", "True", "Available", true)), mg)
+	if v.ready || v.reason != "Creating" {
+		t.Fatalf("ready=%v reason=%q, want False/Creating", v.ready, v.reason)
+	}
+	if len(v.unobservable) != 0 {
+		t.Errorf("unobservable = %v: a NotObserved child is converging, not unevaluated", v.unobservable)
+	}
+}
+
+// The arm itself: NotObserved reads converging, in every status and for a composition child as for any other;
+// ObserveFailed and ZeroEvidence are exactly as before (unevaluated, with their causes).
+func TestKrateoEval_NotObservedIsConverging_ObserveFailedUnchanged(t *testing.T) {
+	for _, status := range []string{"Unknown", "False"} {
+		if ev := krateoEval(namedKrateoCR("c", status, "NotObserved", true)); ev.state != childConverging {
+			t.Errorf("a child at Ready=%s/NotObserved reads state %d, want childConverging (%d)", status, ev.state, childConverging)
+		}
+	}
+	if ev := krateoEval(childComposition("c", "Unknown", "NotObserved")); ev.state != childConverging {
+		t.Errorf("a composition child at Unknown/NotObserved reads state %d, want childConverging", ev.state)
+	}
+	if ev := krateoEval(namedKrateoCR("c", "False", "ObserveFailed", true)); ev.state != childUnevaluated || ev.cause != causeNotObserved {
+		t.Errorf("ObserveFailed reads %+v, want unevaluated/notObserved (unchanged)", ev)
+	}
+	if ev := krateoEval(namedKrateoCR("c", "Unknown", "ZeroEvidence", true)); ev.state != childUnevaluated || ev.cause != causeNoEvidenceBelow {
+		t.Errorf("ZeroEvidence reads %+v, want unevaluated/noEvidenceBelow (unchanged)", ev)
+	}
 }

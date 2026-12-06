@@ -158,8 +158,7 @@
       "condition": "Ready",
       "reason": "NotObserved",
       "status": "Unknown",
-      "verdict": "unevaluated",
-      "rollsUpAs": "healthy",
+      "verdict": "converging",
       "writers": [
         "composition-dynamic-controller"
       ],
@@ -479,7 +478,7 @@
       "cases": [
         {
           "writer": "composition-dynamic-controller",
-          "meaning": "stampReady: no child could be assessed, because the children read fine and expose no readiness signal this controller can read: nothing to judge (#165). The other two causes of \"nothing assessed\" have their own reasons and outrank it: ChildrenForbidden (a read refused by RBAC) and ChildrenNotObserved (a child's own controller could not observe it)",
+          "meaning": "stampReady: no child could be assessed, because the children read fine and expose no readiness signal this controller can read: nothing to judge (#165). The other two causes of \"nothing assessed\" have their own reasons and outrank it: ChildrenForbidden (a read refused by RBAC) and ChildrenNotObserved (a child's own controller reports ObserveFailed)",
           "clearance": {
             "kind": "indefinite",
             "detail": "until at least one child can be assessed"
@@ -599,7 +598,7 @@
       "cases": [
         {
           "writer": "composition-dynamic-controller",
-          "meaning": "stampReady: no child could be assessed, and at least one was unassessable because its own controller reports it could not observe it (NotObserved/ObserveFailed, #574); none was refused by RBAC, which would be ChildrenForbidden; the message names those children",
+          "meaning": "stampReady: no child could be assessed, and at least one was unassessable because its own controller reports it could not observe it (ObserveFailed, #574; reachable ONLY via ObserveFailed since 2026-12-06, when a child at NotObserved became converging and so holds the parent at Creating instead); none was refused by RBAC, which would be ChildrenForbidden; the message names those children",
           "clearance": {
             "kind": "indefinite",
             "detail": "until the children's own controllers observe them again"

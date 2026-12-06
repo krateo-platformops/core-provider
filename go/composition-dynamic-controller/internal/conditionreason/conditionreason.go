@@ -53,8 +53,8 @@ const (
 	// (#318). Matched exactly by installer's dependency gate: never rename it alone.
 	ReasonChildrenForbidden = "ChildrenForbidden"
 	// ChildrenNotObserved: not one child could be assessed, none was refused by RBAC, and at least one was
-	// unassessable because its own controller reports it could not observe it (NotObserved,
-	// ObserveFailed). Split out of ZeroEvidence (Diego, 2026-12-05).
+	// unassessable because its own controller reports it could not observe it (ObserveFailed;
+	// a child at NotObserved is converging since 2026-12-06 and never reaches this). Split out of ZeroEvidence (Diego, 2026-12-05).
 	ReasonChildrenNotObserved = "ChildrenNotObserved"
 	// InventoryNotRecorded: the composition's managed-children inventory has never been recorded,
 	// so there is nothing to assess.
@@ -384,7 +384,7 @@ var (
 		Clearance{Indefinite, "until a human who has verified the hooks' effects removes krateo.io/hooks-unverified, or the next successful helm install or upgrade after the recovery runs its hooks and removes it"},
 		Doc{Since: "2.13.108", Action: "An admin checks that the chart's install hooks did their work, then marks them as verified.", Actors: []Actor{ActorAdmin}, Annotation: removeAnnotation(cdcmeta.AnnotationKeyHooksUnverified)})
 	ZeroEvidence = ready(condition.ReasonZeroEvidence, metav1.ConditionUnknown, WriterCDC,
-		"stampReady: no child could be assessed, because the children read fine and expose no readiness signal this controller can read: nothing to judge (#165). The other two causes of \"nothing assessed\" have their own reasons and outrank it: ChildrenForbidden (a read refused by RBAC) and ChildrenNotObserved (a child's own controller could not observe it)", Clearance{Indefinite, "until at least one child can be assessed"},
+		"stampReady: no child could be assessed, because the children read fine and expose no readiness signal this controller can read: nothing to judge (#165). The other two causes of \"nothing assessed\" have their own reasons and outrank it: ChildrenForbidden (a read refused by RBAC) and ChildrenNotObserved (a child's own controller reports ObserveFailed)", Clearance{Indefinite, "until at least one child can be assessed"},
 		Doc{Since: "2.13.36", Action: "None of its resources could be checked yet. Check that they exist and report their state; it clears once one can be checked.", Actors: []Actor{ActorYou}, DetailFields: []string{"status.managedChildrenCount", "status.healthEvaluatedChildren", "status.unevaluatedChildren"}})
 	// GrantNotSettled: an already-Ready composition whose RBAC grant (COMPOSITION_CONTROLLER_RBAC_GRANT=wait) is
 	// pending or the granter away, past the 5-minute grace (#577). Unknown, not Creating: the release is live
@@ -397,7 +397,7 @@ var (
 		"stampReady: no child could be assessed, and at least one read was refused by RBAC (#318)", Clearance{Indefinite, "until the controller may read its children (an RBAC change)"},
 		Doc{Since: "2.13.61", Action: "An admin lets the composition's controller read its resources.", Actors: []Actor{ActorAdmin}, DetailFields: []string{"status.managedChildrenCount", "status.unreadableChildrenCount"}})
 	ChildrenNotObserved = ready(ReasonChildrenNotObserved, metav1.ConditionUnknown, WriterCDC,
-		"stampReady: no child could be assessed, and at least one was unassessable because its own controller reports it could not observe it (NotObserved/ObserveFailed, #574); none was refused by RBAC, which would be ChildrenForbidden; the message names those children",
+		"stampReady: no child could be assessed, and at least one was unassessable because its own controller reports it could not observe it (ObserveFailed, #574; reachable ONLY via ObserveFailed since 2026-12-06, when a child at NotObserved became converging and so holds the parent at Creating instead); none was refused by RBAC, which would be ChildrenForbidden; the message names those children",
 		Clearance{Indefinite, "until the children's own controllers observe them again"},
 		Doc{Since: Unreleased, Action: "Look at the controllers of the resources the message names; they cannot currently observe them.", Actors: []Actor{ActorAdmin}, DetailFields: []string{"status.managedChildrenCount", "status.healthEvaluatedChildren", "status.unevaluatedChildren"}})
 	InventoryNotRecorded = ready(ReasonInventoryNotRecorded, metav1.ConditionUnknown, WriterCDC,

@@ -130,7 +130,6 @@ func TestChildrenForbiddenReasonStringIsStable(t *testing.T) {
 func TestUnevaluatedReasonsAreTheExpectedSet(t *testing.T) {
 	unevaluated := map[string]bool{
 		condition.ReasonZeroEvidence: true,
-		"NotObserved":                true, // provider-runtime, apis/common/v1
 		"ObserveFailed":              true, // unstructured-runtime, pkg/tools/unstructured/condition
 	}
 
@@ -285,10 +284,14 @@ func TestUnevaluatedReasonsAreTheExpectedSet(t *testing.T) {
 	//
 	// Asserted as an EQUALITY rather than as two memberships, so that moving one bucket without
 	// the other fails here rather than in a cluster.
-	if a, b := krateoReady(krateoCR("Unknown", "NotObserved", true)), krateoReady(krateoCR("Unknown", "ObserveFailed", true)); a != b {
-		t.Errorf("NotObserved maps to %d and ObserveFailed to %d. They are the same claim from two "+
-			"runtimes -- a provider's Observe returned an error -- and the only thing that differs "+
-			"is which runtime the provider happens to be built on. Whichever bucket is right, both "+
-			"belong in it", a, b)
+	//
+	// SUPERSEDED (owner decision 2026-12-06): NotObserved is "no current verdict", not settled, and reads
+	// CONVERGING whoever wrote it; ObserveFailed stays unevaluated. They now differ on purpose, so this
+	// asserts the split rather than the equality.
+	if got := krateoReady(krateoCR("Unknown", "NotObserved", true)); got != childConverging {
+		t.Errorf("NotObserved maps to %d, want childConverging (%d)", got, childConverging)
+	}
+	if got := krateoReady(krateoCR("Unknown", "ObserveFailed", true)); got != childUnevaluated {
+		t.Errorf("ObserveFailed maps to %d, want childUnevaluated (%d)", got, childUnevaluated)
 	}
 }

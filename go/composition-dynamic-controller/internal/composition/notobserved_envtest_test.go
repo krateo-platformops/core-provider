@@ -504,12 +504,12 @@ func TestNotObservedEnvtest_AllHealthyIsAvailable(t *testing.T) {
 	}
 }
 
-// ARM (a) — THE DEFECT. One child NotObserved, siblings healthy: the parent must stay Ready=True.
+// ARM (a) — One child NotObserved, siblings healthy: the parent is False/Creating.
 //
-// Before #310 this reported False/Creating, because NotObserved fell to krateoReady's default arm
-// and counted as converging. A provider restarting mid-rollout would have turned every composition
-// using its kind Ready=False at once.
-func TestNotObservedEnvtest_OneNotObservedSiblingHealthyStaysTrue(t *testing.T) {
+// REVERSED (owner decision 2026-12-06). #310 had this stay Ready=True (NotObserved unevaluated), so a provider
+// restarting mid-rollout did not turn every composition using its kind Ready=False. NotObserved is "no current
+// verdict", which is not settled, so it now holds the parent at Creating until a pass judges the child.
+func TestNotObservedEnvtest_OneNotObservedSiblingHealthyHoldsTheParentAtCreating(t *testing.T) {
 	h := getHarness(t)
 	h.createChild(t, "bad", true, false)
 	h.createChild(t, "good", false, false)
@@ -517,23 +517,18 @@ func TestNotObservedEnvtest_OneNotObservedSiblingHealthyStaysTrue(t *testing.T) 
 	h.waitForChildReady(t, "good", "True", "Available")
 
 	status, reason := h.rollup(t, parentWith("bad", "good"))
-	if status != "True" {
-		t.Errorf("parent is %s/%s; one NotObserved child with a healthy sibling must leave the "+
-			"parent Ready=True (Available or AvailablePartialCoverage). %s/%s is the pre-#310 "+
-			"behaviour: NotObserved counted as converging", status, reason, status, reason)
-	}
-	if reason != "Available" && reason != "AvailablePartialCoverage" {
-		t.Errorf("parent reason %q is Ready=True but outside the documented pair", reason)
+	if status != "False" || reason != "Creating" {
+		t.Errorf("parent is %s/%s; one NotObserved child with a healthy sibling must hold the parent at "+
+			"False/Creating (owner decision 2026-12-06: NotObserved reads converging)", status, reason)
 	}
 }
 
-// ARM (b) — every child NotObserved: the parent reports Unknown/ChildrenNotObserved, not False.
+// ARM (b) — every child NotObserved: the parent is False/Creating.
 //
-// Unknown rather than False is the whole point. False wedges every consumer gating on readiness,
-// which is the direction that turns an honesty fix into an outage. It was Unknown/ZeroEvidence, which
-// installer's readiness gate accepts, until Diego's 2026-12-05 split; ChildrenNotObserved is a new
-// Unknown reason that the gate must be told about (it blocks on a reason it does not know).
-func TestNotObservedEnvtest_AllNotObservedIsChildrenNotObserved(t *testing.T) {
+// REVERSED (owner decision 2026-12-06). It was Unknown/ChildrenNotObserved (2026-12-05 split, before that
+// Unknown/ZeroEvidence, which installer's gate accepts). A NotObserved child is converging, so nothing is
+// "unassessable" here and ChildrenNotObserved is reachable only via ObserveFailed.
+func TestNotObservedEnvtest_AllNotObservedHoldsTheParentAtCreating(t *testing.T) {
 	h := getHarness(t)
 	h.createChild(t, "bad-1", true, false)
 	h.createChild(t, "bad-2", true, false)
@@ -541,10 +536,8 @@ func TestNotObservedEnvtest_AllNotObservedIsChildrenNotObserved(t *testing.T) {
 	h.waitForChildReady(t, "bad-2", "Unknown", "NotObserved")
 
 	status, reason := h.rollup(t, parentWith("bad-1", "bad-2"))
-	if status != "Unknown" || reason != "ChildrenNotObserved" {
-		t.Errorf("parent is %s/%s, want Unknown/ChildrenNotObserved. If this is False/anything, the "+
-			"unevaluated==total path is not being reached and every consumer gating on readiness "+
-			"would wedge", status, reason)
+	if status != "False" || reason != "Creating" {
+		t.Errorf("parent is %s/%s, want False/Creating: every child is converging (NotObserved)", status, reason)
 	}
 }
 
@@ -583,8 +576,8 @@ func TestNotObservedEnvtest_RecoversWhenObserveSucceedsAgain(t *testing.T) {
 	h.createChild(t, "flap", true, false)
 	h.waitForChildReady(t, "flap", "Unknown", "NotObserved")
 
-	if status, reason := h.rollup(t, parentWith("flap")); status != "Unknown" || reason != "ChildrenNotObserved" {
-		t.Fatalf("precondition: parent is %s/%s, want Unknown/ChildrenNotObserved before recovery",
+	if status, reason := h.rollup(t, parentWith("flap")); status != "False" || reason != "Creating" {
+		t.Fatalf("precondition: parent is %s/%s, want False/Creating before recovery",
 			status, reason)
 	}
 
@@ -707,12 +700,13 @@ func TestNotObservedEnvtest_GroupDispatchIsLoadBearing(t *testing.T) {
 	// two now AGREE (True), and that input proves nothing about dispatch. Re-read on #399: no arm
 	// above uses a non-krateo child, so none of them changed.
 	//
-	// Ready=Unknown/NotObserved still splits them. krateoReady treats NotObserved as "nothing assessed
+	// Ready=False/ObserveFailed still splits them (it was Unknown/NotObserved until 2026-12-06, when NotObserved
+	// became converging under both dispatches). krateoReady treats ObserveFailed as "nothing assessed
 	// it" (unevaluated, so the lone child's parent is Unknown/ChildrenNotObserved), while thirdPartyReady
 	// knows no vocabulary of a third party's and reads any non-True Ready as converging (False).
 	h := getHarness(t)
-	h.createControlChild(t, unmappedGVR, unmappedKind, "kr-notobserved", "Unknown", "NotObserved")
-	h.createControlChild(t, nonKrateoGVR, nonKrateoKind, "fg-notobserved", "Unknown", "NotObserved")
+	h.createControlChild(t, unmappedGVR, unmappedKind, "kr-notobserved", "False", "ObserveFailed")
+	h.createControlChild(t, nonKrateoGVR, nonKrateoKind, "fg-notobserved", "False", "ObserveFailed")
 	h.createControlChild(t, nonKrateoGVR, nonKrateoKind, "fg-healthy", "True", "Available")
 
 	krStatus, krReason := h.rollup(t, controlRef(unmappedGVR, "kr-notobserved"))
@@ -720,11 +714,11 @@ func TestNotObservedEnvtest_GroupDispatchIsLoadBearing(t *testing.T) {
 	okStatus, okReason := h.rollup(t, controlRef(nonKrateoGVR, "fg-healthy"))
 
 	if krStatus != "Unknown" || krReason != "ChildrenNotObserved" {
-		t.Errorf("a krateo.io-group child at Ready=Unknown/NotObserved gave %s/%s, want Unknown/ChildrenNotObserved: "+
+		t.Errorf("a krateo.io-group child at Ready=False/ObserveFailed gave %s/%s, want Unknown/ChildrenNotObserved (ObserveFailed): "+
 			"krateoReady is not being reached, and every arm above depends on it", krStatus, krReason)
 	}
 	if fgStatus != "False" {
-		t.Errorf("a non-krateo.io custom child at the SAME Ready=Unknown/NotObserved gave %s/%s, want False "+
+		t.Errorf("a non-krateo.io custom child at the SAME Ready=False/ObserveFailed gave %s/%s, want False "+
 			"(converging): thirdPartyReady (#399) reads any non-True Ready as not ready", fgStatus, fgReason)
 	}
 	if krStatus == fgStatus {

@@ -40,18 +40,18 @@ func TestRollup_UnobservableChildrenAreCountedAndNamed(t *testing.T) {
 	}
 
 	healthy := child("healthy", "True", "Available")
-	v, out := rollup(healthy, child("obs-failed", "Unknown", "ObserveFailed"), child("not-observed", "Unknown", "NotObserved"), child("asserted", "True", "AssumedUpToDate"))
+	v, out := rollup(healthy, child("obs-failed", "Unknown", "ObserveFailed"), child("obs-failed-2", "Unknown", "ObserveFailed"), child("asserted", "True", "AssumedUpToDate"))
 
 	if got := unevaluatedChildren(v)["notObserved"]; got != int64(2) {
-		t.Errorf("status.unevaluatedChildren.notObserved = %v, want 2 (ObserveFailed and NotObserved)", got)
+		t.Errorf("status.unevaluatedChildren.notObserved = %v, want 2 (both ObserveFailed; NotObserved is converging since 2026-12-06)", got)
 	}
 	if got := unevaluatedChildren(v)["assertedReady"]; got != int64(1) {
 		t.Errorf("control: assertedReady = %v, want 1", got)
 	}
-	if len(v.unobservable) != 2 || !strings.Contains(strings.Join(v.unobservable, ","), "obs-failed") || !strings.Contains(strings.Join(v.unobservable, ","), "not-observed") {
-		t.Errorf("unobservable = %v, want exactly the ObserveFailed and NotObserved children", v.unobservable)
+	if len(v.unobservable) != 2 || !strings.Contains(strings.Join(v.unobservable, ","), "obs-failed") || !strings.Contains(strings.Join(v.unobservable, ","), "obs-failed-2") {
+		t.Errorf("unobservable = %v, want exactly the two ObserveFailed children", v.unobservable)
 	}
-	for _, want := range []string{"could NOT BE OBSERVED", "portals/ns/obs-failed", "portals/ns/not-observed", "2 of 4"} {
+	for _, want := range []string{"could NOT BE OBSERVED", "portals/ns/obs-failed", "portals/ns/obs-failed-2", "2 of 4"} {
 		if !strings.Contains(out.message, want) {
 			t.Errorf("Ready message %q lacks %q", out.message, want)
 		}
@@ -62,7 +62,7 @@ func TestRollup_UnobservableChildrenAreCountedAndNamed(t *testing.T) {
 
 	// The verdict does not move: the same parent with those two children merely asserted (equally
 	// unevaluated) reads the same reason and readiness, and names nobody.
-	vc, outc := rollup(healthy, child("obs-failed", "True", "AssumedUpToDate"), child("not-observed", "True", "AssumedUpToDate"), child("asserted", "True", "AssumedUpToDate"))
+	vc, outc := rollup(healthy, child("obs-failed", "True", "AssumedUpToDate"), child("obs-failed-2", "True", "AssumedUpToDate"), child("asserted", "True", "AssumedUpToDate"))
 	if vc.ready != v.ready || outc.reason != out.reason {
 		t.Errorf("verdict moved: with unobservable children %v/%s, control %v/%s", v.ready, out.reason, vc.ready, outc.reason)
 	}

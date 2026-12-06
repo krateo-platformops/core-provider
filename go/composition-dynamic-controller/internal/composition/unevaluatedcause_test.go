@@ -29,7 +29,7 @@ func TestUnevaluatedCauseOfEachPath(t *testing.T) {
 		{"krateo: no conditions", "composition.krateo.io", krateoCR("", "", false), childUnevaluated, causeNoReadyCondition},
 		{"krateo: conditions without Ready", "composition.krateo.io", noReady, childUnevaluated, causeNoReadyCondition},
 		{"krateo: Ready asserted (AssumedUpToDate)", "composition.krateo.io", krateoCR("True", "AssumedUpToDate", true), childUnevaluated, causeAssertedReady},
-		{"krateo: NotObserved", "composition.krateo.io", krateoCR("Unknown", "NotObserved", true), childUnevaluated, causeNotObserved},
+		{"krateo: NotObserved is converging (owner decision 2026-12-06)", "composition.krateo.io", krateoCR("Unknown", "NotObserved", true), childConverging, ""},
 		{"krateo: ObserveFailed", "composition.krateo.io", krateoCR("False", "ObserveFailed", true), childUnevaluated, causeNotObserved},
 		{"krateo: child at ZeroEvidence", "composition.krateo.io", krateoCR("Unknown", "ZeroEvidence", true), childUnevaluated, causeNoEvidenceBelow},
 		{"vendor: conditions without Ready", "trust.cert-manager.io", vendorNoReady, childUnevaluated, causeNoReadyCondition},

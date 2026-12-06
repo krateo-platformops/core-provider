@@ -712,10 +712,12 @@ func nonReady() []Reason {
 // The reasons provider-runtime's managed reconciler writes on the same objects. Unexported: core-provider
 // must not write them itself.
 var (
-	runtimeNotObserved = ready(rtv1.ReasonNotObserved, metav1.ConditionUnknown, WriterRuntime, Unevaluated,
+	runtimeNotObserved = ready(rtv1.ReasonNotObserved, metav1.ConditionUnknown, WriterRuntime, Converging,
 		"Connect or Observe returned an error not marked ReadyAssessed (for example, the controller Deployment could not be read); the error is on Synced",
 		Clearance{NextPass, "the next pass, after the retry backoff; persists while the error does"},
-		Doc{Since: "2.13.82", Action: "Wait: it is retried. If it lasts, the sync error says why."})
+		Doc{Since: "2.13.82", Action: "Wait: it is retried. If it lasts, the sync error says why.",
+			// Owner decision 2026-12-06: no current verdict is not settled, whoever wrote it; the composition-side rollup reads it converging.
+			Reclassified: &Reclassified{In: Unreleased, From: Unevaluated}})
 	runtimeCreating = ready(rtv1.ReasonCreating, metav1.ConditionFalse, WriterRuntime, Converging,
 		"the create path: written with every Create outcome, success or failure (the error, if any, is on Synced)",
 		Clearance{NextPass, "the next Observe reports the outcome; the error, if any, is on Synced"},
