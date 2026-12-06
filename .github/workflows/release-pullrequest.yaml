@@ -216,18 +216,20 @@ jobs:
             exit 1
           fi
 
-      # THE BRANCH-REMOVAL CONTROL for #310, which is the one control the Go suite cannot contain:
-      # a test cannot delete a branch from the code it is running. Without this, every #310 arm
-      # could be passing for a reason that has nothing to do with the NotObserved case.
+      # THE RESULT-MUTATION CONTROL for #310, which is the one control the Go suite cannot contain:
+      # a test cannot change the code it is running. Without this, every NotObserved arm could be
+      # passing for a reason that has nothing to do with the NotObserved case.
       #
-      # Delete the NotObserved term from krateoReady's unevaluated arm, leaving ZeroEvidence, and
-      # require the mixed-parent arm to FAIL. That is the pre-#310 behaviour: NotObserved falls to
-      # the default and the parent reports Ready=False/Creating.
+      # It used to DELETE the NotObserved term from krateoEval's unevaluated arm. Since owner decision
+      # 2026-12-06 (core-provider#842) NotObserved has its OWN arm, which returns converging, and the
+      # default arm is converging too: deleting the arm would change nothing and prove nothing. So the
+      # control mutates the arm's RESULT instead, converging -> the old unevaluated, and requires the
+      # one-NotObserved-child-with-a-healthy-sibling arm to FAIL (the parent would read Available).
       #
       # Every step is checked, because each failure mode of this control exits 0 and reads as a
       # pass: an edit that did not apply, a mutant that does not compile, and a test run that
       # errored for an unrelated reason all look identical to "the control worked".
-      - name: "Control — removing the #310 branch must break the #310 arm"
+      - name: "Control — mutating the NotObserved arm's result must break the NotObserved arm"
         working-directory: go/composition-dynamic-controller
         run: |
           set -euo pipefail
@@ -238,53 +240,20 @@ jobs:
           python3 - "$F" <<'EOF'
           import re, sys
           p = sys.argv[1]
-          lines = open(p).read().splitlines(keepends=True)
+          src = open(p).read()
 
-          # Anchor on the NotObserved TERM ALONE, never on the whole case expression.
-          #
-          # The first version of this control matched both terms as one literal, including
-          # `== "ZeroEvidence"`. #312 then replaced that literal with condition.ReasonZeroEvidence
-          # on main and the anchor matched 0 times -- so the control REFUSED, correctly, instead of
-          # silently proving nothing. An anchor that spans code it does not need to touch inherits
-          # every change to that code.
-          # THE TERMINATOR IS NOT PART OF THE ANCHOR, and that is this control's second lesson of
-          # the same kind. The first version required the term to end in a COLON, i.e. to be the
-          # last term of the case. #320 then added ObserveFailed to the same arm, which made
-          # NotObserved a middle term ending in a comma -- the anchor matched 0 lines and the
-          # control refused, correctly, having proved nothing. #312 had already done this once with
-          # the ZeroEvidence literal. Both times the anchor described more of the line than the
-          # thing it wanted to delete, and both times the code it had no need to read is what moved.
-          pat = re.compile(r'^\s*stringField\(cm, "reason"\) == "NotObserved"\s*([,:])\s*$')
-          hits = [(i, m) for i, l in enumerate(lines) for m in [pat.match(l)] if m]
+          # Anchor on the NotObserved case line and the first `return is(childConverging)` after it
+          # (comment lines in between are allowed). The case line is matched alone, never together with
+          # other terms, so a change to the code around it does not move the anchor (#312, #320). Exactly
+          # one match, or the control refuses: a control that matched nothing proves nothing.
+          pat = re.compile(r'(case stringField\(cm, "reason"\) == "NotObserved":\n(?:[ \t]*//[^\n]*\n)*[ \t]*)return is\(childConverging\)')
+          hits = pat.findall(src)
           if len(hits) != 1:
-              sys.exit("control NOT APPLIED: the NotObserved term matched %d lines, not 1 -- the "
+              sys.exit("control NOT APPLIED: the NotObserved arm matched %d times, not 1 -- the "
                        "code moved and this control is measuring nothing" % len(hits))
-          i, m = hits[0]
-          if i == 0:
-              sys.exit("control NOT APPLIED: the NotObserved term is the first line of the file")
-
-          if m.group(1) == ":":
-              # LAST term of the case: the colon it carries must move onto the line above, which
-              # therefore has to be another term ending in a comma.
-              prev = lines[i - 1].rstrip("\n")
-              if not prev.endswith(","):
-                  sys.exit("control NOT APPLIED: NotObserved is the last term of its case but the "
-                           "line above does not end in a comma (%r) -- the case was restructured, "
-                           "so deleting one line would not leave valid Go" % prev)
-              lines[i - 1] = prev[:-1] + ":\n"
-          else:
-              # MIDDLE or FIRST term: it ends in a comma and the case keeps its colon on another
-              # line, so deleting this line alone leaves valid Go. Checked rather than assumed,
-              # because "the mutant does not compile" is one of the failure modes that exits 0 and
-              # reads as a pass.
-              nxt = lines[i + 1].strip() if i + 1 < len(lines) else ""
-              if not nxt.startswith('stringField(cm, "reason")'):
-                  sys.exit("control NOT APPLIED: NotObserved ends in a comma but the line after it "
-                           "(%r) is not another term of the same case -- deleting one line would "
-                           "not leave valid Go" % nxt)
-          del lines[i]
-          open(p, "w").writelines(lines)
-          print("control applied: removed the NotObserved term from the unevaluated arm")
+          src = pat.sub(lambda m: m.group(1) + "return unevaluatedBecause(causeNotObserved)", src, count=1)
+          open(p, "w").write(src)
+          print("control applied: the NotObserved arm now returns unevaluated instead of converging")
           EOF
 
           # A real diff, or the control proved nothing.
@@ -301,7 +270,7 @@ jobs:
 
           set +e
           go test -tags envtest -count=1 -timeout 15m \
-            -run 'NotObservedEnvtest_(OneNotObservedSiblingHealthyStaysTrue|AllHealthyIsAvailable)' \
+            -run 'NotObservedEnvtest_(OneNotObservedSiblingHealthyHoldsTheParentAtCreating|AllHealthyIsAvailable)' \
             ./internal/composition/ > /tmp/control.log 2>&1
           rc=$?
           set -e
@@ -309,21 +278,21 @@ jobs:
           diff -q "$F" /tmp/childhealth.orig.go >/dev/null || { echo "::error::failed to restore $F"; exit 1; }
 
           # The POSITIVE control inside the control: AllHealthyIsAvailable must still pass with the
-          # branch removed, since it has no NotObserved child. If BOTH arms fail, the mutant broke
+          # arm mutated, since it has no NotObserved child. If BOTH arms fail, the mutant broke
           # something general and this tells us nothing about the #310 arm specifically.
           if grep -q -- "--- FAIL: TestNotObservedEnvtest_AllHealthyIsAvailable" /tmp/control.log; then
-            echo "::error::with the #310 branch removed the all-healthy arm ALSO failed - the edit broke something general, so this control is uninterpretable"
+            echo "::error::with the NotObserved arm mutated the all-healthy arm ALSO failed - the edit broke something general, so this control is uninterpretable"
             cat /tmp/control.log; exit 1
           fi
           if [ "$rc" -eq 0 ]; then
-            echo "::error::removing the #310 NotObserved branch did NOT fail the #310 arm - the arm is not testing that branch"
+            echo "::error::mutating the NotObserved arm did NOT fail the NotObserved arm - the arm is not testing that branch"
             cat /tmp/control.log; exit 1
           fi
-          if ! grep -q -- "--- FAIL: TestNotObservedEnvtest_OneNotObservedSiblingHealthyStaysTrue" /tmp/control.log; then
+          if ! grep -q -- "--- FAIL: TestNotObservedEnvtest_OneNotObservedSiblingHealthyHoldsTheParentAtCreating" /tmp/control.log; then
             echo "::error::the run failed but NOT at the #310 arm - the failure is unrelated, so the control proved nothing"
             cat /tmp/control.log; exit 1
           fi
-          echo "control OK: the #310 arm fails when and only when its branch is removed"
+          echo "control OK: the NotObserved arm fails when and only when its result is mutated"
           grep -- "--- \(FAIL\|PASS\)" /tmp/control.log
 
   e2e:
