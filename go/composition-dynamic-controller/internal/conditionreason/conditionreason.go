@@ -343,6 +343,14 @@ var (
 	ReconcileGracefullyPaused = ready(compositioncondition.ReasonReconcileGracefullyPaused, metav1.ConditionTrue, WriterCDC,
 		"Observe, and setGracefullyPausedCondition: krateo.io/gracefully-paused is in effect (Synced=False is the liveness half)", Clearance{Steady, "until krateo.io/gracefully-paused is removed; paired with Synced=False/ReconcileGracefullyPaused"},
 		Doc{Since: "2.12.0", Action: "An admin resumes it by removing the graceful pause.", Actors: []Actor{ActorAdmin}, Annotation: removeAnnotation(cdcmeta.AnnotationKeyReconciliationGracefullyPaused)})
+	// ReconcileGracefullyPausedPending is the SAME reason as ReconcileGracefullyPaused under Unknown: the pause is in
+	// effect AND a spec change (metadata.generation ahead of status.observedGeneration) waits behind it (#831).
+	// True would read "as it should be" while the change is not applied. A row's identity is (condition, status,
+	// reason), so the two coexist.
+	ReconcileGracefullyPausedPending = ready(compositioncondition.ReasonReconcileGracefullyPaused, metav1.ConditionUnknown, WriterCDC,
+		"Observe: krateo.io/gracefully-paused is in effect and the composition's generation is ahead of status.observedGeneration, so a spec change is pending behind the pause (status.observedGeneration is stamped in the same write; message: the pause and the pending change). Once written it stays until the pause is removed",
+		Clearance{Indefinite, "until the composition is resumed: the pause annotation is removed and the pending change is applied"},
+		Doc{Since: Unreleased, Action: "Resume the composition (remove the pause annotation) to apply the pending change.", Actors: []Actor{ActorAdmin}, Annotation: removeAnnotation(cdcmeta.AnnotationKeyReconciliationGracefullyPaused)})
 	Creating = ready(condition.ReasonCreating, metav1.ConditionFalse, WriterCDC,
 		"stampReady: a child is converging; also stamped after Create's install (ConditionTypeCreating)", Clearance{Indefinite, "until the converging child converges; no deadline (core-provider#498 adds one)"},
 		Doc{Since: "2.12.0", Action: "Wait: it clears when the composition's resources are ready. If it lasts, the message says what is still converging.", DetailFields: []string{"status.installFailures.count", "status.installFailures.lastError"}})
@@ -663,7 +671,7 @@ func (r Reason) ReasonFrom() string {
 // Table is every reason a composition's Ready can carry, cdc first, in a fixed order.
 func Table() []Reason {
 	return []Reason{
-		Available, AvailablePartialCoverage, ReconcileGracefullyPaused,
+		Available, AvailablePartialCoverage, ReconcileGracefullyPaused, ReconcileGracefullyPausedPending,
 		Creating, Unavailable, Degraded, HelmOperationInProgress, InstallFailing, PendingHelmOperation, HooksMayNotHaveRun,
 		ZeroEvidence, GrantNotSettled, ChildrenForbidden, ChildrenNotObserved, InventoryNotRecorded, CreateWithheldByPolicy, UpdateWithheldByPolicy, RecoveryWithheldByPolicy,
 		runtimeReadyPaused, runtimeCreating, runtimeObserveFailed, runtimeCreateOutcomeUnknown, runtimeCreateOutcomeUnanswerable, runtimeCreateOutcomeUnresolved, runtimeDeletionWaitsOnCreateOutcome, runtimeDeleting,

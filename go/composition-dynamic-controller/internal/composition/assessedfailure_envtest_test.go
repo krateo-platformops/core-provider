@@ -53,7 +53,7 @@ func (f *failingObserve) Observe(ctx context.Context, mg *unstructured.Unstructu
 	f.observes.Add(1)
 	cause := errors.New(`reconciling helm chart: Select.widgets.templates.krateo.io "alerts-hasIncidents" is invalid`)
 	if f.fixed {
-		return controller.ExternalObservation{}, failObserveWithFinding(ctx, mg, cause, f.opts)
+		return controller.ExternalObservation{}, failObserveWithFinding(ctx, mg, cause, true, f.opts)
 	}
 	cond := condition.Unavailable()
 	cond.Message = cause.Error()

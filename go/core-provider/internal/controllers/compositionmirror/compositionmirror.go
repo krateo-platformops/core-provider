@@ -33,6 +33,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/client-go/tools/record"
 	"reflect"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -62,6 +63,13 @@ const (
 	// only ever deletes mirrors it owns — never instances authored directly on the spoke.
 	managedByLabel = "compositionmirror.krateo.io/managed-by"
 	managedByValue = "core-provider"
+
+	// hubGenerationAnnotation is the metadata.generation of the HUB composition whose spec the mirror
+	// carries (core-provider#831). Written by mirrorDown in the same request as the spec, so it names the
+	// spec of the mirror's CURRENT generation. The hub and the spoke count generations independently, and
+	// the spoke cdc's status.observedGeneration is in the spoke's: mirrorStatusUp translates it through
+	// this annotation, since a spoke number copied onto the hub is a number about another object.
+	hubGenerationAnnotation = "compositionmirror.krateo.io/hub-generation"
 
 	// cdFinalizer holds a remote CompositionDefinition in Terminating until the reflector has deleted
 	// its hub Composition instances, so instances never outlive their type (mirroring how a local CD
@@ -909,6 +917,7 @@ func mirrorDown(ctx context.Context, spokeRes dynamic.ResourceInterface, gvr sch
 		mirror.SetNamespace(namespace)
 		mirror.SetName(hubInst.GetName())
 		mirror.SetLabels(mirrorLabels(hubInst))
+		mirror.SetAnnotations(map[string]string{hubGenerationAnnotation: strconv.FormatInt(hubInst.GetGeneration(), 10)})
 		if spec != nil {
 			if err := unstructured.SetNestedMap(mirror.Object, spec, "spec"); err != nil {
 				return "", fmt.Errorf("setting mirror spec: %w", err)
@@ -945,12 +954,19 @@ func mirrorDown(ctx context.Context, spokeRes dynamic.ResourceInterface, gvr sch
 		return "", fmt.Errorf("reading spoke mirror spec: %w", err)
 	}
 	specSame := (spec == nil && !liveHasSpec) || (spec != nil && liveHasSpec && reflect.DeepEqual(spec, liveSpec))
-	if specSame && labelsEqual(labels, liveLabels) {
+	hubGen := strconv.FormatInt(hubInst.GetGeneration(), 10)
+	if specSame && labelsEqual(labels, liveLabels) && live.GetAnnotations()[hubGenerationAnnotation] == hubGen {
 		return mirrorUnchanged, nil
 	}
 
 	before := live.DeepCopy()
 	live.SetLabels(labels)
+	anns := live.GetAnnotations()
+	if anns == nil {
+		anns = map[string]string{}
+	}
+	anns[hubGenerationAnnotation] = hubGen
+	live.SetAnnotations(anns)
 	if spec != nil {
 		if err := unstructured.SetNestedMap(live.Object, spec, "spec"); err != nil {
 			return "", fmt.Errorf("updating mirror spec: %w", err)
@@ -1005,6 +1021,16 @@ func mirrorStatusUp(ctx context.Context, hubRes, spokeRes dynamic.ResourceInterf
 	curStatus, _, _ := unstructured.NestedMap(cur.Object, "status")
 	curPlacement, hasPlacement := curStatus[placementKey]
 	delete(curStatus, placementKey)
+	// status.observedGeneration is the generation the conditions describe (core-provider#831), and the one
+	// the spoke cdc wrote counts the SPOKE object's generations. The hub's is derived: when the spoke's
+	// conditions describe the mirror's current generation, they describe the hub spec the mirror was last
+	// written from (hubGenerationAnnotation); otherwise the hub keeps what it has, which never goes down.
+	// A reader of the hub object (a Helm wait) then compares two numbers of the same counter.
+	hubObserved := hubObservedGeneration(live, status, curStatus)
+	delete(status, observedGenerationKey)
+	if hubObserved > 0 {
+		status[observedGenerationKey] = hubObserved
+	}
 	// Skip the write when the hub status already equals the spoke's. Besides avoiding a needless write
 	// every resync, this is a second guard against a watch loop: an unconditional UpdateStatus bumps
 	// the hub Composition's resourceVersion, which would re-fire the watch even if nothing changed.
@@ -1021,6 +1047,25 @@ func mirrorStatusUp(ctx context.Context, hubRes, spokeRes dynamic.ResourceInterf
 		return fmt.Errorf("writing hub status: %w", err)
 	}
 	return nil
+}
+
+// observedGenerationKey is status.observedGeneration.
+const observedGenerationKey = "observedGeneration"
+
+// hubObservedGeneration is the observedGeneration the hub copy carries: the hub generation of the spoke
+// mirror's current spec when the spoke's conditions describe that spec (its observedGeneration equals its
+// generation), else what the hub copy already has. 0 means none.
+func hubObservedGeneration(spoke *unstructured.Unstructured, spokeStatus, hubStatus map[string]any) int64 {
+	have, _, _ := unstructured.NestedInt64(hubStatus, observedGenerationKey)
+	spokeObserved, found, _ := unstructured.NestedInt64(spokeStatus, observedGenerationKey)
+	if !found || spokeObserved != spoke.GetGeneration() {
+		return have
+	}
+	derived, err := strconv.ParseInt(spoke.GetAnnotations()[hubGenerationAnnotation], 10, 64)
+	if err != nil || derived < have {
+		return have
+	}
+	return derived
 }
 
 // garbageCollect deletes spoke mirrors this reflector owns (management label) that are no longer

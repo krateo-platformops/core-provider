@@ -1556,6 +1556,17 @@ func krateoEval(obj *unstructured.Unstructured) childEval {
 			// escalates, and a human must act on it, so it stays failed rather than falling to the
 			// converging default.
 			return is(childFailed)
+		case stringField(cm, "status") == "Unknown" && (stringField(cm, "reason") == "ReconcileGracefullyPaused" ||
+			stringField(cm, "reason") == "ReconcilePaused"):
+			// Literals: plumbing v1.127.0 names them conditions.ReasonReconcileGracefullyPaused and
+			// conditions.ReasonReconcilePaused, with (reason, Unknown) in its deliberate table. They become
+			// those constants once the module pin moves (core-provider#835).
+			// #831 (Diego, 2026-12-05). A child composition that is paused (graceful, or krateo.io/paused) with a
+			// spec change waiting behind the pause. HEALTHY, as the same pause is when nothing waits (the True
+			// form falls to the generic True arm below): a deliberate operator state, neither failed nor
+			// converging. Converging would hold this parent at Creating for as long as the child is paused.
+			// Keyed on the Unknown status AND the reason, never on bare Unknown.
+			return is(childHealthy)
 		case stringField(cm, "reason") == condition.ReasonCreateOutcomeUnknown:
 			// CONVERGING (Diego, 2026-12-05), and a CHANGE of class: it was failed from unstructured-runtime
 			// v1.21.0 (#93) until now. Diego's 2026-11-15 "failed" rested on "a parent would wait forever

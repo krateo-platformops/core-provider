@@ -328,6 +328,7 @@ func (h *handler) Observe(ctx context.Context, mg *unstructured.Unstructured) (o
 	// #381: on every return, say so when a graceful pause is requested but not yet in effect. Deferred,
 	// so the body (and every guard test that reads it) stays where it was.
 	defer func() { observation, rerr = withGracefulPausePending(mg, observation, rerr) }()
+	ctx = withPassGeneration(ctx, mg) // #831: the generation this pass judges
 	mg = mg.DeepCopy()
 
 	log := xcontext.Logger(ctx)
@@ -411,6 +412,22 @@ func (h *handler) Observe(ctx context.Context, mg *unstructured.Unstructured) (o
 		// whatever the handler returned on the up-to-date path — which is the path this return
 		// takes — so this condition would have been overwritten on the same reconcile. That is
 		// why #241 could not be implemented here alone.
+		// #831: with a spec change waiting behind the pause, Ready is written HERE, with the generation, in one
+		// status write (see pausepending.go), and only Synced is returned: the runtime applies returned
+		// conditions on the object it re-fetches AFTER this write, so a returned Ready would put True back.
+		if pausePending(mg) {
+			if perr := recordPausePending(ctx, mg, updateOpts); perr == nil {
+				return controller.ExternalObservation{
+					ResourceExists:   true,
+					ResourceUpToDate: true,
+					Conditions:       []metav1.Condition{conditionreason.SyncedGracefullyPaused.Condition()},
+				}, nil
+			} else if errors.Is(perr, tools.ErrStatusConflict) {
+				return controller.ExternalObservation{}, perr // computed from a stale read: requeued quietly, recomputed
+			} else {
+				log.Debug("Could not record the change pending behind the pause; reporting the pause as before", "error", perr.Error())
+			}
+		}
 		return controller.ExternalObservation{
 			ResourceExists:   true,
 			ResourceUpToDate: true,
@@ -873,7 +890,7 @@ func (h *handler) Observe(ctx context.Context, mg *unstructured.Unstructured) (o
 			if deferred, ok := h.deferOnTransientLookup(log, mg.GetUID(), err); ok {
 				return controller.ExternalObservation{}, deferred
 			}
-			return controller.ExternalObservation{}, failObserveWithFinding(ctx, mg, fmt.Errorf("reconciling helm chart: %w", err), updateOpts)
+			return controller.ExternalObservation{}, failObserveWithFinding(ctx, mg, fmt.Errorf("reconciling helm chart: %w", err), judgedReconcileFailure(err), updateOpts)
 		}
 	}
 	h.lookupGrace.clear(mg.GetUID()) // a render succeeded: the next lookup failure starts a new grace (#797)
@@ -1119,6 +1136,7 @@ func (h *handler) Create(ctx context.Context, mg *unstructured.Unstructured) (er
 		}
 	}()
 	ctx = h.withPassContext(ctx)
+	ctx = withPassGeneration(ctx, mg) // #831
 	mg = mg.DeepCopy()
 	markOperation(ctx, operationCreate)
 
@@ -1209,6 +1227,10 @@ func (h *handler) Create(ctx context.Context, mg *unstructured.Unstructured) (er
 	if h.grant != nil {
 		// #812 stage 2: no RBAC is applied here. Waiting or refused ends the Create before any helm call.
 		if gerr := h.createOnGrant(ctx, mg, pkg, dyn, releaseName); gerr != nil {
+			var refused *createFailed
+			if errors.As(gerr, &refused) { // #831: a refusal is a verdict on this spec; waiting is not
+				recordJudgedGeneration(ctx, mg, refused.conds, updateOpts)
+			}
 			return gerr
 		}
 	} else {
@@ -1222,6 +1244,12 @@ func (h *handler) Create(ctx context.Context, mg *unstructured.Unstructured) (er
 	}(mg)
 	if rbacErr != nil {
 		computed, err = createFailedOnDerivedRBAC(ctx, mg, rbacErr, time.Now())
+		if isCreateVerdict(rbacErr) {
+			// #831: the Ready this returns is a verdict on the spec (the chart or values refused, or RBAC the
+			// API server refused). The runtime writes it and has no hook for observedGeneration, so it is
+			// persisted here; a chart-inspector that gave no answer is not a verdict and stamps nothing.
+			recordJudgedGeneration(ctx, mg, computed, updateOpts)
+		}
 		return err
 	}
 
@@ -1406,6 +1434,7 @@ func (h *handler) Create(ctx context.Context, mg *unstructured.Unstructured) (er
 
 func (h *handler) Update(ctx context.Context, mg *unstructured.Unstructured) error {
 	ctx = h.withPassContext(ctx)
+	ctx = withPassGeneration(ctx, mg) // #831
 	mg = mg.DeepCopy()
 	markOperation(ctx, operationUpdate)
 
