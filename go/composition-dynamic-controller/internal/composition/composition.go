@@ -364,6 +364,7 @@ func (h *handler) Observe(ctx context.Context, mg *unstructured.Unstructured) (o
 		return controller.ExternalObservation{}, fmt.Errorf("creating dynamic client: %w", err)
 	}
 
+	resumed.dyn = dyn // #842: the deferred resume-reset write reuses this pass's client
 	updateOpts := tools.UpdateOptions{
 		Pluralizer:    h.pluralizer,
 		DynamicClient: dyn,

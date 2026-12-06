@@ -1,11 +1,19 @@
 package composition
 
 import (
+	"context"
+	"errors"
+	"strings"
 	"testing"
 
 	"github.com/krateo-platformops/composition-dynamic-controller/internal/conditionreason"
 	compositionMeta "github.com/krateo-platformops/composition-dynamic-controller/pkg/meta"
+	"github.com/krateo-platformops/unstructured-runtime/pkg/tools"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/client-go/rest"
+	clienttesting "k8s.io/client-go/testing"
 )
 
 // #842: a pass that is not gracefully paused retracts the cdc's stored pause conditions.
@@ -112,6 +120,100 @@ func TestResumeReset_842_OnlyTheCdcPauseReasonIsReset(t *testing.T) {
 			t.Errorf("Ready = %s", got)
 		}
 	})
+}
+
+// persistInput842 is a resumed composition's stored object: a pause Ready, the pause Synced, no annotation.
+func persistInput842() *unstructured.Unstructured {
+	u := srPortal("1", "x")
+	_ = unstructured.SetNestedSlice(u.Object, []any{
+		map[string]any{"type": "Ready", "status": "True", "reason": "ReconcileGracefullyPaused", "message": "m", "lastTransitionTime": "2026-12-05T10:00:00Z"},
+		map[string]any{"type": "Synced", "status": "False", "reason": "ReconcileGracefullyPaused", "message": "m", "lastTransitionTime": "2026-12-05T10:00:00Z"},
+	}, "status", "conditions")
+	return u
+}
+
+// A no-write pass whose persist fails FAILS the pass when the pass had no error of its own, so the queue
+// retries instead of leaving the stale pause until the next resync; a pass that already failed keeps its error.
+func TestPersistResumeReset_842_AFailedPersistFailsAPassThatHadNoError(t *testing.T) {
+	passErr := errors.New("the pass's own error")
+	for _, tc := range []struct {
+		name     string
+		injected error // what the status write answers; nil: it succeeds
+		rerr     error
+		wrote    bool
+		wantErr  func(error) bool
+		updates  int
+	}{
+		{"500 on a pass with no error", apierrors.NewInternalError(errors.New("boom")), nil, false,
+			func(e error) bool {
+				return e != nil && strings.Contains(e.Error(), "resume reset") && !errors.Is(e, tools.ErrStatusConflict)
+			}, 1},
+		{"timeout on a pass with no error", apierrors.NewTimeoutError("slow", 1), nil, false,
+			func(e error) bool { return e != nil && strings.Contains(e.Error(), "resume reset") }, 1},
+		{"500 on a pass that already failed keeps the pass's error", apierrors.NewInternalError(errors.New("boom")), passErr, false,
+			func(e error) bool { return e == passErr }, 1},
+		{"conflict on a pass with no error stays a conflict (quiet requeue)", apierrors.NewConflict(srGVR.GroupResource(), "portal", errors.New("stale")), nil, false,
+			func(e error) bool { return errors.Is(e, tools.ErrStatusConflict) }, 2},
+		{"success returns the pass's result", nil, nil, false, func(e error) bool { return e == nil }, 1},
+		{"success keeps the pass's error", nil, passErr, false, func(e error) bool { return e == passErr }, 1},
+		{"a pass that wrote writes nothing more", apierrors.NewInternalError(errors.New("boom")), nil, true,
+			func(e error) bool { return e == nil }, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dyn := srFakeDyn(persistInput842())
+			updates := 0
+			dyn.PrependReactor("update", "portals", func(clienttesting.Action) (bool, runtime.Object, error) {
+				updates++
+				if tc.injected != nil {
+					return true, nil, tc.injected
+				}
+				return false, nil, nil
+			})
+			h := &handler{pluralizer: statusRetryPluralizer{}}
+			rs := &resumeState{wrote: tc.wrote, dyn: dyn}
+			got := h.persistResumeReset(context.Background(), rs, persistInput842(), tc.rerr)
+			if !tc.wantErr(got) {
+				t.Errorf("returned %v", got)
+			}
+			if updates != tc.updates {
+				t.Errorf("%d status writes, want %d", updates, tc.updates)
+			}
+		})
+	}
+}
+
+// A client that cannot be built fails the pass too, when the pass had no error (Observe returned before it
+// built its own).
+func TestPersistResumeReset_842_AClientThatCannotBeBuiltFailsAPassThatHadNoError(t *testing.T) {
+	h := &handler{pluralizer: statusRetryPluralizer{}, kubeconfig: &rest.Config{Host: "http://[::1"}}
+	if got := h.persistResumeReset(context.Background(), &resumeState{}, persistInput842(), nil); got == nil || !strings.Contains(got.Error(), "resume reset") {
+		t.Fatalf("returned %v, want the resume-reset write error", got)
+	}
+	passErr := errors.New("own")
+	if got := h.persistResumeReset(context.Background(), &resumeState{}, persistInput842(), passErr); got != passErr {
+		t.Fatalf("returned %v, want the pass's own error", got)
+	}
+}
+
+// "wrote" means a write SUCCEEDED: a failed status write leaves it false, so the deferred persist still runs.
+func TestUpdateStatus_842_OnlyASuccessfulWriteIsNoted(t *testing.T) {
+	for _, injected := range []error{apierrors.NewInternalError(errors.New("boom")), nil} {
+		dyn := srFakeDyn(persistInput842())
+		dyn.PrependReactor("update", "portals", func(clienttesting.Action) (bool, runtime.Object, error) {
+			if injected != nil {
+				return true, nil, injected
+			}
+			return false, nil, nil
+		})
+		ctx, rs := withResumeState(context.Background())
+		_, err := updateStatus(ctx, persistInput842(), tools.UpdateOptions{Pluralizer: statusRetryPluralizer{}, DynamicClient: dyn})
+		if (err == nil) != (injected == nil) {
+			t.Fatalf("control: err = %v for injected %v", err, injected)
+		}
+		if rs.wrote != (injected == nil) {
+			t.Errorf("wrote = %v after a write that %s", rs.wrote, map[bool]string{true: "succeeded", false: "failed"}[injected == nil])
+		}
+	}
 }
 
 // The reasons are registered as converging-class, unsettled rows, written by the cdc.

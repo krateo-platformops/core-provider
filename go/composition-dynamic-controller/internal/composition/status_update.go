@@ -37,7 +37,6 @@ import (
 // apiserver records nothing. Not on mg earlier in the pass: a main-resource Update in between
 // (tools.Update) returns the stored status and would drop a stamp put on before it.
 func updateStatus(ctx context.Context, mg *unstructured.Unstructured, opts tools.UpdateOptions) (*unstructured.Unstructured, error) {
-	noteStatusWrite(ctx)
 	// #842: a pass that is not gracefully paused never writes a pause Ready it did not stamp itself. A pass that
 	// stamped a real Ready has replaced it by now, so this finds nothing; one that did not gets
 	// Ready=Unknown/NotObserved in this same write.
@@ -48,6 +47,9 @@ func updateStatus(ctx context.Context, mg *unstructured.Unstructured, opts tools
 		return nil, fmt.Errorf("setting status.writtenBy: %w", err)
 	}
 	updated, err := tools.UpdateStatus(ctx, mg, opts)
+	if err == nil {
+		noteStatusWrite(ctx)
+	}
 	if apierrors.IsConflict(err) {
 		return nil, fmt.Errorf("status computed from a stale read conflicts with a newer write; "+
 			"requeueing to recompute from the current object: %w", err)
