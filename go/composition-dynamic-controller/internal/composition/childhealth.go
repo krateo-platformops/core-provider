@@ -181,7 +181,7 @@ type healthVerdict struct {
 	// a scalar.
 	unreadable []string
 	// unobservable names the unevaluated children whose own controller reports Ready
-	// ObserveFailed/NotObserved: its Observe failed (#574). They stay UNEVALUATED, by Diego's
+	// ObserveFailed: its Observe failed (#574). (NotObserved children are converging since 2026-12-06 and are not here.) They stay UNEVALUATED, by Diego's
 	// earlier decision (an apiserver blip on one child must not hold its parent back, #165), and
 	// they are counted in status.unevaluatedChildren.notObserved; this names them in the Ready
 	// message, so a parent that reads green says which child could not be observed.
@@ -413,7 +413,8 @@ func (h *handler) rollupManagedChildrenFrom(ctx context.Context, dyn dynamic.Int
 		//
 		//	ChildrenForbidden    at least one read was refused by RBAC. Ours to fix, and it outranks the rest.
 		//	ChildrenNotObserved  else, at least one child is unassessable because ITS OWN controller reports
-		//	                     it could not observe it (NotObserved / ObserveFailed, #574). Not ours to fix
+		//	                     ObserveFailed (#574). Since 2026-12-06 a child at NotObserved is CONVERGING
+		//	                     and never reaches here, so this is reachable only via ObserveFailed. Not ours to fix
 		//	                     and not "nothing to judge": a controller is failing to look, and the message
 		//	                     names those children. Read as converging by a parent, like ChildrenForbidden.
 		//	ZeroEvidence         else: the children read fine and expose no readiness signal. Nothing to judge.
@@ -810,7 +811,7 @@ const ReasonChildrenForbidden = conditionreason.ReasonChildrenForbidden
 
 // ReasonChildrenNotObserved is Ready=Unknown where NOT ONE child could be assessed, none was refused by
 // RBAC, and at least one was unassessable because its own controller reports it could not observe it
-// (Ready NotObserved or ObserveFailed, #574). Split out of ZeroEvidence (Diego, 2026-12-05), which now
+// (Ready ObserveFailed, #574; since 2026-12-06 a child at NotObserved is converging, so ObserveFailed is the only way here). Split out of ZeroEvidence (Diego, 2026-12-05), which now
 // means only that the children read fine and expose no readiness signal.
 //
 // A parent composition that reads a child at this reason reads it converging (the default arm of
@@ -1595,9 +1596,23 @@ func krateoEval(obj *unstructured.Unstructured) childEval {
 			// noEvidenceBelow, the cause that already means "nothing below says" so status.unevaluatedChildren
 			// gains no field.
 			return unevaluatedBecause(causeNoEvidenceBelow)
+		case stringField(cm, "reason") == "NotObserved":
+			// CONVERGING, by owner decision (2026-12-06), and a CHANGE of class: NotObserved shared the
+			// unevaluated arm below with ObserveFailed and ZeroEvidence until now. NotObserved is "no
+			// current verdict": a runtime writes it when Connect or Observe failed, and since core-provider#842
+			// the cdc writes it on a resumed composition that nothing has judged yet. That is not settled
+			// (plumbing conditions.ReasonNotObserved; helm4 reads it InProgress). Unevaluated rolled up as
+			// healthy, so installer's gate could pass a parent over a child nobody had judged. Whoever wrote
+			// it (provider-runtime, unstructured-runtime, the cdc), a child at NotObserved holds the parent
+			// at Creating until a pass judges it. ObserveFailed and ZeroEvidence are NOT changed: see the
+			// arm below. Keyed on the reason, whatever the status.
+			return is(childConverging)
 		case stringField(cm, "reason") == condition.ReasonZeroEvidence,
-			stringField(cm, "reason") == "NotObserved",
 			stringField(cm, "reason") == "ObserveFailed":
+			// SINCE 2026-12-06 THIS ARM NO LONGER TAKES NotObserved (it is converging, the arm above); the
+			// reasoning below about NotObserved is the history of the earlier decision, kept because
+			// ObserveFailed rests on the same argument.
+			//
 			// NotObserved is PROVIDER-RUNTIME's reason, and only provider-runtime's. Confirmed at
 			// krateo-platformops/provider-runtime 499ea69: markNotObserved (pkg/reconciler/
 			// ready.go:60) writes prv1.NotObserved() from reconciler.go:869 (Connect failed) and

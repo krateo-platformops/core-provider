@@ -156,6 +156,35 @@
     },
     {
       "condition": "Ready",
+      "reason": "NotObserved",
+      "status": "Unknown",
+      "verdict": "converging",
+      "writers": [
+        "composition-dynamic-controller"
+      ],
+      "clearance": {
+        "kind": "next pass",
+        "detail": "the next pass that observes the composition stamps Ready"
+      },
+      "sinceVersion": "unreleased",
+      "action": "Wait: the composition was resumed and has not been assessed since; the next successful pass records its health. If this lasts, the controller's events say why the pass fails.",
+      "detailFields": [],
+      "cases": [
+        {
+          "writer": "composition-dynamic-controller",
+          "meaning": "resumeReset: the composition was gracefully paused and krateo.io/gracefully-paused is gone, so the pause Ready (ReconcileGracefullyPaused, True or Unknown) was retracted in the first pass that is not paused, and that pass has not stamped a verdict yet (#842); written together with Synced=Unknown/NotObserved, with no status.observedGeneration stamp; a pass that stamps a real Ready never writes it",
+          "clearance": {
+            "kind": "next pass",
+            "detail": "the next pass that observes the composition stamps Ready"
+          },
+          "sinceVersion": "unreleased",
+          "action": "Wait: the composition was resumed and has not been assessed since; the next successful pass records its health. If this lasts, the controller's events say why the pass fails.",
+          "detailFields": []
+        }
+      ]
+    },
+    {
+      "condition": "Ready",
       "reason": "Creating",
       "status": "False",
       "verdict": "converging",
@@ -449,7 +478,7 @@
       "cases": [
         {
           "writer": "composition-dynamic-controller",
-          "meaning": "stampReady: no child could be assessed, because the children read fine and expose no readiness signal this controller can read: nothing to judge (#165). The other two causes of \"nothing assessed\" have their own reasons and outrank it: ChildrenForbidden (a read refused by RBAC) and ChildrenNotObserved (a child's own controller could not observe it)",
+          "meaning": "stampReady: no child could be assessed, because the children read fine and expose no readiness signal this controller can read: nothing to judge (#165). The other two causes of \"nothing assessed\" have their own reasons and outrank it: ChildrenForbidden (a read refused by RBAC) and ChildrenNotObserved (a child's own controller reports ObserveFailed)",
           "clearance": {
             "kind": "indefinite",
             "detail": "until at least one child can be assessed"
@@ -569,7 +598,7 @@
       "cases": [
         {
           "writer": "composition-dynamic-controller",
-          "meaning": "stampReady: no child could be assessed, and at least one was unassessable because its own controller reports it could not observe it (NotObserved/ObserveFailed, #574); none was refused by RBAC, which would be ChildrenForbidden; the message names those children",
+          "meaning": "stampReady: no child could be assessed, and at least one was unassessable because its own controller reports it could not observe it (ObserveFailed, #574; reachable ONLY via ObserveFailed since 2026-12-06, when a child at NotObserved became converging and so holds the parent at Creating instead); none was refused by RBAC, which would be ChildrenForbidden; the message names those children",
           "clearance": {
             "kind": "indefinite",
             "detail": "until the children's own controllers observe them again"
@@ -1097,6 +1126,35 @@
           },
           "sinceVersion": "2.13.75",
           "action": "Wait: the pause takes effect after the next change to the composition is applied.",
+          "detailFields": []
+        }
+      ]
+    },
+    {
+      "condition": "Synced",
+      "reason": "NotObserved",
+      "status": "Unknown",
+      "verdict": null,
+      "writers": [
+        "composition-dynamic-controller"
+      ],
+      "clearance": {
+        "kind": "next pass",
+        "detail": "the runtime writes Synced when the pass completes or fails"
+      },
+      "sinceVersion": "unreleased",
+      "action": "Wait: the composition was resumed and its next pass reports whether it is in sync.",
+      "detailFields": [],
+      "cases": [
+        {
+          "writer": "composition-dynamic-controller",
+          "meaning": "resumeReset: written with Ready=Unknown/NotObserved, in place of Synced=False/ReconcileGracefullyPaused (#842)",
+          "clearance": {
+            "kind": "next pass",
+            "detail": "the runtime writes Synced when the pass completes or fails"
+          },
+          "sinceVersion": "unreleased",
+          "action": "Wait: the composition was resumed and its next pass reports whether it is in sync.",
           "detailFields": []
         }
       ]

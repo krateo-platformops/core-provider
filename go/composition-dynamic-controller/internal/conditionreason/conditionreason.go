@@ -36,6 +36,7 @@ import (
 	"errors"
 	compositioncondition "github.com/krateo-platformops/composition-dynamic-controller/internal/condition"
 	cdcmeta "github.com/krateo-platformops/composition-dynamic-controller/pkg/meta"
+	plumbingconditions "github.com/krateo-platformops/plumbing/conditions"
 	"github.com/krateo-platformops/plumbing/managementpolicy"
 	urmeta "github.com/krateo-platformops/unstructured-runtime/pkg/meta"
 	"github.com/krateo-platformops/unstructured-runtime/pkg/tools/unstructured/condition"
@@ -52,8 +53,8 @@ const (
 	// (#318). Matched exactly by installer's dependency gate: never rename it alone.
 	ReasonChildrenForbidden = "ChildrenForbidden"
 	// ChildrenNotObserved: not one child could be assessed, none was refused by RBAC, and at least one was
-	// unassessable because its own controller reports it could not observe it (NotObserved,
-	// ObserveFailed). Split out of ZeroEvidence (Diego, 2026-12-05).
+	// unassessable because its own controller reports it could not observe it (ObserveFailed;
+	// a child at NotObserved is converging since 2026-12-06 and never reaches this). Split out of ZeroEvidence (Diego, 2026-12-05).
 	ReasonChildrenNotObserved = "ChildrenNotObserved"
 	// InventoryNotRecorded: the composition's managed-children inventory has never been recorded,
 	// so there is nothing to assess.
@@ -351,6 +352,13 @@ var (
 		"Observe: krateo.io/gracefully-paused is in effect and the composition's generation is ahead of status.observedGeneration, so a spec change is pending behind the pause (status.observedGeneration is stamped in the same write; message: the pause and the pending change). Once written it stays until the pause is removed",
 		Clearance{Indefinite, "until the composition is resumed: the pause annotation is removed and the pending change is applied"},
 		Doc{Since: Unreleased, Action: "Resume the composition (remove the pause annotation) to apply the pending change.", Actors: []Actor{ActorAdmin}, Annotation: removeAnnotation(cdcmeta.AnnotationKeyReconciliationGracefullyPaused)})
+	// ReadyNotObserved is what a cdc pause reason (ReconcileGracefullyPaused, either status) becomes on the first pass
+	// that is not gracefully paused (#842): the pause is gone, and nothing has judged the composition since. It
+	// carries no status.observedGeneration stamp, because it is not a verdict.
+	ReadyNotObserved = ready(plumbingconditions.ReasonNotObserved, metav1.ConditionUnknown, WriterCDC,
+		"resumeReset: the composition was gracefully paused and krateo.io/gracefully-paused is gone, so the pause Ready (ReconcileGracefullyPaused, True or Unknown) was retracted in the first pass that is not paused, and that pass has not stamped a verdict yet (#842); written together with Synced=Unknown/NotObserved, with no status.observedGeneration stamp; a pass that stamps a real Ready never writes it",
+		Clearance{NextPass, "the next pass that observes the composition stamps Ready"},
+		Doc{Since: Unreleased, Action: "Wait: the composition was resumed and has not been assessed since; the next successful pass records its health. If this lasts, the controller's events say why the pass fails."})
 	Creating = ready(condition.ReasonCreating, metav1.ConditionFalse, WriterCDC,
 		"stampReady: a child is converging; also stamped after Create's install (ConditionTypeCreating)", Clearance{Indefinite, "until the converging child converges; no deadline (core-provider#498 adds one)"},
 		Doc{Since: "2.12.0", Action: "Wait: it clears when the composition's resources are ready. If it lasts, the message says what is still converging.", DetailFields: []string{"status.installFailures.count", "status.installFailures.lastError"}})
@@ -376,7 +384,7 @@ var (
 		Clearance{Indefinite, "until a human who has verified the hooks' effects removes krateo.io/hooks-unverified, or the next successful helm install or upgrade after the recovery runs its hooks and removes it"},
 		Doc{Since: "2.13.108", Action: "An admin checks that the chart's install hooks did their work, then marks them as verified.", Actors: []Actor{ActorAdmin}, Annotation: removeAnnotation(cdcmeta.AnnotationKeyHooksUnverified)})
 	ZeroEvidence = ready(condition.ReasonZeroEvidence, metav1.ConditionUnknown, WriterCDC,
-		"stampReady: no child could be assessed, because the children read fine and expose no readiness signal this controller can read: nothing to judge (#165). The other two causes of \"nothing assessed\" have their own reasons and outrank it: ChildrenForbidden (a read refused by RBAC) and ChildrenNotObserved (a child's own controller could not observe it)", Clearance{Indefinite, "until at least one child can be assessed"},
+		"stampReady: no child could be assessed, because the children read fine and expose no readiness signal this controller can read: nothing to judge (#165). The other two causes of \"nothing assessed\" have their own reasons and outrank it: ChildrenForbidden (a read refused by RBAC) and ChildrenNotObserved (a child's own controller reports ObserveFailed)", Clearance{Indefinite, "until at least one child can be assessed"},
 		Doc{Since: "2.13.36", Action: "None of its resources could be checked yet. Check that they exist and report their state; it clears once one can be checked.", Actors: []Actor{ActorYou}, DetailFields: []string{"status.managedChildrenCount", "status.healthEvaluatedChildren", "status.unevaluatedChildren"}})
 	// GrantNotSettled: an already-Ready composition whose RBAC grant (COMPOSITION_CONTROLLER_RBAC_GRANT=wait) is
 	// pending or the granter away, past the 5-minute grace (#577). Unknown, not Creating: the release is live
@@ -389,7 +397,7 @@ var (
 		"stampReady: no child could be assessed, and at least one read was refused by RBAC (#318)", Clearance{Indefinite, "until the controller may read its children (an RBAC change)"},
 		Doc{Since: "2.13.61", Action: "An admin lets the composition's controller read its resources.", Actors: []Actor{ActorAdmin}, DetailFields: []string{"status.managedChildrenCount", "status.unreadableChildrenCount"}})
 	ChildrenNotObserved = ready(ReasonChildrenNotObserved, metav1.ConditionUnknown, WriterCDC,
-		"stampReady: no child could be assessed, and at least one was unassessable because its own controller reports it could not observe it (NotObserved/ObserveFailed, #574); none was refused by RBAC, which would be ChildrenForbidden; the message names those children",
+		"stampReady: no child could be assessed, and at least one was unassessable because its own controller reports it could not observe it (ObserveFailed, #574; reachable ONLY via ObserveFailed since 2026-12-06, when a child at NotObserved became converging and so holds the parent at Creating instead); none was refused by RBAC, which would be ChildrenForbidden; the message names those children",
 		Clearance{Indefinite, "until the children's own controllers observe them again"},
 		Doc{Since: Unreleased, Action: "Look at the controllers of the resources the message names; they cannot currently observe them.", Actors: []Actor{ActorAdmin}, DetailFields: []string{"status.managedChildrenCount", "status.healthEvaluatedChildren", "status.unevaluatedChildren"}})
 	InventoryNotRecorded = ready(ReasonInventoryNotRecorded, metav1.ConditionUnknown, WriterCDC,
@@ -507,6 +515,12 @@ var (
 		"Observe: krateo.io/gracefully-paused is in effect; nothing is converging this (paired with Ready=True/ReconcileGracefullyPaused)",
 		Clearance{Steady, "until krateo.io/gracefully-paused is removed"},
 		Doc{Since: "2.12.0", Action: "An admin resumes it by removing the graceful pause.", Actors: []Actor{ActorAdmin}, Annotation: removeAnnotation(cdcmeta.AnnotationKeyReconciliationGracefullyPaused)})
+	// SyncedNotObserved replaces Synced=False/ReconcileGracefullyPaused in the write of ReadyNotObserved (#842): the
+	// pause is gone, so "nothing is converging this" no longer holds, and no pass has said otherwise yet.
+	SyncedNotObserved = on(condition.TypeSynced, plumbingconditions.ReasonNotObserved, metav1.ConditionUnknown, WriterCDC,
+		"resumeReset: written with Ready=Unknown/NotObserved, in place of Synced=False/ReconcileGracefullyPaused (#842)",
+		Clearance{NextPass, "the runtime writes Synced when the pass completes or fails"},
+		Doc{Since: Unreleased, Action: "Wait: the composition was resumed and its next pass reports whether it is in sync."})
 	SyncedGracefulPausePending = on(condition.TypeSynced, compositioncondition.ReasonGracefulPausePending, metav1.ConditionFalse, WriterCDC,
 		"Observe: krateo.io/gracefully-paused is set but not yet in effect; the next applied change still goes through (#381)",
 		Clearance{NextPass, "takes effect after the next change to the composition is applied"},
@@ -671,11 +685,11 @@ func (r Reason) ReasonFrom() string {
 // Table is every reason a composition's Ready can carry, cdc first, in a fixed order.
 func Table() []Reason {
 	return []Reason{
-		Available, AvailablePartialCoverage, ReconcileGracefullyPaused, ReconcileGracefullyPausedPending,
+		Available, AvailablePartialCoverage, ReconcileGracefullyPaused, ReconcileGracefullyPausedPending, ReadyNotObserved,
 		Creating, Unavailable, Degraded, HelmOperationInProgress, InstallFailing, PendingHelmOperation, HooksMayNotHaveRun,
 		ZeroEvidence, GrantNotSettled, ChildrenForbidden, ChildrenNotObserved, InventoryNotRecorded, CreateWithheldByPolicy, UpdateWithheldByPolicy, RecoveryWithheldByPolicy,
 		runtimeReadyPaused, runtimeCreating, runtimeObserveFailed, runtimeCreateOutcomeUnknown, runtimeCreateOutcomeUnanswerable, runtimeCreateOutcomeUnresolved, runtimeDeletionWaitsOnCreateOutcome, runtimeDeleting,
-		SyncedGracefullyPaused, SyncedGracefulPausePending,
+		SyncedGracefullyPaused, SyncedGracefulPausePending, SyncedNotObserved,
 		runtimeSyncedSuccess, runtimeSyncedError, runtimeSyncedPaused, runtimeSyncedDeferred,
 		runtimeSyncedPolicyInvalid, runtimeSyncedDeletionPolicyInvalid,
 		ChartRenderable, ChartUnservedKind, ChartValuesSchemaViolation, ChartTemplateRefused, ChartInspectorRejected, ChartInspectorUnavailable, ChartGrantNotSettled,

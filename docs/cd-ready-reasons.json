@@ -643,8 +643,7 @@
       "condition": "Ready",
       "reason": "NotObserved",
       "status": "Unknown",
-      "verdict": "unevaluated",
-      "rollsUpAs": "healthy",
+      "verdict": "converging",
       "writers": [
         "provider-runtime"
       ],
