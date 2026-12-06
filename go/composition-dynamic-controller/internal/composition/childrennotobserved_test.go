@@ -140,7 +140,8 @@ func TestParentReadsAChildAtChildrenNotObservedAsConverging(t *testing.T) {
 			if got := rollupVerdict(t, r); got != "converging" {
 				t.Errorf("ChildrenNotObserved parent verdict = %q, want converging", got)
 			}
-			if r.Since() != conditionreason.Unreleased || r.Reclassified() != nil {
+			// A new row: unreleased until its release stamps it (2.13.162, docs/release.md step 2), never reclassified.
+			if (r.Since() != conditionreason.Unreleased && r.Since() != "2.13.162") || r.Reclassified() != nil {
 				t.Errorf("ChildrenNotObserved is a new row: Since=%q Reclassified=%v", r.Since(), r.Reclassified())
 			}
 			return

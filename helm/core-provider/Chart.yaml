@@ -65,11 +65,13 @@ annotations:
   krateo.io/maturity: stable
   krateoSupportedVersion: ">= 2.5.1"
   # Minimum portal version: the HIGHEST portal version that renders a reason this chart's
-  # controllers write. Today that is 1.8.283, the first portal that renders Degraded (mapped at
-  # the portal's _ready-reasons.tpl:25), the Ready reason shipping in core-provider 2.13.161. It
-  # subsumes the 1.8.251 floor (CreateOutcomeUnanswerable, #737, portal #621) and the earlier
-  # 1.8.133 floor (the CD reason registry, #557, portal #457).
+  # controllers write. Today that is 1.8.285, the first portal whose readyFalseConverging maps
+  # CreateOutcomeUnknown ("Pending"): core-provider 2.13.162 reclassifies that Ready=False reason
+  # from failed to converging, and 1.8.283 and 1.8.284 still list it in readyFalseFailed or lack
+  # it from readyFalseConverging, so they show it failed. It subsumes the 1.8.283 floor (Degraded,
+  # _ready-reasons.tpl:25, core-provider 2.13.161), the 1.8.251 floor (CreateOutcomeUnanswerable,
+  # #737, portal #621) and the earlier 1.8.133 floor (the CD reason registry, #557, portal #457).
   # installer's check-chart-requires-floors.py reads krateo.io/requires-<component> annotations on
   # this chart, and <component> must match installer's pin name exactly: portal. The value grammar
   # is comma-separated "<op> X.Y.Z" terms; anything else is refused by that gate.
-  krateo.io/requires-portal: ">= 1.8.283"
+  krateo.io/requires-portal: ">= 1.8.285"

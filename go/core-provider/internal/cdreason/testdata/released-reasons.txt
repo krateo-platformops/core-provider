@@ -72,3 +72,8 @@ ChartImagesRecorded/True/Recorded/core-provider	2.13.161
 ChartImagesRecorded/Unknown/NotRendered/core-provider	2.13.161
 Ready/False/ChartDigestMismatch/core-provider	2.13.161
 Ready/False/ChartVersionMismatch/core-provider	2.13.161
+Ready/False/ChartUnreadable/core-provider	2.13.162
+Ready/False/ControllerNotRunning/core-provider	2.13.162
+Ready/False/ControllerRolloutFailed/core-provider	2.13.162
+Ready/False/ScaledToZeroUndeclared/core-provider	2.13.162
+Ready/False/ServedVersionRefused/core-provider	2.13.162

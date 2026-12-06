@@ -61,3 +61,7 @@ RBACComplete/Unknown/GrantPending/composition-dynamic-controller	2.13.161
 RBACComplete/Unknown/GrantorUnavailable/composition-dynamic-controller	2.13.161
 Ready/False/Degraded/composition-dynamic-controller	2.13.161
 Ready/Unknown/GrantNotSettled/composition-dynamic-controller	2.13.161
+Ready/Unknown/ChildrenNotObserved/composition-dynamic-controller	2.13.162
+Ready/Unknown/NotObserved/composition-dynamic-controller	2.13.162
+Ready/Unknown/ReconcileGracefullyPaused/composition-dynamic-controller	2.13.162
+Synced/Unknown/NotObserved/composition-dynamic-controller	2.13.162
