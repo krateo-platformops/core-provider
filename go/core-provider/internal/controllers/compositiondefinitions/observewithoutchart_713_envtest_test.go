@@ -24,8 +24,8 @@ func TestEnvtest_713_NewDefinitionWithAnUnreadableChart(t *testing.T) {
 			if _, err := d.pass(); err == nil {
 				t.Fatalf("pass %d: no error; a refusal is requeued with backoff so it is retried", i)
 			}
-			if got := d.cond("Ready"); got != "False/Unavailable" {
-				t.Fatalf("pass %d: Ready = %s (%q), want False/Unavailable; the runtime's Create path writes Creating", i, got, d.message("Ready"))
+			if got := d.cond("Ready"); got != "False/ChartUnreadable" {
+				t.Fatalf("pass %d: Ready = %s (%q), want False/ChartUnreadable; the runtime's Create path writes Creating", i, got, d.message("Ready"))
 			}
 		}
 		if m := d.message("Ready"); !strings.Contains(m, "chart could not be read") {

@@ -197,7 +197,7 @@ func TestObserveReportsAMissingValuesSchema(t *testing.T) {
 		if cdreason.ValuesSchemaMissing.Is(got) {
 			t.Fatalf("an unreadable schema read as missing: %q (err %v)", got.Message, err)
 		}
-		if !cdreason.Unavailable.Is(got) || !strings.Contains(got.Message, "getting spec schema") {
+		if !cdreason.ChartUnreadable.Is(got) || !strings.Contains(got.Message, "getting spec schema") {
 			t.Fatalf("control: Ready = %s/%s %q, want the unreadable-chart Unavailable from the schema read, so this case reached the branch", got.Status, got.Reason, got.Message)
 		}
 	})

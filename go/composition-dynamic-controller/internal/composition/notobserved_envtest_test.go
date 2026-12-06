@@ -527,12 +527,13 @@ func TestNotObservedEnvtest_OneNotObservedSiblingHealthyStaysTrue(t *testing.T) 
 	}
 }
 
-// ARM (b) — every child NotObserved: the parent reports Unknown/ZeroEvidence, not False.
+// ARM (b) — every child NotObserved: the parent reports Unknown/ChildrenNotObserved, not False.
 //
 // Unknown rather than False is the whole point. False wedges every consumer gating on readiness,
-// which is the direction that turns an honesty fix into an outage; Unknown with this exact reason is
-// what installer's readiness gate accepts (_helpers.tpl).
-func TestNotObservedEnvtest_AllNotObservedIsZeroEvidence(t *testing.T) {
+// which is the direction that turns an honesty fix into an outage. It was Unknown/ZeroEvidence, which
+// installer's readiness gate accepts, until Diego's 2026-12-05 split; ChildrenNotObserved is a new
+// Unknown reason that the gate must be told about (it blocks on a reason it does not know).
+func TestNotObservedEnvtest_AllNotObservedIsChildrenNotObserved(t *testing.T) {
 	h := getHarness(t)
 	h.createChild(t, "bad-1", true, false)
 	h.createChild(t, "bad-2", true, false)
@@ -540,8 +541,8 @@ func TestNotObservedEnvtest_AllNotObservedIsZeroEvidence(t *testing.T) {
 	h.waitForChildReady(t, "bad-2", "Unknown", "NotObserved")
 
 	status, reason := h.rollup(t, parentWith("bad-1", "bad-2"))
-	if status != "Unknown" || reason != "ZeroEvidence" {
-		t.Errorf("parent is %s/%s, want Unknown/ZeroEvidence. If this is False/anything, the "+
+	if status != "Unknown" || reason != "ChildrenNotObserved" {
+		t.Errorf("parent is %s/%s, want Unknown/ChildrenNotObserved. If this is False/anything, the "+
 			"unevaluated==total path is not being reached and every consumer gating on readiness "+
 			"would wedge", status, reason)
 	}
@@ -582,8 +583,8 @@ func TestNotObservedEnvtest_RecoversWhenObserveSucceedsAgain(t *testing.T) {
 	h.createChild(t, "flap", true, false)
 	h.waitForChildReady(t, "flap", "Unknown", "NotObserved")
 
-	if status, reason := h.rollup(t, parentWith("flap")); status != "Unknown" || reason != "ZeroEvidence" {
-		t.Fatalf("precondition: parent is %s/%s, want Unknown/ZeroEvidence before recovery",
+	if status, reason := h.rollup(t, parentWith("flap")); status != "Unknown" || reason != "ChildrenNotObserved" {
+		t.Fatalf("precondition: parent is %s/%s, want Unknown/ChildrenNotObserved before recovery",
 			status, reason)
 	}
 
@@ -685,7 +686,7 @@ func TestNotObservedEnvtest_UnknownWithAnotherReasonIsNotExcused(t *testing.T) {
 // What classifyChild actually does: existence-is-health applies only to NATIVE groups
 // (isNativeGroup — ConfigMap, Service, RBAC, ...). The default arm, for "a CUSTOM resource nobody
 // told us how to read", returns childUnevaluated. So a non-krateo.io custom child at
-// Unknown/NotObserved is unevaluated too, and BOTH groups produce Unknown/ZeroEvidence: that
+// Unknown/NotObserved is unevaluated too, and BOTH groups produce Unknown/ChildrenNotObserved: that
 // condition does not discriminate, and the version of this arm that used it failed telling me so.
 //
 // The suffix IS load-bearing, for a different condition: Ready=True.
@@ -707,7 +708,7 @@ func TestNotObservedEnvtest_GroupDispatchIsLoadBearing(t *testing.T) {
 	// above uses a non-krateo child, so none of them changed.
 	//
 	// Ready=Unknown/NotObserved still splits them. krateoReady treats NotObserved as "nothing assessed
-	// it" (unevaluated, so the lone child's parent is Unknown/ZeroEvidence), while thirdPartyReady
+	// it" (unevaluated, so the lone child's parent is Unknown/ChildrenNotObserved), while thirdPartyReady
 	// knows no vocabulary of a third party's and reads any non-True Ready as converging (False).
 	h := getHarness(t)
 	h.createControlChild(t, unmappedGVR, unmappedKind, "kr-notobserved", "Unknown", "NotObserved")
@@ -718,8 +719,8 @@ func TestNotObservedEnvtest_GroupDispatchIsLoadBearing(t *testing.T) {
 	fgStatus, fgReason := h.rollup(t, controlRef(nonKrateoGVR, "fg-notobserved"))
 	okStatus, okReason := h.rollup(t, controlRef(nonKrateoGVR, "fg-healthy"))
 
-	if krStatus != "Unknown" || krReason != "ZeroEvidence" {
-		t.Errorf("a krateo.io-group child at Ready=Unknown/NotObserved gave %s/%s, want Unknown/ZeroEvidence: "+
+	if krStatus != "Unknown" || krReason != "ChildrenNotObserved" {
+		t.Errorf("a krateo.io-group child at Ready=Unknown/NotObserved gave %s/%s, want Unknown/ChildrenNotObserved: "+
 			"krateoReady is not being reached, and every arm above depends on it", krStatus, krReason)
 	}
 	if fgStatus != "False" {

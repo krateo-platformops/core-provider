@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strings"
 	"syscall"
 	"testing"
 	"time"
@@ -202,7 +203,7 @@ func TestChartFetchGrace_773_TwoMinutesGoUnavailableBeforeThreeFailures(t *testi
 	h.wantHeld(h.cd, 2)
 }
 
-func TestChartFetchGrace_773_NonRetryableIsUnavailableAtOnce(t *testing.T) {
+func TestChartFetchGrace_773_NonRetryableIsChartUnreadableAtOnce(t *testing.T) {
 	for _, tc := range []struct {
 		name string
 		err  error
@@ -221,7 +222,12 @@ func TestChartFetchGrace_773_NonRetryableIsUnavailableAtOnce(t *testing.T) {
 			if err != nil || !exists || upToDate {
 				t.Fatalf("exists=%v upToDate=%v err=%v; want today's answer (exists, not up to date)", exists, upToDate, err)
 			}
-			h.wantUnavailable(h.cd)
+			if got := readyReason(h.cd); got != "False/ChartUnreadable" {
+				t.Fatalf("Ready = %s, want False/ChartUnreadable (a retry does not cure it)", got)
+			}
+			if msg := h.cd.GetCondition("Ready").Message; !strings.Contains(msg, "chart could not be read") {
+				t.Errorf("message %q does not name the cause", msg)
+			}
 			if h.cd.Status.ChartFetch != nil {
 				t.Errorf("status.chartFetch = %+v, want it cleared", h.cd.Status.ChartFetch)
 			}
@@ -336,7 +342,7 @@ func TestChartFetchGrace_773_ObserveWiring(t *testing.T) {
 		t.Errorf("deadline: Ready = %s, chartFetch = %+v; want True/Available kept with 1 failure", got, held.Status.ChartFetch)
 	}
 	gone := run(t, http.StatusNotFound, context.Background())
-	if got := readyReason(gone); got != "False/Unavailable" || gone.Status.ChartFetch != nil {
-		t.Errorf("404: Ready = %s, chartFetch = %+v; want False/Unavailable and no run", got, gone.Status.ChartFetch)
+	if got := readyReason(gone); got != "False/ChartUnreadable" || gone.Status.ChartFetch != nil {
+		t.Errorf("404: Ready = %s, chartFetch = %+v; want False/ChartUnreadable and no run", got, gone.Status.ChartFetch)
 	}
 }
