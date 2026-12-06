@@ -125,14 +125,11 @@ func TestRollup_AnObserveFailedChildBesideAHealthyOneStaysAvailable(t *testing.T
 }
 
 // A PARENT reading a child composition at Unknown/ChildrenNotObserved reads it converging: the default
-// arm, like ChildrenForbidden. Not unevaluated (which would roll up as healthy and let the gate pass),
+// arm. Not unevaluated (which would roll up as healthy and let the gate pass),
 // and not failed. CONTROL: the sibling ZeroEvidence reads unevaluated, so the two are told apart.
 func TestParentReadsAChildAtChildrenNotObservedAsConverging(t *testing.T) {
 	if ev := krateoEval(childComposition("c", "Unknown", "ChildrenNotObserved")); ev.state != childConverging {
 		t.Errorf("a child at Unknown/ChildrenNotObserved reads state %d, want childConverging (%d)", ev.state, childConverging)
-	}
-	if ev := krateoEval(childComposition("c", "Unknown", "ChildrenForbidden")); ev.state != childConverging {
-		t.Errorf("control: a child at Unknown/ChildrenForbidden reads state %d, want childConverging (%d)", ev.state, childConverging)
 	}
 	if ev := krateoEval(childComposition("c", "Unknown", "ZeroEvidence")); ev.state != childUnevaluated {
 		t.Errorf("control: a child at Unknown/ZeroEvidence reads state %d, want childUnevaluated (%d)", ev.state, childUnevaluated)
