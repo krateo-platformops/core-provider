@@ -95,6 +95,8 @@ func patchAnnotation(ctx context.Context, mg *unstructured.Unstructured, key str
 	if err != nil {
 		return mg, fmt.Errorf("patching %s: %w", key, err)
 	}
+	// #843: the pass's own write of a (possibly listed) key, applied to what the pass judged, not read back from out.
+	notePassAnnotationValue(ctx, key, value)
 	return out, nil
 }
 

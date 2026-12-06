@@ -38,6 +38,7 @@ func recordPausePending(ctx context.Context, mg *unstructured.Unstructured, opts
 	if err := stampJudged(ctx, mg); err != nil {
 		return fmt.Errorf("recording observedGeneration behind the pause: %w", err)
 	}
+	markVerdict(ctx, mg) // #843: a pause is a verdict reached with the annotations in view
 	if _, err := updateStatus(ctx, mg, opts); err != nil {
 		return fmt.Errorf("writing the pending change behind the pause: %w", err)
 	}
