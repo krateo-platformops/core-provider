@@ -1538,9 +1538,19 @@ func krateoEval(obj *unstructured.Unstructured) childEval {
 			// does not catch them: by the time this rollup reads the condition the reason is no longer
 			// "Unavailable". They fell to the converging default, so the parent read Creating forever.
 			//
-			// DispatchedButNotObserved latches after maxDispatchObserveMisses (5) and deliberately
-			// never re-dispatches, because the invocation may already have happened. The likely cause
-			// is a RestDefinition correlation.echoedAt error, so only a definition change clears it.
+			// DispatchedButNotObserved: written by observeDispatch (oasgen-provider cf01a0ef,
+			// rest-dynamic-controller/internal/controllers/dispatch.go) once 5 dispatch observes
+			// (maxDispatchObserveMisses) have walked the observe collection and not found the token.
+			// It never re-dispatches, because the invocation may already have happened, but it does
+			// NOT stop observing: every later observeDispatch still walks the collection, and a pass
+			// that finds the token goes on to Available with no edit. So it is not a latch. It clears
+			// when the token appears at correlation.echoedAt, or when a RestDefinition correlation fix
+			// makes the token findable.
+			//
+			// Why it stays FAILED: the likely cause is a correlation.echoedAt error, which needs a
+			// RestDefinition change; as converging the parent read Creating forever. Failed is not
+			// terminal: when the child goes Available the parent recovers on its next pass, exactly
+			// as it does from Unavailable.
 			//
 			// CorrelationTokenMissing: the resource is held and never dispatched until a human sets
 			// spec.<fromSpec>. Unlike the one above, it needs a spec edit, not a definition change.
