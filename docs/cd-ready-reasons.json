@@ -208,7 +208,7 @@
       "cases": [
         {
           "writer": "core-provider",
-          "meaning": "Observe: the controller has 0 replicas and the definition did not opt into scale-to-zero, so nothing reconciles its Kind (ControllerActive says ControllerUnavailable on the same pass)",
+          "meaning": "Observe: the controller has 0 replicas and the definition did not opt into scale-to-zero, so nothing reconciles its Kind (ControllerActive=False/Unavailable on the same pass)",
           "clearance": {
             "kind": "indefinite",
             "detail": "until the controller has replicas or the definition opts into scale-to-zero"

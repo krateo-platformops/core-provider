@@ -375,7 +375,7 @@ var (
 		Clearance{Indefinite, "until the chart can be read: the registry credentials or the chart's URL are fixed"},
 		Doc{Since: Unreleased, Action: "Give the chart's registry credentials or fix its URL.", Actors: []Actor{ActorAdmin, ActorMaintainers}})
 	ScaledToZeroUndeclared = ready(ReasonScaledToZeroUndeclared, metav1.ConditionFalse, WriterCoreProvider, Failed,
-		"Observe: the controller has 0 replicas and the definition did not opt into scale-to-zero, so nothing reconciles its Kind (ControllerActive says ControllerUnavailable on the same pass)",
+		"Observe: the controller has 0 replicas and the definition did not opt into scale-to-zero, so nothing reconciles its Kind (ControllerActive=False/Unavailable on the same pass)",
 		Clearance{Indefinite, "until the controller has replicas or the definition opts into scale-to-zero"},
 		Doc{Since: Unreleased, Action: "Scale the controller up, or opt the blueprint into idle scaling.", Actors: []Actor{ActorAdmin}})
 	ControllerRolloutFailed = ready(ReasonControllerRolloutFailed, metav1.ConditionFalse, WriterCoreProvider, Failed,
