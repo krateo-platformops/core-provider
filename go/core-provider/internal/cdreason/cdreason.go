@@ -373,23 +373,23 @@ var (
 	ChartUnreadable = ready(ReasonChartUnreadable, metav1.ConditionFalse, WriterCoreProvider, Failed,
 		"Observe: the chart cannot be read: 401, 403, 404, an invalid chart, or an unclassified error; the message names the cause. A retryable fetch failure is Unavailable until it passes its grace (#773)",
 		Clearance{Indefinite, "until the chart can be read: the registry credentials or the chart's URL are fixed"},
-		Doc{Since: Unreleased, Action: "Give the chart's registry credentials or fix its URL.", Actors: []Actor{ActorAdmin, ActorMaintainers}})
+		Doc{Since: "2.13.162", Action: "Give the chart's registry credentials or fix its URL.", Actors: []Actor{ActorAdmin, ActorMaintainers}})
 	ScaledToZeroUndeclared = ready(ReasonScaledToZeroUndeclared, metav1.ConditionFalse, WriterCoreProvider, Failed,
 		"Observe: the controller has 0 replicas and the definition did not opt into scale-to-zero, so nothing reconciles its Kind (ControllerActive=False/Unavailable on the same pass)",
 		Clearance{Indefinite, "until the controller has replicas or the definition opts into scale-to-zero"},
-		Doc{Since: Unreleased, Action: "Scale the controller up, or opt the blueprint into idle scaling.", Actors: []Actor{ActorAdmin}})
+		Doc{Since: "2.13.162", Action: "Scale the controller up, or opt the blueprint into idle scaling.", Actors: []Actor{ActorAdmin}})
 	ControllerRolloutFailed = ready(ReasonControllerRolloutFailed, metav1.ConditionFalse, WriterCoreProvider, Failed,
 		"Observe: the controller Deployment gave up its rollout (Progressing=False/ProgressDeadlineExceeded); the message names the Deployment's reason",
 		Clearance{Indefinite, "until the rollout the message names is fixed"},
-		Doc{Since: Unreleased, Action: "Fix what the rollout message names.", Actors: []Actor{ActorAdmin}})
+		Doc{Since: "2.13.162", Action: "Fix what the rollout message names.", Actors: []Actor{ActorAdmin}})
 	ReadyControllerNotRunning = ready(ReasonControllerNotRunning, metav1.ConditionFalse, WriterCoreProvider, Failed,
 		"Observe: the controller has stayed unavailable for 3 consecutive passes over at least 2 minutes after a completed rollout (status.controllerAvailability: count and firstAt, kept on status so a restart does not restart the count); the message ends with the first not-ready pod's cause. Before that the definition reads Unavailable",
 		Clearance{Indefinite, "until the controller Deployment is available again"},
-		Doc{Since: Unreleased, Action: "Fix what keeps the controller from running; its pods' events name it.", Actors: []Actor{ActorAdmin}, DetailFields: []string{"status.controllerAvailability.count", "status.controllerAvailability.firstAt"}})
+		Doc{Since: "2.13.162", Action: "Fix what keeps the controller from running; its pods' events name it.", Actors: []Actor{ActorAdmin}, DetailFields: []string{"status.controllerAvailability.count", "status.controllerAvailability.firstAt"}})
 	ServedVersionRefused = ready(ReasonServedVersionRefused, metav1.ConditionFalse, WriterCoreProvider, Failed,
 		"Observe: adding the new API version is refused because older versions that must stay served would make the definition too large for the cluster's store. A version is held while something still uses it (a parent composition's release, existing instances, another definition); the message names each held version and what holds it (#494)",
 		Clearance{Indefinite, "until the held versions are released, which nothing clears on its own"},
-		Doc{Since: Unreleased, Action: "Release the held versions (for example re-render the parent composition), then retry.", Actors: []Actor{ActorAdmin, ActorMaintainers}, DetailFields: []string{"status.servedVersionsHeld"}})
+		Doc{Since: "2.13.162", Action: "Release the held versions (for example re-render the parent composition), then retry.", Actors: []Actor{ActorAdmin, ActorMaintainers}, DetailFields: []string{"status.servedVersionsHeld"}})
 	RemoteChartUnreachable = ready(ReasonRemoteChartUnreachable, metav1.ConditionFalse, WriterCoreProvider, Failed,
 		"remote seed: the chart's URL is cluster-local to the management cluster, so the remote target cannot fetch it",
 		Clearance{Indefinite, "until the chart's URL is one the remote target can fetch"},
@@ -717,7 +717,7 @@ var (
 		Clearance{NextPass, "the next pass, after the retry backoff; persists while the error does"},
 		Doc{Since: "2.13.82", Action: "Wait: it is retried. If it lasts, the sync error says why.",
 			// Owner decision 2026-12-06: no current verdict is not settled, whoever wrote it; the composition-side rollup reads it converging.
-			Reclassified: &Reclassified{In: Unreleased, From: Unevaluated}})
+			Reclassified: &Reclassified{In: "2.13.162", From: Unevaluated}})
 	runtimeCreating = ready(rtv1.ReasonCreating, metav1.ConditionFalse, WriterRuntime, Converging,
 		"the create path: written with every Create outcome, success or failure (the error, if any, is on Synced)",
 		Clearance{NextPass, "the next Observe reports the outcome; the error, if any, is on Synced"},

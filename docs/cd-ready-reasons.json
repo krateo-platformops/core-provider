@@ -162,7 +162,7 @@
         "kind": "indefinite",
         "detail": "until the chart can be read: the registry credentials or the chart's URL are fixed"
       },
-      "sinceVersion": "unreleased",
+      "sinceVersion": "2.13.162",
       "action": "Give the chart's registry credentials or fix its URL.",
       "actors": [
         "admin",
@@ -177,7 +177,7 @@
             "kind": "indefinite",
             "detail": "until the chart can be read: the registry credentials or the chart's URL are fixed"
           },
-          "sinceVersion": "unreleased",
+          "sinceVersion": "2.13.162",
           "action": "Give the chart's registry credentials or fix its URL.",
           "actors": [
             "admin",
@@ -199,7 +199,7 @@
         "kind": "indefinite",
         "detail": "until the controller has replicas or the definition opts into scale-to-zero"
       },
-      "sinceVersion": "unreleased",
+      "sinceVersion": "2.13.162",
       "action": "Scale the controller up, or opt the blueprint into idle scaling.",
       "actors": [
         "admin"
@@ -213,7 +213,7 @@
             "kind": "indefinite",
             "detail": "until the controller has replicas or the definition opts into scale-to-zero"
           },
-          "sinceVersion": "unreleased",
+          "sinceVersion": "2.13.162",
           "action": "Scale the controller up, or opt the blueprint into idle scaling.",
           "actors": [
             "admin"
@@ -234,7 +234,7 @@
         "kind": "indefinite",
         "detail": "until the rollout the message names is fixed"
       },
-      "sinceVersion": "unreleased",
+      "sinceVersion": "2.13.162",
       "action": "Fix what the rollout message names.",
       "actors": [
         "admin"
@@ -248,7 +248,7 @@
             "kind": "indefinite",
             "detail": "until the rollout the message names is fixed"
           },
-          "sinceVersion": "unreleased",
+          "sinceVersion": "2.13.162",
           "action": "Fix what the rollout message names.",
           "actors": [
             "admin"
@@ -269,7 +269,7 @@
         "kind": "indefinite",
         "detail": "until the controller Deployment is available again"
       },
-      "sinceVersion": "unreleased",
+      "sinceVersion": "2.13.162",
       "action": "Fix what keeps the controller from running; its pods' events name it.",
       "actors": [
         "admin"
@@ -286,7 +286,7 @@
             "kind": "indefinite",
             "detail": "until the controller Deployment is available again"
           },
-          "sinceVersion": "unreleased",
+          "sinceVersion": "2.13.162",
           "action": "Fix what keeps the controller from running; its pods' events name it.",
           "actors": [
             "admin"
@@ -310,7 +310,7 @@
         "kind": "indefinite",
         "detail": "until the held versions are released, which nothing clears on its own"
       },
-      "sinceVersion": "unreleased",
+      "sinceVersion": "2.13.162",
       "action": "Release the held versions (for example re-render the parent composition), then retry.",
       "actors": [
         "admin",
@@ -327,7 +327,7 @@
             "kind": "indefinite",
             "detail": "until the held versions are released, which nothing clears on its own"
           },
-          "sinceVersion": "unreleased",
+          "sinceVersion": "2.13.162",
           "action": "Release the held versions (for example re-render the parent composition), then retry.",
           "actors": [
             "admin",

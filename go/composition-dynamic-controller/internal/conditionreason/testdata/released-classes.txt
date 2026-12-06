@@ -25,7 +25,7 @@ RBACComplete/False/NamespaceTerminating/composition-dynamic-controller	—
 RBACComplete/True/Applied/composition-dynamic-controller	—
 RBACComplete/Unknown/NotEvaluated/composition-dynamic-controller	—
 Ready/False/CreateOutcomeUnanswerable/unstructured-runtime	failed
-Ready/False/CreateOutcomeUnknown/unstructured-runtime	failed
+Ready/False/CreateOutcomeUnknown/unstructured-runtime	converging
 Ready/False/CreateOutcomeUnresolved/unstructured-runtime	failed
 Ready/False/CreateWithheldByPolicy/composition-dynamic-controller	failed
 Ready/False/Creating/composition-dynamic-controller	converging
@@ -43,7 +43,7 @@ Ready/True/AvailablePartialCoverage/composition-dynamic-controller	healthy
 Ready/True/ReconcileGracefullyPaused/composition-dynamic-controller	healthy
 Ready/True/ReconcilePaused/unstructured-runtime	healthy
 Ready/True/UpdateWithheldByPolicy/composition-dynamic-controller	healthy
-Ready/Unknown/ChildrenForbidden/composition-dynamic-controller	converging
+Ready/Unknown/ChildrenForbidden/composition-dynamic-controller	failed
 Ready/Unknown/InventoryNotRecorded/composition-dynamic-controller	converging
 Ready/Unknown/ObserveFailed/unstructured-runtime	unevaluated (rolls up as healthy)
 Ready/Unknown/ZeroEvidence/composition-dynamic-controller	unevaluated (rolls up as healthy)
@@ -61,3 +61,7 @@ RBACComplete/Unknown/GrantPending/composition-dynamic-controller	—
 RBACComplete/Unknown/GrantorUnavailable/composition-dynamic-controller	—
 Ready/False/Degraded/composition-dynamic-controller	converging
 Ready/Unknown/GrantNotSettled/composition-dynamic-controller	unevaluated (rolls up as healthy)
+Ready/Unknown/ChildrenNotObserved/composition-dynamic-controller	converging
+Ready/Unknown/NotObserved/composition-dynamic-controller	converging
+Ready/Unknown/ReconcileGracefullyPaused/composition-dynamic-controller	healthy
+Synced/Unknown/NotObserved/composition-dynamic-controller	—

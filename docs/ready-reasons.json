@@ -123,7 +123,7 @@
         "kind": "indefinite",
         "detail": "until the composition is resumed: the pause annotation is removed and the pending change is applied"
       },
-      "sinceVersion": "unreleased",
+      "sinceVersion": "2.13.162",
       "action": "Resume the composition (remove the pause annotation) to apply the pending change.",
       "actors": [
         "admin"
@@ -141,7 +141,7 @@
             "kind": "indefinite",
             "detail": "until the composition is resumed: the pause annotation is removed and the pending change is applied"
           },
-          "sinceVersion": "unreleased",
+          "sinceVersion": "2.13.162",
           "action": "Resume the composition (remove the pause annotation) to apply the pending change.",
           "actors": [
             "admin"
@@ -166,7 +166,7 @@
         "kind": "next pass",
         "detail": "the next pass that observes the composition stamps Ready"
       },
-      "sinceVersion": "unreleased",
+      "sinceVersion": "2.13.162",
       "action": "Wait: the composition was resumed and has not been assessed since; the next successful pass records its health. If this lasts, the controller's events say why the pass fails.",
       "detailFields": [],
       "cases": [
@@ -177,7 +177,7 @@
             "kind": "next pass",
             "detail": "the next pass that observes the composition stamps Ready"
           },
-          "sinceVersion": "unreleased",
+          "sinceVersion": "2.13.162",
           "action": "Wait: the composition was resumed and has not been assessed since; the next successful pass records its health. If this lasts, the controller's events say why the pass fails.",
           "detailFields": []
         }
@@ -585,7 +585,7 @@
         "kind": "indefinite",
         "detail": "until the children's own controllers observe them again"
       },
-      "sinceVersion": "unreleased",
+      "sinceVersion": "2.13.162",
       "action": "Look at the controllers of the resources the message names; they cannot currently observe them.",
       "actors": [
         "admin"
@@ -603,7 +603,7 @@
             "kind": "indefinite",
             "detail": "until the children's own controllers observe them again"
           },
-          "sinceVersion": "unreleased",
+          "sinceVersion": "2.13.162",
           "action": "Look at the controllers of the resources the message names; they cannot currently observe them.",
           "actors": [
             "admin"
@@ -1142,7 +1142,7 @@
         "kind": "next pass",
         "detail": "the runtime writes Synced when the pass completes or fails"
       },
-      "sinceVersion": "unreleased",
+      "sinceVersion": "2.13.162",
       "action": "Wait: the composition was resumed and its next pass reports whether it is in sync.",
       "detailFields": [],
       "cases": [
@@ -1153,7 +1153,7 @@
             "kind": "next pass",
             "detail": "the runtime writes Synced when the pass completes or fails"
           },
-          "sinceVersion": "unreleased",
+          "sinceVersion": "2.13.162",
           "action": "Wait: the composition was resumed and its next pass reports whether it is in sync.",
           "detailFields": []
         }
