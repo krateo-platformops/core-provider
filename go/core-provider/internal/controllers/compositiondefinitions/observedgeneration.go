@@ -40,7 +40,6 @@ func (e *external) recordObservedGeneration(cr *compositiondefinitionsv1alpha1.C
 		return
 	}
 	cr.Status.ObservedGeneration = cr.GetGeneration()
-	e.digest.markVerdict() // #843: the same places decide Ready, so they are the verdicts the stamp describes
 }
 
 // targetNameOf is the KubernetesTarget a spec names, "" for a local definition.
