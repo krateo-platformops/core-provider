@@ -322,7 +322,7 @@ func settleAddWait(log logging.Logger, err error) (stop bool, out error) {
 // failed child under it for up to the poll interval.
 func servedVersionAddReady(cr *compositiondefinitionsv1alpha1.CompositionDefinition, plan servedVersionAddPlan, gvr schema.GroupVersionResource) {
 	if plan.tooLarge != nil {
-		cr.SetConditions(cdreason.Unavailable.WithMessage(plan.tooLarge.Error()))
+		cr.SetConditions(cdreason.ServedVersionRefused.WithMessage(plan.tooLarge.Error()))
 		return
 	}
 	pending := fmt.Sprintf("adding served version %s to crd for %q", gvr.Version, gvr.GroupResource().String())

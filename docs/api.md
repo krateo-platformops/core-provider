@@ -140,8 +140,14 @@ was, so ignore it while `deletionTimestamp` is set. `kubectl get -o wide` shows 
 through (#773).** `firstFailureAt` and `consecutiveFailures`. A timeout, a connection reset or refused, a
 DNS temporary failure or a registry 5xx/429 leaves a reconciled definition's `Ready` as it was and is
 retried within 15 s; at the third failure in a row, or 2 minutes after the first, `Ready` goes
-`False/Unavailable` as for any chart that cannot be read. A 401, 403, 404, an invalid chart or any
-unclassified error is `Unavailable` at once. Absent means no run is in progress.
+`False/Unavailable` (transient). A 401, 403, 404, an invalid chart or any unclassified error is
+`False/ChartUnreadable` (a failure) at once. Absent means no run is in progress.
+
+**`status.controllerAvailability` is the run of passes that found the controller unavailable after a
+completed rollout.** `firstAt` and `count` (capped at 3). `Ready` is `False/Unavailable` (transient) for
+the first passes and `False/ControllerNotRunning` (a failure) once the run holds 3 consecutive passes
+AND 2 minutes have gone by since the first. Kept on status, so a restart does not restart the count;
+absent whenever the Deployment is available, rolling out or gave up (`False/ControllerRolloutFailed`).
 
 <a id="migratedvaluesvalid"></a>
 **`MigratedValuesValid` says whether every instance on the served version still satisfies that
@@ -194,7 +200,7 @@ no counts, so the condition changes only when the state does:
 |---|---|---|
 | running | `True/Available` | `True/Running` |
 | at 0, opted into `scaleToZero` | `True/ScaledToZero` "idle: no instances since <t>; wakes on the first" | `False/ScaledToZero` |
-| at 0, **not** opted in (e.g. a manual `kubectl scale`) | `False/Unavailable`: nothing reconciles the Kind | `False/Unavailable` |
+| at 0, **not** opted in (e.g. a manual `kubectl scale`) | `False/ScaledToZeroUndeclared`: nothing reconciles the Kind | `False/Unavailable` |
 | Deployment unreadable | unchanged | `Unknown/NotObserved` |
 
 A follower definition (one sharing another's controller) keeps its own Ready and reports
@@ -260,6 +266,22 @@ composition CRD that predates it prunes it), means: read the table at `HEAD` and
   pass that changes nothing else sends the stored value back and the apiserver records nothing
   (resourceVersion unchanged). After a roll, the new binary's first status write carries its
   version.
+- **A stamp comes with a Ready decided in the same write** (the Unavailable split). A pass that keeps
+  the stored `Ready` (a retryable chart-fetch failure held within its grace, an update pending with no
+  earlier verdict) puts back the stored `writtenBy` too, so an older release's `Unavailable` never
+  sits under a newer stamp. A paused definition keeps both as they were.
+- **`Ready=False/Unavailable` and `writtenBy.version`.** From core-provider V (the release that ships
+  `ChartUnreadable`; TODO: write the number at release) a CompositionDefinition's `Unavailable` is
+  written only for transient causes; before V it also meant the permanent ones. Tell the two apart by
+  the object's own `status.writtenBy.version`, never by the cluster's core-provider version: a
+  blueprint whose management policy withholds updates (its controller never gets the new image), a
+  remote target that cannot pull the new image, and a paused blueprint keep an OLDER `writtenBy` and
+  their older, possibly permanent, `Unavailable`. A reader using only the cluster version reads that
+  real failure as transient, which is the unsafe direction. The rule applies to group
+  `composition.krateo.io` (any kind) and `core.krateo.io/CompositionDefinition`. Objects of every
+  other group (provider-runtime, oasgen-provider, identity-lifecycle and other writers) never carry
+  `writtenBy`, so the rule does not apply to them; their `Unavailable` becomes converging at step 3
+  (the later release that reclassifies `Unavailable`), with no field to key on.
 - **A remote composition's hub copy** carries the spoke controller's `writtenBy`, copied with the
   rest of its status by core-provider's mirror: the conditions are the spoke controller's.
 - `version` is written as the build carries it: release images are built with the bare git tag;

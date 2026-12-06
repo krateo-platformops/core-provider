@@ -36,6 +36,7 @@ var importedStringConsts = map[string]string{
 	// #515: this package's own Ready reasons are aliases of conditionreason's literals.
 	"conditionreason.ReasonAvailablePartialCoverage": conditionreason.ReasonAvailablePartialCoverage,
 	"conditionreason.ReasonChildrenForbidden":        conditionreason.ReasonChildrenForbidden,
+	"conditionreason.ReasonChildrenNotObserved":      conditionreason.ReasonChildrenNotObserved,
 	"conditionreason.ReasonInventoryNotRecorded":     conditionreason.ReasonInventoryNotRecorded,
 	"conditionreason.ReasonHelmOperationInProgress":  conditionreason.ReasonHelmOperationInProgress,
 	"conditionreason.ReasonPendingHelmOperation":     conditionreason.ReasonPendingHelmOperation,

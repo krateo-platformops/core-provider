@@ -9,16 +9,23 @@
 //
 //   - Reason has unexported fields, so code outside this package cannot make one. A cdc Ready write
 //     must name one of the values below, and a reason outside the set does not compile.
+//
 //   - TestNoReadyConditionBuiltOutsideReadyreason (internal/composition) refuses any other
 //     construction of a Ready condition in the module, which the type alone cannot stop.
+//
 //   - TestReadyReasonTableIsCurrent renders Table, with each reason's verdict as the cdc's own child
 //     rollup computes it, into docs/ready-reasons.md and docs/ready-reasons.json, and fails while
 //     either file is stale. Those files, at a tag, are what a consumer diffs its classifier against
 //     (core-provider#667: the JSON adds each reason's since-version, the action a person takes and
 //     the status fields carrying its detail).
+//
 //   - TestReleasedReasonsAreStillListed fails when a reason a release carried
 //     (testdata/released-reasons.txt) is no longer in Table and Deprecated does not name it: a
 //     consumer keys on the reason string, so a rename or a removal is breaking.
+//
+//   - TestReleasedClassesAreUnchanged (internal/composition, where the class is computed) fails when a
+//     released reason's class (testdata/released-classes.txt) changes without Doc.Reclassified naming
+//     the change: consumers vendor the class, and released-reasons.txt does not see it.
 //
 // The set also lists the reasons unstructured-runtime writes on these same compositions. The cdc
 // cannot construct those (their values are unexported); they are listed because a consumer reading a
@@ -44,6 +51,10 @@ const (
 	// ChildrenForbidden: not one child could be assessed, and at least one read was refused by RBAC
 	// (#318). Matched exactly by installer's dependency gate: never rename it alone.
 	ReasonChildrenForbidden = "ChildrenForbidden"
+	// ChildrenNotObserved: not one child could be assessed, none was refused by RBAC, and at least one was
+	// unassessable because its own controller reports it could not observe it (NotObserved,
+	// ObserveFailed). Split out of ZeroEvidence (Diego, 2026-12-05).
+	ReasonChildrenNotObserved = "ChildrenNotObserved"
 	// InventoryNotRecorded: the composition's managed-children inventory has never been recorded,
 	// so there is nothing to assess.
 	ReasonInventoryNotRecorded = "InventoryNotRecorded"
@@ -124,6 +135,41 @@ type Doc struct {
 	// DetailFields are JSON paths of the status fields this controller writes with the reason, beyond
 	// the condition's own message. Each must be declared in core-provider's status.schema.json.
 	DetailFields []string
+	// Reclassified is set on a row whose class (its parent verdict, docs/ready-reasons.md's `parent
+	// verdict` column) changed after a release carried it. TestReleasedClassesAreUnchanged
+	// (internal/composition, which computes the verdict) fails a released row whose class differs from
+	// testdata/released-classes.txt unless this names the change, so a reclassification is visible and
+	// deliberate: consumers vendor the class and a silent change breaks their gates. The same
+	// mechanism, with the same names, as core-provider's internal/cdreason.
+	Reclassified *Reclassified
+}
+
+// Verdict is a reason's class: how a parent composition's rollup reads a child carrying it, the text of
+// docs/ready-reasons.md's `parent verdict` column. The verdict itself is computed by the rollup
+// (internal/composition krateoReady); these are the words, for Reclassified and the recorded classes.
+type Verdict string
+
+const (
+	Healthy     Verdict = "healthy"
+	Converging  Verdict = "converging"
+	Failed      Verdict = "failed"
+	Unevaluated Verdict = "unevaluated (rolls up as healthy)"
+)
+
+// Reclassified records that a released row's class changed: In is the release that ships the new
+// class (or Unreleased), From the class the last release recorded.
+type Reclassified struct {
+	In   string
+	From Verdict
+}
+
+// Reclassified is how the row's class changed after a release carried it, or nil.
+func (r Reason) Reclassified() *Reclassified {
+	if c := r.docOf().Reclassified; c != nil {
+		cp := *c
+		return &cp
+	}
+	return nil
 }
 
 // Since is the first release carrying the reason, or Unreleased.
@@ -314,7 +360,7 @@ var (
 	Degraded = ready(ReasonDegraded, metav1.ConditionFalse, WriterCDC,
 		"stampReady: the chart projects status.health {ready: false, reason: Degraded} (case-insensitive) and the composition was Ready before, which the cdc enforces: honoured only when status.firstReadyTime is set (the cdc writes it once, with the first Ready=True, and never clears it; a composition not Ready at the upgrade to the release that adds it gets it when it next becomes Ready); a composition without it gets Creating with the chart's message instead; a child the rollup observed as failed still wins, as Unavailable; the message is the chart's",
 		Clearance{Indefinite, "as long as the chart projects it; it clears when the chart projects ready or withdraws the projection (an empty object), and the rollup decides again"},
-		Doc{Since: "unreleased", Action: "Wait: the chart reports some of its parts not ready; its message names which. It usually clears as they recover."})
+		Doc{Since: "2.13.161", Action: "Wait: the chart reports some of its parts not ready; its message names which. It usually clears as they recover."})
 	HelmOperationInProgress = ready(ReasonHelmOperationInProgress, metav1.ConditionFalse, WriterCDC,
 		"recordHelmOperation, before an install or uninstall (#410); the message names the start time and the per-hook bound", Clearance{Timer, "until the install or uninstall returns; each hook and each wait must finish within {helmOperationTimeout}, and the message carries the start time"},
 		Doc{Since: "2.13.81", Action: "Wait: it clears when the install or uninstall returns.", DetailFields: []string{"status.helmOperation.phase", "status.helmOperation.startedAt", "status.helmOperation.startedBy"}})
@@ -330,7 +376,7 @@ var (
 		Clearance{Indefinite, "until a human who has verified the hooks' effects removes krateo.io/hooks-unverified, or the next successful helm install or upgrade after the recovery runs its hooks and removes it"},
 		Doc{Since: "2.13.108", Action: "An admin checks that the chart's install hooks did their work, then marks them as verified.", Actors: []Actor{ActorAdmin}, Annotation: removeAnnotation(cdcmeta.AnnotationKeyHooksUnverified)})
 	ZeroEvidence = ready(condition.ReasonZeroEvidence, metav1.ConditionUnknown, WriterCDC,
-		"stampReady: no child could be assessed at all (#165)", Clearance{Indefinite, "until at least one child can be assessed"},
+		"stampReady: no child could be assessed, because the children read fine and expose no readiness signal this controller can read: nothing to judge (#165). The other two causes of \"nothing assessed\" have their own reasons and outrank it: ChildrenForbidden (a read refused by RBAC) and ChildrenNotObserved (a child's own controller could not observe it)", Clearance{Indefinite, "until at least one child can be assessed"},
 		Doc{Since: "2.13.36", Action: "None of its resources could be checked yet. Check that they exist and report their state; it clears once one can be checked.", Actors: []Actor{ActorYou}, DetailFields: []string{"status.managedChildrenCount", "status.healthEvaluatedChildren", "status.unevaluatedChildren"}})
 	// GrantNotSettled: an already-Ready composition whose RBAC grant (COMPOSITION_CONTROLLER_RBAC_GRANT=wait) is
 	// pending or the granter away, past the 5-minute grace (#577). Unknown, not Creating: the release is live
@@ -338,10 +384,14 @@ var (
 	GrantNotSettled = ready(ReasonGrantNotSettled, metav1.ConditionUnknown, WriterCDC,
 		"Observe, with COMPOSITION_CONTROLLER_RBAC_GRANT=wait: the composition was Ready, core-provider's RBAC grant has been pending or its granter away for longer than the 5-minute grace, and the running release is left as it is (message: the grant state and since when)",
 		Clearance{Indefinite, "until core-provider records the grant (Ready is then stamped again from the children)"},
-		Doc{Since: Unreleased, Action: "Read why core-provider's RBAC grant is not in place: the composition's RBAC status says. The running release is untouched.", Actors: []Actor{ActorAdmin}})
+		Doc{Since: "2.13.161", Action: "Read why core-provider's RBAC grant is not in place: the composition's RBAC status says. The running release is untouched.", Actors: []Actor{ActorAdmin}})
 	ChildrenForbidden = ready(ReasonChildrenForbidden, metav1.ConditionUnknown, WriterCDC,
 		"stampReady: no child could be assessed, and at least one read was refused by RBAC (#318)", Clearance{Indefinite, "until the controller may read its children (an RBAC change)"},
 		Doc{Since: "2.13.61", Action: "An admin lets the composition's controller read its resources.", Actors: []Actor{ActorAdmin}, DetailFields: []string{"status.managedChildrenCount", "status.unreadableChildrenCount"}})
+	ChildrenNotObserved = ready(ReasonChildrenNotObserved, metav1.ConditionUnknown, WriterCDC,
+		"stampReady: no child could be assessed, and at least one was unassessable because its own controller reports it could not observe it (NotObserved/ObserveFailed, #574); none was refused by RBAC, which would be ChildrenForbidden; the message names those children",
+		Clearance{Indefinite, "until the children's own controllers observe them again"},
+		Doc{Since: Unreleased, Action: "Look at the controllers of the resources the message names; they cannot currently observe them.", Actors: []Actor{ActorAdmin}, DetailFields: []string{"status.managedChildrenCount", "status.healthEvaluatedChildren", "status.unevaluatedChildren"}})
 	InventoryNotRecorded = ready(ReasonInventoryNotRecorded, metav1.ConditionUnknown, WriterCDC,
 		"stampReady: the managed-children inventory was never recorded", Clearance{NextPass, "the next Update records the inventory (core-provider#326)"},
 		Doc{Since: "2.13.61", Action: "Wait: the next reconcile records the composition's resources, and it clears."})
@@ -372,9 +422,9 @@ var (
 		"Observe failed and the handler did not wrap its error with ReadyAssessed", Clearance{NextPass, "the next observation, after the retry backoff"},
 		Doc{Since: "2.13.60", Action: "Wait: it clears on the next observation. If it lasts, the message names the error."})
 	runtimeCreateOutcomeUnknown = ready(condition.ReasonCreateOutcomeUnknown, metav1.ConditionFalse, WriterRuntime,
-		"worker: a create whose outcome cannot be determined is not repeated (krateo.io/external-create-pending set, the existence check failed); reconciliation and deletion both wait on it; message: the cause, that it clears by itself once the check answers, and the remediation (unstructured-runtime#93, #107). Since unstructured-runtime v1.40.0 (#154) it means ONLY this incomplete state, checked again on every resync: a check the handler declared can never answer has its own reason, CreateOutcomeUnanswerable. Bounded since unstructured-runtime v1.37.0 (#140): once the marker is older than the escalation bound it is CreateOutcomeUnresolved instead",
+		"worker: a create whose outcome cannot be determined is not repeated (krateo.io/external-create-pending set, the existence check failed); reconciliation and deletion both wait on it; message: the cause, that it clears by itself once the check answers, and the remediation (unstructured-runtime#93, #107). Since unstructured-runtime v1.40.0 (#154) it means ONLY this incomplete state, checked again on every resync: a check the handler declared can never answer has its own reason, CreateOutcomeUnanswerable. Bounded since unstructured-runtime v1.37.0 (#140): once the marker is older than the escalation bound it is CreateOutcomeUnresolved instead. A parent composition reads it as converging (it was failed until the 2026-12-05 decision, because the wait is bounded by that escalation to CreateOutcomeUnresolved, which is failed)",
 		Clearance{Indefinite, "until an existence check succeeds (retried every resync; a transient cause clears by itself) or a human, having verified the external state, removes krateo.io/external-create-pending; not forever as this reason: once the marker is older than the runtime's escalation bound (15m by default; this controller does not set it) it is reported as CreateOutcomeUnresolved instead"},
-		Doc{Since: "2.13.103", Action: "Wait: it clears once the existence check answers. If it lasts, an admin checks the external system, then selects Clear create-pending annotation on the resource's page; left alone it escalates to CreateOutcomeUnresolved after the runtime's bound.", Actors: []Actor{ActorAdmin}, Control: ControlClearCreatePending, Annotation: removeAnnotation(urmeta.AnnotationKeyExternalCreatePending)})
+		Doc{Since: "2.13.103", Reclassified: &Reclassified{In: Unreleased, From: Failed}, Action: "Wait: it clears once the existence check answers. If it lasts, an admin checks the external system, then selects Clear create-pending annotation on the resource's page; left alone it escalates to CreateOutcomeUnresolved after the runtime's bound.", Actors: []Actor{ActorAdmin}, Control: ControlClearCreatePending, Annotation: removeAnnotation(urmeta.AnnotationKeyExternalCreatePending)})
 	runtimeCreateOutcomeUnanswerable = ready(condition.ReasonCreateOutcomeUnanswerable, metav1.ConditionFalse, WriterRuntime,
 		"worker: a create was started (krateo.io/external-create-pending set) and the handler declared, with controller.ExistenceUnanswerable, that its existence check can NEVER answer for this object (the read needs a server-assigned id that was never recorded and the kind declares no lookup); reconciliation waits; message (unchanged from when this state reported CreateOutcomeUnknown): the cause and both ways out (unstructured-runtime#119, #154). It does not escalate to CreateOutcomeUnresolved: it is already the terminal, human-needed state. On deletion the finalizer is released without calling the handler's Delete, so it never reports DeletionWaitsOnCreateOutcome; read as failed",
 		Clearance{Indefinite, "does not clear by itself: re-running the check cannot help, so a human must act, either having verified by hand that the external resource is absent removes krateo.io/external-create-pending, or deletes the object (the external resource is then kept, not deleted)"},
@@ -537,22 +587,22 @@ var (
 	RBACGrantPending = on(TypeRBACComplete, ReasonRBACGrantPending, metav1.ConditionUnknown, WriterCDC,
 		"core-provider has not yet granted the RBAC the chart needs, so no release is installed or upgraded until it does (message: what is awaited, and for how long; the reason is the contract, the message wording is not stable and must not be matched on)",
 		Clearance{NextPass, "rechecked every few seconds; clears when core-provider records the grant, or becomes GrantorUnavailable after two minutes without a live granter"},
-		Doc{Since: Unreleased, Action: "Usually nothing: it is transient and clears once core-provider has granted the access. If it lasts past 2 minutes, an admin checks that the core-provider pod is running and reads its logs.", Actors: []Actor{ActorAdmin}})
+		Doc{Since: "2.13.161", Action: "Usually nothing: it is transient and clears once core-provider has granted the access. If it lasts past 2 minutes, an admin checks that the core-provider pod is running and reads its logs.", Actors: []Actor{ActorAdmin}})
 	RBACGrantRefused = on(TypeRBACComplete, ReasonRBACGrantRefused, metav1.ConditionFalse, WriterCDC,
 		"core-provider refused to grant the RBAC the chart needs (message: why: a chart or values it will not render, a kind it does not serve, or a rule wider than policy allows; the message names the refused rules and the chart or release, but the reason is the contract: the message wording and layout are not stable and must not be matched on)",
 		Clearance{Indefinite, "until the values or the chart change, or an admin approves the rule as an exception"},
-		Doc{Since: Unreleased, Action: "The chart asks for permissions outside core-provider's policy. Change the values or the chart; or, if the permission is needed, an admin decides whether to approve it by adding it to cdcRBACPolicy.exceptions in core-provider's values (an approval decision, not a routine fix).", Actors: []Actor{ActorYou, ActorMaintainers, ActorAdmin}})
+		Doc{Since: "2.13.161", Action: "The chart asks for permissions outside core-provider's policy. Change the values or the chart; or, if the permission is needed, an admin decides whether to approve it by adding it to cdcRBACPolicy.exceptions in core-provider's values (an approval decision, not a routine fix).", Actors: []Actor{ActorYou, ActorMaintainers, ActorAdmin}})
 	RBACGrantorUnavailable = on(TypeRBACComplete, ReasonRBACGrantorUnavailable, metav1.ConditionUnknown, WriterCDC,
 		"core-provider's RBAC granter is not running or not answering: its heartbeat is stale, or the grant stayed pending past two minutes (message: how stale; the reason is the contract, the message wording is not stable and must not be matched on); grants already in place keep working",
 		Clearance{Indefinite, "until core-provider's granter is running again and records the grant"},
-		Doc{Since: Unreleased, Action: "An admin checks core-provider's pod and reads its logs; grants already in place keep working meanwhile.", Actors: []Actor{ActorAdmin}})
+		Doc{Since: "2.13.161", Action: "An admin checks core-provider's pod and reads its logs; grants already in place keep working meanwhile.", Actors: []Actor{ActorAdmin}})
 	// ChartGrantNotSettled: with COMPOSITION_CONTROLLER_RBAC_GRANT=wait the chart is rendered by core-provider's
 	// granter, not by this controller, so a ChartRenderable stored earlier is not re-confirmed while the grant
 	// is pending, refused or the granter is away. A False (a finding about the chart) is kept.
 	ChartGrantNotSettled = on(TypeChartRenderable, ReasonGrantNotSettled, metav1.ConditionUnknown, WriterCDC,
 		"the chart's render is core-provider's granter's to do (COMPOSITION_CONTROLLER_RBAC_GRANT=wait) and no matching grant exists, so this controller cannot say whether the chart renders (message: the grant state, and for a refusal the grantor's message; the reason is the contract, the message wording is not stable and must not be matched on)",
 		Clearance{Indefinite, "until a matching grant is in place, when it becomes Renderable; a False already stored is kept"},
-		Doc{Since: Unreleased, Action: "The composition's RBAC status says why the grant is not in place. Nothing to fix in the chart unless the message says the grant was refused for the chart's RBAC.", Actors: []Actor{ActorAdmin}})
+		Doc{Since: "2.13.161", Action: "The composition's RBAC status says why the grant is not in place. Nothing to fix in the chart unless the message says the grant was refused for the chart's RBAC.", Actors: []Actor{ActorAdmin}})
 )
 
 // ApiResolved, written by the cdc when the CompositionDefinition has an apiRef (apiresolved.go).
@@ -623,7 +673,7 @@ func Table() []Reason {
 	return []Reason{
 		Available, AvailablePartialCoverage, ReconcileGracefullyPaused, ReconcileGracefullyPausedPending,
 		Creating, Unavailable, Degraded, HelmOperationInProgress, InstallFailing, PendingHelmOperation, HooksMayNotHaveRun,
-		ZeroEvidence, GrantNotSettled, ChildrenForbidden, InventoryNotRecorded, CreateWithheldByPolicy, UpdateWithheldByPolicy, RecoveryWithheldByPolicy,
+		ZeroEvidence, GrantNotSettled, ChildrenForbidden, ChildrenNotObserved, InventoryNotRecorded, CreateWithheldByPolicy, UpdateWithheldByPolicy, RecoveryWithheldByPolicy,
 		runtimeReadyPaused, runtimeCreating, runtimeObserveFailed, runtimeCreateOutcomeUnknown, runtimeCreateOutcomeUnanswerable, runtimeCreateOutcomeUnresolved, runtimeDeletionWaitsOnCreateOutcome, runtimeDeleting,
 		SyncedGracefullyPaused, SyncedGracefulPausePending,
 		runtimeSyncedSuccess, runtimeSyncedError, runtimeSyncedPaused, runtimeSyncedDeferred,

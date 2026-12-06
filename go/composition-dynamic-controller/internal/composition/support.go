@@ -112,6 +112,13 @@ func setChildrenForbiddenStatus(mg *unstructured.Unstructured, message string, f
 	return setReadyCondition(mg, conditionreason.ChildrenForbidden, message, force)
 }
 
+// setChildrenNotObservedStatus stamps Ready=Unknown/ChildrenNotObserved: no child could be assessed and at
+// least one could not be observed by its own controller. Built here for the same reason as
+// setChildrenForbiddenStatus: only this rollup can produce it.
+func setChildrenNotObservedStatus(mg *unstructured.Unstructured, message string, force bool) error {
+	return setReadyCondition(mg, conditionreason.ChildrenNotObserved, message, force)
+}
+
 // setInventoryNotRecordedStatus stamps Ready=Unknown/InventoryNotRecorded.
 //
 // Built here rather than taken from unstructured-runtime's condition package, deliberately: this
@@ -556,6 +563,11 @@ func stampReady(mg *unstructured.Unstructured, out readyOutcome, force bool) err
 		// was refused, a gap in the RBAC this controller generates (#318). installer allowlisted it
 		// (their #646). Unreachable before #430: resolveReady dropped the rollup's reason.
 		return setChildrenForbiddenStatus(mg, out.message, force)
+	case ReasonChildrenNotObserved:
+		// Unknown, like ZeroEvidence, with its own reason: nothing was assessed AND at least one child is
+		// unassessable because its own controller reports it could not observe it (NotObserved,
+		// ObserveFailed; #574). Split out of ZeroEvidence, which now means only "nothing to judge".
+		return setChildrenNotObservedStatus(mg, out.message, force)
 	case ReasonInventoryNotRecorded:
 		// Unknown, like ZeroEvidence, and with a DIFFERENT reason so a consumer can tell "nothing
 		// is readable" from "nothing was recorded". See ReasonInventoryNotRecorded for why those

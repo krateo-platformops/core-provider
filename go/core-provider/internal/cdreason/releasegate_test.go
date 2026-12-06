@@ -55,6 +55,11 @@ func TestReasonTablesAreReleaseReady(t *testing.T) {
 			unrecorded = append(unrecorded, k)
 		}
 	}
+	for k, r := range rows {
+		if rc := r.Reclassified(); rc != nil && rc.In == Unreleased {
+			unreleased = append(unreleased, "reclassified "+k)
+		}
+	}
 	for _, d := range Deprecated() {
 		if d.RemovedIn == Unreleased {
 			unreleased = append(unreleased, "deprecated "+reasonKey(string(d.Condition), string(d.Status), string(d.Reason), string(d.Writer)))
@@ -102,6 +107,20 @@ func TestReasonTablesAreReleaseReady(t *testing.T) {
 	if err := os.WriteFile(releasedReasons, []byte(b.String()), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	// The classes: a reclassified row's new class replaces its recorded one, and every newly released
+	// reason's class is appended (testdata/released-classes.txt, releasedclasses_test.go).
+	classes, classOrder := readReleasedClasses(t)
+	var classAdded []string
+	for k, r := range rows {
+		if rc := r.Reclassified(); rc != nil && rc.In == Unreleased {
+			classes[k] = r.ParentVerdict()
+		}
+		if _, ok := classes[k]; !ok {
+			classes[k] = r.ParentVerdict()
+			classAdded = append(classAdded, k)
+		}
+	}
+	writeReleasedClasses(t, classes, classOrder, classAdded)
 	t.Logf("rewrote %d literals in %s to %s and appended %d reasons to %s; now run `UPDATE_READY_REASONS=1 go test ./internal/cdreason/ -run TestCDReadyReasonTableIsCurrent` and commit", rewrote, registrySource, tag, len(added), releasedReasons)
 }
 
@@ -125,7 +144,7 @@ func rewriteUnreleased(t *testing.T, tag string) ([]byte, int) {
 		if !ok {
 			return true
 		}
-		if k, ok := kv.Key.(*ast.Ident); !ok || (k.Name != "Since" && k.Name != "RemovedIn") {
+		if k, ok := kv.Key.(*ast.Ident); !ok || (k.Name != "Since" && k.Name != "RemovedIn" && k.Name != "In") {
 			return true
 		}
 		switch v := kv.Value.(type) {

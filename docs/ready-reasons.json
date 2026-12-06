@@ -250,7 +250,7 @@
         "kind": "indefinite",
         "detail": "as long as the chart projects it; it clears when the chart projects ready or withdraws the projection (an empty object), and the rollup decides again"
       },
-      "sinceVersion": "unreleased",
+      "sinceVersion": "2.13.161",
       "action": "Wait: the chart reports some of its parts not ready; its message names which. It usually clears as they recover.",
       "detailFields": [],
       "cases": [
@@ -261,7 +261,7 @@
             "kind": "indefinite",
             "detail": "as long as the chart projects it; it clears when the chart projects ready or withdraws the projection (an empty object), and the rollup decides again"
           },
-          "sinceVersion": "unreleased",
+          "sinceVersion": "2.13.161",
           "action": "Wait: the chart reports some of its parts not ready; its message names which. It usually clears as they recover.",
           "detailFields": []
         }
@@ -449,7 +449,7 @@
       "cases": [
         {
           "writer": "composition-dynamic-controller",
-          "meaning": "stampReady: no child could be assessed at all (#165)",
+          "meaning": "stampReady: no child could be assessed, because the children read fine and expose no readiness signal this controller can read: nothing to judge (#165). The other two causes of \"nothing assessed\" have their own reasons and outrank it: ChildrenForbidden (a read refused by RBAC) and ChildrenNotObserved (a child's own controller could not observe it)",
           "clearance": {
             "kind": "indefinite",
             "detail": "until at least one child can be assessed"
@@ -480,7 +480,7 @@
         "kind": "indefinite",
         "detail": "until core-provider records the grant (Ready is then stamped again from the children)"
       },
-      "sinceVersion": "unreleased",
+      "sinceVersion": "2.13.161",
       "action": "Read why core-provider's RBAC grant is not in place: the composition's RBAC status says. The running release is untouched.",
       "actors": [
         "admin"
@@ -494,7 +494,7 @@
             "kind": "indefinite",
             "detail": "until core-provider records the grant (Ready is then stamped again from the children)"
           },
-          "sinceVersion": "unreleased",
+          "sinceVersion": "2.13.161",
           "action": "Read why core-provider's RBAC grant is not in place: the composition's RBAC status says. The running release is untouched.",
           "actors": [
             "admin"
@@ -540,6 +540,49 @@
           "detailFields": [
             "status.managedChildrenCount",
             "status.unreadableChildrenCount"
+          ]
+        }
+      ]
+    },
+    {
+      "condition": "Ready",
+      "reason": "ChildrenNotObserved",
+      "status": "Unknown",
+      "verdict": "converging",
+      "writers": [
+        "composition-dynamic-controller"
+      ],
+      "clearance": {
+        "kind": "indefinite",
+        "detail": "until the children's own controllers observe them again"
+      },
+      "sinceVersion": "unreleased",
+      "action": "Look at the controllers of the resources the message names; they cannot currently observe them.",
+      "actors": [
+        "admin"
+      ],
+      "detailFields": [
+        "status.managedChildrenCount",
+        "status.healthEvaluatedChildren",
+        "status.unevaluatedChildren"
+      ],
+      "cases": [
+        {
+          "writer": "composition-dynamic-controller",
+          "meaning": "stampReady: no child could be assessed, and at least one was unassessable because its own controller reports it could not observe it (NotObserved/ObserveFailed, #574); none was refused by RBAC, which would be ChildrenForbidden; the message names those children",
+          "clearance": {
+            "kind": "indefinite",
+            "detail": "until the children's own controllers observe them again"
+          },
+          "sinceVersion": "unreleased",
+          "action": "Look at the controllers of the resources the message names; they cannot currently observe them.",
+          "actors": [
+            "admin"
+          ],
+          "detailFields": [
+            "status.managedChildrenCount",
+            "status.healthEvaluatedChildren",
+            "status.unevaluatedChildren"
           ]
         }
       ]
@@ -781,7 +824,7 @@
       "condition": "Ready",
       "reason": "CreateOutcomeUnknown",
       "status": "False",
-      "verdict": "failed",
+      "verdict": "converging",
       "writers": [
         "unstructured-runtime"
       ],
@@ -803,7 +846,7 @@
       "cases": [
         {
           "writer": "unstructured-runtime",
-          "meaning": "worker: a create whose outcome cannot be determined is not repeated (krateo.io/external-create-pending set, the existence check failed); reconciliation and deletion both wait on it; message: the cause, that it clears by itself once the check answers, and the remediation (unstructured-runtime#93, #107). Since unstructured-runtime v1.40.0 (#154) it means ONLY this incomplete state, checked again on every resync: a check the handler declared can never answer has its own reason, CreateOutcomeUnanswerable. Bounded since unstructured-runtime v1.37.0 (#140): once the marker is older than the escalation bound it is CreateOutcomeUnresolved instead",
+          "meaning": "worker: a create whose outcome cannot be determined is not repeated (krateo.io/external-create-pending set, the existence check failed); reconciliation and deletion both wait on it; message: the cause, that it clears by itself once the check answers, and the remediation (unstructured-runtime#93, #107). Since unstructured-runtime v1.40.0 (#154) it means ONLY this incomplete state, checked again on every resync: a check the handler declared can never answer has its own reason, CreateOutcomeUnanswerable. Bounded since unstructured-runtime v1.37.0 (#140): once the marker is older than the escalation bound it is CreateOutcomeUnresolved instead. A parent composition reads it as converging (it was failed until the 2026-12-05 decision, because the wait is bounded by that escalation to CreateOutcomeUnresolved, which is failed)",
           "clearance": {
             "kind": "indefinite",
             "detail": "until an existence check succeeds (retried every resync; a transient cause clears by itself) or a human, having verified the external state, removes krateo.io/external-create-pending; not forever as this reason: once the marker is older than the runtime's escalation bound (15m by default; this controller does not set it) it is reported as CreateOutcomeUnresolved instead"
@@ -1488,7 +1531,7 @@
         "kind": "indefinite",
         "detail": "until a matching grant is in place, when it becomes Renderable; a False already stored is kept"
       },
-      "sinceVersion": "unreleased",
+      "sinceVersion": "2.13.161",
       "action": "The composition's RBAC status says why the grant is not in place. Nothing to fix in the chart unless the message says the grant was refused for the chart's RBAC.",
       "actors": [
         "admin"
@@ -1502,7 +1545,7 @@
             "kind": "indefinite",
             "detail": "until a matching grant is in place, when it becomes Renderable; a False already stored is kept"
           },
-          "sinceVersion": "unreleased",
+          "sinceVersion": "2.13.161",
           "action": "The composition's RBAC status says why the grant is not in place. Nothing to fix in the chart unless the message says the grant was refused for the chart's RBAC.",
           "actors": [
             "admin"
@@ -1647,7 +1690,7 @@
         "kind": "next pass",
         "detail": "rechecked every few seconds; clears when core-provider records the grant, or becomes GrantorUnavailable after two minutes without a live granter"
       },
-      "sinceVersion": "unreleased",
+      "sinceVersion": "2.13.161",
       "action": "Usually nothing: it is transient and clears once core-provider has granted the access. If it lasts past 2 minutes, an admin checks that the core-provider pod is running and reads its logs.",
       "actors": [
         "admin"
@@ -1661,7 +1704,7 @@
             "kind": "next pass",
             "detail": "rechecked every few seconds; clears when core-provider records the grant, or becomes GrantorUnavailable after two minutes without a live granter"
           },
-          "sinceVersion": "unreleased",
+          "sinceVersion": "2.13.161",
           "action": "Usually nothing: it is transient and clears once core-provider has granted the access. If it lasts past 2 minutes, an admin checks that the core-provider pod is running and reads its logs.",
           "actors": [
             "admin"
@@ -1682,7 +1725,7 @@
         "kind": "indefinite",
         "detail": "until the values or the chart change, or an admin approves the rule as an exception"
       },
-      "sinceVersion": "unreleased",
+      "sinceVersion": "2.13.161",
       "action": "The chart asks for permissions outside core-provider's policy. Change the values or the chart; or, if the permission is needed, an admin decides whether to approve it by adding it to cdcRBACPolicy.exceptions in core-provider's values (an approval decision, not a routine fix).",
       "actors": [
         "you",
@@ -1698,7 +1741,7 @@
             "kind": "indefinite",
             "detail": "until the values or the chart change, or an admin approves the rule as an exception"
           },
-          "sinceVersion": "unreleased",
+          "sinceVersion": "2.13.161",
           "action": "The chart asks for permissions outside core-provider's policy. Change the values or the chart; or, if the permission is needed, an admin decides whether to approve it by adding it to cdcRBACPolicy.exceptions in core-provider's values (an approval decision, not a routine fix).",
           "actors": [
             "you",
@@ -1721,7 +1764,7 @@
         "kind": "indefinite",
         "detail": "until core-provider's granter is running again and records the grant"
       },
-      "sinceVersion": "unreleased",
+      "sinceVersion": "2.13.161",
       "action": "An admin checks core-provider's pod and reads its logs; grants already in place keep working meanwhile.",
       "actors": [
         "admin"
@@ -1735,7 +1778,7 @@
             "kind": "indefinite",
             "detail": "until core-provider's granter is running again and records the grant"
           },
-          "sinceVersion": "unreleased",
+          "sinceVersion": "2.13.161",
           "action": "An admin checks core-provider's pod and reads its logs; grants already in place keep working meanwhile.",
           "actors": [
             "admin"

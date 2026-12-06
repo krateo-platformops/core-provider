@@ -21,7 +21,7 @@ A CompositionDefinition can be refused with a **failed-verdict** Ready reason: t
 `values.schema.json` (`ValuesSchemaMissing`), its schema defaults contradict it
 (`SchemaDefaultContradiction`), a derived name does not fit (`DerivedNameTooLong`), a remote chart
 URL is unreachable from the target (`RemoteChartUnreachable`), or the chart cannot be read
-(`Unavailable`), or its remote target cannot be identified while it is being deleted
+(`ChartUnreadable`; a retryable fetch failure past its grace is `Unavailable`), or its remote target cannot be identified while it is being deleted
 (`TeardownAwaitingDecision`), or a chart pinned by digest does not match it (`ChartDigestMismatch`,
 `ChartVersionMismatch`). The reconcile returns an error marked `reconciler.ReadyAssessed`, so the reason is
 kept on Ready, and the error is requeued with backoff. controller-runtime logs `Reconciler error`
@@ -54,7 +54,7 @@ was rejected (`TestRefusalLineOncePerFailingReconcile`).
 | `reconcileID` | the ID controller-runtime generated for this reconcile: the **same** value as `reconcileID` on the `Reconciler error` line of that reconcile |
 | `generation` | the definition's `metadata.generation` (a number) |
 
-The failed-verdict reasons core-provider writes today are `Unavailable`, `RemoteChartUnreachable`,
+The failed-verdict reasons core-provider writes today are `Unavailable`, `ChartUnreadable`, `ScaledToZeroUndeclared`, `ControllerRolloutFailed`, `ControllerNotRunning`, `ServedVersionRefused`, `RemoteChartUnreachable`,
 `SchemaDefaultContradiction`, `ValuesSchemaMissing`, `DerivedNameTooLong`,
 `ChartDigestMismatch`, `ChartVersionMismatch` and `TeardownAwaitingDecision`; the table in
 [cd-ready-reasons.md](../cd-ready-reasons.md) is authoritative, and a new failed-verdict reason that is
