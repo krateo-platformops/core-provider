@@ -65,6 +65,8 @@ var reservedStatusFields = map[string]struct{}{
 	// Degraded is checked against. Reserved so a statusDataTemplate cannot project over it.
 	"firstReadyTime":     {},
 	"observedGeneration": {},
+	// #843: the judged-annotations stamp; the controller sets and removes it with Ready (plumbing conditions.JudgedAnnotationsDigest).
+	"observedAnnotationsDigest": {},
 	// The resolved helm release name. Reserved as well as declared because a blueprint author
 	// would reasonably reach for `releaseName` as a forPath, and the controller overwrites it on
 	// every phase that resolves one -- the collision would present as a projected field that

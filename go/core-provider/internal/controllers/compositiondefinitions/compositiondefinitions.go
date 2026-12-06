@@ -545,6 +545,8 @@ type external struct {
 	// connectedTarget is the KubernetesTarget these clients were built for, "" for the management
 	// cluster. See recordObservedGeneration.
 	connectedTarget string
+	// digest is the Observe or Update pass in progress (core-provider#843); nil outside one.
+	digest *digestPass
 
 	// writtenBy is this binary's stamp (#669, Options.WrittenBy).
 	writtenBy compositiondefinitionsv1alpha1.WrittenBy
@@ -1005,6 +1007,10 @@ func (e *external) Observe(ctx context.Context, mg resource.Managed) (obs reconc
 	if !ok {
 		return reconciler.ExternalObservation{}, fmt.Errorf(errNotCR)
 	}
+	// #843: the stamp is applied to the object the runtime writes next, once the pass decided (or did not decide) Ready.
+	// e.digest is begun after the live re-read below: what the pass judges is that object.
+	e.digest = nil
+	defer func() { e.digest.finishObserve(cr, obsErr) }()
 	// core-provider#423: every write this reconcile makes is recorded with the definition as its cause.
 	ctx = auditrec.WithScope(ctx, e.audit, auditrec.CauseOfDefinition(cr))
 	// core-provider's own observe span, a child of provider-runtime's reconcile/observe spans since
@@ -1043,6 +1049,8 @@ func (e *external) Observe(ctx context.Context, mg resource.Managed) (obs reconc
 			fresh.DeepCopyInto(cr)
 		}
 	}
+	// #843: what the pass judges is the object as just re-read, not the cached copy the runtime handed in.
+	e.digest = beginDigestPass(cr)
 	// #669: on the object the rest of the pass builds its status on, so whatever status this pass
 	// writes names this binary. The re-read above replaced the stamp Connect put on.
 	//
@@ -1852,6 +1860,8 @@ func (e *external) Create(ctx context.Context, mg resource.Managed) error {
 	if !ok {
 		return fmt.Errorf(errNotCR)
 	}
+	// #843: the runtime sets Creating next, a Ready without a verdict.
+	defer removeObservedAnnotationsDigest(cr)
 	// core-provider#423: every write this reconcile makes is recorded with the definition as its cause.
 	ctx = auditrec.WithScope(ctx, e.audit, auditrec.CauseOfDefinition(cr))
 
@@ -2235,6 +2245,8 @@ func (e *external) Update(ctx context.Context, mg resource.Managed) error {
 	if !ok {
 		return fmt.Errorf(errNotCR)
 	}
+	// #843: Update decides no verdict; it removes the stamp only if it changed Ready.
+	defer e.beginUpdateDigest(cr)()
 	// core-provider#423: every write this reconcile makes is recorded with the definition as its cause.
 	ctx = auditrec.WithScope(ctx, e.audit, auditrec.CauseOfDefinition(cr))
 
@@ -2752,6 +2764,8 @@ func (e *external) Delete(ctx context.Context, mg resource.Managed) error {
 	if !ok {
 		return fmt.Errorf(errNotCR)
 	}
+	// #843: the runtime sets Deleting, a Ready without a verdict.
+	defer removeObservedAnnotationsDigest(cr)
 	// core-provider#423: every write this reconcile makes is recorded with the definition as its cause.
 	ctx = auditrec.WithScope(ctx, e.audit, auditrec.CauseOfDefinition(cr))
 	// Bound to ctx so each record carries the reconcile's trace_id/span_id (review of #434, L1).

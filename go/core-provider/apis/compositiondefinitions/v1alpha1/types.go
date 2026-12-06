@@ -751,6 +751,18 @@ type CompositionDefinitionStatus struct {
 	// +optional
 	ObservedGeneration int64 `json:"observedGeneration,omitempty"`
 
+	// ObservedAnnotationsDigest: the digest of the verdict-relevant annotations (plumbing's
+	// conditions.JudgedAnnotationsDigest: krateo.io/management-policy, krateo.io/deletion-policy,
+	// krateo.io/values-schema, core.krateo.io/abandon-remote-seed, ...) the Ready condition beside it was
+	// determined with (core-provider#843). An annotation edit bumps no metadata.generation, so
+	// observedGeneration cannot tell a Ready that predates the edit; a reader that finds this different from
+	// the digest of the live annotations knows Ready has not been re-judged yet. Written in the same status
+	// write as a Ready the definition's Observe decided; removed when a pass sets Ready without having
+	// decided it (an error, a create, a delete); left alone by a write that does not set Ready. ABSENT says
+	// nothing: no verdict has been stamped, or the writer is an older core-provider.
+	// +optional
+	ObservedAnnotationsDigest string `json:"observedAnnotationsDigest,omitempty"`
+
 	// Target: information about the cluster the controller is deployed to.
 	// +optional
 	Target *TargetStatus `json:"target,omitempty"`

@@ -403,6 +403,9 @@ spec:
               observedGeneration:
                 type: integer
                 description: The .metadata.generation this status was produced from. The cdc writes it on every successful reconcile (unstructured-runtime SetObservedGeneration), but a structural CRD schema PRUNES fields it does not declare — so while this was missing, the write was silently stripped by the apiserver on every reconcile and the field read as permanently absent. Anything using it as a health signal therefore saw a false stall forever.
+              observedAnnotationsDigest:
+                type: string
+                description: "The digest of the judged krateo.io annotations the Ready condition was determined with (core-provider#843). No default, absent is not the empty digest."
               previousManagedCount:
                 type: integer
                 description: How many children status.managed listed BEFORE the last render replaced it, so the Ready message can say the recorded set shrank (#230). A multi-component bump legitimately renders fewer resources mid-flight; the rollup then evaluates the smaller set, finds it healthy and reports Available, and 122 -> 108 -> 122 is otherwise indistinguishable from 122 -> 122. Persisted rather than compared in flight because Observe stamps the message on every reconcile and has no previous inventory of its own. MUST BE DECLARED HERE for the same reason as managedDigest (#293).
