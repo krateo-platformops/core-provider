@@ -199,7 +199,7 @@ type cluster642 struct {
 
 	mu     sync.Mutex
 	writes []string
-	// all is every write request but the definition's own and events (#855: "no external write").
+	// all is every PERSISTING write request (no dry runs) but the definition's own and events (#855: "no external write").
 	all []string
 	// fail, when set, answers a mapping request itself.
 	fail func(*http.Request) *http.Response
@@ -211,7 +211,8 @@ type rec642 struct {
 }
 
 func (t rec642) RoundTrip(r *http.Request) (*http.Response, error) {
-	if r.Method != http.MethodGet && !strings.Contains(r.URL.Path, "/compositiondefinitions") && !strings.Contains(r.URL.Path, "/events") {
+	// A dry run persists nothing, and Observe's own dry-run deploy makes plenty of them.
+	if r.Method != http.MethodGet && r.URL.Query().Get("dryRun") == "" && !strings.Contains(r.URL.Path, "/compositiondefinitions") && !strings.Contains(r.URL.Path, "/events") {
 		t.c.mu.Lock()
 		t.c.all = append(t.c.all, r.Method+" "+r.URL.Path)
 		t.c.mu.Unlock()

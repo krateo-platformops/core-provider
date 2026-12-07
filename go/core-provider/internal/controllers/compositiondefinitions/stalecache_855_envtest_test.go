@@ -3,7 +3,11 @@
 package compositiondefinitions
 
 import (
+	"context"
 	"testing"
+
+	appsv1 "k8s.io/api/apps/v1"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
 // provider-runtime#192 (Decision 2026-12-07), core-provider#855: Observe acts only on the object the
@@ -18,9 +22,12 @@ import (
 // (the CRD, the Deployment, the RBAC, the authn mapping), which happen before the runtime's own status
 // write conflicts.
 //
-// Each case starts from a never-reconciled definition, so a pass that is allowed to act writes
-// plenty. CONTROL in each: lifting the restriction makes the next pass write, so the silence was the
-// restriction's and the counter counts.
+// Each case starts from a SETTLED definition (a never-reconciled one would conflict on the runtime's own
+// first write, before Observe, and prove nothing about Observe) whose generated controller is then deleted,
+// so a pass that is allowed to act has work to do on the CACHED object too: it re-applies the Deployment, the
+// RBAC and the mapping. Without that work in the cached object, a stale pass that judged nothing new would
+// also write nothing, and the test could not tell Observe's check from an idle pass. CONTROL in each: lifting
+// the restriction makes the next pass write, so the silence was the restriction's and the counter counts.
 func TestEnvtest_855_StaleCacheMakesNoJudgment(t *testing.T) {
 	for _, tc := range []struct{ name, key, value string }{
 		{"paused", "krateo.io/paused", "true"},
@@ -32,12 +39,17 @@ func TestEnvtest_855_StaleCacheMakesNoJudgment(t *testing.T) {
 			c := start642(t)
 			c.installAuthnCRD(t, true)
 			b := newBench642(t, c, c)
+			b.settle(5)
 			cached := b.cd()
 			lag := b.lagging()
 			b.annotate(map[string]string{tc.key: tc.value})
 			live := b.cd()
 			if cached.ResourceVersion == live.ResourceVersion || cached.GetAnnotations()[tc.key] != "" {
 				t.Fatalf("premise: the cache must be an older read without the annotation: r%s vs r%s", cached.ResourceVersion, live.ResourceVersion)
+			}
+			c.deleteMapping(t, self642Name)
+			if err := c.cl.DeleteAllOf(context.Background(), &appsv1.Deployment{}, client.InNamespace(self642NS)); err != nil {
+				t.Fatal(err)
 			}
 			c.takeAll()
 
