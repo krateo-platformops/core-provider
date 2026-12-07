@@ -18,6 +18,7 @@ import (
 
 	compositiondefinitionsv1alpha1 "github.com/krateo-platformops/core-provider/apis/compositiondefinitions/v1alpha1"
 	"github.com/krateo-platformops/core-provider/internal/cdreason"
+	"github.com/krateo-platformops/core-provider/internal/tools/clusterkube"
 	"github.com/krateo-platformops/core-provider/internal/tools/deploy"
 	"github.com/krateo-platformops/core-provider/internal/tools/objects/templates"
 )
@@ -174,8 +175,9 @@ type digestVerdict struct {
 
 // digestVerdicts judges the controllers of the definition's versions that render a pinned chart: the
 // current version's (always read, so a hold left behind by a pin that was removed is found and released)
-// and every older served version recorded with a digest. Only a Deployment is read for an unpinned
-// definition; a Lease is read only for a pinned one.
+// and every older served version recorded with a digest, current pin set or not. A Lease is read iff some
+// version the definition serves carries a digest (spec.chart.digest or a versionInfo[].chart.digest); a
+// definition with none anywhere reads only Deployments.
 //
 // A read that fails is an error, never "absent": the caller returns it and the runtime reports
 // Ready=Unknown/NotObserved with the error on Synced, the same as an unreadable controller Deployment.
@@ -186,11 +188,11 @@ func (e *external) digestVerdicts(ctx context.Context, cr *compositiondefinition
 		pinned  bool
 	}
 	targets := []target{{gvr.Version, pinsChartDigest(cr)}}
-	if pinsChartDigest(cr) {
-		for _, vi := range cr.Status.Managed.VersionInfo {
-			if vi.Version != gvr.Version && vi.Chart != nil && vi.Chart.Digest != "" && !slices.ContainsFunc(targets, func(t target) bool { return t.version == vi.Version }) {
-				targets = append(targets, target{vi.Version, true}) // an older version's controller that renders a pinned chart
-			}
+	// Every older served version recorded with a digest is judged whether or not the current pin is still set:
+	// removing the current pin does not unpin the older versions, whose controllers still render them.
+	for _, vi := range cr.Status.Managed.VersionInfo {
+		if vi.Version != gvr.Version && vi.Chart != nil && vi.Chart.Digest != "" && !slices.ContainsFunc(targets, func(t target) bool { return t.version == vi.Version }) {
+			targets = append(targets, target{vi.Version, true}) // an older version's controller that renders a pinned chart
 		}
 	}
 
@@ -293,12 +295,14 @@ func (e *external) judgeLease(ctx context.Context, version string, depKey types.
 // chartDigestGate is the condition the verdicts put on Ready, or nil when they say nothing. overrides is
 // true when the condition replaces ANY controller verdict (a held controller has 0 replicas, which the
 // replica logic alone would call ScaledToZeroUndeclared); otherwise it replaces only Available.
-// write says an Update has a stop or a release to perform.
+// write says an Update has a stop or a release to perform. active, when set, is the ControllerActive the
+// stopped or releasing controller reads (stoppedActive): the replica logic alone would say "not opted into
+// scale-to-zero" (or "idle, wakes on the first"), a second and false cause beside the one on Ready.
 func (e *external) chartDigestGate(ctx context.Context, cr *compositiondefinitionsv1alpha1.CompositionDefinition,
-	gvr schema.GroupVersionResource, placement compositiondefinitionsv1alpha1.ControllerStatus) (cond *rtv1.Condition, overrides, write bool, err error) {
+	gvr schema.GroupVersionResource, placement compositiondefinitionsv1alpha1.ControllerStatus) (cond *rtv1.Condition, overrides, write bool, active *rtv1.Condition, err error) {
 	vs, err := e.digestVerdicts(ctx, cr, gvr, placement)
 	if err != nil {
-		return nil, false, false, err
+		return nil, false, false, nil, err
 	}
 	var converging, stale *digestVerdict
 	for i := range vs {
@@ -306,7 +310,11 @@ func (e *external) chartDigestGate(ctx context.Context, cr *compositiondefinitio
 		switch v.state {
 		case digestRefused, digestHeld:
 			c := cdreason.ChartDigestNotEnforceable.WithMessage(v.message)
-			return &c, true, anyNeedsWrite(vs), nil
+			if v.state == digestHeld {
+				a := stoppedActive(false)
+				return &c, true, anyNeedsWrite(vs), &a, nil
+			}
+			return &c, true, anyNeedsWrite(vs), nil, nil
 		case digestStale:
 			if stale == nil {
 				stale = v
@@ -321,12 +329,26 @@ func (e *external) chartDigestGate(ctx context.Context, cr *compositiondefinitio
 	switch {
 	case stale != nil:
 		c := cdreason.Creating.WithMessage("the controller of version " + stale.version + " was held at 0 replicas because its image could not enforce spec.chart.digest; releasing it")
-		return &c, true, write, nil
+		a := stoppedActive(true)
+		return &c, true, write, &a, nil
 	case converging != nil:
 		c := cdreason.Creating.WithMessage(converging.message)
-		return &c, false, write, nil
+		return &c, false, write, nil, nil
 	}
-	return nil, false, write, nil
+	return nil, false, write, nil, nil
+}
+
+// stoppedActive is ControllerActive for a controller core-provider holds at 0 replicas (or is releasing from
+// that hold). Held: ControllerActive=False/ChartDigestNotEnforceable, the reason word Ready carries, so a
+// consumer joins the two conditions on it (a held controller that opted into scale-to-zero reads the same:
+// the replica logic would say "idle"). Releasing keeps False/Unavailable, for the one pass in which the
+// hold is gone and the replicas are not yet declared (the next pass reads True/Running). The message
+// points at Ready for the one cause.
+func stoppedActive(releasing bool) rtv1.Condition {
+	if releasing {
+		return cdreason.ControllerUnavailable.WithMessage("the controller is at 0 replicas and is being released by core-provider after it was held for spec.chart.digest; it restarts on the chart's replicas (the one cause is on Ready)")
+	}
+	return cdreason.ControllerChartDigestNotEnforceable.WithMessage("the controller is stopped by core-provider (0 replicas) because its image cannot enforce spec.chart.digest; the one cause is on Ready: ChartDigestNotEnforceable")
 }
 
 func anyNeedsWrite(vs []digestVerdict) bool {
@@ -421,11 +443,14 @@ func announcementGraceOver(dep *appsv1.Deployment, now time.Time) bool {
 func (e *external) applyControllerVerdict(ctx context.Context, cr *compositiondefinitionsv1alpha1.CompositionDefinition,
 	gvr schema.GroupVersionResource, placement compositiondefinitionsv1alpha1.ControllerStatus) (write bool, err error) {
 	ready, active, ok, readErr := e.controllerConditions(ctx, cr, placement, gvr)
-	var refusal *rtv1.Condition
+	var refusal, stopped *rtv1.Condition
 	var overrides bool
 	if readErr == nil {
-		if refusal, overrides, write, err = e.chartDigestGate(ctx, cr, gvr, placement); err != nil {
+		if refusal, overrides, write, stopped, err = e.chartDigestGate(ctx, cr, gvr, placement); err != nil {
 			return false, err
+		}
+		if stopped != nil && ok {
+			active = *stopped
 		}
 	}
 	fallback := cdreason.Available.Condition()
@@ -436,7 +461,11 @@ func (e *external) applyControllerVerdict(ctx context.Context, cr *compositionde
 	if overrides && refusal != nil {
 		asReady = func(rtv1.Condition) rtv1.Condition { return *refusal }
 	}
-	return write, applyControllerConditions(cr, ready, active, ok, readErr, asReady, fallback)
+	if err := applyControllerConditions(cr, ready, active, ok, readErr, asReady, fallback); err != nil {
+		return false, err
+	}
+	notePoolIgnored(cr)
+	return write, nil
 }
 
 var coordinationLeases = schema.GroupVersionResource{Group: "coordination.k8s.io", Version: "v1", Resource: "leases"}
@@ -460,4 +489,74 @@ func (e *external) wakeReplicas(gvr schema.GroupVersionResource) (int32, error) 
 		return e.chartReplicas(gvr)
 	}
 	return deploy.ChartControllerReplicas(CDCtemplateDeploymentPath, gvr)
+}
+
+// FOLLOWERS (Diego, 2026-12-07: refuse, do not stop). A follower (controllerowner.go) shares the controller
+// its older owner runs, and that controller renders EACH composition from the definition the composition names,
+// so a follower's pin is enforced by a controller whose stop is decided on the OWNER's pin. Hence:
+//
+//	follower not pinned                          unaffected: its Ready is the shared controller's, as before
+//	follower pinned, owner not pinned            Ready=False/ChartDigestNotEnforceable, naming the owner and "no digest"
+//	follower pinned, owner pinned, digests differ  the same, naming the owner's digest
+//	follower pinned, owner pinned, digests equal   the OWNER's verdict, reported on the follower (same reason, cause, hold)
+//
+// The shared controller is never stopped on a follower's account: only the owner's own Update holds it, and only
+// for the owner's pin. When the owner is deleted and the follower becomes the owner, it is judged as an owner.
+func (e *external) followerDigestGate(ctx context.Context, cr, owner *compositiondefinitionsv1alpha1.CompositionDefinition,
+	gvr schema.GroupVersionResource, placement compositiondefinitionsv1alpha1.ControllerStatus) (cond *rtv1.Condition, overrides bool, active *rtv1.Condition, err error) {
+	if !pinsChartDigest(cr) {
+		return nil, false, nil, nil
+	}
+	if cr.Spec.Chart.Digest != ownerDigest(owner) {
+		// the shared controller keeps running for its owner: ControllerActive is the controller's, unchanged
+		c := cdreason.ChartDigestNotEnforceable.WithMessage(followerDigestMessage(cr, owner))
+		return &c, true, nil, nil
+	}
+	cond, overrides, _, active, err = e.chartDigestGate(ctx, owner, gvr, placement)
+	return cond, overrides, active, err
+}
+
+func ownerDigest(owner *compositiondefinitionsv1alpha1.CompositionDefinition) string {
+	if owner.Spec.Chart == nil {
+		return ""
+	}
+	return owner.Spec.Chart.Digest
+}
+
+func followerDigestMessage(cr, owner *compositiondefinitionsv1alpha1.CompositionDefinition) string {
+	enforces := "no digest"
+	if d := ownerDigest(owner); d != "" {
+		enforces = "digest " + d
+	}
+	return fmt.Sprintf("spec.chart.digest %s cannot be enforced: this definition shares its composition controller with %s/%s, which pins %s, "+
+		"and the shared controller is stopped only for its owner's pin, never on a follower's account. Make the two digests equal, or remove this one",
+		cr.Spec.Chart.Digest, owner.Namespace, owner.Name, enforces)
+}
+
+// poolIgnoredNote is what a pinned definition's Ready says when it names a pool: the pin takes it out of the pool
+// (poolOf), and this says so on its status instead of leaving the setting silently unused. "" when there is
+// nothing to say.
+func poolIgnoredNote(cr *compositiondefinitionsv1alpha1.CompositionDefinition) string {
+	if !pinsChartDigest(cr) || cr.Spec.Controller == nil || cr.Spec.Controller.Pool == nil || clusterkube.IsRemote(cr.Spec.Deploy) {
+		return ""
+	}
+	return fmt.Sprintf("spec.controller.pool %q is ignored while spec.chart.digest is set: this definition runs a dedicated controller, not the pool's", *cr.Spec.Controller.Pool)
+}
+
+// notePoolIgnored appends poolIgnoredNote to Ready's message, once.
+func notePoolIgnored(cr *compositiondefinitionsv1alpha1.CompositionDefinition) {
+	note := poolIgnoredNote(cr)
+	if note == "" {
+		return
+	}
+	c := cr.GetCondition(rtv1.TypeReady)
+	if c.Type == "" || strings.Contains(c.Message, note) {
+		return
+	}
+	if c.Message == "" {
+		c.Message = note
+	} else {
+		c.Message += "; " + note
+	}
+	cr.SetConditions(c)
 }

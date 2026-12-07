@@ -2268,9 +2268,16 @@ func (e *external) Update(ctx context.Context, mg resource.Managed) error {
 
 	// #846: stop a controller that cannot enforce the pin, and release one that no longer needs holding,
 	// before anything below that can fail on the chart.
+	// A follower never stops the controller it shares: only its owner's Update does, for the owner's pin.
 	if heldGVR, ok := statusGVR(cr); ok {
-		if err := e.reconcileDigestHold(ctx, cr, heldGVR, controllerPlacement(cr, heldGVR)); err != nil {
-			return fmt.Errorf("stopping a controller that cannot enforce spec.chart.digest: %w", err)
+		holdOwner, err := e.controllerOwner(ctx, cr, cr.Status.CurrentGVK())
+		if err != nil {
+			return err
+		}
+		if holdOwner == nil {
+			if err := e.reconcileDigestHold(ctx, cr, heldGVR, controllerPlacement(cr, heldGVR)); err != nil {
+				return fmt.Errorf("stopping a controller that cannot enforce spec.chart.digest: %w", err)
+			}
 		}
 	}
 

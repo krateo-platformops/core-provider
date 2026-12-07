@@ -152,7 +152,7 @@
         "outside",
         "spec"
       ],
-      "why": "the controller image is rolled to one that announces chart-digest (outside the definition: the cdc image, a held-back tag, a target's pull access), or the definition drops spec.chart.digest (spec); the writer recommends the first and cannot tell which the owner prefers"
+      "why": "the controller image is rolled to one that announces chart-digest (outside the definition: the cdc image, a held-back tag, a target's pull access), or the definition drops spec.chart.digest, or a follower's digest is aligned with its owner's (spec); the writer recommends the first and cannot tell which the owner prefers. The owner being deleted so that the follower becomes the owner is outside"
     },
     "Ready/ChartUnreadable": {
       "routes": [

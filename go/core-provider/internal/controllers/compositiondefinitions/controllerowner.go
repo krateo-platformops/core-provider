@@ -740,9 +740,7 @@ func (e *external) observeFollower(ctx context.Context, cr *compositiondefinitio
 	// The OWNER decides where the shared controller runs, in a pool or not (#580).
 	placement := controllerPlacement(owner, gvr)
 	cr.Status.Controller = &placement
-	ready, active, ok, readErr := e.controllerConditions(ctx, cr, placement, gvr)
-	asFollower := func(c rtv1.Condition) rtv1.Condition { return followerReady(c, owner, gvr) }
-	if err := applyControllerConditions(cr, ready, active, ok, readErr, asFollower, followerCondition(owner, gvr)); err != nil {
+	if err := e.applyFollowerConditions(ctx, cr, owner, gvr, placement); err != nil {
 		return reconciler.ExternalObservation{}, err
 	}
 	e.recordObservedGeneration(cr) // #644: status is on this spec's version (CurrentGVK == gvk above)
@@ -835,4 +833,36 @@ func ownLegacyPlacement(cr, other *compositiondefinitionsv1alpha1.CompositionDef
 		return ""
 	}
 	return legacy
+}
+
+// applyFollowerConditions writes a follower's Ready and ControllerActive: the shared controller's, through
+// followerReady (which keeps the follower marker #387 reads), then the #846 gate for a follower that pins its
+// chart (followerDigestGate). An unreadable Deployment is returned: it cannot vouch for Available.
+func (e *external) applyFollowerConditions(ctx context.Context, cr, owner *compositiondefinitionsv1alpha1.CompositionDefinition,
+	gvr schema.GroupVersionResource, placement compositiondefinitionsv1alpha1.ControllerStatus) error {
+	ready, active, ok, readErr := e.controllerConditions(ctx, cr, placement, gvr)
+	asFollower := func(c rtv1.Condition) rtv1.Condition { return followerReady(c, owner, gvr) }
+	fallback := followerCondition(owner, gvr)
+	if readErr == nil {
+		// #846: a follower that pins its chart is refused unless the shared controller is enforced for the same
+		// pin (followerDigestGate); the shared controller is not stopped for it.
+		refusal, overrides, stopped, gerr := e.followerDigestGate(ctx, cr, owner, gvr, placement)
+		if gerr != nil {
+			return gerr
+		}
+		if stopped != nil && ok {
+			active = *stopped
+		}
+		if refusal != nil {
+			fallback = followerReady(*refusal, owner, gvr)
+			plain := replaceAvailable(refusal)
+			asFollower = func(c rtv1.Condition) rtv1.Condition {
+				if overrides {
+					return followerReady(*refusal, owner, gvr)
+				}
+				return followerReady(plain(c), owner, gvr)
+			}
+		}
+	}
+	return applyControllerConditions(cr, ready, active, ok, readErr, asFollower, fallback)
 }
