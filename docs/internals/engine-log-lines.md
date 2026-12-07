@@ -81,13 +81,15 @@ other provider-runtime error is not marked `ReadyAssessed`, so a failed-verdict 
 reconciler** writes itself, from its own code and not from anything core-provider's client returned, and that
 returns an error the predicate does not name, still gets **no** `definition refused` line. The writer is the `writer`
 field of [cd-ready-reasons.json](../cd-ready-reasons.json); the failed-verdict reasons whose writer is not
-`core-provider` are, as of this page's last review, one, written at two sites (the line numbers are
-provider-runtime v1.25.0's, re-derived from that tag's source, which is the version core-provider pins).
+`core-provider` are, as of this page's last review, three: `CreateWithheldByPolicy`, written at two sites (the line numbers are
+provider-runtime v1.25.0's, re-derived from that tag's source), and `ManagementPolicyInvalid` and `DeletionPolicyInvalid`, written at one (v1.34.0's, the version core-provider pins since #855).
 
 | reason | provider-runtime site | returns | `Reconciler error` line | `definition refused` line |
 |--------|-----------------------|---------|-------------------------|---------------------------|
 | `CreateWithheldByPolicy` | `pkg/reconciler/reconciler.go:1379`: the resource is absent under an observe-only `krateo.io/management-policy`; sets `CreateWithheldByPolicy` and `ReconcileError`, and returns the error wrapping `ErrCreateWithheldByPolicy` | an error | **yes** | **yes**, by `IsCreateWithheldByPolicy` and the Ready reason (`TestRefusalLineOnlyForAFailedClassReadyAssessedError`) |
 | `CreateWithheldByPolicy` | `pkg/reconciler/reconciler.go:1666`: the resource is absent and the policy withholds create otherwise (not observe-only); sets `CreateWithheldByPolicy` and `ReconcileSuccess` | nil, requeued after the poll interval | no | no |
+| `ManagementPolicyInvalid` | `pkg/reconciler/reconciler.go:1148-1151` (`writeStatus`, provider-runtime v1.34.0; since v1.31.0, for a kind that implements `AnnotationsDigestObserver`, which a CompositionDefinition does since core-provider#855): `krateo.io/management-policy` does not parse; sets Ready=False beside the Synced report, on every path that reports it | whatever the pass returns: nil on a `ReconcileSuccess` pass, the pass's own error on a `ReconcileError` pass | only when the pass itself errors | only on a pass whose Observe also returned a `ReadyAssessed` error (the hook then reads the runtime's Ready, this reason, as failed); otherwise no |
+| `DeletionPolicyInvalid` | the same site: `krateo.io/deletion-policy` is neither `delete` nor `orphan`; Ready=False on every pass while it is set, over `Deleting` on a deleting object | as above | only when the pass itself errors | as for `ManagementPolicyInvalid` |
 
 So a consumer that excludes `Reconciler error` lines by `reconcileID` as above now excludes the observe-only
 `CreateWithheldByPolicy` error too: its refusal line carries that `reconcileID`, with `reason`

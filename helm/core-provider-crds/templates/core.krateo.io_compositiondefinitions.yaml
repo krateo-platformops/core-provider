@@ -1151,9 +1151,12 @@ spec:
                   (core-provider#644; written by provider-runtime since #855, which Observe tells through
                   ExternalObservation.GenerationNotObserved: never while the definition is being deleted, never for a
                   pass built for another target, never where Observe keeps an earlier Ready). Lower than metadata.generation, Ready is about an EARLIER spec: the definition
-                  has not been reconciled since the spec changed, the pass failed before it could determine Ready, it
-                  is paused or its update is withheld by policy, or an update is in progress and Ready is kept from
-                  before it. Equal to it with Ready=True, the spec is applied: status.apiVersion is the version its
+                  has not been reconciled since the spec changed, the pass failed before it could determine Ready, its
+                  update is withheld by policy, or an update is in progress and Ready is kept from before it. A PAUSED
+                  definition (krateo.io/paused) whose spec changed after Ready was decided is not behind: the pause is
+                  that spec's verdict, Ready is Unknown/ReconcilePaused and observedGeneration equals the generation
+                  (provider-runtime v1.31.0, the rule decided for compositions in #836); paused with no spec change
+                  pending keeps Ready and the field as they were. Equal to it with Ready=True, the spec is applied: status.apiVersion is the version its
                   chart yields. ABSENT says nothing: the writer does not report it (an older core-provider), or no
                   pass has determined Ready yet. It does not advance once the definition is being deleted.
                 format: int64

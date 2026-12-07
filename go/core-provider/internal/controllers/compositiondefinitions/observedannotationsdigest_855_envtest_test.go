@@ -12,6 +12,7 @@ import (
 	"github.com/krateo-platformops/plumbing/conditions"
 	rtv1 "github.com/krateo-platformops/provider-runtime/apis/common/v1"
 	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
@@ -205,4 +206,44 @@ func TestEnvtest_855_UpdatePendingWithNoEarlierReadyRecordsNoGeneration(t *testi
 	}
 	d.rest(6)
 	d.wantJudged("applied", "True/Available")
+}
+
+// The world TestEnvtest_644_LaggingCache builds, with every resourceVersion named. The stalled cache
+// object is a deep copy of a REAL old read (resourceVersion r1, generation 1), as in production. It does
+// not make the status write conflict, because Observe's live re-read (D3, compositiondefinitions.go
+// `fresh.DeepCopyInto(cr)`) replaces the object the runtime holds, resourceVersion included, with the
+// live one (r3, generation 3): the runtime's Status().Update then carries r3 and succeeds, while the
+// generation it records is the one it read at the START of the pass (1). So a mismatch (conditions
+// computed from generation 3, observedGeneration 1) IS persisted in a real cluster: behind, never ahead.
+// A characterization, not a requirement: it changes when the runtime can take the generation Observe
+// judged (ExternalObservation.ObservedGeneration).
+func TestEnvtest_855_LaggingCacheStatusWriteCarriesTheLiveResourceVersion(t *testing.T) {
+	e := start644(t)
+	d := e.settled(t, "lagrv855")
+	stale := d.cd()
+	d.bump("2.0.0", `{"type":"object"}`)
+	live := d.cd()
+	if stale.ResourceVersion == live.ResourceVersion || stale.Generation == live.Generation {
+		t.Fatalf("premise: the cache object must be an older read: r%s g%d vs live r%s g%d",
+			stale.ResourceVersion, stale.Generation, live.ResourceVersion, live.Generation)
+	}
+	e.kube.lag(stale)
+	_, err := d.pass()
+	e.kube.lag(nil)
+	after := d.cd()
+	t.Logf("cache r%s g%d, live before r%s g%d, stored after r%s g%d observedGeneration %d, pass error: %v",
+		stale.ResourceVersion, stale.Generation, live.ResourceVersion, live.Generation, after.ResourceVersion, after.Generation, after.Status.ObservedGeneration, err)
+	if apierrors.IsConflict(err) {
+		t.Fatalf("the status write conflicted: the lagging cache object's resourceVersion reached the write (%v)", err)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	if after.Status.ObservedGeneration != stale.Generation {
+		t.Errorf("stored observedGeneration = %d, want %d (the generation read at the start of the pass), beside generation %d",
+			after.Status.ObservedGeneration, stale.Generation, after.Generation)
+	}
+	if got := after.Status.ApiVersion; !strings.HasSuffix(got, "/v2-0-0") {
+		t.Errorf("status.apiVersion = %s: the pass must have applied the live spec", got)
+	}
 }
