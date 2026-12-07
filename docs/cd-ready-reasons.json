@@ -576,7 +576,7 @@
         "detail": "until the controller runs an image that announces chart-digest, or spec.chart.digest is removed"
       },
       "sinceVersion": "unreleased",
-      "action": "Roll the composition controller to an image that supports pinning a chart to one build (a held back image, or a target that cannot pull the new one, is the usual cause), or remove the pin from the blueprint.",
+      "action": "The composition controller is stopped, so no composition of this blueprint is changed, until it runs an image that supports pinning a chart to one build: roll such an image (a held back image, or a target that cannot pull the new one, is the usual cause), or remove the pin from the blueprint.",
       "actors": [
         "admin",
         "maintainers"
@@ -585,13 +585,13 @@
       "cases": [
         {
           "writer": "core-provider",
-          "meaning": "Observe: the definition pins its chart by digest (spec.chart.digest), the controller Deployment has rolled out on its current template, and the controller has not announced, on its ownership Lease, that this image fetches a pinned chart by digest: the Lease carries no announcement (an image that predates the pin, or one that is not core-provider's), or it names an image other than the Deployment's current one, or it lacks the chart-digest capability. Such a controller would render the chart by version and ignore the pin, so the definition is not Ready. Not written while the Deployment is rolling out or for a short grace after it completes, nor on a scaled-to-zero controller, which keeps its state. The message names the version, the cause (absent, another image, lacks the capability) and the controller build and image seen",
+          "meaning": "Observe: the definition pins its chart by digest (spec.chart.digest), the controller Deployment has rolled out on its current template and stayed past a short grace, and the controller has not announced, on its ownership Lease, that this image fetches a pinned chart by digest: the Lease carries no announcement (an image that predates the pin, or one that is not core-provider's), or it names an image other than the Deployment's current one, or it lacks the chart-digest capability. Such a controller would render the chart by version and ignore the pin, so it is STOPPED: Update holds that version's controller at 0 replicas (a hold recorded on the Deployment for that image) and keeps it there until the Deployment's template carries an image that announces the capability, or the pin is removed; the definition reads this reason while it is held at 0 replicas. Not written, and nothing is stopped, while the Deployment is rolling out or for the grace after it completes (that reads Creating), nor on a controller scaled to zero by scale-to-zero, which keeps its state. A pinned definition runs a dedicated controller, never a pool's. The message names the version, the cause (absent, another image, lacks the capability), the controller build and image seen, and that the controller is stopped",
           "clearance": {
             "kind": "indefinite",
             "detail": "until the controller runs an image that announces chart-digest, or spec.chart.digest is removed"
           },
           "sinceVersion": "unreleased",
-          "action": "Roll the composition controller to an image that supports pinning a chart to one build (a held back image, or a target that cannot pull the new one, is the usual cause), or remove the pin from the blueprint.",
+          "action": "The composition controller is stopped, so no composition of this blueprint is changed, until it runs an image that supports pinning a chart to one build: roll such an image (a held back image, or a target that cannot pull the new one, is the usual cause), or remove the pin from the blueprint.",
           "actors": [
             "admin",
             "maintainers"

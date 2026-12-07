@@ -43,6 +43,8 @@ type gateRig struct {
 	extra  []*appsv1.Deployment
 	leases []*unstructured.Unstructured
 	now    time.Time
+	// write is what the last run said an Update has to do (stop or release).
+	write bool
 	// leaseErr, when set, is what every Lease read returns.
 	leaseErr error
 }
@@ -106,7 +108,7 @@ func (r *gateRig) run() (ready, msg string, err error, leaseGets int) {
 	placement := compositiondefinitionsv1alpha1.ControllerStatus{
 		Mode: compositiondefinitionsv1alpha1.ControllerModeDedicated, Namespace: r.dep.Namespace, Deployment: r.dep.Name,
 	}
-	err = e.applyControllerVerdict(context.Background(), r.cd, gateGVR, placement)
+	r.write, err = e.applyControllerVerdict(context.Background(), r.cd, gateGVR, placement)
 	c := r.cd.GetCondition("Ready")
 	return string(c.Status) + "/" + string(c.Reason), c.Message, err, leaseGets
 }

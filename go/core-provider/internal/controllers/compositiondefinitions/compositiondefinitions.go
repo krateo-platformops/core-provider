@@ -491,6 +491,9 @@ func (c *connector) Connect(ctx context.Context, mg resource.Managed) (reconcile
 type external struct {
 	// clock is the time source for the chart-fetch grace (#773); nil is time.Now.
 	clock func() time.Time
+	// chartReplicas is the replica count a released controller is restored to (the chart's
+	// cdc.replicaCount); nil reads it from the shipped Deployment template (wakeReplicas).
+	chartReplicas func(schema.GroupVersionResource) (int32, error)
 	// planner: see connector.planner.
 	planner *apiRefPlanner
 	// audit records this reconcile's writes (core-provider#423); nil records nothing.
@@ -1482,6 +1485,7 @@ func (e *external) Observe(ctx context.Context, mg resource.Managed) (obs reconc
 		AuthnURL:                       AuthnURL,
 		ControllerAuthnURL:             controllerAuthnURL(e.remote, e.targetAuthnURL, AuthnURL, AuthnNamespace),
 		KeepLiveReplicas:               scaleToZeroOptedIn(cr),
+		KeepDigestHold:                 pinsChartDigest(cr),
 		CredentialGrantNeededElsewhere: e.credentialGrantNeededElsewhere(cr, chartGVK),
 		CredentialGrantCleanupDeferred: e.credentialGrantCleanupDeferred(cr),
 		DefinitionName:                 cr.Name,
@@ -1674,14 +1678,17 @@ func (e *external) Observe(ctx context.Context, mg resource.Managed) (obs reconc
 	// pass could not establish. A remote definition keeps plain Available.
 	placement := controllerPlacement(cr, gvr)
 	cr.Status.Controller = &placement // #580: recorded where the deployment is observed up to date
-	if err := e.applyControllerVerdict(ctx, cr, gvr, placement); err != nil {
+	stopPending, err := e.applyControllerVerdict(ctx, cr, gvr, placement)
+	if err != nil {
 		return reconciler.ExternalObservation{}, err
 	}
 	e.recordObservedGeneration(cr) // #644: status names this spec's version and Ready is its controller's
 
+	// #846: a controller that cannot enforce the pin is stopped, or one held for an image it no longer runs
+	// is released, by Update: Observe only reads. Ready already says why.
 	return reconciler.ExternalObservation{
 		ResourceExists:   true,
-		ResourceUpToDate: true,
+		ResourceUpToDate: !stopPending,
 	}, nil
 }
 
@@ -1976,6 +1983,7 @@ func (e *external) Create(ctx context.Context, mg resource.Managed) error {
 		AuthnURL:                       AuthnURL,
 		ControllerAuthnURL:             controllerAuthnURL(e.remote, e.targetAuthnURL, AuthnURL, AuthnNamespace),
 		KeepLiveReplicas:               scaleToZeroOptedIn(cr),
+		KeepDigestHold:                 pinsChartDigest(cr),
 		CredentialGrantNeededElsewhere: e.credentialGrantNeededElsewhere(cr, gvk),
 		CredentialGrantCleanupDeferred: e.credentialGrantCleanupDeferred(cr),
 		DefinitionName:                 cr.Name,
@@ -2257,6 +2265,14 @@ func (e *external) Update(ctx context.Context, mg resource.Managed) error {
 	ctx = contexttools.CtxWithLogger(ctx, log)
 
 	log.Info("Updating CompositionDefinition")
+
+	// #846: stop a controller that cannot enforce the pin, and release one that no longer needs holding,
+	// before anything below that can fail on the chart.
+	if heldGVR, ok := statusGVR(cr); ok {
+		if err := e.reconcileDigestHold(ctx, cr, heldGVR, controllerPlacement(cr, heldGVR)); err != nil {
+			return fmt.Errorf("stopping a controller that cannot enforce spec.chart.digest: %w", err)
+		}
+	}
 
 	pkg, dir, err := chart.ChartInfoFromSpec(ctx, e.mgmtDynamic, cr.Spec.Chart, cr.Namespace)
 	if err != nil {
@@ -2571,6 +2587,7 @@ func (e *external) deployController(ctx context.Context, cr *compositiondefiniti
 		AuthnURL:                       AuthnURL,
 		ControllerAuthnURL:             controllerAuthnURL(e.remote, e.targetAuthnURL, AuthnURL, AuthnNamespace),
 		KeepLiveReplicas:               scaleToZeroOptedIn(cr),
+		KeepDigestHold:                 pinsChartDigest(cr),
 		CredentialGrantNeededElsewhere: e.credentialGrantNeededElsewhere(cr, gvk),
 		CredentialGrantCleanupDeferred: e.credentialGrantCleanupDeferred(cr),
 		DefinitionName:                 cr.Name,

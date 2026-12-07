@@ -9,10 +9,12 @@ import (
 
 	rtv1 "github.com/krateo-platformops/provider-runtime/apis/common/v1"
 	appsv1 "k8s.io/api/apps/v1"
+	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	compositiondefinitionsv1alpha1 "github.com/krateo-platformops/core-provider/apis/compositiondefinitions/v1alpha1"
 	"github.com/krateo-platformops/core-provider/internal/cdreason"
@@ -34,20 +36,42 @@ import (
 // compares is the announced image with the image of the controller Deployment's CURRENT template, so an
 // announcement left behind by an earlier image is recognised as not being this one's.
 //
-// The states, for a definition with spec.chart.digest set, per served version's controller:
+// THE STOP (Diego, 2026-12-07: fail closed). A cdc that does not announce the capability would go on
+// installing by version, so a Ready condition alone is not enough: core-provider holds that version's
+// controller at 0 replicas, and holds it there until the Deployment's template carries an image that
+// announces chart-digest. Observe only reads; Update writes (reconcileDigestHold, before anything that can
+// fail on the chart), through the Deployment client of the cluster the controller runs on, so a remote
+// target's Deployment is held on the spoke. The hold is recorded on the Deployment itself
+// (deploy.DigestHoldAnnotation = the image it was decided for), so it survives a restart of core-provider
+// and a re-apply (deploy.keepDigestHold keeps replicas 0 for that image).
+//
+// NO DEADLOCK, NO FLAP. The judgement is made only on a Deployment that is rolled out for its CURRENT
+// template and past a grace after that (the later of Progressing and Available last changing), so a capable
+// image always gets to start, take the Lease and announce before anything is judged. A held Deployment is
+// released when its template changes (the apply that rolls a new image renders the chart's replicas and drops
+// the annotation) or when the pin is removed. Each image is judged once: held for image X means only X; the
+// next image restarts at "rolling out". Nothing in the hold depends on time, so a held controller stays held
+// across restarts and idle time, and a pass that finds the hold in place writes nothing.
+//
+// The states, for a definition with spec.chart.digest set, per served version's controller (replicas in
+// brackets):
 //
 //	no Deployment                                   Creating (unchanged: the existing path)
-//	rolling out                                     Creating (unchanged)
+//	rolling out                                     Creating (unchanged) [chart]
 //	rollout failed / lost availability              ControllerRolloutFailed / Unavailable (unchanged)
-//	scaled to zero (opted in)                       Ready=True/ScaledToZero, KEPT: the gate is not applied
-//	rolled out, announcement for this image, with   Available (unchanged)
+//	scaled to zero by scale-to-zero (no hold)       Ready=True/ScaledToZero, KEPT: not judged [0]
+//	rolled out, announcement for this image, with   Available [chart]
 //	  the capability
-//	rolled out, no announcement / another image /   Creating until the grace after the rollout ends
-//	  lacks the capability, within the grace        (the cdc announces within seconds of taking the Lease)
-//	  ... past the grace                            ChartDigestNotEnforceable (failed)
+//	rolled out, not announced, inside the grace     Creating until the grace ends [chart]
+//	rolled out, not announced / another image /     ChartDigestNotEnforceable, then Update holds it [chart -> 0]
+//	  lacks the capability, past the grace
+//	held for this image                             ChartDigestNotEnforceable "stopped" [0]
+//	held, the template carries another image,       Creating "releasing", Update restores the chart's
+//	  or the pin was removed, or it announced         replicas, then the rollout reads as any other [0 -> chart]
 //	Lease or Deployment read fails                  an error: Ready=Unknown/NotObserved, never "absent"
 //
-// A definition WITHOUT spec.chart.digest never reads a Lease.
+// A pool never serves a pinned definition (poolOf): the stop would stop the others. A definition WITHOUT
+// spec.chart.digest never reads a Lease.
 const (
 	// announcementImageKey etc. are the keys internal/announce writes.
 	announcementImageKey        = "core.krateo.io/cdc-image"
@@ -68,13 +92,6 @@ const (
 	causeAnotherImage = "another image"
 	causeNoCapability = "lacks the chart-digest capability"
 )
-
-// announcementState is the verdict of one served version's controller.
-type announcementState struct {
-	version string
-	cause   string // "": the controller announced the capability for its current image
-	message string
-}
 
 // announcedBy reads what the Lease carries.
 type announced struct {
@@ -123,36 +140,72 @@ func announcementMessage(version, leaseKey, depKey, depImage string, found bool,
 		version, depKey, depImage, cause, leaseKey, seen, capabilityChartDigest)
 }
 
-// chartDigestGate is run when the definition would otherwise read Available. It returns the condition
-// that replaces it, or nil: the controllers of every served version that renders a pinned chart have
-// announced the capability, or nothing about them is judged here (see the states above).
+// pinsChartDigest: the definition pins its chart by digest.
+func pinsChartDigest(cr *compositiondefinitionsv1alpha1.CompositionDefinition) bool {
+	return cr.Spec.Chart != nil && cr.Spec.Chart.Digest != ""
+}
+
+// digestState is what one served version's controller needs, judged from its Deployment and its Lease.
+type digestState int
+
+const (
+	// digestConverging: rolled out, not announced yet, inside the grace. Creating; nothing is written.
+	digestConverging digestState = iota + 1
+	// digestRefused: running, past the grace, and the announcement is absent / for another image / without the
+	// capability. The controller is stopped (Update holds it at zero).
+	digestRefused
+	// digestHeld: stopped for this image (0 replicas and the hold annotation for the template's image).
+	digestHeld
+	// digestStale: at zero with a hold that no longer applies: the template carries another image, the pin is
+	// gone, or the image announced after all. The controller is released (scaled back to the chart's replicas).
+	digestStale
+)
+
+// digestVerdict is the verdict of one served version's controller.
+type digestVerdict struct {
+	version string
+	gvr     schema.GroupVersionResource
+	depKey  types.NamespacedName
+	image   string
+	state   digestState
+	cause   string
+	message string
+}
+
+// digestVerdicts judges the controllers of the definition's versions that render a pinned chart: the
+// current version's (always read, so a hold left behind by a pin that was removed is found and released)
+// and every older served version recorded with a digest. Only a Deployment is read for an unpinned
+// definition; a Lease is read only for a pinned one.
 //
 // A read that fails is an error, never "absent": the caller returns it and the runtime reports
 // Ready=Unknown/NotObserved with the error on Synced, the same as an unreadable controller Deployment.
-func (e *external) chartDigestGate(ctx context.Context, cr *compositiondefinitionsv1alpha1.CompositionDefinition,
-	gvr schema.GroupVersionResource, placement compositiondefinitionsv1alpha1.ControllerStatus) (*rtv1.Condition, error) {
-	if cr.Spec.Chart == nil || cr.Spec.Chart.Digest == "" {
-		return nil, nil // no pin, no Lease read
+func (e *external) digestVerdicts(ctx context.Context, cr *compositiondefinitionsv1alpha1.CompositionDefinition,
+	gvr schema.GroupVersionResource, placement compositiondefinitionsv1alpha1.ControllerStatus) ([]digestVerdict, error) {
+	type target struct {
+		version string
+		pinned  bool
 	}
-	versions := []string{gvr.Version}
-	for _, vi := range cr.Status.Managed.VersionInfo {
-		if vi.Version != gvr.Version && vi.Chart != nil && vi.Chart.Digest != "" && !slices.Contains(versions, vi.Version) {
-			versions = append(versions, vi.Version) // an older version's controller that renders a pinned chart
+	targets := []target{{gvr.Version, pinsChartDigest(cr)}}
+	if pinsChartDigest(cr) {
+		for _, vi := range cr.Status.Managed.VersionInfo {
+			if vi.Version != gvr.Version && vi.Chart != nil && vi.Chart.Digest != "" && !slices.ContainsFunc(targets, func(t target) bool { return t.version == vi.Version }) {
+				targets = append(targets, target{vi.Version, true}) // an older version's controller that renders a pinned chart
+			}
 		}
 	}
 
-	var converging *announcementState
-	for _, v := range versions {
+	var out []digestVerdict
+	for _, t := range targets {
 		vgvr := gvr
-		vgvr.Version = v
+		vgvr.Version = t.version
 		depKey := types.NamespacedName{Namespace: placement.Namespace, Name: placement.Deployment}
-		if v != gvr.Version {
+		if t.version != gvr.Version {
 			depKey = deploy.ControllerDeploymentKey(placement.Namespace, vgvr)
 		}
 		var dep appsv1.Deployment
 		if err := e.kube.Get(ctx, depKey, &dep); err != nil {
-			if apierrors.IsNotFound(err) && v != gvr.Version {
-				continue // an older version's controller already retired: nothing renders its chart
+			if apierrors.IsNotFound(err) {
+				continue
 			}
 			return nil, fmt.Errorf("reading the controller Deployment %s to check its chart-digest announcement: %w", depKey, err)
 		}
@@ -160,86 +213,230 @@ func (e *external) chartDigestGate(ctx context.Context, cr *compositiondefinitio
 		if dep.Spec.Replicas != nil {
 			replicas = *dep.Spec.Replicas
 		}
-		if replicas == 0 {
-			continue // scaled to zero: no controller runs, and its state is kept
-		}
-		if state, _ := controllerRollout(&dep, replicas); state != rolloutDone {
-			continue // the rollout's own reasons speak
-		}
 		depImage := ""
 		if cs := dep.Spec.Template.Spec.Containers; len(cs) > 0 {
 			depImage = cs[0].Image
 		}
+		held := dep.GetAnnotations()[deploy.DigestHoldAnnotation]
+		v := digestVerdict{version: t.version, gvr: vgvr, depKey: depKey, image: depImage}
 
-		leaseKey := types.NamespacedName{Namespace: dep.Namespace, Name: templates.ControllerLeaseName(vgvr.Group, vgvr.Version, vgvr.Resource)}
-		var got announced
-		found := true
-		l, err := e.dynamic.Resource(coordinationLeases).Namespace(leaseKey.Namespace).Get(ctx, leaseKey.Name, metav1.GetOptions{})
-		switch {
-		case apierrors.IsNotFound(err):
-			found = false
-		case err != nil:
-			// A 403 included: the credential that reads the target cannot see the Lease, which says nothing
-			// about the controller. Never absent.
-			return nil, fmt.Errorf("reading the ownership Lease %s to check the controller's chart-digest announcement: %w", leaseKey, err)
-		default:
-			got = announcementOf(l)
+		if replicas == 0 {
+			switch {
+			case held == "":
+				continue // scaled to zero by its owner (scale-to-zero): its state is kept, no controller runs
+			case !t.pinned || held != depImage:
+				v.state = digestStale
+				out = append(out, v)
+				continue
+			}
+			// Held for this image: read the Lease only to say why, and release if it announced after all.
+			cause, msg, err := e.judgeLease(ctx, t.version, depKey, dep.Namespace, depImage, vgvr, "the controller is stopped (0 replicas) until the Deployment runs an image that announces it")
+			if err != nil {
+				return nil, err
+			}
+			if cause == "" {
+				v.state = digestStale
+			} else {
+				v.state, v.cause, v.message = digestHeld, cause, msg
+			}
+			out = append(out, v)
+			continue
 		}
-
-		cause := judgeAnnouncement(found, got, depImage)
+		if !t.pinned {
+			continue
+		}
+		if state, _ := controllerRollout(&dep, replicas); state != rolloutDone {
+			continue // the rollout's own reasons speak
+		}
+		cause, msg, err := e.judgeLease(ctx, t.version, depKey, dep.Namespace, depImage, vgvr, "the controller is being stopped (held at 0 replicas)")
+		if err != nil {
+			return nil, err
+		}
 		if cause == "" {
 			continue
 		}
-		msg := announcementMessage(v, leaseKey.String(), depKey.String(), depImage, found, got, cause)
-		if !announcementGraceOver(&dep, e.now()) {
-			if converging == nil {
-				converging = &announcementState{version: v, cause: cause, message: msg}
-			}
-			continue
+		v.cause = cause
+		if announcementGraceOver(&dep, e.now()) {
+			v.state, v.message = digestRefused, msg
+		} else {
+			v.state = digestConverging
+			v.message = "the controller of version " + t.version + " has rolled out; waiting for it to announce that it enforces spec.chart.digest (" + cause + "): " + msg
 		}
-		c := cdreason.ChartDigestNotEnforceable.WithMessage(msg)
-		return &c, nil
+		out = append(out, v)
 	}
-	if converging != nil {
-		c := cdreason.Creating.WithMessage("the controller of version " + converging.version + " has rolled out; waiting for it to announce that it enforces spec.chart.digest (" + converging.cause + "): " + converging.message)
-		return &c, nil
-	}
-	return nil, nil
+	return out, nil
 }
 
-// announcementGraceOver: the Deployment's rollout completed longer than announcementGrace ago. Its own
-// Progressing condition says when it last changed (LastUpdateTime moves when the rollout completes); a
-// Deployment that says nothing is past its grace, so the refusal is never held back by a missing time.
-func announcementGraceOver(dep *appsv1.Deployment, now time.Time) bool {
-	for _, c := range dep.Status.Conditions {
-		if c.Type == appsv1.DeploymentProgressing && !c.LastUpdateTime.IsZero() {
-			return now.Sub(c.LastUpdateTime.Time) >= announcementGrace
+// judgeLease reads the ownership Lease of a version's controller and judges its announcement against the
+// image the Deployment runs. A failed read, a 403 included, is an error: it says nothing about the controller.
+func (e *external) judgeLease(ctx context.Context, version string, depKey types.NamespacedName, namespace, depImage string,
+	vgvr schema.GroupVersionResource, stop string) (cause, message string, err error) {
+	leaseKey := types.NamespacedName{Namespace: namespace, Name: templates.ControllerLeaseName(vgvr.Group, vgvr.Version, vgvr.Resource)}
+	var got announced
+	found := true
+	l, gerr := e.dynamic.Resource(coordinationLeases).Namespace(leaseKey.Namespace).Get(ctx, leaseKey.Name, metav1.GetOptions{})
+	switch {
+	case apierrors.IsNotFound(gerr):
+		found = false
+	case gerr != nil:
+		return "", "", fmt.Errorf("reading the ownership Lease %s to check the controller's chart-digest announcement: %w", leaseKey, gerr)
+	default:
+		got = announcementOf(l)
+	}
+	cause = judgeAnnouncement(found, got, depImage)
+	if cause == "" {
+		return "", "", nil
+	}
+	return cause, announcementMessage(version, leaseKey.String(), depKey.String(), depImage, found, got, cause) + "; " + stop, nil
+}
+
+// chartDigestGate is the condition the verdicts put on Ready, or nil when they say nothing. overrides is
+// true when the condition replaces ANY controller verdict (a held controller has 0 replicas, which the
+// replica logic alone would call ScaledToZeroUndeclared); otherwise it replaces only Available.
+// write says an Update has a stop or a release to perform.
+func (e *external) chartDigestGate(ctx context.Context, cr *compositiondefinitionsv1alpha1.CompositionDefinition,
+	gvr schema.GroupVersionResource, placement compositiondefinitionsv1alpha1.ControllerStatus) (cond *rtv1.Condition, overrides, write bool, err error) {
+	vs, err := e.digestVerdicts(ctx, cr, gvr, placement)
+	if err != nil {
+		return nil, false, false, err
+	}
+	var converging, stale *digestVerdict
+	for i := range vs {
+		v := &vs[i]
+		switch v.state {
+		case digestRefused, digestHeld:
+			c := cdreason.ChartDigestNotEnforceable.WithMessage(v.message)
+			return &c, true, anyNeedsWrite(vs), nil
+		case digestStale:
+			if stale == nil {
+				stale = v
+			}
+		case digestConverging:
+			if converging == nil {
+				converging = v
+			}
 		}
 	}
-	return true
+	write = anyNeedsWrite(vs)
+	switch {
+	case stale != nil:
+		c := cdreason.Creating.WithMessage("the controller of version " + stale.version + " was held at 0 replicas because its image could not enforce spec.chart.digest; releasing it")
+		return &c, true, write, nil
+	case converging != nil:
+		c := cdreason.Creating.WithMessage(converging.message)
+		return &c, false, write, nil
+	}
+	return nil, false, write, nil
+}
+
+func anyNeedsWrite(vs []digestVerdict) bool {
+	for _, v := range vs {
+		if v.state == digestRefused || v.state == digestStale {
+			return true
+		}
+	}
+	return false
+}
+
+// reconcileDigestHold is Update's stop and release (Observe only reads): every controller judged refused is
+// held at 0 replicas with the hold annotation naming its image, and every stale hold is released to the
+// chart's replicas. It runs BEFORE anything in Update that could fail on the chart, so a pin that cannot be
+// fetched never keeps a controller that cannot enforce it running. The write names the image it judged and is
+// skipped when the Deployment's template moved on meanwhile: the new image gets its own judgement.
+func (e *external) reconcileDigestHold(ctx context.Context, cr *compositiondefinitionsv1alpha1.CompositionDefinition,
+	gvr schema.GroupVersionResource, placement compositiondefinitionsv1alpha1.ControllerStatus) error {
+	vs, err := e.digestVerdicts(ctx, cr, gvr, placement)
+	if err != nil {
+		return err
+	}
+	for _, v := range vs {
+		switch v.state {
+		case digestRefused:
+			if err := e.setDigestHold(ctx, v, true); err != nil {
+				return err
+			}
+		case digestStale:
+			if err := e.setDigestHold(ctx, v, false); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func (e *external) setDigestHold(ctx context.Context, v digestVerdict, hold bool) error {
+	var dep appsv1.Deployment
+	if err := e.kube.Get(ctx, v.depKey, &dep); err != nil {
+		return client.IgnoreNotFound(err)
+	}
+	image := ""
+	if cs := dep.Spec.Template.Spec.Containers; len(cs) > 0 {
+		image = cs[0].Image
+	}
+	if image != v.image {
+		return nil
+	}
+	if hold {
+		zero := int32(0)
+		dep.Spec.Replicas = &zero
+		if dep.Annotations == nil {
+			dep.Annotations = map[string]string{}
+		}
+		dep.Annotations[deploy.DigestHoldAnnotation] = image
+		return e.kube.Update(ctx, &dep)
+	}
+	n, err := e.wakeReplicas(v.gvr)
+	if err != nil {
+		return err
+	}
+	dep.Spec.Replicas = &n
+	delete(dep.Annotations, deploy.DigestHoldAnnotation)
+	return e.kube.Update(ctx, &dep)
+}
+
+// announcementGraceOver: the controller has been up longer than announcementGrace. The Deployment's own
+// Progressing condition says when a rollout last changed (LastUpdateTime moves when it completes) and its
+// Available condition when it last became available (which a controller woken from zero also moves), so the
+// grace runs from the later of the two. A Deployment that says neither is past its grace, so the stop is
+// never held back by a missing time.
+func announcementGraceOver(dep *appsv1.Deployment, now time.Time) bool {
+	var since time.Time
+	for _, c := range dep.Status.Conditions {
+		switch {
+		case c.Type == appsv1.DeploymentProgressing && !c.LastUpdateTime.IsZero() && c.LastUpdateTime.Time.After(since):
+			since = c.LastUpdateTime.Time
+		case c.Type == appsv1.DeploymentAvailable && c.Status == corev1.ConditionTrue && !c.LastTransitionTime.IsZero() && c.LastTransitionTime.Time.After(since):
+			since = c.LastTransitionTime.Time
+		}
+	}
+	return since.IsZero() || now.Sub(since) >= announcementGrace
 }
 
 // applyControllerVerdict sets Ready and ControllerActive from the controller Deployment (the verdict
-// Observe has always written), then, for a definition that pins its chart by digest, replaces an
-// Available verdict with the gate's refusal (#846). Only Available is replaced: the rollout's reasons
-// (Creating, ControllerRolloutFailed, Unavailable) and the scale-to-zero ones are unchanged. A failed
-// read of the Deployment or of the Lease is returned, so the runtime reports NotObserved, and is never
-// read as "no announcement".
+// Observe has always written), then applies the chart-digest gate (#846): a stopped or being-stopped
+// controller replaces whatever the replicas said, and a rolled-out one that has not announced replaces
+// Available only. A failed read of the Deployment or of the Lease is returned, so the runtime reports
+// NotObserved, and is never read as "no announcement". write is true when Update has a stop or a release
+// to perform, which Observe reports as drift.
 func (e *external) applyControllerVerdict(ctx context.Context, cr *compositiondefinitionsv1alpha1.CompositionDefinition,
-	gvr schema.GroupVersionResource, placement compositiondefinitionsv1alpha1.ControllerStatus) error {
+	gvr schema.GroupVersionResource, placement compositiondefinitionsv1alpha1.ControllerStatus) (write bool, err error) {
 	ready, active, ok, readErr := e.controllerConditions(ctx, cr, placement, gvr)
 	var refusal *rtv1.Condition
-	if readErr == nil && (!ok || ready.Reason == cdreason.Available.Condition().Reason) {
-		var err error
-		if refusal, err = e.chartDigestGate(ctx, cr, gvr, placement); err != nil {
-			return err
+	var overrides bool
+	if readErr == nil {
+		if refusal, overrides, write, err = e.chartDigestGate(ctx, cr, gvr, placement); err != nil {
+			return false, err
 		}
 	}
 	fallback := cdreason.Available.Condition()
 	if refusal != nil {
 		fallback = *refusal
 	}
-	return applyControllerConditions(cr, ready, active, ok, readErr, replaceAvailable(refusal), fallback)
+	asReady := replaceAvailable(refusal)
+	if overrides && refusal != nil {
+		asReady = func(rtv1.Condition) rtv1.Condition { return *refusal }
+	}
+	return write, applyControllerConditions(cr, ready, active, ok, readErr, asReady, fallback)
 }
 
 var coordinationLeases = schema.GroupVersionResource{Group: "coordination.k8s.io", Version: "v1", Resource: "leases"}
@@ -254,4 +451,13 @@ func replaceAvailable(refusal *rtv1.Condition) func(rtv1.Condition) rtv1.Conditi
 		}
 		return c
 	}
+}
+
+// wakeReplicas is the replica count a released controller is restored to: the injected chartReplicas, or the
+// chart cdc.replicaCount as the shipped Deployment template renders it (the source scale-to-zero wakes to).
+func (e *external) wakeReplicas(gvr schema.GroupVersionResource) (int32, error) {
+	if e.chartReplicas != nil {
+		return e.chartReplicas(gvr)
+	}
+	return deploy.ChartControllerReplicas(CDCtemplateDeploymentPath, gvr)
 }
