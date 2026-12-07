@@ -543,8 +543,12 @@ type external struct {
 	leaseTimings deploy.OwnershipLeaseTimings
 
 	// connectedTarget is the KubernetesTarget these clients were built for, "" for the management
-	// cluster. See recordObservedGeneration.
+	// cluster. See markSpecJudged.
 	connectedTarget string
+
+	// specJudged is set by markSpecJudged: this pass reached a place that decides Ready from the current
+	// spec. The external is built per pass (Connect), so it starts false. See generationNotObserved.
+	specJudged bool
 
 	// writtenBy is this binary's stamp (#669, Options.WrittenBy).
 	writtenBy compositiondefinitionsv1alpha1.WrittenBy
@@ -1019,6 +1023,9 @@ func (e *external) Observe(ctx context.Context, mg resource.Managed) (obs reconc
 		),
 	)
 	defer span.End()
+	// #855: the one place Observe says whether its verdict describes the spec; provider-runtime records
+	// status.observedGeneration from it (on an error wrapped in ReadyAssessed too, v1.34.0).
+	defer func() { obs.GenerationNotObserved = e.generationNotObserved(cr) }()
 	// Bound to ctx so each record carries the reconcile's trace_id/span_id (review of #434, L1).
 	log := logging.WithContext(e.log, ctx).WithValues("operation", "observe")
 	ctx = contexttools.CtxWithLogger(ctx, log)
@@ -1150,7 +1157,7 @@ func (e *external) Observe(ctx context.Context, mg resource.Managed) (obs reconc
 		// cannot be read keeps the unreadable-chart path. Not on a definition being deleted: its
 		// teardown must not depend on its chart.
 		if !deleted && errors.Is(err, fs.ErrNotExist) {
-			e.recordObservedGeneration(cr) // #644: ValuesSchemaMissing is about this spec's chart
+			e.markSpecJudged() // #644: ValuesSchemaMissing is about this spec's chart
 			return valuesSchemaMissing(cr, cr.Spec.Chart, invalidOptIn, err)
 		}
 		return e.observeWithoutChart(ctx, cr, fmt.Errorf("getting spec schema: %w", err), log)
@@ -1161,7 +1168,7 @@ func (e *external) Observe(ctx context.Context, mg resource.Managed) (obs reconc
 	// for ever. Not on a definition being deleted: its teardown must not depend on its chart.
 	if !deleted {
 		if obs, err, stop := schemaContradiction(cr, specSchemaBytes, chartGVK); stop {
-			e.recordObservedGeneration(cr) // #644: SchemaDefaultContradiction is about this spec's chart
+			e.markSpecJudged() // #644: SchemaDefaultContradiction is about this spec's chart
 			return obs, err
 		}
 	}
@@ -1221,7 +1228,7 @@ func (e *external) Observe(ctx context.Context, mg resource.Managed) (obs reconc
 		// this is converging, and Unavailable on a definition means failed (cdreason, Diego 2026-11-16).
 		cr.SetConditions(cdreason.Creating.
 			WithMessage(fmt.Sprintf("crd for '%s' does not exists yet", gvr.String())))
-		e.recordObservedGeneration(cr) // #644: persisted only when no Create follows (it re-reads the status)
+		e.markSpecJudged() // #644: persisted only when no Create follows (it re-reads the status)
 		return reconciler.ExternalObservation{
 			ResourceExists:   false,
 			ResourceUpToDate: false,
@@ -1248,7 +1255,7 @@ func (e *external) Observe(ctx context.Context, mg resource.Managed) (obs reconc
 		}
 		servedVersionAddReady(cr, plan, gvr)
 		if plan.tooLarge != nil {
-			e.recordObservedGeneration(cr) // #644: a refused add is about this version; a pending one keeps Ready
+			e.markSpecJudged() // #644: a refused add is about this version; a pending one keeps Ready
 		}
 		return reconciler.ExternalObservation{
 			ResourceExists:   true,
@@ -1643,7 +1650,7 @@ func (e *external) Observe(ctx context.Context, mg resource.Managed) (obs reconc
 		log.Debug("CRD accepted but not yet Established", "gvr", gvr.String())
 		cr.SetConditions(cdreason.Creating.
 			WithMessage(fmt.Sprintf("crd for '%s' is accepted but not yet Established", gvr.String())))
-		e.recordObservedGeneration(cr) // #644
+		e.markSpecJudged() // #644
 		// Still up-to-date: there is nothing to DO about this, and returning false would dispatch an
 		// Update that cannot help and would run again on every resync until the apiserver catches up.
 		return reconciler.ExternalObservation{
@@ -1663,7 +1670,7 @@ func (e *external) Observe(ctx context.Context, mg resource.Managed) (obs reconc
 	if err := applyControllerConditions(cr, ready, active, ok, readErr, func(c rtv1.Condition) rtv1.Condition { return c }, cdreason.Available.Condition()); err != nil {
 		return reconciler.ExternalObservation{}, err
 	}
-	e.recordObservedGeneration(cr) // #644: status names this spec's version and Ready is its controller's
+	e.markSpecJudged() // #644: status names this spec's version and Ready is its controller's
 
 	return reconciler.ExternalObservation{
 		ResourceExists:   true,
@@ -2018,7 +2025,7 @@ func (e *external) seedRemoteTargetIfNeeded(ctx context.Context, cr *composition
 			"chart %q is cluster-local to the management cluster and unreachable from the remote target; "+
 				"publish it to a spoke-reachable registry (public OCI/HTTPS)", pkgURL))
 		cr.SetConditions(cond)
-		e.recordObservedGeneration(cr) // #644: the refusal is about this spec's chart
+		e.markSpecJudged() // #644: the refusal is about this spec's chart
 		// Assessed (#649): a plain error from Observe made the runtime replace this Ready with NotObserved,
 		// so the reason was never served. The mark means nothing to Create and Update.
 		return reconciler.ReadyAssessed(fmt.Errorf("remote chart %q is cluster-local and unreachable from the target", pkgURL))
@@ -2699,14 +2706,14 @@ func (e *external) observeWithoutChart(ctx context.Context, cr *compositiondefin
 		// chart that becomes readable takes the normal create path.
 		log.Info("Chart unreadable and the definition never reconciled; refusing before Create, which would read Creating for ever",
 			"error", cause.Error())
-		e.recordObservedGeneration(cr) // #644: Unavailable is about this spec's chart
+		e.markSpecJudged() // #644: Unavailable is about this spec's chart
 		return reconciler.ExternalObservation{}, reconciler.ReadyAssessed(fmt.Errorf("chart could not be read: %w", cause))
 	}
 	if !ok {
 		// Never reconciled: no recorded GVK, therefore no generated CRD. "Does not exist" is true.
 		log.Info("Chart unreadable and no GVK on status; reporting the external resource absent so an unresolved create can recover",
 			"error", cause.Error())
-		e.recordObservedGeneration(cr) // #644: persisted only when no Create follows (it re-reads the status)
+		e.markSpecJudged() // #644: persisted only when no Create follows (it re-reads the status)
 		return reconciler.ExternalObservation{ResourceExists: false, ResourceUpToDate: false}, nil
 	}
 
@@ -2735,7 +2742,7 @@ func (e *external) observeWithoutChart(ctx context.Context, cr *compositiondefin
 		// The chart is unreadable whatever the CRD read says, so Ready stays Unavailable (#649). Not on a
 		// definition being deleted: an Observe error there reads Deleting, which the runtime writes.
 		if !meta.WasDeleted(cr) {
-			e.recordObservedGeneration(cr)
+			e.markSpecJudged()
 			err = reconciler.ReadyAssessed(err)
 		}
 		return reconciler.ExternalObservation{}, err
@@ -2743,7 +2750,7 @@ func (e *external) observeWithoutChart(ctx context.Context, cr *compositiondefin
 	exists := crd != nil
 	log.Info("Chart unreadable; answered from the GVK on status rather than returning an error",
 		"gvr", gvr.String(), "resourceExists", exists, "error", cause.Error())
-	e.recordObservedGeneration(cr) // #644: Unavailable is about this spec's chart
+	e.markSpecJudged() // #644: Unavailable is about this spec's chart
 	return reconciler.ExternalObservation{ResourceExists: exists, ResourceUpToDate: false}, nil
 }
 

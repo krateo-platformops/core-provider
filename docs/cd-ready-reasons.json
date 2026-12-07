@@ -755,6 +755,135 @@
       ]
     },
     {
+      "condition": "Ready",
+      "reason": "ReconcilePaused",
+      "status": "Unknown",
+      "verdict": "healthy",
+      "writers": [
+        "provider-runtime"
+      ],
+      "clearance": {
+        "kind": "steady",
+        "detail": "until krateo.io/paused is removed; the next pass then judges the new spec"
+      },
+      "sinceVersion": "unreleased",
+      "action": "An admin resumes the blueprint by removing its pause: its latest edit is not applied while it is paused.",
+      "actors": [
+        "admin"
+      ],
+      "annotation": {
+        "name": "krateo.io/paused",
+        "op": "remove"
+      },
+      "detailFields": [],
+      "cases": [
+        {
+          "writer": "provider-runtime",
+          "meaning": "krateo.io/paused is set and the spec changed after the Ready it kept was decided (metadata.generation is above status.observedGeneration): that Ready describes an EARLIER spec, so the pause says so; with no spec change pending Ready is left as it was",
+          "clearance": {
+            "kind": "steady",
+            "detail": "until krateo.io/paused is removed; the next pass then judges the new spec"
+          },
+          "sinceVersion": "unreleased",
+          "action": "An admin resumes the blueprint by removing its pause: its latest edit is not applied while it is paused.",
+          "actors": [
+            "admin"
+          ],
+          "annotation": {
+            "name": "krateo.io/paused",
+            "op": "remove"
+          },
+          "detailFields": []
+        }
+      ]
+    },
+    {
+      "condition": "Ready",
+      "reason": "ManagementPolicyInvalid",
+      "status": "False",
+      "verdict": "failed",
+      "writers": [
+        "provider-runtime"
+      ],
+      "clearance": {
+        "kind": "indefinite",
+        "detail": "until a human fixes krateo.io/management-policy"
+      },
+      "sinceVersion": "unreleased",
+      "action": "An admin fixes its management policy: the message names the value that can't be read.",
+      "actors": [
+        "admin"
+      ],
+      "annotation": {
+        "name": "krateo.io/management-policy",
+        "op": "edit"
+      },
+      "detailFields": [],
+      "cases": [
+        {
+          "writer": "provider-runtime",
+          "meaning": "krateo.io/management-policy does not parse: the reconciler acts on nothing (observe only), and Ready says so with the reason Synced carries; the message names the value",
+          "clearance": {
+            "kind": "indefinite",
+            "detail": "until a human fixes krateo.io/management-policy"
+          },
+          "sinceVersion": "unreleased",
+          "action": "An admin fixes its management policy: the message names the value that can't be read.",
+          "actors": [
+            "admin"
+          ],
+          "annotation": {
+            "name": "krateo.io/management-policy",
+            "op": "edit"
+          },
+          "detailFields": []
+        }
+      ]
+    },
+    {
+      "condition": "Ready",
+      "reason": "DeletionPolicyInvalid",
+      "status": "False",
+      "verdict": "failed",
+      "writers": [
+        "provider-runtime"
+      ],
+      "clearance": {
+        "kind": "indefinite",
+        "detail": "until a human fixes krateo.io/deletion-policy"
+      },
+      "sinceVersion": "unreleased",
+      "action": "An admin sets its deletion policy to delete or orphan.",
+      "actors": [
+        "admin"
+      ],
+      "annotation": {
+        "name": "krateo.io/deletion-policy",
+        "op": "edit"
+      },
+      "detailFields": [],
+      "cases": [
+        {
+          "writer": "provider-runtime",
+          "meaning": "krateo.io/deletion-policy is neither delete nor orphan, so the external resource would be KEPT on delete; Ready fails on every pass while it is set, a live healthy definition included, and over Deleting on one being deleted (decided 2026-12-06: the only cheap moment to fix it is before the delete)",
+          "clearance": {
+            "kind": "indefinite",
+            "detail": "until a human fixes krateo.io/deletion-policy"
+          },
+          "sinceVersion": "unreleased",
+          "action": "An admin sets its deletion policy to delete or orphan.",
+          "actors": [
+            "admin"
+          ],
+          "annotation": {
+            "name": "krateo.io/deletion-policy",
+            "op": "edit"
+          },
+          "detailFields": []
+        }
+      ]
+    },
+    {
       "condition": "Synced",
       "reason": "ReconcileSuccess",
       "status": "True",
