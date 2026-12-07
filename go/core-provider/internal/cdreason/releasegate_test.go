@@ -60,6 +60,11 @@ func TestReasonTablesAreReleaseReady(t *testing.T) {
 			unreleased = append(unreleased, "reclassified "+k)
 		}
 	}
+	for k, r := range rows {
+		if rr := r.Rerouted(); rr != nil && rr.In == Unreleased {
+			unreleased = append(unreleased, "rerouted "+k)
+		}
+	}
 	for _, d := range Deprecated() {
 		if d.RemovedIn == Unreleased {
 			unreleased = append(unreleased, "deprecated "+reasonKey(string(d.Condition), string(d.Status), string(d.Reason), string(d.Writer)))
@@ -121,6 +126,9 @@ func TestReasonTablesAreReleaseReady(t *testing.T) {
 		}
 	}
 	writeReleasedClasses(t, classes, classOrder, classAdded)
+	// The routes: a rerouted row's new route replaces its recorded one, and every newly released reason's
+	// route is appended (testdata/released-clearsby.txt, releasedclearsby_test.go).
+	recordReleasedRoutes(t, rows, func(string) bool { return true }, func(in string) bool { return in == Unreleased })
 	t.Logf("rewrote %d literals in %s to %s and appended %d reasons to %s; now run `UPDATE_READY_REASONS=1 go test ./internal/cdreason/ -run TestCDReadyReasonTableIsCurrent` and commit", rewrote, registrySource, tag, len(added), releasedReasons)
 }
 

@@ -34,6 +34,9 @@ package conditionreason
 
 import (
 	"errors"
+	"sort"
+	"strings"
+
 	compositioncondition "github.com/krateo-platformops/composition-dynamic-controller/internal/condition"
 	cdcmeta "github.com/krateo-platformops/composition-dynamic-controller/pkg/meta"
 	plumbingconditions "github.com/krateo-platformops/plumbing/conditions"
@@ -151,6 +154,11 @@ type Doc struct {
 	// Undetermined is set exactly when ClearsBy is ClearsByUndetermined: the candidate routes and why the
 	// writer cannot tell which applies.
 	Undetermined *Undetermined
+	// Rerouted is set on a row whose route (Route: its ClearsBy, and for an undetermined one its candidate
+	// routes) changed after a release carried it. A released row's route changes only with it: consumers
+	// derive alerts from the route, so a change must be visible in the diff and named in the tag message
+	// (testdata/released-clearsby.txt, releasedclearsby_test.go).
+	Rerouted *Rerouted
 }
 
 // ClearsBy is the route by which a not-True Ready reason is cleared (plumbing's registry schema v1):
@@ -217,6 +225,40 @@ func (r Reason) Reclassified() *Reclassified {
 		return &cp
 	}
 	return nil
+}
+
+// Rerouted records that a released row's route changed: In is the release that ships the new route
+// (or Unreleased), From the route the last release recorded (see Route).
+type Rerouted struct {
+	In   string
+	From string
+}
+
+// Rerouted is how the row's route changed after a release carried it, or nil.
+func (r Reason) Rerouted() *Rerouted {
+	if c := r.docOf().Rerouted; c != nil {
+		cp := *c
+		return &cp
+	}
+	return nil
+}
+
+// Route is the row's clearsBy as testdata/released-clearsby.txt records it: the ClearsBy, with an
+// undetermined row's candidate routes (sorted) after a colon, joined by +, or "none" when it has none.
+func (r Reason) Route() string {
+	d := r.docOf()
+	switch {
+	case d.ClearsBy == "":
+		return "none"
+	case d.ClearsBy != ClearsByUndetermined || d.Undetermined == nil:
+		return string(d.ClearsBy)
+	}
+	routes := make([]string, 0, len(d.Undetermined.Routes))
+	for _, c := range d.Undetermined.Routes {
+		routes = append(routes, string(c))
+	}
+	sort.Strings(routes)
+	return string(d.ClearsBy) + ":" + strings.Join(routes, "+")
 }
 
 // Since is the first release carrying the reason, or Unreleased.

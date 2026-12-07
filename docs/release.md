@@ -52,7 +52,14 @@ see the history note in `helm/core-provider/values.yaml`).
    second regenerates the JSON, and for the composition table also records the class of every
    newly released reason, and the new class of a reclassified one, in
    `internal/conditionreason/testdata/released-classes.txt` (a released reason's class changes
-   only with `Reclassified{In, From}` on its Doc). When nothing is unreleased
+   only with `Reclassified{In, From}` on its Doc). The first command of each registry also
+   records the route (`clearsBy`, and an undetermined row's candidate routes) of every newly
+   released reason, and the new route of a rerouted one, in `testdata/released-clearsby.txt`
+   (`internal/conditionreason/` and `internal/cdreason/`): a released reason's route changes
+   only with `Rerouted{In, From}` on its Doc, `TestReleasedRoutesAreUnchanged` fails
+   without it, and `Rerouted{In: Unreleased}` is rewritten to the tag like `Since`. A row
+   rerouted by the release must be named in the tag message (consumers derive alerts from
+   the route). When nothing is unreleased
    both are no-ops and there is nothing to commit. `release-tag.yaml`'s
    `release-ready-reasons` job runs the same test with `RELEASE_TAG` set to the pushed tag
    and without `UPDATE_READY_REASONS`, and `build` needs it: a tag whose tables still say

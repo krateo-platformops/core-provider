@@ -1,0 +1,80 @@
+# The route (clearsBy) of every released reason, one per line: condition/status/reason/writer, a tab, and
+# the route the reason had in its last release: its clearsBy, an undetermined row's candidate routes after
+# a colon (sorted, joined by +), or "none" on a row that has no clearsBy. Read by TestReleasedRoutesAreUnchanged.
+# A released row whose route in Table differs from the one recorded here fails the test unless the row's
+# Doc names the change: Rerouted{In: <release or Unreleased>, From: <the recorded route>}. That makes a
+# reroute visible in the diff of the change that does it, and deliberate. The release that ships it
+# rewrites the route here (TestReasonTablesAreReleaseReady with UPDATE_READY_REASONS=1, docs/release.md)
+# and appends the routes of the newly released reasons.
+ApiRefRBACComplete/False/ExtrasTooLarge/core-provider	none
+ApiRefRBACComplete/False/InvalidApiRef/core-provider	none
+ApiRefRBACComplete/False/RESTActionForbidden/core-provider	none
+ApiRefRBACComplete/False/RESTActionNotFound/core-provider	none
+ApiRefRBACComplete/False/SnowplowError/core-provider	none
+ApiRefRBACComplete/False/SnowplowNotConfigured/core-provider	none
+ApiRefRBACComplete/False/SnowplowUnavailable/core-provider	none
+ApiRefRBACComplete/False/StageUnresolvable/core-provider	none
+ApiRefRBACComplete/False/Unauthorized/core-provider	none
+ApiRefRBACComplete/True/ClusterWideRows/core-provider	none
+ApiRefRBACComplete/True/ReadSetResolved/core-provider	none
+ApiRefRBACComplete/Unknown/RolesNotDetermined/core-provider	none
+AuthnDelegation/False/DelegationUnsupported/core-provider	none
+AuthnDelegation/True/Rendered/core-provider	none
+AuthnMappingApplied/False/AuthnNotInstalled/core-provider	none
+AuthnMappingApplied/False/MappingMissing/core-provider	none
+AuthnMappingApplied/True/Applied/core-provider	none
+AuthnMappingApplied/Unknown/NotObserved/core-provider	none
+ChartImagesRecorded/False/TooManyImages/core-provider	none
+ChartImagesRecorded/True/Recorded/core-provider	none
+ChartImagesRecorded/Unknown/NotRendered/core-provider	none
+ControllerActive/False/ScaledToZero/core-provider	none
+ControllerActive/False/Unavailable/core-provider	none
+ControllerActive/True/Running/core-provider	none
+ControllerActive/Unknown/NotObserved/core-provider	none
+MigratedValuesValid/False/ValuesRefusedByNewVersion/core-provider	none
+MigratedValuesValid/True/AllValid/core-provider	none
+MigratedValuesValid/Unknown/ValidationIncomplete/core-provider	none
+NumberOrStringPolicyChecked/False/TypeCheckFailed/core-provider	none
+NumberOrStringPolicyChecked/True/Checked/core-provider	none
+NumberOrStringPolicyChecked/Unknown/NotChecked/core-provider	none
+Ready/False/ChartDigestMismatch/core-provider	undetermined:outside+spec
+Ready/False/ChartUnreadable/core-provider	undetermined:outside+spec
+Ready/False/ChartVersionMismatch/core-provider	spec
+Ready/False/ControllerNotRunning/core-provider	outside
+Ready/False/ControllerRolloutFailed/core-provider	outside
+Ready/False/CreateWithheldByPolicy/provider-runtime	none
+Ready/False/Creating/core-provider	controller
+Ready/False/Creating/provider-runtime	none
+Ready/False/Deleting/core-provider	controller
+Ready/False/Deleting/provider-runtime	none
+Ready/False/DerivedNameTooLong/core-provider	undetermined:outside+spec
+Ready/False/RemoteChartUnreachable/core-provider	spec
+Ready/False/ScaledToZeroUndeclared/core-provider	undetermined:outside+spec
+Ready/False/SchemaDefaultContradiction/core-provider	outside
+Ready/False/ServedVersionRefused/core-provider	outside
+Ready/False/TeardownAwaitingDecision/core-provider	undetermined:metadata+outside
+Ready/False/Unavailable/core-provider	controller
+Ready/False/ValuesSchemaMissing/core-provider	undetermined:metadata+outside
+Ready/True/Available/core-provider	none
+Ready/True/ScaledToZero/core-provider	none
+Ready/True/UpdateWithheldByPolicy/provider-runtime	none
+Ready/Unknown/NotObserved/provider-runtime	none
+SchemaDefaultsMatchValues/False/SchemaDefaultsDiffer/core-provider	none
+SchemaDefaultsMatchValues/True/Aligned/core-provider	none
+SchemaDefaultsMatchValues/Unknown/OwnedByAnotherDefinition/core-provider	none
+SchemaFullyEnforced/False/ConstraintsNotEnforced/core-provider	none
+SchemaFullyEnforced/True/FullyEnforced/core-provider	none
+SchemaFullyEnforced/Unknown/OwnedByAnotherDefinition/core-provider	none
+SchemaFullyEnforced/Unknown/SchemaInferred/core-provider	none
+SpecSchemaCurrent/False/GeneratedSchemaNotLooser/core-provider	none
+SpecSchemaCurrent/False/LooserSchemaPending/core-provider	none
+SpecSchemaCurrent/True/Current/core-provider	none
+SpecSchemaCurrent/Unknown/OwnedByAnotherDefinition/core-provider	none
+Synced/False/DeletionPolicyInvalid/provider-runtime	none
+Synced/False/ManagementPolicyInvalid/provider-runtime	none
+Synced/False/ReconcileError/provider-runtime	none
+Synced/False/ReconcilePaused/provider-runtime	none
+Synced/True/ReconcileSuccess/provider-runtime	none
+ValuesSchemaAuthored/False/InferredFromValues/core-provider	none
+ValuesSchemaAuthored/True/Authored/core-provider	none
+ValuesSchemaAuthored/Unknown/OwnedByAnotherDefinition/core-provider	none
