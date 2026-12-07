@@ -840,10 +840,12 @@ func TestEnvtest_644_ReReadMidPassIsNeverAhead(t *testing.T) {
 // runtime as the only writer of observedGeneration (provider-runtime v1.34.0) that copy would let the
 // write SUCCEED at the live resourceVersion while stamping the pass-start generation, persisting a verdict
 // about generation 3 beside observedGeneration 1. The decision: Observe may read the live object to JUDGE,
-// but must not change `managed`'s resourceVersion or generation. So now, from a cache at generation 1
-// (its real old resourceVersion) with the live object at generation 3, ONE pass makes the runtime's status
-// write a 409 Conflict: nothing is persisted, nothing is ahead, the item requeues, and the next pass from
-// a caught-up cache records 3. Removed spec fields are still applied as removed (liveread_644_envtest_test.go).
+// but must not change `managed`'s resourceVersion or generation, and acts only on the object the runtime
+// holds. So now, from a cache at generation 1 (its real old resourceVersion) with the live object at
+// generation 3, ONE pass ends in Observe's Conflict, which the runtime turns into a requeue (provider-runtime
+// v1.34.0 reconciler.go:1405-1408): no judgment, no external write, nothing persisted, nothing ahead, and
+// the next pass from a caught-up cache records 3. (When the live read itself fails Observe cannot compare,
+// keeps the cached object whole, and the status write is the 409: the second half below.)
 func TestEnvtest_644_LaggingCache(t *testing.T) {
 	e := start644(t)
 	d := e.settled(t, "lagging")
@@ -856,8 +858,8 @@ func TestEnvtest_644_LaggingCache(t *testing.T) {
 		t.Fatalf("premise: cache r%s g%d, live r%s g%d", cached.ResourceVersion, cached.Generation, before.ResourceVersion, before.Generation)
 	}
 	e.kube.lag(cached)
-	if _, err := d.pass(); !apierrors.IsConflict(err) {
-		t.Fatalf("a pass from a cache at generation 1 over a live generation 3 must end in a 409 Conflict on the status write, got %v", err)
+	if _, err := d.pass(); err != nil {
+		t.Fatalf("a pass from a cache at generation 1 over a live generation 3 ends in the runtime's requeue (Observe's Conflict), got %v", err)
 	}
 	if e.kube.served == 0 {
 		t.Fatal("control: the lagging cache answered no read")
@@ -893,47 +895,6 @@ func TestEnvtest_644_LaggingCache(t *testing.T) {
 	e.kube.lag(nil)
 	d.rest(3)
 	w.holds()
-}
-
-// Connect builds the clients from the CACHED spec and Observe reads the LIVE one. When deploy.targetRef
-// changed in between, the pass observed the cluster the spec no longer names, so it records nothing.
-//
-// Since the metadata of the object the runtime holds is kept (provider-runtime#192; TestEnvtest_644_LaggingCache),
-// a real lagging cache conflicts on the status write before this arm matters. So the cache object here is
-// SYNTHETIC on purpose: the live object's metadata (resourceVersion, generation 2) with the old spec's
-// target, which a real informer cannot serve. It isolates the target arm: the write goes through, the
-// runtime stamps cr's generation (2), and only GenerationNotObserved keeps it at 1. Dropping the arm
-// records 2 and fails the "connected to the old target" assertion.
-func TestEnvtest_644_AnotherTargetRecordsNothing(t *testing.T) {
-	e := start644(t)
-	d := e.settled(t, "retargeted")
-
-	// A KubernetesTarget that is this very apiserver, and whose authn is the one the local controller is
-	// given, so a pass connected to it renders and observes the same and reaches the same verdict: only
-	// the TARGET is wrong.
-	e.spokeIsThisCluster(t, AuthnURL)
-
-	digest := d.cd().Status.Digest
-	d.edit(func(cd *compositiondefinitionsv1alpha1.CompositionDefinition) { cd.Spec.UpgradePolicy = "Manual" })
-	cached := d.cd()
-	cached.Spec.Deploy = &compositiondefinitionsv1alpha1.DeploymentTarget{TargetRef: &compositiondefinitionsv1alpha1.TargetReference{Name: "spoke"}}
-	e.kube.lag(cached)
-	if _, err := d.pass(); err != nil {
-		t.Fatalf("premise: the pass must complete on the wrong target, got %v", err)
-	}
-	if e.kube.served == 0 || d.cond("Synced") != "True/ReconcileSuccess" || d.cd().Status.Digest != digest ||
-		d.cd().Status.Target == nil || d.cd().Status.Target.KubeconfigSecretResourceVersion == "" {
-		t.Fatalf("premise: one up-to-date pass, connected to the spoke; served=%d Synced=%s digest %s -> %s target=%+v",
-			e.kube.served, d.cond("Synced"), digest, d.cd().Status.Digest, d.cd().Status.Target)
-	}
-	d.want("connected to the old target", 2, 1, "True/Available")
-
-	// CONTROL: the same pass connected to the target the live spec names.
-	e.kube.lag(nil)
-	if _, err := d.pass(); err != nil {
-		t.Fatal(err)
-	}
-	d.want("connected to the spec's target", 2, 2, "True/Available")
 }
 
 // authn refuses (#642): Observe errors, Ready is unknown, and the field stays behind until it recovers.

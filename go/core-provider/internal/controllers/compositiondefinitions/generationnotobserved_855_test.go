@@ -25,33 +25,29 @@ func TestCompositionDefinitionImplementsTheStatusSetters(t *testing.T) {
 	}
 }
 
-// The three arms of generationNotObserved, each alone and none: a pass that judged the spec on the
-// target the spec names, of a definition that is not being deleted, is the only one that is observed.
+// The arms of generationNotObserved, each alone and none: a pass that judged the spec, of a definition
+// that is not being deleted, is the only one that is observed. (A third arm, "the clients were built for
+// another target than the live spec names", was removed with #855: it was reachable only through
+// Observe's copy of the live spec over the cached one, which Observe no longer makes: it returns a
+// Conflict when the live resourceVersion is not the pass-start one, so Connect and Observe see one spec.)
 func TestGenerationNotObservedArms(t *testing.T) {
-	remote := &compositiondefinitionsv1alpha1.DeploymentTarget{TargetRef: &compositiondefinitionsv1alpha1.TargetReference{Name: "spoke"}}
 	now := metav1.Now()
 	for _, tc := range []struct {
-		name      string
-		deleting  bool
-		deploy    *compositiondefinitionsv1alpha1.DeploymentTarget
-		connected string
-		judged    bool
-		want      bool
+		name     string
+		deleting bool
+		judged   bool
+		want     bool
 	}{
-		{"a judged pass on the named target", false, nil, "", true, false},
-		{"a judged pass on a remote target the spec names", false, remote, "spoke", true, false},
-		{"deleting", true, nil, "", true, true},
-		{"connected to another target than the spec names", false, remote, "", true, true},
-		{"connected to a target the spec no longer names", false, nil, "spoke", true, true},
-		{"no place judged the spec", false, nil, "", false, true},
+		{"a judged pass", false, true, false},
+		{"deleting", true, true, true},
+		{"no place judged the spec", false, false, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			cd := &compositiondefinitionsv1alpha1.CompositionDefinition{}
-			cd.Spec.Deploy = tc.deploy
 			if tc.deleting {
 				cd.DeletionTimestamp = &now
 			}
-			e := &external{connectedTarget: tc.connected}
+			e := &external{}
 			if tc.judged {
 				e.markSpecJudged()
 			}

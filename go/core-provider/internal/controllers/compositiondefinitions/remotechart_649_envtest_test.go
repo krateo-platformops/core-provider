@@ -150,7 +150,14 @@ func (d *cd644) point(url, version string) {
 // error on Synced, and the generation it is about.
 func (d *cd644) refused(when string, gen int64) {
 	d.t.Helper()
-	d.want(when, gen, gen, "False/RemoteChartUnreachable")
+	d.refusedAt(when, gen, gen)
+}
+
+// refusedAt is refused with the generation the field records named: the refusal an Update makes is one
+// pass behind (see TestEnvtest_649_BumpOfAnExistingRemoteDefinition).
+func (d *cd644) refusedAt(when string, gen, observed int64) {
+	d.t.Helper()
+	d.want(when, gen, observed, "False/RemoteChartUnreachable")
 	if m := d.message("Ready"); !strings.Contains(m, d.cd().Spec.Chart.Url) || !strings.Contains(m, "cluster-local") {
 		d.t.Errorf("%s: Ready message %q does not name the chart and why", when, m)
 	}
@@ -223,7 +230,19 @@ func TestEnvtest_649_BumpOfAnExistingRemoteDefinition(t *testing.T) {
 		if _, err := d.pass(); err == nil {
 			t.Fatal("premise: the pass must fail")
 		}
-		d.refused("refused", 2)
+		if i == 1 {
+			// DELIBERATE CONTRACT CHANGE (provider-runtime v1.34.0, core-provider#855). This pass went through
+			// Update, which refuses the seed: Ready=False/RemoteChartUnreachable is Update's own verdict about
+			// generation 2, and #644's rule would record it. But the runtime is the only writer of
+			// observedGeneration and takes GenerationNotObserved from OBSERVE's return, which happened before
+			// Update ran: Observe had only found the update pending (markUpdatePending keeps Ready, judges
+			// nothing), so the field stays behind for this one pass. Behind is the safe side (a reader sees a
+			// verdict that is not about the current spec). Every later pass reaches the refusal in Observe,
+			// which judges and records it.
+			d.refusedAt("refused through Update: the field is one pass behind", 2, 1)
+		} else {
+			d.refused("refused through Observe", 2)
+		}
 		if v := d.cd().Status.ApiVersion; !strings.HasSuffix(v, "/v1-0-0") {
 			t.Errorf("status.apiVersion = %s: the controller still serves 1.0.0", v)
 		}

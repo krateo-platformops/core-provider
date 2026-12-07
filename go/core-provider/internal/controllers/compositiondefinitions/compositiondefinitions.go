@@ -434,9 +434,8 @@ func (c *connector) Connect(ctx context.Context, mg resource.Managed) (reconcile
 	writtenby.Set(cr, c.writtenBy)
 
 	ext := &external{
-		connectedTarget: targetNameOf(cr.Spec.Deploy),
-		writtenBy:       c.writtenBy,
-		storedStamp:     storedStamp,
+		writtenBy:   c.writtenBy,
+		storedStamp: storedStamp,
 
 		audit:       c.audit,
 		planner:     c.planner,
@@ -541,10 +540,6 @@ type external struct {
 	requeue *memberRequeue
 	// leaseTimings: see Options.LeaseTimings. A controller leaving a pool is waited for by them.
 	leaseTimings deploy.OwnershipLeaseTimings
-
-	// connectedTarget is the KubernetesTarget these clients were built for, "" for the management
-	// cluster. See markSpecJudged.
-	connectedTarget string
 
 	// specJudged is set by markSpecJudged: this pass reached a place that decides Ready from the current
 	// spec. The external is built per pass (Connect), so it starts false. See generationNotObserved.
@@ -1045,24 +1040,34 @@ func (e *external) Observe(ctx context.Context, mg resource.Managed) (obs reconc
 	// storedStamp is status.writtenBy as stored, before Connect's stamp: what an unstamped pass leaves.
 	storedStamp := e.storedStamp
 	//
-	// ONLY SPEC AND STATUS COME FROM THE LIVE OBJECT; cr KEEPS ITS OWN ObjectMeta (provider-runtime#192,
-	// Decision 2026-12-07: Observe may read the live object to JUDGE it, but must not change `managed`'s
-	// resourceVersion or generation). Metadata (resourceVersion, generation, annotations, finalizers,
-	// deletionTimestamp) belongs to the runtime's pass-start object: its status write is made against that
-	// resourceVersion and stamps that generation. Copying the live metadata over it (as this did through
-	// 2.13.x, `fresh.DeepCopyInto(cr)`) let a write succeed that stamped the pass-start generation beside
-	// a verdict about a later spec. With the metadata kept, a lagging cache makes the status write a 409
-	// Conflict: nothing is persisted, the item requeues, and the next pass from a caught-up cache records
-	// the right generation. Status is still taken live (the stamp, the conditions Observe reads and
-	// extends): a write built on a stale status would conflict on the same resourceVersion rather than
-	// overwrite what another writer stored.
+	// OBSERVE ACTS ONLY ON THE OBJECT THE RUNTIME HOLDS (provider-runtime#192, Decision 2026-12-07:
+	// Observe may read the live object, but must not change `managed`'s resourceVersion or generation).
+	// The live read is therefore a CHECK, not a source: when its resourceVersion is not the pass-start
+	// one, the pass returns a Conflict below and judges nothing. (This used to copy the live spec and
+	// status over cr, `fresh.DeepCopyInto(cr)` through 2.13.x and then Spec and Status only; the
+	// annotations, policies and finalizers Create and Update act on stayed the pass-start ones, so a
+	// pause or policy seen only live did not stop their external writes.) Where the resourceVersions
+	// match the live spec IS cr's spec, so only the stored status is taken, which drops what Connect put
+	// on it in memory (the stamp, below).
 	if e.apiReader != nil {
 		fresh := &compositiondefinitionsv1alpha1.CompositionDefinition{}
 		if err := e.apiReader.Get(ctx, client.ObjectKeyFromObject(cr), fresh); err != nil {
 			log.Debug("fresh CR re-read failed; using cached copy", "error", err)
+		} else if fresh.GetResourceVersion() != cr.GetResourceVersion() {
+			// The runtime's object is not the live one: its cache lags (or another writer moved the object
+			// since the pass began). Observe acts only on the object the runtime holds, so this pass makes no
+			// judgment and no external write (Create, Update and Delete would act on annotations, policies and
+			// a spec the live object may no longer carry). A Conflict from Observe is the runtime's own
+			// "requeue, nothing recorded": provider-runtime v1.34.0 reconciler.go:1405-1408 returns a
+			// rate-limited requeue with no error, condition, Warning event or status write. The next pass
+			// starts from a caught-up cache (provider-runtime#192; TestEnvtest_855_StaleCacheMakesNoJudgment).
+			log.Debug("the runtime's CompositionDefinition is not the live one; requeueing without judging",
+				"passResourceVersion", cr.GetResourceVersion(), "liveResourceVersion", fresh.GetResourceVersion())
+			return reconciler.ExternalObservation{}, apierrors.NewConflict(
+				schema.GroupResource{Group: compositiondefinitionsv1alpha1.Group, Resource: "compositiondefinitions"}, cr.GetName(),
+				errors.New("the pass started from a resourceVersion the live object has moved past"))
 		} else {
 			storedStamp = fresh.Status.WrittenBy.DeepCopy()
-			cr.Spec = fresh.Spec
 			cr.Status = fresh.Status
 		}
 	}
@@ -1244,7 +1249,13 @@ func (e *external) Observe(ctx context.Context, mg resource.Managed) (obs reconc
 		// this is converging, and Unavailable on a definition means failed (cdreason, Diego 2026-11-16).
 		cr.SetConditions(cdreason.Creating.
 			WithMessage(fmt.Sprintf("crd for '%s' does not exists yet", gvr.String())))
-		e.markSpecJudged() // #644: persisted only when no Create follows (it re-reads the status)
+		// #649/#644: Creating is a verdict about this spec only when no Create follows (it is persisted as
+		// it stands). When Create follows, Ready after the pass is Create's outcome: a Create that refuses
+		// (the remote seed, an unreachable chart) never judged the spec, and the runtime would otherwise
+		// record the generation beside a Creating that says nothing about it.
+		if !createFollows(cr) {
+			e.markSpecJudged()
+		}
 		return reconciler.ExternalObservation{
 			ResourceExists:   false,
 			ResourceUpToDate: false,
@@ -2656,6 +2667,13 @@ func statusGVR(cr *compositiondefinitionsv1alpha1.CompositionDefinition) (schema
 //
 // A definition with a recorded GVK never reaches it.
 func refusesUnreadableChart(cr *compositiondefinitionsv1alpha1.CompositionDefinition) bool {
+	return createFollows(cr)
+}
+
+// createFollows reports whether the runtime calls Create after an Observe that answers "absent" for cr:
+// not while the definition is being deleted, not while an earlier create is unresolved (the runtime
+// resolves it from the answer), and not when the management policy withholds create.
+func createFollows(cr *compositiondefinitionsv1alpha1.CompositionDefinition) bool {
 	return !meta.WasDeleted(cr) &&
 		!meta.ExternalCreateIncomplete(cr) &&
 		meta.ManagementDecision(cr).May(managementpolicy.Create)

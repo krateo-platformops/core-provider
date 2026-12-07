@@ -2,7 +2,6 @@ package compositiondefinitions
 
 import (
 	compositiondefinitionsv1alpha1 "github.com/krateo-platformops/core-provider/apis/compositiondefinitions/v1alpha1"
-	"github.com/krateo-platformops/core-provider/internal/tools/clusterkube"
 	"github.com/krateo-platformops/provider-runtime/pkg/meta"
 )
 
@@ -36,21 +35,10 @@ func (e *external) markSpecJudged() {
 }
 
 // generationNotObserved is ExternalObservation.GenerationNotObserved for the pass that ends now: true
-// when the verdict does not describe cr's spec. Three cases, and the first two are the exceptions the
-// field has always had:
+// when the verdict does not describe cr's spec. Two cases:
 //   - a definition being deleted: its deletion moved metadata.generation, and its teardown determines
 //     Deleting, not whether the spec works. The field stays as it was.
-//   - a pass whose clients were built for another target. Connect reads the cached spec, Observe the
-//     live one; when spec.deploy.targetRef changed in between, what was observed is the OLD cluster.
 //   - a pass that never reached a place that judges the spec (markSpecJudged).
 func (e *external) generationNotObserved(cr *compositiondefinitionsv1alpha1.CompositionDefinition) bool {
-	return meta.WasDeleted(cr) || targetNameOf(cr.Spec.Deploy) != e.connectedTarget || !e.specJudged
-}
-
-// targetNameOf is the KubernetesTarget a spec names, "" for a local definition.
-func targetNameOf(d *compositiondefinitionsv1alpha1.DeploymentTarget) string {
-	if !clusterkube.IsRemote(d) {
-		return ""
-	}
-	return d.TargetRef.Name
+	return meta.WasDeleted(cr) || !e.specJudged
 }

@@ -12,7 +12,6 @@ import (
 	"github.com/krateo-platformops/plumbing/conditions"
 	rtv1 "github.com/krateo-platformops/provider-runtime/apis/common/v1"
 	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
-	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
@@ -215,9 +214,11 @@ func TestEnvtest_855_UpdatePendingWithNoEarlierReadyRecordsNoGeneration(t *testi
 // generation 2 was stored beside observedGeneration 1; stored r267 g2 observedGeneration 1 from cache r237 g1).
 //
 // The stalled cache object is a deep copy of a REAL old read (resourceVersion r1, generation 1), as in
-// production. The pass judges the LIVE spec (the CRD v2-0-0 is applied) but writes status against r1:
-// the write is a 409 Conflict, the stored object keeps its resourceVersion and status (no mismatch is
-// persisted, nothing ahead), and the pass from a caught-up cache records the live generation.
+// production. The pass does not hold the live object, so Observe judges nothing and writes nothing
+// externally: it returns a Conflict, which the runtime turns into a requeue with no status write (provider-runtime
+// v1.34.0 reconciler.go:1405-1408). The stored object keeps its resourceVersion and status (no mismatch is
+// persisted, nothing ahead, the CRD v2-0-0 is not applied by it), and the pass from a caught-up cache
+// records the live generation.
 func TestEnvtest_855_LaggingCacheStatusWriteCarriesTheLiveResourceVersion(t *testing.T) {
 	e := start644(t)
 	d := e.settled(t, "lagrv855")
@@ -234,8 +235,8 @@ func TestEnvtest_855_LaggingCacheStatusWriteCarriesTheLiveResourceVersion(t *tes
 	after := d.cd()
 	t.Logf("cache r%s g%d, live before r%s g%d, stored after r%s g%d observedGeneration %d, pass error: %v",
 		stale.ResourceVersion, stale.Generation, live.ResourceVersion, live.Generation, after.ResourceVersion, after.Generation, after.Status.ObservedGeneration, err)
-	if !apierrors.IsConflict(err) {
-		t.Fatalf("the status write must conflict on the pass-start resourceVersion r%s, got %v", stale.ResourceVersion, err)
+	if err != nil {
+		t.Fatalf("the pass from the stale cache r%s ends in the runtime's requeue, not an error: %v", stale.ResourceVersion, err)
 	}
 	if after.ResourceVersion != live.ResourceVersion {
 		t.Errorf("the stored object moved r%s -> r%s: the conflicting pass persisted something", live.ResourceVersion, after.ResourceVersion)
