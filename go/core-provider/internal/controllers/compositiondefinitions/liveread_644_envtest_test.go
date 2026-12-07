@@ -16,6 +16,7 @@ import (
 	"github.com/krateo-platformops/provider-runtime/pkg/reconciler"
 	"github.com/krateo-platformops/provider-runtime/pkg/resource"
 	"github.com/krateo-platformops/provider-runtime/pkg/resource/fake"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
@@ -52,6 +53,14 @@ func (l *lagging644) lag(stale *compositiondefinitionsv1alpha1.CompositionDefini
 // read must hold exactly what the apiserver serves. Observe reads into a COPY of the cached object, and
 // a plain JSON decode into a populated object would keep a field the response does not carry: a field
 // removed from the spec behind a lagging cache would be reconciled under the new generation.
+//
+// DELIBERATE CONTRACT CHANGE (provider-runtime#192, Decision 2026-12-07; core-provider#855). This test
+// was "Observe judges the live spec while keeping the pass-start metadata": the live Spec was copied over
+// the cached object. Observe now acts only on the object the runtime holds: when the live resourceVersion
+// is not the pass-start one it returns a Conflict and judges nothing, so a removed field behind a lagging
+// cache is never reconciled under either generation. The live read still must hold no removed field for
+// the pass that DOES hold the live object, which is the CONTROL here: the same Observe on the served
+// object judges it, on a spec without the removed field.
 //
 // It does not happen: controller-runtime's typed client zeroes its target before it decodes
 // (apiutil's targetZeroingDecoder). That is the client's property and not this repo's code, so it is
@@ -91,7 +100,7 @@ func TestEnvtest_644_LiveReadHoldsNoRemovedField(t *testing.T) {
 			}},
 		{"all of them", removed, func(cd *compositiondefinitionsv1alpha1.CompositionDefinition) bool {
 			return cd.Spec.ApiRef == nil && cd.Spec.Controller != nil && cd.Spec.Controller.Pool == nil && cd.Spec.Controller.ResyncInterval == nil &&
-				len(cd.Spec.StatusDataTemplate) == 0 && cd.Annotations["gone"] == "" && cd.Annotations["kept"] == "yes" && len(cd.Labels) == 0
+				len(cd.Spec.StatusDataTemplate) == 0
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -135,45 +144,49 @@ func TestEnvtest_644_LiveReadHoldsNoRemovedField(t *testing.T) {
 			}
 
 			e := &external{mgmt: cl, kube: cl, apiReader: cl, dynamic: c.dyn, mgmtDynamic: c.dyn, client: c.cs, log: logging.NewNopLogger(), pluralizer: notFoundPluralizer{}}
+			// The pass-start object is the cached one: Observe does not hold the live object, so it judges
+			// nothing, changes nothing it was given, and returns the Conflict the runtime requeues on.
 			observed := cached.DeepCopy()
+			if _, err := e.Observe(ctx, observed); !apierrors.IsConflict(err) {
+				t.Fatalf("Observe on the pass-start r%s over the live r%s must return a Conflict, got %v", cached.ResourceVersion, served.ResourceVersion, err)
+			}
+			if !reflect.DeepEqual(observed, cached) {
+				t.Errorf("Observe changed the object the runtime holds:\n got %+v\nwant %+v", observed, cached)
+			}
+			// CONTROL: the same Observe on the object the runtime holds when it IS the live one judges it.
 			// A never-reconciled definition with an unreadable chart is refused (#713): the error is marked
 			// ReadyAssessed and Ready is Unavailable. Any other error is not what this test is about.
-			if _, err := e.Observe(ctx, observed); err != nil && !reconciler.IsReadyAssessed(err) {
+			held := served.DeepCopy()
+			if _, err := e.Observe(ctx, held); err != nil && !reconciler.IsReadyAssessed(err) {
 				t.Fatalf("Observe: %v", err)
 			}
-			if observed.GetCondition(rtv1.TypeReady).Reason != "ChartUnreadable" {
-				t.Fatalf("premise: Observe must have run to the chart read; Ready=%+v", observed.GetCondition(rtv1.TypeReady))
+			if held.GetCondition(rtv1.TypeReady).Reason != "ChartUnreadable" {
+				t.Fatalf("control: Observe must have run to the chart read; Ready=%+v", held.GetCondition(rtv1.TypeReady))
 			}
-			if !tc.gone(observed) {
-				t.Errorf("Observe ran on a spec that still carries the removed field, at generation %d", observed.Generation)
+			if !tc.gone(held) {
+				t.Errorf("Observe ran on a spec that still carries the removed field, at generation %d", held.Generation)
 			}
-			// The whole of it: spec and metadata are exactly the served ones, and the status is the
-			// served one under what Observe itself writes before the chart read (conditions, target).
-			if observed.Generation != served.Generation || observed.ResourceVersion != served.ResourceVersion {
-				t.Errorf("generation/resourceVersion = %d/%s, want the served %d/%s", observed.Generation, observed.ResourceVersion, served.Generation, served.ResourceVersion)
+			if held.Generation != served.Generation || held.ResourceVersion != served.ResourceVersion || !reflect.DeepEqual(held.ObjectMeta, served.ObjectMeta) {
+				t.Errorf("metadata = %+v\nwant the pass-start %+v", held.ObjectMeta, served.ObjectMeta)
 			}
-			if !reflect.DeepEqual(observed.Spec, served.Spec) {
-				t.Errorf("spec = %+v\nwant the served %+v", observed.Spec, served.Spec)
-			}
-			if !reflect.DeepEqual(observed.ObjectMeta, served.ObjectMeta) {
-				t.Errorf("metadata = %+v\nwant the served %+v", observed.ObjectMeta, served.ObjectMeta)
-			}
-			if observed.Status.PackageURL != "" || observed.Status.Digest != "recorded" {
-				t.Errorf("status.packageUrl=%q digest=%q, want the served \"\" and \"recorded\"", observed.Status.PackageURL, observed.Status.Digest)
-			}
-			// What the read replaces that a caller could have set: the GVK. A live typed read has never
-			// kept it (the decoder clears it), so nothing downstream can rely on it.
-			if observed.GroupVersionKind() != served.GroupVersionKind() {
-				t.Errorf("GVK = %v, want what a live read gives, %v", observed.GroupVersionKind(), served.GroupVersionKind())
+			if held.Status.PackageURL != "" || held.Status.Digest != "recorded" {
+				t.Errorf("status.packageUrl=%q digest=%q, want the served \"\" and \"recorded\"", held.Status.PackageURL, held.Status.Digest)
 			}
 		})
 	}
 }
 
-// The same through provider-runtime's reconciler, on its EFFECT: with a lagging cache, a removed
-// spec.apiRef reaches the rendered controller. Read into the cached copy without zeroing, the pass would
-// render the removed apiRef again, find the digest unchanged, and report the definition up to date at a
-// generation whose spec it never applied.
+// The same through provider-runtime's reconciler, on its EFFECT: with a lagging cache, the pass judges
+// the LIVE spec (the removed spec.apiRef), and that verdict is not persisted against the stale object.
+//
+// DELIBERATE CONTRACT CHANGE (provider-runtime#192, Decision 2026-12-07; core-provider#855). This test
+// was "the removed apiRef reaches the rendered controller and the digest changes in the same pass": the
+// live re-read replaced the runtime's object, resourceVersion included, so the status write succeeded.
+// Observe now acts only on the object the runtime holds: the pass-start resourceVersion is not the live
+// one, so Observe returns a Conflict and the runtime requeues without writing (provider-runtime v1.34.0
+// reconciler.go:1405-1408): the stored digest and observedGeneration do not move, the definition is never
+// reported up to date at a generation whose spec it did not apply, and the pass from a caught-up cache
+// records the removal. That the live read holds no removed field is TestEnvtest_644_LiveReadHoldsNoRemovedField.
 func TestEnvtest_644_RemovedApiRefIsAppliedWithALaggingCache(t *testing.T) {
 	c := start642(t)
 	c.installAuthnCRD(t, true)
@@ -186,7 +199,8 @@ func TestEnvtest_644_RemovedApiRefIsAppliedWithALaggingCache(t *testing.T) {
 			return b.ext, nil
 		})),
 	)
-	digest := b.cd().Status.Digest
+	before := b.cd()
+	digest := before.Status.Digest
 
 	cached := b.cd()
 	live := cached.DeepCopy()
@@ -196,10 +210,18 @@ func TestEnvtest_644_RemovedApiRefIsAppliedWithALaggingCache(t *testing.T) {
 	}
 	lag.lag(cached)
 	if _, err := b.pass(); err != nil {
-		t.Fatalf("the pass with the lagging cache: %v", err)
+		t.Fatalf("the pass with the lagging cache must end in the runtime's requeue, got %v", err)
 	}
 	if lag.served == 0 {
 		t.Fatal("control: the runtime never read the definition from the lagging cache")
+	}
+	if got := b.cd().Status; got.Digest != digest || got.ObservedGeneration != before.Status.ObservedGeneration {
+		t.Errorf("the conflicting pass persisted status: digest %s -> %s, observedGeneration %d -> %d",
+			digest, got.Digest, before.Status.ObservedGeneration, got.ObservedGeneration)
+	}
+	lag.lag(nil)
+	if _, err := b.pass(); err != nil {
+		t.Fatalf("the pass from a caught-up cache: %v", err)
 	}
 	if got := b.cd().Status.Digest; got == digest {
 		t.Errorf("status.digest is unchanged (%s): the removed spec.apiRef was not applied, and the definition reads up to date (Synced=%s, Ready=%s) at generation %d",

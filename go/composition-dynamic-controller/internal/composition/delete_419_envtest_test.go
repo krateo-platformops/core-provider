@@ -15,6 +15,7 @@ import (
 	"testing"
 
 	"github.com/gobuffalo/flect"
+	"github.com/krateo-platformops/composition-dynamic-controller/internal/envtestreap"
 	"github.com/krateo-platformops/composition-dynamic-controller/internal/tools/archive"
 	mapper "github.com/krateo-platformops/composition-dynamic-controller/internal/tools/dynamic"
 	compositionMeta "github.com/krateo-platformops/composition-dynamic-controller/pkg/meta"
@@ -85,11 +86,11 @@ func start419(t *testing.T) *env419 {
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
 	env := &envtest.Environment{CRDDirectoryPaths: []string{"../../testdata/crds/core"}, ErrorIfCRDPathMissing: true}
-	cfg, err := env.Start()
+	cfg, err := envtestreap.Start(env)
 	if err != nil {
 		t.Fatalf("start envtest: %v", err)
 	}
-	t.Cleanup(func() { _ = env.Stop() })
+	t.Cleanup(func() { _ = envtestreap.Stop(env) })
 
 	pig, err := archive.Dynamic(cfg, pluralizer419{})
 	if err != nil {

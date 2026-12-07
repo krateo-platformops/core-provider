@@ -35,3 +35,14 @@ func pinRefusal(cr *compositiondefinitionsv1alpha1.CompositionDefinition, err er
 	}
 	return reconciler.ExternalObservation{}, nil, false
 }
+
+// refusePin is pinRefusal for Observe: a pin refusal is a judgment of THIS spec (its chart is not the
+// pinned one), so the pass is marked judged (#644/#855) and the runtime records the generation beside the
+// ChartDigestMismatch / ChartVersionMismatch it keeps. An error that is not a pin refusal judges nothing here.
+func (e *external) refusePin(cr *compositiondefinitionsv1alpha1.CompositionDefinition, err error) (reconciler.ExternalObservation, error, bool) {
+	obs, rerr, handled := pinRefusal(cr, err)
+	if handled {
+		e.markSpecJudged()
+	}
+	return obs, rerr, handled
+}

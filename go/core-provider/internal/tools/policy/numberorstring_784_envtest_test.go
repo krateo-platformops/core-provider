@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/krateo-platformops/core-provider/internal/envtestreap"
 	crdutils "github.com/krateo-platformops/core-provider/internal/tools/crd/generation"
 	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -43,11 +44,11 @@ func TestTypeArrayUnionOnARealApiserverEnvtest(t *testing.T) {
 		t.Fatal("KUBEBUILDER_ASSETS is not set: this test exists to run against a real apiserver, and a skip would read as a pass")
 	}
 	env := &envtest.Environment{}
-	cfg, err := env.Start()
+	cfg, err := envtestreap.Start(env)
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = env.Stop() })
+	t.Cleanup(func() { _ = envtestreap.Stop(env) })
 	sc := runtime.NewScheme()
 	_ = clientgoscheme.AddToScheme(sc)
 	_ = apiextensionsv1.AddToScheme(sc)

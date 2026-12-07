@@ -763,14 +763,31 @@ type CompositionDefinitionStatus struct {
 	rtv1.ConditionedStatus `json:",inline"`
 
 	// ObservedGeneration: the metadata.generation the Ready condition beside it was determined from
-	// (core-provider#644). Lower than metadata.generation, Ready is about an EARLIER spec: the definition
-	// has not been reconciled since the spec changed, the pass failed before it could determine Ready, it
-	// is paused or its update is withheld by policy, or an update is in progress and Ready is kept from
-	// before it. Equal to it with Ready=True, the spec is applied: status.apiVersion is the version its
+	// (core-provider#644; written by provider-runtime since #855, which Observe tells through
+	// ExternalObservation.GenerationNotObserved: never while the definition is being deleted, never for a
+	// pass built for another target, never where Observe keeps an earlier Ready). Lower than metadata.generation, Ready is about an EARLIER spec: the definition
+	// has not been reconciled since the spec changed, the pass failed before it could determine Ready, its
+	// update is withheld by policy, or an update is in progress and Ready is kept from before it. A PAUSED
+	// definition (krateo.io/paused) whose spec changed after Ready was decided is not behind: the pause is
+	// that spec's verdict, Ready is Unknown/ReconcilePaused and observedGeneration equals the generation
+	// (provider-runtime v1.31.0, the rule decided for compositions in #836); paused with no spec change
+	// pending keeps Ready and the field as they were. Equal to it with Ready=True, the spec is applied: status.apiVersion is the version its
 	// chart yields. ABSENT says nothing: the writer does not report it (an older core-provider), or no
 	// pass has determined Ready yet. It does not advance once the definition is being deleted.
 	// +optional
 	ObservedGeneration int64 `json:"observedGeneration,omitempty"`
+
+	// ObservedAnnotationsDigest: the digest of the judged annotations (krateo.io/paused,
+	// krateo.io/management-policy, krateo.io/deletion-policy and the rest of plumbing's closed list,
+	// conditions.JudgedAnnotationsDigest) the Ready condition beside it was decided with
+	// (core-provider#855, provider-runtime v1.31.0). An annotation edit does not bump
+	// metadata.generation, so observedGeneration cannot tell a reader that Ready postdates it: a
+	// reader compares this field with the digest of the live annotations, and a different one means
+	// the verdict is still to come. ABSENT means the readers' rules from before: an older core-provider,
+	// or a Ready that changed without a verdict (the write cleared it). Written by provider-runtime
+	// only, in the same write as Ready.
+	// +optional
+	ObservedAnnotationsDigest string `json:"observedAnnotationsDigest,omitempty"`
 
 	// Target: information about the cluster the controller is deployed to.
 	// +optional
@@ -1308,4 +1325,20 @@ type ChartFetchStatus struct {
 	// ConsecutiveFailures: how many retryable failures the run holds, the first included.
 	// +kubebuilder:validation:Minimum=1
 	ConsecutiveFailures int `json:"consecutiveFailures"`
+}
+
+// GetObservedGeneration implements resource.GenerationObserver (provider-runtime v1.30.0).
+func (mg *CompositionDefinition) GetObservedGeneration() int64 { return mg.Status.ObservedGeneration }
+
+// SetObservedGeneration implements resource.GenerationObserver.
+func (mg *CompositionDefinition) SetObservedGeneration(g int64) { mg.Status.ObservedGeneration = g }
+
+// GetObservedAnnotationsDigest implements resource.AnnotationsDigestObserver (provider-runtime v1.31.0).
+func (mg *CompositionDefinition) GetObservedAnnotationsDigest() string {
+	return mg.Status.ObservedAnnotationsDigest
+}
+
+// SetObservedAnnotationsDigest implements resource.AnnotationsDigestObserver.
+func (mg *CompositionDefinition) SetObservedAnnotationsDigest(d string) {
+	mg.Status.ObservedAnnotationsDigest = d
 }

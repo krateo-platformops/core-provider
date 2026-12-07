@@ -8,8 +8,8 @@ require (
 	github.com/gobuffalo/flect v1.0.3
 	github.com/krateo-platformops/core-provider v0.0.0-20260803144138-97785b777edd
 	github.com/krateo-platformops/plumbing v1.134.0
-	github.com/krateo-platformops/provider-runtime v1.29.0
-	github.com/krateo-platformops/unstructured-runtime v1.49.0
+	github.com/krateo-platformops/provider-runtime v1.34.0
+	github.com/krateo-platformops/unstructured-runtime v1.50.0
 	github.com/swaggo/http-swagger v1.3.4
 	github.com/swaggo/swag/v2 v2.0.0-rc4
 	go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp v0.72.0

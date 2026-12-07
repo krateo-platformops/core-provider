@@ -854,6 +854,23 @@ var (
 		"core-provider's Observe found drift and krateo.io/management-policy withholds update: replaces a healthy Ready only, so the definition works but is NOT brought to its desired state; an unhealthy Ready keeps its own reason, with \"updates are withheld by policy\" appended (#110 D4)",
 		Clearance{Indefinite, "until krateo.io/management-policy allows update"},
 		Doc{Since: "2.13.120", Action: "Its management policy doesn't allow updates. An admin can allow them; the edit then applies.", Actors: []Actor{ActorAdmin}, Annotation: editAnnotation(managementpolicy.AnnotationKey)})
+	// #855 (provider-runtime v1.31.0, opted in by implementing resource.AnnotationsDigestObserver): the
+	// Ready forms the runtime writes on a CompositionDefinition. Classes decided by plumbing's tables
+	// (conditions.DeliberateReadyReasons: ReconcilePaused at Unknown; conditions terminal table:
+	// ManagementPolicyInvalid and DeletionPolicyInvalid) and by the runtime's own roll gate, which names
+	// Unknown/ReconcilePaused as healthy and the two policy reasons at False as failed.
+	runtimeReadyPausedPending = ready(rtv1.ReasonReconcilePaused, metav1.ConditionUnknown, WriterRuntime, Healthy,
+		"krateo.io/paused is set and the spec changed after the Ready it kept was decided (metadata.generation is above status.observedGeneration): that Ready describes an EARLIER spec, so the pause says so; with no spec change pending Ready is left as it was",
+		Clearance{Steady, "until krateo.io/paused is removed; the next pass then judges the new spec"},
+		Doc{Since: Unreleased, Action: "An admin resumes the blueprint by removing its pause: its latest edit is not applied while it is paused.", Actors: []Actor{ActorAdmin}, Annotation: removeAnnotation(prmeta.AnnotationKeyReconciliationPaused)})
+	runtimeReadyPolicyInvalid = ready(rtv1.ReasonManagementPolicyInvalid, metav1.ConditionFalse, WriterRuntime, Failed,
+		"krateo.io/management-policy does not parse: the reconciler acts on nothing (observe only), and Ready says so with the reason Synced carries; the message names the value",
+		Clearance{Indefinite, "until a human fixes krateo.io/management-policy"},
+		Doc{Since: Unreleased, Action: "An admin fixes its management policy: the message names the value that can't be read.", Actors: []Actor{ActorAdmin}, Annotation: editAnnotation(managementpolicy.AnnotationKey)})
+	runtimeReadyDeletionPolicyInvalid = ready(rtv1.ReasonDeletionPolicyInvalid, metav1.ConditionFalse, WriterRuntime, Failed,
+		"krateo.io/deletion-policy is neither delete nor orphan, so the external resource would be KEPT on delete; Ready fails on every pass while it is set, a live healthy definition included, and over Deleting on one being deleted (decided 2026-12-06: the only cheap moment to fix it is before the delete)",
+		Clearance{Indefinite, "until a human fixes krateo.io/deletion-policy"},
+		Doc{Since: Unreleased, Action: "An admin sets its deletion policy to delete or orphan.", Actors: []Actor{ActorAdmin}, Annotation: editAnnotation(managementpolicy.DeletionAnnotationKey)})
 	runtimeSyncedPolicyInvalid = on(rtv1.TypeSynced, rtv1.ReasonManagementPolicyInvalid, metav1.ConditionFalse, WriterRuntime,
 		"krateo.io/management-policy does not parse: the reconciler acts on nothing (observe only); wins over the pass's own Synced outcome; paused and deferred passes keep theirs",
 		Clearance{Indefinite, "until a human fixes krateo.io/management-policy"},
@@ -877,7 +894,7 @@ func on(condType rtv1.ConditionType, reason rtv1.ConditionReason, status metav1.
 func Table() []Reason {
 	return append([]Reason{
 		Available, ScaledToZero, Creating, Unavailable, ChartUnreadable, ScaledToZeroUndeclared, ControllerRolloutFailed, ReadyControllerNotRunning, ServedVersionRefused, RemoteChartUnreachable, SchemaDefaultContradiction, ValuesSchemaMissing, DerivedNameTooLong, ChartDigestMismatch, ChartVersionMismatch, ChartDigestNotEnforceable, Deleting, TeardownAwaitingDecision,
-		runtimeNotObserved, runtimeCreating, runtimeDeleting, runtimeCreateWithheld, runtimeUpdateWithheld,
+		runtimeNotObserved, runtimeCreating, runtimeDeleting, runtimeCreateWithheld, runtimeUpdateWithheld, runtimeReadyPausedPending, runtimeReadyPolicyInvalid, runtimeReadyDeletionPolicyInvalid,
 		runtimeSyncedSuccess, runtimeSyncedError, runtimeSyncedPaused, runtimeSyncedPolicyInvalid, runtimeSyncedDeletionPolicyInvalid,
 	}, nonReady()...)
 }
@@ -911,5 +928,6 @@ func RuntimeConstructors() []rtv1.Condition {
 		rtv1.ReconcileSuccess(), rtv1.ReconcileError(errors.New("e")), rtv1.ReconcilePaused(),
 		rtv1.CreateWithheldByPolicy("m"), rtv1.UpdateWithheldByPolicy("m"),
 		rtv1.ManagementPolicyInvalid("m"), rtv1.DeletionPolicyInvalid("m"),
+		rtv1.ReadyPaused(), rtv1.ReadyManagementPolicyInvalid("m"), rtv1.ReadyDeletionPolicyInvalid("m"),
 	}
 }

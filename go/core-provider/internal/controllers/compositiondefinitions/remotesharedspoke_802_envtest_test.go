@@ -9,6 +9,7 @@ import (
 	"time"
 
 	compositiondefinitionsv1alpha1 "github.com/krateo-platformops/core-provider/apis/compositiondefinitions/v1alpha1"
+	"github.com/krateo-platformops/core-provider/internal/envtestreap"
 	rtv1 "github.com/krateo-platformops/provider-runtime/apis/common/v1"
 	corev1 "k8s.io/api/core/v1"
 	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
@@ -103,11 +104,11 @@ func setup802(t *testing.T, sameCluster bool) *pair802 {
 	cfgB := e.spokeCfg
 	if !sameCluster {
 		env2 := &envtest.Environment{}
-		cfg2, err := env2.Start()
+		cfg2, err := envtestreap.Start(env2)
 		if err != nil {
 			t.Fatal(err)
 		}
-		t.Cleanup(func() { _ = env2.Stop() })
+		t.Cleanup(func() { _ = envtestreap.Stop(env2) })
 		if p.spokeB, err = client.New(cfg2, client.Options{Scheme: e.c.cl.Scheme()}); err != nil {
 			t.Fatal(err)
 		}

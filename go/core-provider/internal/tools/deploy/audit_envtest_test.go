@@ -11,6 +11,7 @@ import (
 
 	"github.com/krateo-platformops/audit"
 	"github.com/krateo-platformops/audit/audittest"
+	"github.com/krateo-platformops/core-provider/internal/envtestreap"
 	"github.com/krateo-platformops/core-provider/internal/tools/auditrec"
 	kubecli "github.com/krateo-platformops/core-provider/internal/tools/kube"
 	hasher "github.com/krateo-platformops/plumbing/kubeutil/hasher"
@@ -37,11 +38,11 @@ func TestAuditRecordsDeployRBACEnvtest(t *testing.T) {
 		t.Fatal("KUBEBUILDER_ASSETS is not set: this test exists to run against a real apiserver, and a skip would read as a pass")
 	}
 	env := &envtest.Environment{}
-	cfg, err := env.Start()
+	cfg, err := envtestreap.Start(env)
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = env.Stop() })
+	t.Cleanup(func() { _ = envtestreap.Stop(env) })
 	dyn := dynamic.NewForConfigOrDie(cfg)
 	ctx0 := context.Background()
 	ns := &unstructured.Unstructured{Object: map[string]interface{}{"apiVersion": "v1", "kind": "Namespace", "metadata": map[string]interface{}{"name": "audit-423"}}}

@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/krateo-platformops/core-provider/internal/envtestreap"
 	"github.com/krateo-platformops/core-provider/internal/tools/spokerbac"
 	"github.com/krateo-platformops/provider-runtime/pkg/logging"
 	rbacv1 "k8s.io/api/rbac/v1"
@@ -49,11 +50,11 @@ func TestDocumentedRoleLetsTheMirrorWriteOnTheSpoke(t *testing.T) {
 		t.Fatal("KUBEBUILDER_ASSETS is not set: this test exists to run against a real apiserver, and a skip would read as a pass")
 	}
 	env := &envtest.Environment{}
-	cfg, err := env.Start()
+	cfg, err := envtestreap.Start(env)
 	if err != nil {
 		t.Fatalf("start envtest apiserver: %v", err)
 	}
-	t.Cleanup(func() { _ = env.Stop() })
+	t.Cleanup(func() { _ = envtestreap.Stop(env) })
 
 	ctx := context.Background()
 	scheme := runtime.NewScheme()

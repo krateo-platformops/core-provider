@@ -10,6 +10,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/krateo-platformops/core-provider/internal/envtestreap"
 	corev1 "k8s.io/api/core/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -61,11 +62,11 @@ func TestCDCRBACPolicyOnARealApiserverEnvtest_812(t *testing.T) {
 		t.Fatal("KUBEBUILDER_ASSETS is not set: this test exists to run against a real apiserver, and a skip would read as a pass")
 	}
 	env := &envtest.Environment{}
-	cfg, err := env.Start()
+	cfg, err := envtestreap.Start(env)
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = env.Stop() })
+	t.Cleanup(func() { _ = envtestreap.Stop(env) })
 	sc := runtime.NewScheme()
 	_ = clientgoscheme.AddToScheme(sc)
 	admin, err := client.New(cfg, client.Options{Scheme: sc})

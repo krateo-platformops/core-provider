@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -704,7 +705,15 @@ func TestEnvtest_644_SpecChangeWithoutAVersion(t *testing.T) {
 }
 
 // Paused (krateo.io/paused): the runtime writes the status on every pass and nothing is processed.
-func TestEnvtest_644_PausedStaysBehind(t *testing.T) {
+//
+// DELIBERATE BEHAVIOUR CHANGE (core-provider#855, provider-runtime v1.31.0's paused rule). This test was
+// "PausedStaysBehind": a paused definition with a spec edit pending kept Ready=True/Available with
+// observedGeneration behind. The owner decided (Diego, 2026-12-05, for compositions, #836) that the Ready
+// of a paused object whose spec changed after it was decided describes an EARLIER spec, and the pause
+// says so: Ready=Unknown/ReconcilePaused, with observedGeneration recorded in the same write because the
+// pause is that spec's verdict. The runtime now applies it to a CompositionDefinition. Resumed, the next
+// passes judge the spec and Ready is True/Available again.
+func TestEnvtest_644_PausedWithAPendingEditSaysSo(t *testing.T) {
 	e := start644(t)
 	d := e.settled(t, "paused")
 	d.annotate(map[string]string{"krateo.io/paused": "true"})
@@ -714,17 +723,19 @@ func TestEnvtest_644_PausedStaysBehind(t *testing.T) {
 		if _, err := d.pass(); err != nil {
 			t.Fatal(err)
 		}
-		d.want("paused", 2, 1, "True/Available")
+		d.want("paused", 2, 2, "Unknown/ReconcilePaused")
 	}
 	if d.cond("Synced") != "False/ReconcilePaused" {
 		t.Fatalf("premise: the runtime must have written the pause, Synced=%s", d.cond("Synced"))
 	}
+	if stamped, live := d.digestOf(); stamped == "" || stamped != live {
+		t.Errorf("observedAnnotationsDigest %q, want the digest of the live annotations %q", stamped, live)
+	}
 	d.annotate(map[string]string{"krateo.io/paused": ""})
 	d.rest(5)
 	d.want("unpaused", 2, 2, "True/Available")
-	if _, behind := w.holds(); behind < 2 {
-		t.Errorf("control: %d behind and True", behind)
-	}
+	// Never ahead; and every served version that is Ready=True at the generation names its spec's version.
+	w.holds()
 }
 
 // Deleting: the deletion itself moves metadata.generation, and the field stays where it was, whatever
@@ -820,9 +831,21 @@ func TestEnvtest_644_ReReadMidPassIsNeverAhead(t *testing.T) {
 	w.holds()
 }
 
-// The generation recorded is the one whose spec was used: Observe's live read, while the cache lags.
-// With the cache stuck at the old generation the whole bump is applied and recorded from the live one,
-// and a removed field is applied as removed (liveread_644_envtest_test.go).
+// The generation recorded is the generation of the object the runtime read at the start of the pass.
+//
+// DELIBERATE CONTRACT CHANGE (provider-runtime#192, Decision 2026-12-07; core-provider#855). This test
+// was "the whole bump is applied and recorded from the live read, while the cache lags": Observe's D3
+// re-read replaced the runtime's object (`fresh.DeepCopyInto(cr)`), resourceVersion and generation
+// included, so a pass from a cache stuck at generation 1 applied and recorded generation 3. With the
+// runtime as the only writer of observedGeneration (provider-runtime v1.34.0) that copy would let the
+// write SUCCEED at the live resourceVersion while stamping the pass-start generation, persisting a verdict
+// about generation 3 beside observedGeneration 1. The decision: Observe may read the live object to JUDGE,
+// but must not change `managed`'s resourceVersion or generation, and acts only on the object the runtime
+// holds. So now, from a cache at generation 1 (its real old resourceVersion) with the live object at
+// generation 3, ONE pass ends in Observe's Conflict, which the runtime turns into a requeue (provider-runtime
+// v1.34.0 reconciler.go:1405-1408): no judgment, no external write, nothing persisted, nothing ahead, and
+// the next pass from a caught-up cache records 3. (When the live read itself fails Observe cannot compare,
+// keeps the cached object whole, and the status write is the 409: the second half below.)
 func TestEnvtest_644_LaggingCache(t *testing.T) {
 	e := start644(t)
 	d := e.settled(t, "lagging")
@@ -830,23 +853,39 @@ func TestEnvtest_644_LaggingCache(t *testing.T) {
 	cached := d.cd()
 	d.bump("2.0.0", `{"type":"object"}`)
 	d.edit(func(cd *compositiondefinitionsv1alpha1.CompositionDefinition) { cd.Spec.UpgradePolicy = "Manual" })
+	before := d.cd()
+	if cached.ResourceVersion == before.ResourceVersion || cached.Generation != 1 || before.Generation != 3 {
+		t.Fatalf("premise: cache r%s g%d, live r%s g%d", cached.ResourceVersion, cached.Generation, before.ResourceVersion, before.Generation)
+	}
 	e.kube.lag(cached)
-	for i := 0; i < 4; i++ {
-		if _, err := d.pass(); err != nil {
-			t.Fatalf("pass %d: %v", i, err)
-		}
+	if _, err := d.pass(); err != nil {
+		t.Fatalf("a pass from a cache at generation 1 over a live generation 3 ends in the runtime's requeue (Observe's Conflict), got %v", err)
 	}
-	if e.kube.served < 4 {
-		t.Fatalf("control: the lagging cache answered %d reads", e.kube.served)
+	if e.kube.served == 0 {
+		t.Fatal("control: the lagging cache answered no read")
 	}
-	d.want("applied with the cache at generation 1", 3, 3, "True/Available")
+	after := d.cd()
+	if !reflect.DeepEqual(before.Status, after.Status) {
+		t.Errorf("the conflicting pass persisted status: before %+v after %+v", before.Status, after.Status)
+	}
+	if after.Status.ObservedGeneration > after.Generation || after.Status.ObservedGeneration != before.Status.ObservedGeneration {
+		t.Errorf("observedGeneration %d beside generation %d, was %d: nothing may be recorded, and never ahead",
+			after.Status.ObservedGeneration, after.Generation, before.Status.ObservedGeneration)
+	}
+
+	// The next pass, from a cache that has caught up, records the live generation.
+	e.kube.lag(nil)
+	d.rest(4)
+	d.want("caught up", 3, 3, "True/Available")
 	if v := d.cd().Status.ApiVersion; !strings.HasSuffix(v, "/v2-0-0") {
 		t.Errorf("status.apiVersion = %s", v)
 	}
 
-	// The live read fails: the cached copy is used, spec AND generation, and the status write carries
-	// its resourceVersion, so it conflicts and nothing is recorded.
+	// The live read fails: the cached copy is used whole, spec AND metadata, so its resourceVersion
+	// reaches the status write, which conflicts: nothing is recorded (same contract, other cause).
+	snapshot := d.cd()
 	d.edit(func(cd *compositiondefinitionsv1alpha1.CompositionDefinition) { cd.Spec.UpgradePolicy = "Paused" })
+	e.kube.lag(snapshot)
 	e.reader.fail = errors.New("injected")
 	if _, err := d.pass(); err == nil || !apierrors.IsConflict(err) {
 		t.Errorf("a pass on a stale copy must conflict, got %v", err)
@@ -856,40 +895,6 @@ func TestEnvtest_644_LaggingCache(t *testing.T) {
 	e.kube.lag(nil)
 	d.rest(3)
 	w.holds()
-}
-
-// Connect builds the clients from the CACHED spec and Observe reads the LIVE one. When deploy.targetRef
-// changed in between, the pass observed the cluster the spec no longer names, so it records nothing.
-func TestEnvtest_644_AnotherTargetRecordsNothing(t *testing.T) {
-	e := start644(t)
-	d := e.settled(t, "retargeted")
-
-	// A KubernetesTarget that is this very apiserver, and whose authn is the one the local controller is
-	// given, so a pass connected to it renders and observes the same and reaches the same verdict: only
-	// the TARGET is wrong.
-	e.spokeIsThisCluster(t, AuthnURL)
-
-	digest := d.cd().Status.Digest
-	cached := d.cd()
-	cached.Spec.Deploy = &compositiondefinitionsv1alpha1.DeploymentTarget{TargetRef: &compositiondefinitionsv1alpha1.TargetReference{Name: "spoke"}}
-	d.edit(func(cd *compositiondefinitionsv1alpha1.CompositionDefinition) { cd.Spec.UpgradePolicy = "Manual" })
-	e.kube.lag(cached)
-	if _, err := d.pass(); err != nil {
-		t.Fatalf("premise: the pass must complete on the wrong target, got %v", err)
-	}
-	if e.kube.served == 0 || d.cond("Synced") != "True/ReconcileSuccess" || d.cd().Status.Digest != digest ||
-		d.cd().Status.Target == nil || d.cd().Status.Target.KubeconfigSecretResourceVersion == "" {
-		t.Fatalf("premise: one up-to-date pass, connected to the spoke; served=%d Synced=%s digest %s -> %s target=%+v",
-			e.kube.served, d.cond("Synced"), digest, d.cd().Status.Digest, d.cd().Status.Target)
-	}
-	d.want("connected to the old target", 2, 1, "True/Available")
-
-	// CONTROL: the same pass connected to the target the live spec names.
-	e.kube.lag(nil)
-	if _, err := d.pass(); err != nil {
-		t.Fatal(err)
-	}
-	d.want("connected to the spec's target", 2, 2, "True/Available")
 }
 
 // authn refuses (#642): Observe errors, Ready is unknown, and the field stays behind until it recovers.

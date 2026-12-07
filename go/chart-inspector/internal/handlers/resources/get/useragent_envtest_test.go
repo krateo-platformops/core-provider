@@ -27,6 +27,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/krateo-platformops/chart-inspector/internal/envtestreap"
 	"github.com/krateo-platformops/chart-inspector/internal/handlers"
 	"github.com/krateo-platformops/chart-inspector/internal/useragent"
 	helmv3 "github.com/krateo-platformops/plumbing/helm/v3"
@@ -103,11 +104,11 @@ func TestEnvtest_UserAgentOnEveryRequestOfARender(t *testing.T) {
 		t.Fatal("KUBEBUILDER_ASSETS is not set: this test exists to run against a real apiserver, and a skip would read as a pass")
 	}
 	env := &envtest.Environment{}
-	adminCfg, err := env.Start()
+	adminCfg, err := envtestreap.Start(env)
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = env.Stop() })
+	t.Cleanup(func() { _ = envtestreap.Stop(env) })
 
 	if _, err := envtest.InstallCRDs(adminCfg, envtest.CRDInstallOptions{CRDs: []*apiextv1.CustomResourceDefinition{
 		minimalCRD("core.krateo.io", "CompositionDefinition", "compositiondefinitions", "v1alpha1"),

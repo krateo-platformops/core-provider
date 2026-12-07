@@ -743,7 +743,7 @@ func (e *external) observeFollower(ctx context.Context, cr *compositiondefinitio
 	if err := e.applyFollowerConditions(ctx, cr, owner, gvr, placement); err != nil {
 		return reconciler.ExternalObservation{}, err
 	}
-	e.recordObservedGeneration(cr) // #644: status is on this spec's version (CurrentGVK == gvk above)
+	e.markSpecJudged() // #644: status is on this spec's version (CurrentGVK == gvk above)
 	return reconciler.ExternalObservation{ResourceExists: true, ResourceUpToDate: true}, nil
 }
 
