@@ -23,6 +23,7 @@ import (
 	"testing/fstest"
 	"time"
 
+	"github.com/krateo-platformops/core-provider/internal/envtestreap"
 	"github.com/krateo-platformops/core-provider/internal/tools/chart"
 	crdtools "github.com/krateo-platformops/core-provider/internal/tools/crd"
 	"github.com/krateo-platformops/core-provider/internal/tools/crd/generation"
@@ -79,11 +80,11 @@ func servedSpec568(t *testing.T, cl client.Client, name, version string) apiexte
 
 func TestEnvtest_568_RulesVersionChangeGoesThrough534(t *testing.T) {
 	env := &envtest.Environment{}
-	cfg, err := env.Start()
+	cfg, err := envtestreap.Start(env)
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = env.Stop() })
+	t.Cleanup(func() { _ = envtestreap.Stop(env) })
 	scheme := runtime.NewScheme()
 	if err := apiextensionsv1.AddToScheme(scheme); err != nil {
 		t.Fatal(err)

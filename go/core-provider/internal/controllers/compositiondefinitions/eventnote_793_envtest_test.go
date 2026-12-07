@@ -14,6 +14,7 @@ import (
 
 	"github.com/go-logr/logr"
 	"github.com/go-logr/logr/funcr"
+	"github.com/krateo-platformops/core-provider/internal/envtestreap"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes"
@@ -70,11 +71,11 @@ func startEv793Rig(t *testing.T) *ev793Rig {
 		t.Fatal("KUBEBUILDER_ASSETS is not set: this test exists to run against a real apiserver, and a skip would read as a pass")
 	}
 	env := &envtest.Environment{}
-	cfg, err := env.Start()
+	cfg, err := envtestreap.Start(env)
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = env.Stop() })
+	t.Cleanup(func() { _ = envtestreap.Stop(env) })
 	kube := kubernetes.NewForConfigOrDie(cfg)
 	v, err := kube.Discovery().ServerVersion()
 	if err != nil {

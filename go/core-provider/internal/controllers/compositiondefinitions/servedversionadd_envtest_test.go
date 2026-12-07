@@ -12,6 +12,7 @@ import (
 
 	"github.com/krateo-platformops/core-provider/apis"
 	compositiondefinitionsv1alpha1 "github.com/krateo-platformops/core-provider/apis/compositiondefinitions/v1alpha1"
+	"github.com/krateo-platformops/core-provider/internal/envtestreap"
 	crdclient "github.com/krateo-platformops/core-provider/internal/tools/crd"
 	crdutils "github.com/krateo-platformops/core-provider/internal/tools/crd/generation"
 	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
@@ -31,11 +32,11 @@ func startAddEnv(t *testing.T) (client.Client, dynamic.Interface) {
 		t.Fatal("KUBEBUILDER_ASSETS is not set: this test exists to run against a real apiserver, and a skip would read as a pass")
 	}
 	env := &envtest.Environment{CRDDirectoryPaths: []string{filepath.Join("..", "..", "..", "crds")}, ErrorIfCRDPathMissing: true}
-	cfg, err := env.Start()
+	cfg, err := envtestreap.Start(env)
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = env.Stop() })
+	t.Cleanup(func() { _ = envtestreap.Stop(env) })
 	sc := runtime.NewScheme()
 	_ = clientgoscheme.AddToScheme(sc)
 	_ = apiextensionsv1.AddToScheme(sc)

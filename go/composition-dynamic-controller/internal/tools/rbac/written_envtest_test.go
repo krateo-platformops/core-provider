@@ -15,6 +15,7 @@ import (
 	"os"
 	"testing"
 
+	"github.com/krateo-platformops/composition-dynamic-controller/internal/envtestreap"
 	corev1 "k8s.io/api/core/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -28,11 +29,11 @@ func TestEnvtest_WrittenCountsOnlyRealWrites(t *testing.T) {
 		t.Skip("KUBEBUILDER_ASSETS unset")
 	}
 	env := &envtest.Environment{}
-	cfg, err := env.Start()
+	cfg, err := envtestreap.Start(env)
 	if err != nil {
 		t.Fatalf("start envtest apiserver: %v", err)
 	}
-	defer func() { _ = env.Stop() }()
+	defer func() { _ = envtestreap.Stop(env) }()
 	if _, err := kubernetes.NewForConfigOrDie(cfg).CoreV1().Namespaces().Create(context.Background(),
 		&corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "apps"}}, metav1.CreateOptions{}); err != nil {
 		t.Fatal(err)

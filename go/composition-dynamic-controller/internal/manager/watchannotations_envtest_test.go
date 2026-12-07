@@ -27,6 +27,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/krateo-platformops/composition-dynamic-controller/internal/envtestreap"
 	apiextclient "k8s.io/apiextensions-apiserver/pkg/client/clientset/clientset"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -98,11 +99,11 @@ func TestEnvtest_AnnotationOnlyEditsReachTheReconciler(t *testing.T) {
 		t.Skip("KUBEBUILDER_ASSETS unset")
 	}
 	env := &envtest.Environment{}
-	cfg, err := env.Start()
+	cfg, err := envtestreap.Start(env)
 	if err != nil {
 		t.Fatalf("start envtest apiserver: %v", err)
 	}
-	defer func() { _ = env.Stop() }()
+	defer func() { _ = envtestreap.Stop(env) }()
 	ctx := context.Background()
 	if _, err := apiextclient.NewForConfigOrDie(cfg).ApiextensionsV1().CustomResourceDefinitions().Create(ctx, compositionCRD(fireworks, "FireworksApp"), metav1.CreateOptions{}); err != nil {
 		t.Fatal(err)

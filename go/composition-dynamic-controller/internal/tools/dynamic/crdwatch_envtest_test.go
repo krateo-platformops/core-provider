@@ -23,6 +23,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/krateo-platformops/composition-dynamic-controller/internal/envtestreap"
 	apixv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 	apiextclient "k8s.io/apiextensions-apiserver/pkg/client/clientset/clientset"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -112,11 +113,11 @@ func TestEnvtest_WatchCRDsAndInvalidate_Functional(t *testing.T) {
 		t.Skip("KUBEBUILDER_ASSETS not set; run via setup-envtest")
 	}
 	env := &envtest.Environment{}
-	cfg, err := env.Start()
+	cfg, err := envtestreap.Start(env)
 	if err != nil {
 		t.Fatalf("start envtest apiserver: %v", err)
 	}
-	defer func() { _ = env.Stop() }()
+	defer func() { _ = envtestreap.Stop(env) }()
 
 	ac, err := apiextclient.NewForConfig(cfg)
 	if err != nil {

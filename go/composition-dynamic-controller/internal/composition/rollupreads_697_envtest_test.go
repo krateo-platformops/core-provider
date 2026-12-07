@@ -18,6 +18,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/krateo-platformops/composition-dynamic-controller/internal/envtestreap"
 	helmconfig "github.com/krateo-platformops/plumbing/helm"
 	"github.com/krateo-platformops/plumbing/helm/v3"
 	"helm.sh/helm/v3/pkg/chart"
@@ -155,11 +156,11 @@ func TestEnvtest_RollupReads_OneGETPerChildAtSteadyState(t *testing.T) {
 		t.Skip("KUBEBUILDER_ASSETS unset")
 	}
 	env := &envtest.Environment{CRDs: []*apiextensionsv1.CustomResourceDefinition{widgetCRD()}}
-	cfg, err := env.Start()
+	cfg, err := envtestreap.Start(env)
 	if err != nil {
 		t.Fatalf("start envtest apiserver: %v", err)
 	}
-	defer func() { _ = env.Stop() }()
+	defer func() { _ = envtestreap.Stop(env) }()
 	ctx := context.Background()
 
 	cs := kubernetes.NewForConfigOrDie(cfg)

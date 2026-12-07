@@ -53,6 +53,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/krateo-platformops/composition-dynamic-controller/internal/envtestreap"
 	apixv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 	apiextclient "k8s.io/apiextensions-apiserver/pkg/client/clientset/clientset"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -125,7 +126,7 @@ func TestMain(m *testing.M) {
 		sharedStop()
 	}
 	if sharedEnv != nil {
-		_ = sharedEnv.Stop()
+		_ = envtestreap.Stop(sharedEnv)
 	}
 	os.Exit(code)
 }
@@ -146,7 +147,7 @@ func getHarness(t *testing.T) *harness {
 
 func buildHarness(t *testing.T) (*harness, error) {
 	sharedEnv = &envtest.Environment{}
-	cfg, err := sharedEnv.Start()
+	cfg, err := envtestreap.Start(sharedEnv)
 	if err != nil {
 		return nil, fmt.Errorf("starting envtest: %w", err)
 	}

@@ -26,6 +26,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/krateo-platformops/composition-dynamic-controller/internal/envtestreap"
 	"k8s.io/client-go/rest"
 	"sigs.k8s.io/controller-runtime/pkg/envtest"
 )
@@ -41,11 +42,11 @@ func TestEnvtest_WatchCRDsAndInvalidate_AsksForMetadataOnly(t *testing.T) {
 		t.Skip("KUBEBUILDER_ASSETS not set; run via setup-envtest")
 	}
 	env := &envtest.Environment{}
-	cfg, err := env.Start()
+	cfg, err := envtestreap.Start(env)
 	if err != nil {
 		t.Fatalf("start envtest apiserver: %v", err)
 	}
-	defer func() { _ = env.Stop() }()
+	defer func() { _ = envtestreap.Stop(env) }()
 
 	var mu sync.Mutex
 	var accepts []string
