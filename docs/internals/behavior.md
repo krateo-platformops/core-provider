@@ -66,10 +66,13 @@ reads `values.schema.json`.
 at each place Observe itself **decides** `Ready`: up to date (owner and follower), not Established, the
 CRD absent, an add refused for lack of room (#494), an unreadable chart, and the refusals
 (`ValuesSchemaMissing`, `SchemaDefaultContradiction`, `DerivedNameTooLong`, and `RemoteChartUnreachable`
-from the remote seed, which Update runs too). It is **not** recorded where `markUpdatePending` keeps an
+from the remote seed, which Update runs too; Observe decides it BEFORE every return that hands the pass to Update, #872, so the first refused pass records it). It is **not** recorded where `markUpdatePending` keeps an
 earlier `Ready`, on an error that leaves `NotObserved`, or anywhere else in Create, Update or Delete. The
-value is the generation of the object Observe re-read live and took the spec from, copied
-into the status there and never read again at write time, so it is never ahead:
+value is the generation of the object the runtime holds, checked live: Observe re-reads the definition
+and, when the live resourceVersion is not the pass-start one, returns a Conflict (a silent requeue, nothing
+recorded). A live read that FAILS is an Observe error, not a fallback to the cached object (#871: no judgment
+without a verified-fresh object; a definition gone from the API server answers the same Conflict). So the
+value is never ahead:
 
 - a spec edited mid-pass makes the status write conflict, and the whole status of that pass is dropped;
 - where the runtime replaces the object it holds with the server's copy (it adds the finalizer, and it

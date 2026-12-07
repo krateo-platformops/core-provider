@@ -881,14 +881,18 @@ func TestEnvtest_644_LaggingCache(t *testing.T) {
 		t.Errorf("status.apiVersion = %s", v)
 	}
 
-	// The live read fails: the cached copy is used whole, spec AND metadata, so its resourceVersion
-	// reaches the status write, which conflicts: nothing is recorded (same contract, other cause).
+	// The live read fails (#871, DELIBERATE CHANGE: the pass used to fall back to the cached copy, whole, and
+	// ended in the status write's conflict after Create and Update had acted on it). Now no judgment without a
+	// verified-fresh object: Observe returns the read error, no external write runs, and the runtime's own
+	// NotObserved status write carries the stale resourceVersion, which conflicts: nothing is recorded.
 	snapshot := d.cd()
 	d.edit(func(cd *compositiondefinitionsv1alpha1.CompositionDefinition) { cd.Spec.UpgradePolicy = "Paused" })
 	e.kube.lag(snapshot)
 	e.reader.fail = errors.New("injected")
-	if _, err := d.pass(); err == nil || !apierrors.IsConflict(err) {
-		t.Errorf("a pass on a stale copy must conflict, got %v", err)
+	if _, err := d.pass(); err == nil {
+		t.Errorf("a failed live read is an Observe error")
+	} else if !apierrors.IsConflict(err) && !strings.Contains(err.Error(), "injected") {
+		t.Errorf("a failed live read must surface the read error (or the status write's conflict on the stale copy), got %v", err)
 	}
 	d.want("live read failing", 4, 3, "True/Available")
 	e.reader.fail = nil

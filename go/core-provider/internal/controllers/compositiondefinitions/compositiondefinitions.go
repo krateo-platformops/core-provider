@@ -1052,7 +1052,25 @@ func (e *external) Observe(ctx context.Context, mg resource.Managed) (obs reconc
 	if e.apiReader != nil {
 		fresh := &compositiondefinitionsv1alpha1.CompositionDefinition{}
 		if err := e.apiReader.Get(ctx, client.ObjectKeyFromObject(cr), fresh); err != nil {
-			log.Debug("fresh CR re-read failed; using cached copy", "error", err)
+			// #871: NO JUDGMENT WITHOUT A VERIFIED-FRESH OBJECT. A read that failed cannot say the pass-start
+			// object is the live one, and Create and Update would act (the CRD, the Deployment, the RBAC, the
+			// authn mapping) on a cached object that may be stale, before the status write conflicts. So the
+			// pass ends here, with no external write.
+			if apierrors.IsNotFound(err) {
+				// Deleted between the cache read and this one (a definition with a finalizer is still readable,
+				// so this is a fully gone object): the same "the runtime's object is not the live one" answer as
+				// the resourceVersion mismatch below. The runtime requeues silently (reconciler.go:1405-1408)
+				// and the next pass finds the object gone from the cache. A plain error would write
+				// Ready=NotObserved and a Warning event, and a status write to an object that no longer exists.
+				log.Debug("the CompositionDefinition is gone from the API server; requeueing without judging", "error", err)
+				return reconciler.ExternalObservation{}, apierrors.NewConflict(
+					schema.GroupResource{Group: compositiondefinitionsv1alpha1.Group, Resource: "compositiondefinitions"}, cr.GetName(),
+					errors.New("the live object is gone"))
+			}
+			// Any other failure is a plain Observe error: the runtime marks Ready Unknown/NotObserved, Synced
+			// False/ReconcileError, emits the CannotObserve Warning and writes the status (reconciler.go:1409-1437,
+			// markNotObserved ready.go:74-83), runs no Create, Update or Delete, and requeues with backoff.
+			return reconciler.ExternalObservation{}, fmt.Errorf("re-reading the CompositionDefinition to check the pass started from the live object: %w", err)
 		} else if fresh.GetResourceVersion() != cr.GetResourceVersion() {
 			// The runtime's object is not the live one: its cache lags (or another writer moved the object
 			// since the pass began). Observe acts only on the object the runtime holds, so this pass makes no
@@ -1276,6 +1294,13 @@ func (e *external) Observe(ctx context.Context, mg resource.Managed) (obs reconc
 		if gerr != nil {
 			return reconciler.ExternalObservation{}, fmt.Errorf("generating the CRD to plan the served-version add: %w", gerr)
 		}
+		// #872: a bump to a chart the target cannot reach is refused here, in Observe, before the pass is handed
+		// to Update: the first refused pass is judged and recorded, not one pass late.
+		if !deleted {
+			if rerr := e.remoteSeedRefusal(cr, pkg.PackageURL()); rerr != nil {
+				return reconciler.ExternalObservation{}, fmt.Errorf("error seeding remote target: %w", rerr)
+			}
+		}
 		plan, perr := e.planServedVersionAdd(ctx, cr, chartGVK, generated)
 		if perr != nil {
 			return reconciler.ExternalObservation{}, perr
@@ -1398,6 +1423,12 @@ func (e *external) Observe(ctx context.Context, mg resource.Managed) (obs reconc
 	statusChanged, err := crdutils.StatusEqual(crd, genCRD)
 	if err != nil {
 		return reconciler.ExternalObservation{}, fmt.Errorf("error comparing CRD status: %w", err)
+	}
+
+	// #872: the remote seed's refusal comes before every return that hands the pass to Update (the drift
+	// returns below keep Ready and judge nothing), so the first refused pass is ReadyAssessed and recorded.
+	if rerr := e.remoteSeedRefusal(cr, pkg.PackageURL()); rerr != nil {
+		return reconciler.ExternalObservation{}, fmt.Errorf("error seeding remote target: %w", rerr)
 	}
 
 	if !statusChanged {
@@ -2026,6 +2057,27 @@ func (e *external) Create(ctx context.Context, mg resource.Managed) error {
 	return nil
 }
 
+// remoteSeedRefusal is the seed's refusal (C2): a remote definition whose chart URL is cluster-local to the
+// management cluster. It is pure: a string check on the URL, no read and no write, so it costs a healthy
+// pass nothing. It sets Ready=False/RemoteChartUnreachable and marks the spec judged (#644), and returns the
+// error assessed (#649: a plain error from Observe made the runtime replace this Ready with NotObserved, so
+// the reason was never served; the mark means nothing to Create and Update). Nil for a local definition
+// and for a reachable URL.
+//
+// Observe calls it BEFORE any return that hands the pass to Update (#872): markUpdatePending judges
+// nothing, so a refusal that waited for Update's own seed left GenerationNotObserved true and
+// status.observedGeneration one pass behind the Ready it sat beside.
+func (e *external) remoteSeedRefusal(cr *compositiondefinitionsv1alpha1.CompositionDefinition, pkgURL string) error {
+	if !clusterkube.IsRemote(cr.Spec.Deploy) || !deploy.IsClusterLocalChartURL(pkgURL) {
+		return nil
+	}
+	cr.SetConditions(cdreason.RemoteChartUnreachable.WithMessage(fmt.Sprintf(
+		"chart %q is cluster-local to the management cluster and unreachable from the remote target; "+
+			"publish it to a spoke-reachable registry (public OCI/HTTPS)", pkgURL)))
+	e.markSpecJudged() // #644: the refusal is about this spec's chart
+	return reconciler.ReadyAssessed(fmt.Errorf("remote chart %q is cluster-local and unreachable from the target", pkgURL))
+}
+
 // seedRemoteTargetIfNeeded makes a projected cdc self-sufficient on a remote target. No-op for
 // local deployments. When the CompositionDefinition deploys to a remote KubernetesTarget,
 // core-provider does not run there, so it seeds what the cdc needs but nothing else installs:
@@ -2047,15 +2099,8 @@ func (e *external) seedRemoteTargetIfNeeded(ctx context.Context, cr *composition
 	// unchanged, so it must be reachable FROM the spoke. A cluster-local URL (a management-cluster
 	// Service DNS / localhost / private IP) resolves on the hub but not on the spoke, so the
 	// composition would silently fail. Surface it as a condition instead of projecting it.
-	if deploy.IsClusterLocalChartURL(pkgURL) {
-		cond := cdreason.RemoteChartUnreachable.WithMessage(fmt.Sprintf(
-			"chart %q is cluster-local to the management cluster and unreachable from the remote target; "+
-				"publish it to a spoke-reachable registry (public OCI/HTTPS)", pkgURL))
-		cr.SetConditions(cond)
-		e.markSpecJudged() // #644: the refusal is about this spec's chart
-		// Assessed (#649): a plain error from Observe made the runtime replace this Ready with NotObserved,
-		// so the reason was never served. The mark means nothing to Create and Update.
-		return reconciler.ReadyAssessed(fmt.Errorf("remote chart %q is cluster-local and unreachable from the target", pkgURL))
+	if err := e.remoteSeedRefusal(cr, pkgURL); err != nil {
+		return err
 	}
 
 	// #766 — the hub's id: the ownership label on what the seed creates, and the value the target's own
