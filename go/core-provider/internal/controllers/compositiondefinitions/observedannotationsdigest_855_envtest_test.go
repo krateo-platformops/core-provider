@@ -112,6 +112,26 @@ func TestEnvtest_855_PausedWithASpecChangePending(t *testing.T) {
 	d.wantJudged("resumed", "True/Available")
 }
 
+// Paused with NO spec change pending keeps Ready as it was (the verdict still describes the spec), says
+// ReconcilePaused on Synced, and stamps the digest of the annotations the pause was judged with.
+func TestEnvtest_855_PausedWithNoEditKeepsReady(t *testing.T) {
+	e := start644(t)
+	d := e.settled(t, "pausedkeep855")
+	d.annotate(map[string]string{"krateo.io/paused": "true"})
+	for i := 0; i < 2; i++ {
+		if _, err := d.pass(); err != nil {
+			t.Fatal(err)
+		}
+		d.wantJudged("paused, nothing pending", "True/Available")
+		if got := d.cond("Synced"); got != "False/ReconcilePaused" {
+			t.Fatalf("premise: Synced = %s, want False/ReconcilePaused", got)
+		}
+	}
+	d.annotate(map[string]string{"krateo.io/paused": ""})
+	d.rest(5)
+	d.wantJudged("resumed", "True/Available")
+}
+
 // An invalid policy annotation: Ready=False with the reason of the policy report, stamped; fixed, the
 // runtime retracts its own reason and the next Observe sets Ready.
 func TestEnvtest_855_InvalidPolicies(t *testing.T) {

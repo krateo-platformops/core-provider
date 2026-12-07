@@ -704,7 +704,15 @@ func TestEnvtest_644_SpecChangeWithoutAVersion(t *testing.T) {
 }
 
 // Paused (krateo.io/paused): the runtime writes the status on every pass and nothing is processed.
-func TestEnvtest_644_PausedStaysBehind(t *testing.T) {
+//
+// DELIBERATE BEHAVIOUR CHANGE (core-provider#855, provider-runtime v1.31.0's paused rule). This test was
+// "PausedStaysBehind": a paused definition with a spec edit pending kept Ready=True/Available with
+// observedGeneration behind. The owner decided (Diego, 2026-12-05, for compositions, #836) that the Ready
+// of a paused object whose spec changed after it was decided describes an EARLIER spec, and the pause
+// says so: Ready=Unknown/ReconcilePaused, with observedGeneration recorded in the same write because the
+// pause is that spec's verdict. The runtime now applies it to a CompositionDefinition. Resumed, the next
+// passes judge the spec and Ready is True/Available again.
+func TestEnvtest_644_PausedWithAPendingEditSaysSo(t *testing.T) {
 	e := start644(t)
 	d := e.settled(t, "paused")
 	d.annotate(map[string]string{"krateo.io/paused": "true"})
@@ -714,17 +722,19 @@ func TestEnvtest_644_PausedStaysBehind(t *testing.T) {
 		if _, err := d.pass(); err != nil {
 			t.Fatal(err)
 		}
-		d.want("paused", 2, 1, "True/Available")
+		d.want("paused", 2, 2, "Unknown/ReconcilePaused")
 	}
 	if d.cond("Synced") != "False/ReconcilePaused" {
 		t.Fatalf("premise: the runtime must have written the pause, Synced=%s", d.cond("Synced"))
 	}
+	if stamped, live := d.digestOf(); stamped == "" || stamped != live {
+		t.Errorf("observedAnnotationsDigest %q, want the digest of the live annotations %q", stamped, live)
+	}
 	d.annotate(map[string]string{"krateo.io/paused": ""})
 	d.rest(5)
 	d.want("unpaused", 2, 2, "True/Available")
-	if _, behind := w.holds(); behind < 2 {
-		t.Errorf("control: %d behind and True", behind)
-	}
+	// Never ahead; and every served version that is Ready=True at the generation names its spec's version.
+	w.holds()
 }
 
 // Deleting: the deletion itself moves metadata.generation, and the field stays where it was, whatever

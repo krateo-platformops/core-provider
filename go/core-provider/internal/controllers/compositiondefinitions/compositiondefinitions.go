@@ -1025,6 +1025,9 @@ func (e *external) Observe(ctx context.Context, mg resource.Managed) (obs reconc
 	defer span.End()
 	// #855: the one place Observe says whether its verdict describes the spec; provider-runtime records
 	// status.observedGeneration from it (on an error wrapped in ReadyAssessed too, v1.34.0).
+	// When provider-runtime offers ExternalObservation.ObservedGeneration (requested for v1.35.0, for the
+	// pass whose cached copy lags the live read this one judged), it is set here too, from cr.Generation
+	// after the live re-read: this is the one place Observe says which generation it judged.
 	defer func() { obs.GenerationNotObserved = e.generationNotObserved(cr) }()
 	// Bound to ctx so each record carries the reconcile's trace_id/span_id (review of #434, L1).
 	log := logging.WithContext(e.log, ctx).WithValues("operation", "observe")
