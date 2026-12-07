@@ -11,8 +11,9 @@
 // the one environment it was started for. It exits on its own once those PIDs
 // are gone (a normal Stop included), so it does not become an orphan itself.
 //
-// The reaper never searches the process table by name. It acts only on the
-// PIDs read from this environment's own process handles, and only while the
+// The reaper never matches processes by name. It acts only on the direct
+// children of the test process that carry this environment's own unique
+// data-dir / cert-dir argument, and only while the
 // process start time still equals the one recorded at Start, so a recycled
 // PID is never signalled.
 //
@@ -25,18 +26,15 @@
 package envtestreap
 
 import (
-	"errors"
 	"fmt"
 	"io"
 	"os"
 	"os/exec"
-	"reflect"
 	"strconv"
 	"strings"
 	"sync"
 	"syscall"
 	"time"
-	"unsafe"
 
 	"k8s.io/client-go/rest"
 	"sigs.k8s.io/controller-runtime/pkg/envtest"
@@ -116,7 +114,7 @@ func startTime(pid int) string {
 	if err != nil {
 		return ""
 	}
-	return strings.TrimSpace(string(out))
+	return strings.Join(strings.Fields(string(out)), " ")
 }
 
 // alive reports whether t is still the same process that was recorded.
@@ -130,76 +128,82 @@ func (t target) signal(sig syscall.Signal) {
 	}
 }
 
-// pidOf reads the PID of the process behind an envtest APIServer or Etcd
-// (ptr is a non-nil *controlplane.APIServer / *controlplane.Etcd).
-//
-// controller-runtime keeps the handle in the unexported field
-// processState (*process.State, an internal package) of both types
-// (pkg/internal/testing/controlplane/apiserver.go:142, etcd.go:82), and
-// State.Cmd is exported (pkg/internal/testing/process/process.go:70). Nothing
-// exported returns it, so it is read through reflect. If a controller-runtime
-// upgrade moves it, this returns an error and Start fails the test loudly
-// instead of silently running without a reaper; TestPIDsResolveAndReaperExitsOnStop pins the shape.
-func pidOf(ptr any) (int, error) {
-	v := reflect.ValueOf(ptr)
-	if v.Kind() != reflect.Pointer || v.IsNil() {
-		return 0, errors.New("not a non-nil pointer")
-	}
-	f := v.Elem().FieldByName("processState")
-	if !f.IsValid() || f.Kind() != reflect.Pointer {
-		return 0, fmt.Errorf("%T has no processState pointer field", ptr)
-	}
-	f = reflect.NewAt(f.Type(), unsafe.Pointer(f.UnsafeAddr())).Elem()
-	if f.IsNil() {
-		return 0, fmt.Errorf("%T processState is nil: not started", ptr)
-	}
-	c := f.Elem().FieldByName("Cmd")
-	if !c.IsValid() {
-		return 0, fmt.Errorf("%T processState has no Cmd", ptr)
-	}
-	cmd, ok := c.Interface().(*exec.Cmd)
-	if !ok || cmd == nil || cmd.Process == nil {
-		return 0, fmt.Errorf("%T processState.Cmd has no process", ptr)
-	}
-	return cmd.Process.Pid, nil
-}
-
-// controlPlanePIDs returns the PIDs of env's own etcd and kube-apiserver.
-func controlPlanePIDs(env *envtest.Environment) ([]int, error) {
+// controlPlaneTargets identifies this environment's own etcd and
+// kube-apiserver from public process data only. Right after env.Start they
+// are direct children of this process (controller-runtime's process.go:158-170
+// execs them directly), and each carries a command-line flag naming a
+// directory unique to this environment, populated by Start in an exported
+// field: Etcd.DataDir (etcd.go:146, flag --data-dir, etcd.go:205) and
+// APIServer.CertDir (apiserver.go:254, flag --cert-dir, apiserver.go:446).
+// A sibling environment in the same process has other directories, so it is
+// never matched. If a directory is missing, or a match is not unique, this is
+// an error and Start fails the test: never a silent no-reaper.
+func controlPlaneTargets(env *envtest.Environment) ([]target, error) {
 	cp := &env.ControlPlane
-	var pids []int
+	var ts []target
 	if cp.Etcd != nil {
-		pid, err := pidOf(cp.Etcd)
+		t, err := childWithFlag(os.Getpid(), "--data-dir=", cp.Etcd.DataDir)
 		if err != nil {
 			return nil, fmt.Errorf("etcd: %w", err)
 		}
-		pids = append(pids, pid)
+		ts = append(ts, t)
 	}
 	if cp.APIServer != nil {
-		pid, err := pidOf(cp.APIServer)
+		t, err := childWithFlag(os.Getpid(), "--cert-dir=", cp.APIServer.CertDir)
 		if err != nil {
 			return nil, fmt.Errorf("kube-apiserver: %w", err)
 		}
-		pids = append(pids, pid)
+		ts = append(ts, t)
 	}
-	return pids, nil
+	return ts, nil
+}
+
+// childWithFlag finds the one direct child of parent whose command line has
+// the argument flag+dir, and returns it with its start time.
+func childWithFlag(parent int, flag, dir string) (target, error) {
+	if dir == "" {
+		return target{}, fmt.Errorf("the directory for %s is empty after Start", flag)
+	}
+	want := flag + dir
+	out, err := exec.Command("ps", "-ww", "-A", "-o", "pid=,ppid=,lstart=,command=").Output()
+	if err != nil {
+		return target{}, fmt.Errorf("ps: %w", err)
+	}
+	var found []target
+	for _, line := range strings.Split(string(out), "\n") {
+		f := strings.Fields(line)
+		if len(f) < 8 { // pid ppid lstart(5) command...
+			continue
+		}
+		pid, err1 := strconv.Atoi(f[0])
+		ppid, err2 := strconv.Atoi(f[1])
+		if err1 != nil || err2 != nil || ppid != parent {
+			continue
+		}
+		for _, arg := range f[7:] {
+			if arg == want {
+				found = append(found, target{pid: pid, start: strings.Join(f[2:7], " ")})
+				break
+			}
+		}
+	}
+	if len(found) != 1 {
+		return target{}, fmt.Errorf("want exactly one child of pid %d with argument %q, found %d", parent, want, len(found))
+	}
+	return found[0], nil
 }
 
 func arm(env *envtest.Environment) error {
-	pids, err := controlPlanePIDs(env)
+	ts, err := controlPlaneTargets(env)
 	if err != nil {
-		return fmt.Errorf("envtestreap: cannot resolve control-plane PIDs: %w", err)
+		return fmt.Errorf("envtestreap: cannot identify the control-plane processes: %w", err)
 	}
-	if len(pids) == 0 { // UseExistingCluster: nothing was started
+	if len(ts) == 0 { // UseExistingCluster: nothing was started
 		return nil
 	}
-	args := make([]string, 0, len(pids))
-	for _, pid := range pids {
-		st := startTime(pid)
-		if st == "" {
-			return fmt.Errorf("envtestreap: control-plane pid %d is not running", pid)
-		}
-		args = append(args, target{pid: pid, start: st}.String())
+	args := make([]string, 0, len(ts))
+	for _, t := range ts {
+		args = append(args, t.String())
 	}
 	exe, err := os.Executable()
 	if err != nil {
