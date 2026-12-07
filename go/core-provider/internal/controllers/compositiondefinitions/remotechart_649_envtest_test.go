@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	compositiondefinitionsv1alpha1 "github.com/krateo-platformops/core-provider/apis/compositiondefinitions/v1alpha1"
+	"github.com/krateo-platformops/core-provider/internal/cdreason"
 	"github.com/krateo-platformops/core-provider/internal/envtestreap"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -291,6 +292,14 @@ func TestEnvtest_872_RefusalComesBeforeADriftReturn(t *testing.T) {
 	})
 	d.rest(6)
 	d.want("at rest", 1, 1, "True/Available")
+	// What a healthy pass says about the spec schema, and a stored value that says something else: a
+	// refused pass must recompute the condition from the current render, not report what it last recorded.
+	healthy := d.message(string(conditionTypeSpecSchemaCurrent))
+	stored := d.cd()
+	stored.SetConditions(cdreason.SpecSchemaNotLooser.WithMessage("tampered: not what the render says"))
+	if err := e.c.cl.Status().Update(context.Background(), stored); err != nil {
+		t.Fatal(err)
+	}
 	d.edit(func(cd *compositiondefinitionsv1alpha1.CompositionDefinition) {
 		cd.Spec.Chart.Url = e.charts.url("remotedrift", "1.0.0")
 		cd.Spec.StatusDataTemplate = []compositiondefinitionsv1alpha1.StatusFieldMapping{{ForPath: "added", Expression: "${ .spec }"}}
@@ -299,6 +308,14 @@ func TestEnvtest_872_RefusalComesBeforeADriftReturn(t *testing.T) {
 		t.Fatal("premise: the pass must fail on the refusal")
 	}
 	d.refused("the first pass", 2)
+	first := d.message(string(conditionTypeSpecSchemaCurrent))
+	if _, err := d.pass(); err == nil {
+		t.Fatal("premise: the second pass must fail on the refusal")
+	}
+	d.refused("the second pass", 2)
+	if second := d.message(string(conditionTypeSpecSchemaCurrent)); first != second || first != healthy {
+		t.Errorf("SpecSchemaCurrent on the first refused pass %q, the second %q, a healthy pass %q: a refused pass must compute the same condition set", first, second, healthy)
+	}
 }
 
 // The seed's OTHER failures are not the refusal: the spoke could not be seeded, so Ready is not known and

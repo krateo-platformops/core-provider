@@ -1296,9 +1296,15 @@ func (e *external) Observe(ctx context.Context, mg resource.Managed) (obs reconc
 		}
 		// #872: a bump to a chart the target cannot reach is refused here, in Observe, before the pass is handed
 		// to Update: the first refused pass is judged and recorded, not one pass late.
-		if !deleted {
-			if rerr := e.remoteSeedRefusal(cr, pkg.PackageURL()); rerr != nil {
-				return reconciler.ExternalObservation{}, fmt.Errorf("error seeding remote target: %w", rerr)
+		// Only a definition that would itself seed is refused: a follower runs on the owner's controller and
+		// never reaches the seed in Create or Update, so the owner decision is theirs (controllerOwner).
+		if !deleted && remoteChartRefused(cr, pkg.PackageURL()) {
+			owner, oerr := e.controllerOwner(ctx, cr, chartGVK)
+			if oerr != nil {
+				return reconciler.ExternalObservation{}, oerr
+			}
+			if owner == nil {
+				return reconciler.ExternalObservation{}, fmt.Errorf("error seeding remote target: %w", e.remoteSeedRefusal(cr, pkg.PackageURL()))
 			}
 		}
 		plan, perr := e.planServedVersionAdd(ctx, cr, chartGVK, generated)
@@ -1427,8 +1433,21 @@ func (e *external) Observe(ctx context.Context, mg resource.Managed) (obs reconc
 
 	// #872: the remote seed's refusal comes before every return that hands the pass to Update (the drift
 	// returns below keep Ready and judge nothing), so the first refused pass is ReadyAssessed and recorded.
-	if rerr := e.remoteSeedRefusal(cr, pkg.PackageURL()); rerr != nil {
-		return reconciler.ExternalObservation{}, fmt.Errorf("error seeding remote target: %w", rerr)
+	//
+	// A refused pass writes the same conditions every refused pass writes, whichever return it would
+	// otherwise have taken: the spec-schema and number|string policy conditions are computed from the
+	// current render before the refusal, as the passes that reached the seed below always did. Without them
+	// a refused pass would report the values it last recorded, not what exists.
+	if remoteChartRefused(cr, pkg.PackageURL()) {
+		specCond, _, _, err := specDriftDecision(crd, genCRD)
+		if err != nil {
+			return reconciler.ExternalObservation{}, err
+		}
+		cr.SetConditions(specCond)
+		if _, err := e.observeNumberOrStringPolicy(ctx, cr, specSchemaBytes, gvr); err != nil {
+			return reconciler.ExternalObservation{}, fmt.Errorf("observing the number|string admission policy: %w", err)
+		}
+		return reconciler.ExternalObservation{}, fmt.Errorf("error seeding remote target: %w", e.remoteSeedRefusal(cr, pkg.PackageURL()))
 	}
 
 	if !statusChanged {
@@ -2057,6 +2076,11 @@ func (e *external) Create(ctx context.Context, mg resource.Managed) error {
 	return nil
 }
 
+// remoteChartRefused is the refusal's predicate: a remote definition whose chart URL a spoke cannot reach.
+func remoteChartRefused(cr *compositiondefinitionsv1alpha1.CompositionDefinition, pkgURL string) bool {
+	return clusterkube.IsRemote(cr.Spec.Deploy) && deploy.IsClusterLocalChartURL(pkgURL)
+}
+
 // remoteSeedRefusal is the seed's refusal (C2): a remote definition whose chart URL is cluster-local to the
 // management cluster. It is pure: a string check on the URL, no read and no write, so it costs a healthy
 // pass nothing. It sets Ready=False/RemoteChartUnreachable and marks the spec judged (#644), and returns the
@@ -2068,7 +2092,7 @@ func (e *external) Create(ctx context.Context, mg resource.Managed) error {
 // nothing, so a refusal that waited for Update's own seed left GenerationNotObserved true and
 // status.observedGeneration one pass behind the Ready it sat beside.
 func (e *external) remoteSeedRefusal(cr *compositiondefinitionsv1alpha1.CompositionDefinition, pkgURL string) error {
-	if !clusterkube.IsRemote(cr.Spec.Deploy) || !deploy.IsClusterLocalChartURL(pkgURL) {
+	if !remoteChartRefused(cr, pkgURL) {
 		return nil
 	}
 	cr.SetConditions(cdreason.RemoteChartUnreachable.WithMessage(fmt.Sprintf(
