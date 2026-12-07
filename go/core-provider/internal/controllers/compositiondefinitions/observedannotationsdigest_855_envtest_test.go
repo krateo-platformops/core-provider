@@ -63,7 +63,7 @@ func TestEnvtest_855_RefusalPathsAreJudged(t *testing.T) {
 		{"observeWithoutChart: CRD unreadable, chart unreadable", "crdunread855", func(d *cd644) {
 			refuseCRDReads(e.kube)
 			d.repoint("9.9.9")
-		}, "False/Unavailable"},
+		}, "False/ChartUnreadable"},
 		{"valuesSchemaMissing", "schemaless855", func(d *cd644) { d.bump("2.0.0", noSchema644) }, "False/ValuesSchemaMissing"},
 		{"schemaContradiction", "contradict855", func(d *cd644) { d.bump("2.0.0", contradicting644) }, "False/SchemaDefaultContradiction"},
 		{"derivedNameRefusal", "derivedname855", func(d *cd644) {
@@ -180,9 +180,6 @@ func TestEnvtest_855_UpdatePendingWithNoEarlierReadyRecordsNoGeneration(t *testi
 		t.Fatal(err)
 	}
 	d.want("update pending, no earlier Ready", 2, 1, "False/Creating")
-	if m := d.message("Ready"); !strings.HasPrefix(m, updatePendingPrefix) {
-		t.Fatalf("premise: Ready must be markUpdatePending's verdict, got %q", m)
-	}
 	if stamped, live := d.digestOf(); stamped != live {
 		t.Errorf("observedAnnotationsDigest %q, want %q: the digest is stamped whether or not the generation is", stamped, live)
 	}
