@@ -89,6 +89,7 @@ func chartFromSpec(cr *compositiondefinitionsv1alpha1.CompositionDefinition) *co
 		Repo:                  cr.Spec.Chart.Repo,
 		Url:                   cr.Spec.Chart.Url,
 		Version:               cr.Spec.Chart.Version,
+		Digest:                cr.Spec.Chart.Digest,
 	}
 	if cr.Spec.Chart.Credentials != nil {
 		c.Credentials = cr.Spec.Chart.Credentials.DeepCopy()
