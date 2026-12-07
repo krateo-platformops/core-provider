@@ -19,6 +19,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/krateo-platformops/composition-dynamic-controller/internal/envtestreap"
 	corev1 "k8s.io/api/core/v1"
 	apiextclient "k8s.io/apiextensions-apiserver/pkg/client/clientset/clientset"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -190,11 +191,11 @@ func startPoolEnv(t *testing.T, grace time.Duration, gvrs ...schema.GroupVersion
 		t.Skip("KUBEBUILDER_ASSETS unset")
 	}
 	env := &envtest.Environment{}
-	cfg, err := env.Start()
+	cfg, err := envtestreap.Start(env)
 	if err != nil {
 		t.Fatalf("start envtest apiserver: %v", err)
 	}
-	t.Cleanup(func() { _ = env.Stop() })
+	t.Cleanup(func() { _ = envtestreap.Stop(env) })
 	ctx := context.Background()
 	ac := apiextclient.NewForConfigOrDie(cfg)
 	e := &poolEnv{t: t, cs: kubernetes.NewForConfigOrDie(cfg), dyn: dynamic.NewForConfigOrDie(cfg), get: newHeldGetter(t)}

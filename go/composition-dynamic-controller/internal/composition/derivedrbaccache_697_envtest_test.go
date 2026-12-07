@@ -12,6 +12,7 @@ import (
 	"os"
 	"testing"
 
+	"github.com/krateo-platformops/composition-dynamic-controller/internal/envtestreap"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/dynamic"
@@ -24,11 +25,11 @@ func TestEnvtest_DerivedRBACCache_RestoresADeletedGrantWithoutACall(t *testing.T
 		t.Skip("KUBEBUILDER_ASSETS unset")
 	}
 	env := &envtest.Environment{}
-	cfg, err := env.Start()
+	cfg, err := envtestreap.Start(env)
 	if err != nil {
 		t.Fatalf("start envtest apiserver: %v", err)
 	}
-	defer func() { _ = env.Stop() }()
+	defer func() { _ = envtestreap.Stop(env) }()
 	ctx := context.Background()
 
 	cs := kubernetes.NewForConfigOrDie(cfg)

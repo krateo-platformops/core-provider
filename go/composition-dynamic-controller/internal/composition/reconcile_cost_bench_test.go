@@ -37,6 +37,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/krateo-platformops/composition-dynamic-controller/internal/envtestreap"
 	helmconfig "github.com/krateo-platformops/plumbing/helm"
 	"github.com/krateo-platformops/plumbing/helm/v3"
 	"helm.sh/helm/v3/pkg/chart"
@@ -118,11 +119,11 @@ func startAPIServer(t testing.TB) *rest.Config {
 		t.Skip("KUBEBUILDER_ASSETS not set; see the header of crdwatch_envtest_test.go")
 	}
 	env := &envtest.Environment{}
-	cfg, err := env.Start()
+	cfg, err := envtestreap.Start(env)
 	if err != nil {
 		t.Fatalf("starting envtest: %v", err)
 	}
-	t.Cleanup(func() { _ = env.Stop() })
+	t.Cleanup(func() { _ = envtestreap.Stop(env) })
 	return cfg
 }
 

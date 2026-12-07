@@ -15,6 +15,7 @@ import (
 	"testing"
 
 	"github.com/krateo-platformops/core-provider/apis"
+	"github.com/krateo-platformops/core-provider/internal/envtestreap"
 	corev1 "k8s.io/api/core/v1"
 	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -68,11 +69,11 @@ func TestEnvtest_ReleaseRevisionHoldsOnlyItsOwnKind(t *testing.T) {
 		t.Fatal("KUBEBUILDER_ASSETS is not set: this test exists to run against a real apiserver, and a skip would read as a pass")
 	}
 	env := &envtest.Environment{CRDDirectoryPaths: []string{filepath.Join("..", "..", "..", "crds")}, ErrorIfCRDPathMissing: true}
-	cfg, err := env.Start()
+	cfg, err := envtestreap.Start(env)
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = env.Stop() })
+	t.Cleanup(func() { _ = envtestreap.Stop(env) })
 	sc := runtime.NewScheme()
 	_ = clientgoscheme.AddToScheme(sc)
 	_ = apiextensionsv1.AddToScheme(sc)

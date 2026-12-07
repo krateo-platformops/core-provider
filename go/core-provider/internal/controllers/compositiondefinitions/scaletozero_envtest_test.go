@@ -17,6 +17,7 @@ import (
 
 	"github.com/krateo-platformops/core-provider/apis"
 	compositiondefinitionsv1alpha1 "github.com/krateo-platformops/core-provider/apis/compositiondefinitions/v1alpha1"
+	"github.com/krateo-platformops/core-provider/internal/envtestreap"
 	"github.com/krateo-platformops/core-provider/internal/tools/deploy"
 	"github.com/krateo-platformops/plumbing/labels"
 	rtv1 "github.com/krateo-platformops/provider-runtime/apis/common/v1"
@@ -76,11 +77,11 @@ func startStzEnv(t *testing.T) *stzEnv {
 		CRDs:                  []*apiextensionsv1.CustomResourceDefinition{stzCompositionCRD()},
 		ErrorIfCRDPathMissing: true,
 	}
-	cfg, err := env.Start()
+	cfg, err := envtestreap.Start(env)
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = env.Stop() })
+	t.Cleanup(func() { _ = envtestreap.Stop(env) })
 	sc := runtime.NewScheme()
 	_ = clientgoscheme.AddToScheme(sc)
 	_ = apis.AddToScheme(sc)

@@ -20,6 +20,7 @@ import (
 
 	compositiondefinitionsv1alpha1 "github.com/krateo-platformops/core-provider/apis/compositiondefinitions/v1alpha1"
 	"github.com/krateo-platformops/core-provider/internal/cdreason"
+	"github.com/krateo-platformops/core-provider/internal/envtestreap"
 	crdtools "github.com/krateo-platformops/core-provider/internal/tools/crd"
 	"github.com/krateo-platformops/core-provider/internal/tools/crd/generation"
 	"github.com/krateo-platformops/core-provider/internal/tools/deploy"
@@ -47,11 +48,11 @@ func TestEnvtest_614_MigratedValuesValid(t *testing.T) {
 	// The CompositionDefinition CRD is installed so status (conditions and, since #623,
 	// status.migratedValues) is round-tripped through the apiserver, not only checked in memory.
 	env := &envtest.Environment{CRDDirectoryPaths: []string{filepath.Join("..", "..", "..", "crds")}, ErrorIfCRDPathMissing: true}
-	cfg, err := env.Start()
+	cfg, err := envtestreap.Start(env)
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = env.Stop() })
+	t.Cleanup(func() { _ = envtestreap.Stop(env) })
 	scheme := runtime.NewScheme()
 	if err := apiextensionsv1.AddToScheme(scheme); err != nil {
 		t.Fatal(err)

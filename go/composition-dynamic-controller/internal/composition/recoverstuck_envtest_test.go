@@ -12,6 +12,7 @@ import (
 	"os"
 	"testing"
 
+	"github.com/krateo-platformops/composition-dynamic-controller/internal/envtestreap"
 	helmconfig "github.com/krateo-platformops/plumbing/helm"
 	helmv3 "github.com/krateo-platformops/plumbing/helm/v3"
 	"github.com/krateo-platformops/plumbing/kubeutil/event"
@@ -88,11 +89,11 @@ func TestEnvtest_RecoveryRollsBackToTheLastDeployedSoTheHooksRun(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			ctx := context.Background()
 			env := &envtest.Environment{}
-			cfg, err := env.Start()
+			cfg, err := envtestreap.Start(env)
 			if err != nil {
 				t.Fatalf("start envtest: %v", err)
 			}
-			t.Cleanup(func() { _ = env.Stop() })
+			t.Cleanup(func() { _ = envtestreap.Stop(env) })
 			kube, err := kubernetes.NewForConfig(cfg)
 			if err != nil {
 				t.Fatal(err)

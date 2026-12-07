@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/krateo-platformops/composition-dynamic-controller/internal/envtestreap"
 	helmconfig "github.com/krateo-platformops/plumbing/helm"
 	helmv3 "github.com/krateo-platformops/plumbing/helm/v3"
 	batchv1 "k8s.io/api/batch/v1"
@@ -92,11 +93,11 @@ func TestEnvtest_HookJobsAreRecordedLeftByHelmAndDeletedByIdentity(t *testing.T)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	env := &envtest.Environment{}
-	cfg, err := env.Start()
+	cfg, err := envtestreap.Start(env)
 	if err != nil {
 		t.Fatalf("start envtest: %v", err)
 	}
-	t.Cleanup(func() { _ = env.Stop() })
+	t.Cleanup(func() { _ = envtestreap.Stop(env) })
 	kube := kubernetes.NewForConfigOrDie(cfg)
 	dyn := dynamic.NewForConfigOrDie(cfg)
 	completeJobs(ctx, t, kube, "default")
