@@ -17,6 +17,7 @@ import (
 	"sort"
 	"testing"
 
+	"github.com/krateo-platformops/core-provider/internal/envtestreap"
 	kubecli "github.com/krateo-platformops/core-provider/internal/tools/kube"
 	"github.com/krateo-platformops/core-provider/internal/tools/restactionrbac"
 	hasher "github.com/krateo-platformops/plumbing/kubeutil/hasher"
@@ -46,11 +47,11 @@ func TestApiRefClusterRole691Envtest(t *testing.T) {
 		t.Fatal("KUBEBUILDER_ASSETS is not set: this test exists to run against a real apiserver, and a skip would read as a pass")
 	}
 	env := &envtest.Environment{}
-	cfg, err := env.Start()
+	cfg, err := envtestreap.Start(env)
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = env.Stop() })
+	t.Cleanup(func() { _ = envtestreap.Stop(env) })
 	kube, err := client.New(cfg, client.Options{Scheme: clientgoscheme.Scheme})
 	if err != nil {
 		t.Fatal(err)
@@ -174,11 +175,11 @@ func TestApiRefClusterRoleKeepsWhileARefusalLasts691Envtest(t *testing.T) {
 		t.Fatal("KUBEBUILDER_ASSETS is not set: a skip would read as a pass")
 	}
 	env := &envtest.Environment{}
-	cfg, err := env.Start()
+	cfg, err := envtestreap.Start(env)
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = env.Stop() })
+	t.Cleanup(func() { _ = envtestreap.Stop(env) })
 	kube, err := client.New(cfg, client.Options{Scheme: clientgoscheme.Scheme})
 	if err != nil {
 		t.Fatal(err)
@@ -231,11 +232,11 @@ func TestApiRefClusterRoleUpgradeRemovesTheOldGrant691Envtest(t *testing.T) {
 		t.Fatal("KUBEBUILDER_ASSETS is not set: a skip would read as a pass")
 	}
 	env := &envtest.Environment{}
-	cfg, err := env.Start()
+	cfg, err := envtestreap.Start(env)
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = env.Stop() })
+	t.Cleanup(func() { _ = envtestreap.Stop(env) })
 	kube, err := client.New(cfg, client.Options{Scheme: clientgoscheme.Scheme})
 	if err != nil {
 		t.Fatal(err)

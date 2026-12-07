@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/krateo-platformops/composition-dynamic-controller/internal/envtestreap"
 	"github.com/krateo-platformops/composition-dynamic-controller/internal/tools/archive"
 	compositionMeta "github.com/krateo-platformops/composition-dynamic-controller/pkg/meta"
 	helmconfig "github.com/krateo-platformops/plumbing/helm"
@@ -131,11 +132,11 @@ func start636(t *testing.T) *env636 {
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
 	env := &envtest.Environment{}
-	cfg, err := env.Start()
+	cfg, err := envtestreap.Start(env)
 	if err != nil {
 		t.Fatalf("start envtest: %v", err)
 	}
-	t.Cleanup(func() { _ = env.Stop() })
+	t.Cleanup(func() { _ = envtestreap.Stop(env) })
 	preserve := true
 	if _, err := apiextclient.NewForConfigOrDie(cfg).ApiextensionsV1().CustomResourceDefinitions().Create(ctx, &apixv1.CustomResourceDefinition{
 		ObjectMeta: metav1.ObjectMeta{Name: gvr636.Resource + "." + gvr636.Group},

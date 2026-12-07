@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/krateo-platformops/core-provider/internal/envtestreap"
 	"github.com/krateo-platformops/core-provider/internal/tools/deploy"
 	"github.com/krateo-platformops/core-provider/internal/tools/health"
 	authorizationv1 "k8s.io/api/authorization/v1"
@@ -38,11 +39,11 @@ func TestHubIDGetOnlyRBACEnvtest(t *testing.T) {
 		t.Fatal("KUBEBUILDER_ASSETS is not set: this test exists to run against a real apiserver, and a skip would read as a pass")
 	}
 	env := &envtest.Environment{}
-	cfg, err := env.Start()
+	cfg, err := envtestreap.Start(env)
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = env.Stop() })
+	t.Cleanup(func() { _ = envtestreap.Stop(env) })
 	ctx := context.Background()
 	adminKube := kubernetes.NewForConfigOrDie(cfg)
 

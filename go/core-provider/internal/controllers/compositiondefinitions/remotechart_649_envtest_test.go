@@ -14,6 +14,7 @@ import (
 	"time"
 
 	compositiondefinitionsv1alpha1 "github.com/krateo-platformops/core-provider/apis/compositiondefinitions/v1alpha1"
+	"github.com/krateo-platformops/core-provider/internal/envtestreap"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
@@ -102,11 +103,11 @@ func (e *env644) remote(t *testing.T) {
 	// The remote is a second apiserver, distinct from the hub: the seed refuses a target that is the hub
 	// (TargetIsHub), so a remote definition is only deployable to a cluster of its own.
 	spokeEnv := &envtest.Environment{}
-	spokeCfg, err := spokeEnv.Start()
+	spokeCfg, err := envtestreap.Start(spokeEnv)
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = spokeEnv.Stop() })
+	t.Cleanup(func() { _ = envtestreap.Stop(spokeEnv) })
 	spoke, err := client.New(spokeCfg, client.Options{Scheme: e.c.cl.Scheme()})
 	if err != nil {
 		t.Fatal(err)

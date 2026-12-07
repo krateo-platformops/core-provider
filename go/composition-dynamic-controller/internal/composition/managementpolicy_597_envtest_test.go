@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/krateo-platformops/composition-dynamic-controller/internal/envtestreap"
 	"github.com/krateo-platformops/composition-dynamic-controller/internal/tools/archive"
 	"github.com/krateo-platformops/plumbing/kubeutil/event"
 	"github.com/krateo-platformops/unstructured-runtime/pkg/controller"
@@ -137,11 +138,11 @@ func TestEnvtest_597_ObserveWritesUnderAWithheldUpdate(t *testing.T) {
 		t.Skip("KUBEBUILDER_ASSETS not set; run via setup-envtest")
 	}
 	env := &envtest.Environment{}
-	cfg, err := env.Start()
+	cfg, err := envtestreap.Start(env)
 	if err != nil {
 		t.Fatalf("start envtest: %v", err)
 	}
-	t.Cleanup(func() { _ = env.Stop() })
+	t.Cleanup(func() { _ = envtestreap.Stop(env) })
 	ctx := context.Background()
 	kube := kubernetes.NewForConfigOrDie(cfg)
 	dyn := dynamic.NewForConfigOrDie(cfg)
@@ -554,11 +555,11 @@ func TestEnvtest_597_CreateWithheld(t *testing.T) {
 		t.Skip("KUBEBUILDER_ASSETS not set; run via setup-envtest")
 	}
 	env := &envtest.Environment{}
-	cfg, err := env.Start()
+	cfg, err := envtestreap.Start(env)
 	if err != nil {
 		t.Fatalf("start envtest: %v", err)
 	}
-	t.Cleanup(func() { _ = env.Stop() })
+	t.Cleanup(func() { _ = envtestreap.Stop(env) })
 	ctx := context.Background()
 	kube := kubernetes.NewForConfigOrDie(cfg)
 	url := serveP597Chart(t)
@@ -629,11 +630,11 @@ func TestEnvtest_597_DriftUnassessable(t *testing.T) {
 		t.Skip("KUBEBUILDER_ASSETS not set; run via setup-envtest")
 	}
 	env := &envtest.Environment{}
-	cfg, err := env.Start()
+	cfg, err := envtestreap.Start(env)
 	if err != nil {
 		t.Fatalf("start envtest: %v", err)
 	}
-	t.Cleanup(func() { _ = env.Stop() })
+	t.Cleanup(func() { _ = envtestreap.Stop(env) })
 	ctx := context.Background()
 	kube := kubernetes.NewForConfigOrDie(cfg)
 	dyn := dynamic.NewForConfigOrDie(cfg)
