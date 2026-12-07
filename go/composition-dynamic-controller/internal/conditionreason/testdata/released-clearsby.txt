@@ -1,0 +1,68 @@
+# The route (clearsBy) of every released reason, one per line: condition/status/reason/writer, a tab, and
+# the route the reason had in its last release: its clearsBy, an undetermined row's candidate routes after
+# a colon (sorted, joined by +), or "none" on a row that has no clearsBy. Read by TestReleasedRoutesAreUnchanged.
+# A released row whose route in Table differs from the one recorded here fails the test unless the row's
+# Doc names the change: Rerouted{In: <release or Unreleased>, From: <the recorded route>}. That makes a
+# reroute visible in the diff of the change that does it, and deliberate. The release that ships it
+# rewrites the route here (TestReasonTablesAreReleaseReady with UPDATE_READY_REASONS=1, docs/release.md)
+# and appends the routes of the newly released reasons.
+ApiResolved/False/(authn's reason)/composition-dynamic-controller	none
+ApiResolved/False/ApiEmpty/composition-dynamic-controller	none
+ApiResolved/False/ApiPartiallyResolved/composition-dynamic-controller	none
+ApiResolved/False/AuthnError/composition-dynamic-controller	none
+ApiResolved/False/AuthnRejected/composition-dynamic-controller	none
+ApiResolved/False/AuthnUnreachable/composition-dynamic-controller	none
+ApiResolved/False/ResolveFailed/composition-dynamic-controller	none
+ApiResolved/True/Resolved/composition-dynamic-controller	none
+ApiResolved/Unknown/StageOutcomesUnknown/composition-dynamic-controller	none
+ChartRenderable/False/InspectorRejected/composition-dynamic-controller	none
+ChartRenderable/False/InspectorUnavailable/composition-dynamic-controller	none
+ChartRenderable/False/TemplateRefused/composition-dynamic-controller	none
+ChartRenderable/False/UnservedKind/composition-dynamic-controller	none
+ChartRenderable/False/ValuesSchemaViolation/composition-dynamic-controller	none
+ChartRenderable/True/Renderable/composition-dynamic-controller	none
+ChartRenderable/Unknown/GrantNotSettled/composition-dynamic-controller	none
+RBACComplete/False/ApplyFailed/composition-dynamic-controller	none
+RBACComplete/False/GrantRefused/composition-dynamic-controller	none
+RBACComplete/False/NamespaceTerminating/composition-dynamic-controller	none
+RBACComplete/True/Applied/composition-dynamic-controller	none
+RBACComplete/Unknown/GrantPending/composition-dynamic-controller	none
+RBACComplete/Unknown/GrantorUnavailable/composition-dynamic-controller	none
+RBACComplete/Unknown/NotEvaluated/composition-dynamic-controller	none
+Ready/False/CreateOutcomeUnanswerable/unstructured-runtime	none
+Ready/False/CreateOutcomeUnknown/unstructured-runtime	none
+Ready/False/CreateOutcomeUnresolved/unstructured-runtime	none
+Ready/False/CreateWithheldByPolicy/composition-dynamic-controller	metadata
+Ready/False/Creating/composition-dynamic-controller	controller
+Ready/False/Creating/unstructured-runtime	none
+Ready/False/Degraded/composition-dynamic-controller	controller
+Ready/False/Deleting/unstructured-runtime	none
+Ready/False/DeletionWaitsOnCreateOutcome/unstructured-runtime	none
+Ready/False/HelmOperationInProgress/composition-dynamic-controller	controller
+Ready/False/HooksMayNotHaveRun/composition-dynamic-controller	metadata
+Ready/False/InstallFailing/composition-dynamic-controller	undetermined:outside+spec
+Ready/False/PendingHelmOperation/composition-dynamic-controller	controller
+Ready/False/RecoveryWithheldByPolicy/composition-dynamic-controller	undetermined:metadata+outside
+Ready/False/Unavailable/composition-dynamic-controller	controller
+Ready/True/Available/composition-dynamic-controller	none
+Ready/True/AvailablePartialCoverage/composition-dynamic-controller	none
+Ready/True/ReconcileGracefullyPaused/composition-dynamic-controller	none
+Ready/True/ReconcilePaused/unstructured-runtime	none
+Ready/True/UpdateWithheldByPolicy/composition-dynamic-controller	none
+Ready/Unknown/ChildrenForbidden/composition-dynamic-controller	outside
+Ready/Unknown/ChildrenNotObserved/composition-dynamic-controller	controller
+Ready/Unknown/GrantNotSettled/composition-dynamic-controller	controller
+Ready/Unknown/InventoryNotRecorded/composition-dynamic-controller	controller
+Ready/Unknown/NotObserved/composition-dynamic-controller	controller
+Ready/Unknown/ObserveFailed/unstructured-runtime	none
+Ready/Unknown/ReconcileGracefullyPaused/composition-dynamic-controller	deliberate
+Ready/Unknown/ZeroEvidence/composition-dynamic-controller	deliberate
+Synced/False/DeletionPolicyInvalid/unstructured-runtime	none
+Synced/False/GracefulPausePending/composition-dynamic-controller	none
+Synced/False/ManagementPolicyInvalid/unstructured-runtime	none
+Synced/False/ReconcileDeferred/unstructured-runtime	none
+Synced/False/ReconcileError/unstructured-runtime	none
+Synced/False/ReconcileGracefullyPaused/composition-dynamic-controller	none
+Synced/False/ReconcilePaused/unstructured-runtime	none
+Synced/True/ReconcileSuccess/unstructured-runtime	none
+Synced/Unknown/NotObserved/composition-dynamic-controller	none
