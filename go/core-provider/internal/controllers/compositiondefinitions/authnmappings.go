@@ -41,8 +41,9 @@ func (e *external) ensureSelfAuthnMapping(ctx context.Context, cr *compositionde
 // (observe-only included), so Observe asks for itself:
 //   - a definition whose krateo.io/management-policy withholds update (observe-only, or a value that
 //     does not parse) writes nothing: past this point Update is the action Observe stands in for;
-//   - a paused definition writes nothing. The runtime skips it before Observe, but on the cached copy,
-//     and Observe re-reads the definition, so the pause can be seen first here;
+//   - a paused definition writes nothing. The runtime skips it before Observe; a pause the runtime's
+//     copy does not carry yet makes Observe return a Conflict before it gets here (#855,
+//     provider-runtime#192), so this is the backstop for the object the runtime holds;
 //   - nor does one being deleted, whose teardown does not need the mapping.
 func observeMayWriteSelfMapping(cr *compositiondefinitionsv1alpha1.CompositionDefinition) bool {
 	return !meta.IsPaused(cr) && !meta.WasDeleted(cr) && meta.ManagementDecision(cr).May(managementpolicy.Update)

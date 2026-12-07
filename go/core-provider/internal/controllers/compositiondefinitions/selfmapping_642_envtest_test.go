@@ -200,6 +200,8 @@ type cluster642 struct {
 
 	mu     sync.Mutex
 	writes []string
+	// all is every PERSISTING write request (no dry runs) but the definition's own and events (#855: "no external write").
+	all []string
 	// fail, when set, answers a mapping request itself.
 	fail func(*http.Request) *http.Response
 }
@@ -210,6 +212,12 @@ type rec642 struct {
 }
 
 func (t rec642) RoundTrip(r *http.Request) (*http.Response, error) {
+	// A dry run persists nothing, and Observe's own dry-run deploy makes plenty of them.
+	if r.Method != http.MethodGet && r.URL.Query().Get("dryRun") == "" && !strings.Contains(r.URL.Path, "/compositiondefinitions") && !strings.Contains(r.URL.Path, "/events") {
+		t.c.mu.Lock()
+		t.c.all = append(t.c.all, r.Method+" "+r.URL.Path)
+		t.c.mu.Unlock()
+	}
 	if strings.Contains(r.URL.Path, "/apis/serviceaccount.authn.krateo.io/") {
 		t.c.mu.Lock()
 		if r.Method != http.MethodGet {
@@ -252,6 +260,15 @@ func (c *cluster642) take(name string) []string {
 		}
 	}
 	c.writes = nil
+	return out
+}
+
+// takeAll returns every write request but the definition's own and events since the last takeAll.
+func (c *cluster642) takeAll() []string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	out := c.all
+	c.all = nil
 	return out
 }
 
@@ -439,6 +456,19 @@ func (b *bench642) in(t *testing.T) {
 	outer := b.t
 	b.t = t
 	t.Cleanup(func() { b.t = outer })
+}
+
+// lagging puts an informer cache that has not caught up between the runtime and the hub: until lag is
+// called with an older read, it serves the live object. Writes and every other read are the hub's.
+func (b *bench642) lagging() *lagging644 {
+	lag := &lagging644{Client: b.hub.cl}
+	b.r = reconciler.NewReconciler(&fake.Manager{Client: lag, Scheme: b.hub.cl.Scheme()},
+		resource.ManagedKind(compositiondefinitionsv1alpha1.CompositionDefinitionGroupVersionKind),
+		reconciler.WithExternalConnecter(reconciler.ExternalConnectorFn(func(context.Context, resource.Managed) (reconciler.ExternalClient, error) {
+			return b.ext, nil
+		})),
+	)
+	return lag
 }
 
 // pass runs one reconcile, and returns what the runtime would do with it: an error is a requeue with
@@ -742,22 +772,56 @@ func TestEnvtest_642_WithheldDefinitionWritesNothing(t *testing.T) {
 		})
 	}
 
-	// The runtime's pause check reads the cached copy, and Observe re-reads the definition: a pause set
-	// in between reaches Observe itself.
-	t.Run("paused, seen only by Observe's own re-read", func(t *testing.T) {
+	// DELIBERATE CONTRACT CHANGE (provider-runtime#192, Decision 2026-12-07; core-provider#855). This subtest
+	// was "paused, seen only by Observe's own re-read": Observe re-read the definition, saw a pause the
+	// runtime's cached copy did not carry, and wrote nothing. Observe now keeps the runtime's pass-start
+	// metadata, so it no longer acts on annotations the runtime does not hold: a pass whose object is not
+	// the live one (stale cache) makes NO judgment and NO external write, and ends in the runtime's own
+	// requeue (Observe returns a Conflict, provider-runtime v1.34.0 reconciler.go:1405-1408). The next
+	// pass, from a cache that has caught up, is paused by the runtime itself and writes nothing either.
+	// The general case, over every policy and every external write: TestEnvtest_855_StaleCacheMakesNoJudgment.
+	t.Run("paused, seen only by the live object: a pass from a stale cache writes nothing and conflicts", func(t *testing.T) {
 		b.in(t)
-		stale := b.cd()
+		cached := b.cd()
+		lag := b.lagging()
 		b.annotate(map[string]string{"krateo.io/paused": "true"})
+		live := b.cd()
+		if cached.ResourceVersion == live.ResourceVersion || cached.GetAnnotations()["krateo.io/paused"] != "" {
+			t.Fatalf("premise: the cache must be an older read without the pause: r%s vs r%s", cached.ResourceVersion, live.ResourceVersion)
+		}
 		c.deleteMapping(t, self642Name)
 		c.take("")
-		_, _ = b.ext.Observe(context.Background(), stale)
-		if stale.GetAnnotations()["krateo.io/paused"] != "true" {
-			t.Fatal("premise: Observe did not re-read the definition")
+		c.takeAll()
+		lag.lag(cached)
+		if _, err := b.pass(); err != nil {
+			t.Fatalf("the stale pass ends in the runtime's requeue, not an error: %v", err)
+		}
+		if lag.served == 0 {
+			t.Fatal("premise: the runtime never read the definition from the lagging cache")
 		}
 		if w := c.take(self642Name); len(w) != 0 || c.mapping(t, self642Name) != nil {
-			t.Errorf("write requests = %v, mapping present = %v: a paused definition wrote", w, c.mapping(t, self642Name) != nil)
+			t.Errorf("write requests = %v, mapping present = %v: a pass from a stale cache wrote", w, c.mapping(t, self642Name) != nil)
+		}
+		if w := c.takeAll(); len(w) != 0 {
+			t.Errorf("external writes = %v, want none", w)
+		}
+		if got := b.cd(); got.ResourceVersion != live.ResourceVersion {
+			t.Errorf("the definition moved r%s -> r%s: the stale pass persisted something", live.ResourceVersion, got.ResourceVersion)
+		}
+		// The next pass sees the pause (the runtime's own check) and writes nothing.
+		lag.lag(nil)
+		_, _ = b.pass()
+		if w := c.take(self642Name); len(w) != 0 || c.mapping(t, self642Name) != nil {
+			t.Errorf("write requests = %v: a paused definition wrote", w)
+		}
+		if w := c.takeAll(); len(w) != 0 {
+			t.Errorf("external writes of the paused pass = %v, want none", w)
 		}
 		b.annotate(map[string]string{"krateo.io/paused": ""})
+		_, _ = b.pass()
+		if c.mapping(t, self642Name) == nil {
+			t.Fatal("control: the mapping was not written once the pause was lifted")
+		}
 		b.settle(3)
 	})
 }

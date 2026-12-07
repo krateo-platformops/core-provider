@@ -429,14 +429,13 @@ func (c *connector) Connect(ctx context.Context, mg resource.Managed) (reconcile
 	// #669. Connect is the first of core-provider's code in a pass, and provider-runtime writes the
 	// status at the end of every pass that reaches it, including one whose Connect fails (a remote
 	// target that cannot be reached). Stamped here so that write names this binary too. Observe
-	// stamps again after its live re-read, which replaces the object this one was put on.
+	// stamps again after its live re-read, which replaces the status this one was put on.
 	storedStamp := cr.Status.WrittenBy.DeepCopy()
 	writtenby.Set(cr, c.writtenBy)
 
 	ext := &external{
-		connectedTarget: targetNameOf(cr.Spec.Deploy),
-		writtenBy:       c.writtenBy,
-		storedStamp:     storedStamp,
+		writtenBy:   c.writtenBy,
+		storedStamp: storedStamp,
 
 		audit:       c.audit,
 		planner:     c.planner,
@@ -542,9 +541,9 @@ type external struct {
 	// leaseTimings: see Options.LeaseTimings. A controller leaving a pool is waited for by them.
 	leaseTimings deploy.OwnershipLeaseTimings
 
-	// connectedTarget is the KubernetesTarget these clients were built for, "" for the management
-	// cluster. See recordObservedGeneration.
-	connectedTarget string
+	// specJudged is set by markSpecJudged: this pass reached a place that decides Ready from the current
+	// spec. The external is built per pass (Connect), so it starts false. See generationNotObserved.
+	specJudged bool
 
 	// writtenBy is this binary's stamp (#669, Options.WrittenBy).
 	writtenBy compositiondefinitionsv1alpha1.WrittenBy
@@ -1019,6 +1018,12 @@ func (e *external) Observe(ctx context.Context, mg resource.Managed) (obs reconc
 		),
 	)
 	defer span.End()
+	// #855: the one place Observe says whether its verdict describes the spec; provider-runtime records
+	// status.observedGeneration from it (on an error wrapped in ReadyAssessed too, v1.34.0).
+	// The generation the runtime records is cr's own, the pass-start one: the live re-read below keeps
+	// cr's metadata (provider-runtime#192), so a pass whose cache lags the live spec it judged ends in a
+	// 409 on the status write instead of recording a generation that does not match the verdict.
+	defer func() { obs.GenerationNotObserved = e.generationNotObserved(cr) }()
 	// Bound to ctx so each record carries the reconcile's trace_id/span_id (review of #434, L1).
 	log := logging.WithContext(e.log, ctx).WithValues("operation", "observe")
 	ctx = contexttools.CtxWithLogger(ctx, log)
@@ -1034,13 +1039,36 @@ func (e *external) Observe(ctx context.Context, mg resource.Managed) (obs reconc
 	// target before decoding (TestEnvtest_644_LiveReadHoldsNoRemovedField).
 	// storedStamp is status.writtenBy as stored, before Connect's stamp: what an unstamped pass leaves.
 	storedStamp := e.storedStamp
+	//
+	// OBSERVE ACTS ONLY ON THE OBJECT THE RUNTIME HOLDS (provider-runtime#192, Decision 2026-12-07:
+	// Observe may read the live object, but must not change `managed`'s resourceVersion or generation).
+	// The live read is therefore a CHECK, not a source: when its resourceVersion is not the pass-start
+	// one, the pass returns a Conflict below and judges nothing. (This used to copy the live spec and
+	// status over cr, `fresh.DeepCopyInto(cr)` through 2.13.x and then Spec and Status only; the
+	// annotations, policies and finalizers Create and Update act on stayed the pass-start ones, so a
+	// pause or policy seen only live did not stop their external writes.) Where the resourceVersions
+	// match the live spec IS cr's spec, so only the stored status is taken, which drops what Connect put
+	// on it in memory (the stamp, below).
 	if e.apiReader != nil {
-		fresh := cr.DeepCopy()
+		fresh := &compositiondefinitionsv1alpha1.CompositionDefinition{}
 		if err := e.apiReader.Get(ctx, client.ObjectKeyFromObject(cr), fresh); err != nil {
 			log.Debug("fresh CR re-read failed; using cached copy", "error", err)
+		} else if fresh.GetResourceVersion() != cr.GetResourceVersion() {
+			// The runtime's object is not the live one: its cache lags (or another writer moved the object
+			// since the pass began). Observe acts only on the object the runtime holds, so this pass makes no
+			// judgment and no external write (Create, Update and Delete would act on annotations, policies and
+			// a spec the live object may no longer carry). A Conflict from Observe is the runtime's own
+			// "requeue, nothing recorded": provider-runtime v1.34.0 reconciler.go:1405-1408 returns a
+			// rate-limited requeue with no error, condition, Warning event or status write. The next pass
+			// starts from a caught-up cache (provider-runtime#192; TestEnvtest_855_StaleCacheMakesNoJudgment).
+			log.Debug("the runtime's CompositionDefinition is not the live one; requeueing without judging",
+				"passResourceVersion", cr.GetResourceVersion(), "liveResourceVersion", fresh.GetResourceVersion())
+			return reconciler.ExternalObservation{}, apierrors.NewConflict(
+				schema.GroupResource{Group: compositiondefinitionsv1alpha1.Group, Resource: "compositiondefinitions"}, cr.GetName(),
+				errors.New("the pass started from a resourceVersion the live object has moved past"))
 		} else {
 			storedStamp = fresh.Status.WrittenBy.DeepCopy()
-			fresh.DeepCopyInto(cr)
+			cr.Status = fresh.Status
 		}
 	}
 	// #669: on the object the rest of the pass builds its status on, so whatever status this pass
@@ -1150,7 +1178,7 @@ func (e *external) Observe(ctx context.Context, mg resource.Managed) (obs reconc
 		// cannot be read keeps the unreadable-chart path. Not on a definition being deleted: its
 		// teardown must not depend on its chart.
 		if !deleted && errors.Is(err, fs.ErrNotExist) {
-			e.recordObservedGeneration(cr) // #644: ValuesSchemaMissing is about this spec's chart
+			e.markSpecJudged() // #644: ValuesSchemaMissing is about this spec's chart
 			return valuesSchemaMissing(cr, cr.Spec.Chart, invalidOptIn, err)
 		}
 		return e.observeWithoutChart(ctx, cr, fmt.Errorf("getting spec schema: %w", err), log)
@@ -1161,7 +1189,7 @@ func (e *external) Observe(ctx context.Context, mg resource.Managed) (obs reconc
 	// for ever. Not on a definition being deleted: its teardown must not depend on its chart.
 	if !deleted {
 		if obs, err, stop := schemaContradiction(cr, specSchemaBytes, chartGVK); stop {
-			e.recordObservedGeneration(cr) // #644: SchemaDefaultContradiction is about this spec's chart
+			e.markSpecJudged() // #644: SchemaDefaultContradiction is about this spec's chart
 			return obs, err
 		}
 	}
@@ -1221,7 +1249,13 @@ func (e *external) Observe(ctx context.Context, mg resource.Managed) (obs reconc
 		// this is converging, and Unavailable on a definition means failed (cdreason, Diego 2026-11-16).
 		cr.SetConditions(cdreason.Creating.
 			WithMessage(fmt.Sprintf("crd for '%s' does not exists yet", gvr.String())))
-		e.recordObservedGeneration(cr) // #644: persisted only when no Create follows (it re-reads the status)
+		// #649/#644: Creating is a verdict about this spec only when no Create follows (it is persisted as
+		// it stands). When Create follows, Ready after the pass is Create's outcome: a Create that refuses
+		// (the remote seed, an unreachable chart) never judged the spec, and the runtime would otherwise
+		// record the generation beside a Creating that says nothing about it.
+		if !createFollows(cr) {
+			e.markSpecJudged()
+		}
 		return reconciler.ExternalObservation{
 			ResourceExists:   false,
 			ResourceUpToDate: false,
@@ -1248,7 +1282,7 @@ func (e *external) Observe(ctx context.Context, mg resource.Managed) (obs reconc
 		}
 		servedVersionAddReady(cr, plan, gvr)
 		if plan.tooLarge != nil {
-			e.recordObservedGeneration(cr) // #644: a refused add is about this version; a pending one keeps Ready
+			e.markSpecJudged() // #644: a refused add is about this version; a pending one keeps Ready
 		}
 		return reconciler.ExternalObservation{
 			ResourceExists:   true,
@@ -1643,7 +1677,7 @@ func (e *external) Observe(ctx context.Context, mg resource.Managed) (obs reconc
 		log.Debug("CRD accepted but not yet Established", "gvr", gvr.String())
 		cr.SetConditions(cdreason.Creating.
 			WithMessage(fmt.Sprintf("crd for '%s' is accepted but not yet Established", gvr.String())))
-		e.recordObservedGeneration(cr) // #644
+		e.markSpecJudged() // #644
 		// Still up-to-date: there is nothing to DO about this, and returning false would dispatch an
 		// Update that cannot help and would run again on every resync until the apiserver catches up.
 		return reconciler.ExternalObservation{
@@ -1663,7 +1697,7 @@ func (e *external) Observe(ctx context.Context, mg resource.Managed) (obs reconc
 	if err := applyControllerConditions(cr, ready, active, ok, readErr, func(c rtv1.Condition) rtv1.Condition { return c }, cdreason.Available.Condition()); err != nil {
 		return reconciler.ExternalObservation{}, err
 	}
-	e.recordObservedGeneration(cr) // #644: status names this spec's version and Ready is its controller's
+	e.markSpecJudged() // #644: status names this spec's version and Ready is its controller's
 
 	return reconciler.ExternalObservation{
 		ResourceExists:   true,
@@ -2018,7 +2052,7 @@ func (e *external) seedRemoteTargetIfNeeded(ctx context.Context, cr *composition
 			"chart %q is cluster-local to the management cluster and unreachable from the remote target; "+
 				"publish it to a spoke-reachable registry (public OCI/HTTPS)", pkgURL))
 		cr.SetConditions(cond)
-		e.recordObservedGeneration(cr) // #644: the refusal is about this spec's chart
+		e.markSpecJudged() // #644: the refusal is about this spec's chart
 		// Assessed (#649): a plain error from Observe made the runtime replace this Ready with NotObserved,
 		// so the reason was never served. The mark means nothing to Create and Update.
 		return reconciler.ReadyAssessed(fmt.Errorf("remote chart %q is cluster-local and unreachable from the target", pkgURL))
@@ -2633,6 +2667,13 @@ func statusGVR(cr *compositiondefinitionsv1alpha1.CompositionDefinition) (schema
 //
 // A definition with a recorded GVK never reaches it.
 func refusesUnreadableChart(cr *compositiondefinitionsv1alpha1.CompositionDefinition) bool {
+	return createFollows(cr)
+}
+
+// createFollows reports whether the runtime calls Create after an Observe that answers "absent" for cr:
+// not while the definition is being deleted, not while an earlier create is unresolved (the runtime
+// resolves it from the answer), and not when the management policy withholds create.
+func createFollows(cr *compositiondefinitionsv1alpha1.CompositionDefinition) bool {
 	return !meta.WasDeleted(cr) &&
 		!meta.ExternalCreateIncomplete(cr) &&
 		meta.ManagementDecision(cr).May(managementpolicy.Create)
@@ -2699,14 +2740,14 @@ func (e *external) observeWithoutChart(ctx context.Context, cr *compositiondefin
 		// chart that becomes readable takes the normal create path.
 		log.Info("Chart unreadable and the definition never reconciled; refusing before Create, which would read Creating for ever",
 			"error", cause.Error())
-		e.recordObservedGeneration(cr) // #644: Unavailable is about this spec's chart
+		e.markSpecJudged() // #644: Unavailable is about this spec's chart
 		return reconciler.ExternalObservation{}, reconciler.ReadyAssessed(fmt.Errorf("chart could not be read: %w", cause))
 	}
 	if !ok {
 		// Never reconciled: no recorded GVK, therefore no generated CRD. "Does not exist" is true.
 		log.Info("Chart unreadable and no GVK on status; reporting the external resource absent so an unresolved create can recover",
 			"error", cause.Error())
-		e.recordObservedGeneration(cr) // #644: persisted only when no Create follows (it re-reads the status)
+		e.markSpecJudged() // #644: persisted only when no Create follows (it re-reads the status)
 		return reconciler.ExternalObservation{ResourceExists: false, ResourceUpToDate: false}, nil
 	}
 
@@ -2735,7 +2776,7 @@ func (e *external) observeWithoutChart(ctx context.Context, cr *compositiondefin
 		// The chart is unreadable whatever the CRD read says, so Ready stays Unavailable (#649). Not on a
 		// definition being deleted: an Observe error there reads Deleting, which the runtime writes.
 		if !meta.WasDeleted(cr) {
-			e.recordObservedGeneration(cr)
+			e.markSpecJudged()
 			err = reconciler.ReadyAssessed(err)
 		}
 		return reconciler.ExternalObservation{}, err
@@ -2743,7 +2784,7 @@ func (e *external) observeWithoutChart(ctx context.Context, cr *compositiondefin
 	exists := crd != nil
 	log.Info("Chart unreadable; answered from the GVK on status rather than returning an error",
 		"gvr", gvr.String(), "resourceExists", exists, "error", cause.Error())
-	e.recordObservedGeneration(cr) // #644: Unavailable is about this spec's chart
+	e.markSpecJudged() // #644: Unavailable is about this spec's chart
 	return reconciler.ExternalObservation{ResourceExists: exists, ResourceUpToDate: false}, nil
 }
 
