@@ -215,6 +215,46 @@ func (a *arm636) watchWrites826(ctx context.Context) *writes826 {
 	return r
 }
 
+// depHistory826 records every event of the child Deployment (generation, observedGeneration,
+// resourceVersion and who last wrote what), so a control that finds the Deployment in a state the test
+// did not put it in (core-provider#858: generation 2 before the test's own spec change) can name the
+// writer. It is read only when a control fails.
+type depHistory826 struct {
+	mu   sync.Mutex
+	rows []string
+}
+
+func (a *arm636) watchDeployment826(ctx context.Context) *depHistory826 {
+	a.t.Helper()
+	w, err := a.e.kube.AppsV1().Deployments(a.ns).Watch(ctx, metav1.ListOptions{})
+	if err != nil {
+		a.t.Fatal(err)
+	}
+	h := &depHistory826{}
+	go func() {
+		for ev := range w.ResultChan() {
+			d, ok := ev.Object.(*appsv1.Deployment)
+			if !ok {
+				continue
+			}
+			var mf []string
+			for _, m := range d.ManagedFields {
+				mf = append(mf, fmt.Sprintf("%s/%s/%s@%s", m.Manager, m.Operation, m.Subresource, m.Time.Format("15:04:05.000")))
+			}
+			h.mu.Lock()
+			h.rows = append(h.rows, fmt.Sprintf("%s rv=%s gen=%d observedGen=%d managedFields=%v", ev.Type, d.ResourceVersion, d.Generation, d.Status.ObservedGeneration, mf))
+			h.mu.Unlock()
+		}
+	}()
+	return h
+}
+
+func (h *depHistory826) String() string {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return "Deployment history:\n  " + strings.Join(h.rows, "\n  ")
+}
+
 func settle826() { time.Sleep(700 * time.Millisecond) } // let the watch drain
 
 func assertNoPremature826(t *testing.T, r *writes826, tl *tl826) {
@@ -255,17 +295,20 @@ func TestEnvtest_826_ValuesChangeDoesNotStampReadyBeforeTheChildObservesIt(t *te
 	rctx, cancel := context.WithCancel(e.ctx)
 	defer cancel()
 	r := a.watchWrites826(rctx)
+	dh := a.watchDeployment826(rctx)
 
 	a.install826(ctx, tl)
 	// Create writes Creating while the Deployment is not ready (the control that the recorder sees writes).
 	settle826()
 	if w := lastReady826(r); w.ready != "False/Creating" || w.obsGen != 1 {
-		t.Fatalf("control: after Create the last write is %s, want Ready=False/Creating obsGen=1", w)
+		dump826(t, tl)
+		t.Fatalf("control: after Create the last write is %s, want Ready=False/Creating obsGen=1\n%s", w, dh)
 	}
 	a.setDepStatus826(true)
 	a.pass826(ctx, tl, "steady")
 	if w := lastReady826(r); w.ready != "True/Available" || w.gen != 1 || w.obsGen != 1 {
-		t.Fatalf("control: once the child is ready the last write is %s, want True/Available gen=1 obsGen=1", w)
+		dump826(t, tl)
+		t.Fatalf("control: once the child is ready the last write is %s, want True/Available gen=1 obsGen=1\n%s", w, dh)
 	}
 
 	a.setSpec826(tl, "web:2")
@@ -288,12 +331,14 @@ func TestEnvtest_826_UpdateDirectDoesNotStampReadyBeforeTheChildObservesIt(t *te
 	rctx, cancel := context.WithCancel(e.ctx)
 	defer cancel()
 	r := a.watchWrites826(rctx)
+	dh := a.watchDeployment826(rctx)
 
 	a.install826(ctx, tl)
 	a.setDepStatus826(true)
 	a.pass826(ctx, tl, "steady")
 	if w := lastReady826(r); w.ready != "True/Available" {
-		t.Fatalf("control: once the child is ready the last write is %s, want True/Available", w)
+		dump826(t, tl)
+		t.Fatalf("control: once the child is ready the last write is %s, want True/Available\n%s", w, dh)
 	}
 	a.setSpec826(tl, "web:2")
 	if err := a.h.Update(ctx, a.get()); err != nil {
