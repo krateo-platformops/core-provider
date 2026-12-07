@@ -211,7 +211,7 @@ compositionTypePolicy:
   actions: Deny
 # cdcRBACPolicy (#812 stage 1): a ValidatingAdmissionPolicy that bounds what a composition controller
 # (cdc) ServiceAccount may WRITE on roles, clusterroles, rolebindings and clusterrolebindings. It applies
-# only to requests by a cdc ServiceAccount in the release namespace (<resource>-<version>-controller, or a
+# only to requests by a cdc ServiceAccount in the release namespace (<resource>-<version>, with no -controller suffix, or a
 # pool's cdc-pool-<pool>), never to core-provider's own. It refuses: the verbs escalate, bind and
 # impersonate in a rule; * resources or * verbs on rbac.authorization.k8s.io or composition.krateo.io;
 # apiGroups *; a ClusterRole with an aggregationRule; a binding to the ClusterRole cluster-admin, admin or

@@ -106,7 +106,7 @@ the cdc still self-grants.
   for a role whose cdc write the policy still warns on.
 - The rule comparison itself is unaffected: both readers apply the same rules to the same rules.
 - The policy's `matchConditions` (`cdc-service-account-shape`) admit only a request whose username is a cdc
-  ServiceAccount (`<resource>-<version>-controller` or `cdc-pool-<pool>`), and core-provider's own
+  ServiceAccount (`<resource>-<version>`, with no `-controller` suffix, or `cdc-pool-<pool>`), and core-provider's own
   ServiceAccount is neither shape. So once core-provider writes the derived roles (stage 2 PR 5/6, #812),
   the policy is not evaluated for those writes and the difference goes away. Until then it is real.
 

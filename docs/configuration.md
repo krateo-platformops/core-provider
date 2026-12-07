@@ -72,7 +72,7 @@ objects, `<fullname>-cdc-rbac-roles` (Role, ClusterRole) and `<fullname>-cdc-rba
 (`helm/core-provider/templates/cdc-rbac-policy.yaml`).
 
 **Who it applies to.** Only a request whose user is a cdc ServiceAccount in the release namespace:
-`system:serviceaccount:<release namespace>:<resource>-<version>-controller` (a dedicated controller) or
+`system:serviceaccount:<release namespace>:<resource>-<version>` (a dedicated controller's ServiceAccount; its Deployment is `<resource>-<version>-controller`, the ServiceAccount has no suffix) or
 `...:cdc-pool-<pool>` (a pool). core-provider's own ServiceAccount is neither shape and is never matched.
 
 **What it refuses**

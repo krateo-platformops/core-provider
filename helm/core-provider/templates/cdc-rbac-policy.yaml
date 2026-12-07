@@ -11,12 +11,16 @@ binding each, no parameter object:
   <fullname>-cdc-rbac-bindings  RoleBinding, ClusterRoleBinding    (CREATE, UPDATE)
 
 WHO IT APPLIES TO. Only a request whose username is a cdc ServiceAccount:
-  system:serviceaccount:<release namespace>:<resource>-<version>-controller   (a dedicated controller)
-  system:serviceaccount:<release namespace>:cdc-pool-<pool>                   (a pool)
-The name shape is deploy.go resourceNamer + controllerResourceSuffix (serviceaccount.yaml named through
-getCDCrbacNN) and pool.go poolPrefix. The namespace is the management namespace core-provider places
-controllers in (CDC_NAMESPACE = the release namespace, #313), rendered into the policy. core-provider's own
-ServiceAccount is neither shape, so it is never matched.
+  system:serviceaccount:<release namespace>:<resource>-<version>   (a dedicated controller, e.g. fireworksapps-v1-0-0)
+  system:serviceaccount:<release namespace>:cdc-pool-<pool>        (a pool)
+The dedicated shape is what deploy.go renders from assets/cdc/rbac/serviceaccount.yaml, `<resource>-<apiVersion>`:
+the ServiceAccount has NO -controller suffix (the controller's Deployment, `<resource>-<version>-controller`,
+does; its pods run as the ServiceAccount). <version> is the composition version shape core-provider derives
+(deploy.CompositionVersionExpr, also the discriminator of danglingrbac.go), so a lookalike such as kagent's
+`modelconfigs-v1alpha2` is not matched; a test asserts the expression below is that one. The pool shape is
+pool.go poolPrefix. The namespace is the management namespace core-provider places controllers in
+(CDC_NAMESPACE = the release namespace, #313), rendered into the policy. core-provider's own ServiceAccount
+is neither shape, so it is never matched.
 
 WHAT IT DENIES. See each validation's message. Unknown denies: a field the expression cannot read makes
 the expression error, and failurePolicy: Fail turns an error into a denial (a warning, in Warn mode).
@@ -38,6 +42,8 @@ ENFORCEMENT. cdcRBACPolicy.actions (default Warn,Audit: nothing is refused, ever
 the client and an audit annotation). Set Deny once the warnings are understood. Exceptions are the
 cdcRBACPolicy.exceptions list: see values.yaml.
 */}}
+{{- /* The version group must stay identical to deploy.CompositionVersionExpr (a test asserts it). */ -}}
+{{- $cdcUsername := "^system:serviceaccount:[a-z0-9]([-a-z0-9.]*[a-z0-9])?:([a-z0-9]([-a-z0-9.]*[a-z0-9])?-v[0-9]+-[0-9]+-[0-9]+(-[0-9A-Za-z-]+)?|cdc-pool-[a-z0-9-]+)$" }}
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy
 metadata:
@@ -55,7 +61,7 @@ spec:
   matchConditions:
     - name: cdc-service-account-shape
       expression: >-
-        request.userInfo.username.matches('^system:serviceaccount:[a-z0-9]([-a-z0-9.]*[a-z0-9])?:([a-z0-9]([-a-z0-9.]*[a-z0-9])?-v[0-9][a-z0-9-]*-controller|cdc-pool-[a-z0-9-]+)$')
+        request.userInfo.username.matches('{{ $cdcUsername }}')
   variables:
     - name: cdcNamespace
       expression: |-
@@ -101,7 +107,7 @@ spec:
   matchConditions:
     - name: cdc-service-account-shape
       expression: >-
-        request.userInfo.username.matches('^system:serviceaccount:[a-z0-9]([-a-z0-9.]*[a-z0-9])?:([a-z0-9]([-a-z0-9.]*[a-z0-9])?-v[0-9][a-z0-9-]*-controller|cdc-pool-[a-z0-9-]+)$')
+        request.userInfo.username.matches('{{ $cdcUsername }}')
   variables:
     - name: cdcNamespace
       expression: |-
