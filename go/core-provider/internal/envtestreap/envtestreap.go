@@ -56,8 +56,8 @@ type reaper struct {
 var reapers sync.Map // *envtest.Environment -> *reaper
 
 func init() {
-	// Runs in every test binary that imports this package, before TestMain and
-	// before any test package init, so the re-exec never starts a test.
+	// Runs in every test binary that imports this package.
+	// It runs during package initialization, before the init of any package that imports it and before TestMain, so the re-exec exits (os.Exit(0)) before any test starts.
 	if os.Getenv(modeEnv) == "1" {
 		runReaper(os.Stdin, os.Args[1:])
 		os.Exit(0)
@@ -110,7 +110,7 @@ func parseTarget(s string) (target, error) {
 
 // startTime is the process start time as printed by ps, or "" if it is gone.
 func startTime(pid int) string {
-	out, err := exec.Command("ps", "-o", "lstart=", "-p", strconv.Itoa(pid)).Output()
+	out, err := exec.Command("ps", "-o", "lstart=", "-p", strconv.Itoa(pid)).Output() // #nosec G204 -- fixed ps argv; the only variable is an integer PID formatted by strconv
 	if err != nil {
 		return ""
 	}
@@ -213,7 +213,7 @@ func arm(env *envtest.Environment) error {
 	if err != nil {
 		return err
 	}
-	cmd := exec.Command(exe, args...)
+	cmd := exec.Command(exe, args...) // #nosec G204 -- re-execs this test binary (os.Executable); its arguments are only "pid|start time" strings of this environment's own etcd and kube-apiserver, built by target.String, never external input
 	cmd.Env = append(os.Environ(), modeEnv+"=1")
 	cmd.Stdin = r
 	cmd.Stdout, cmd.Stderr = nil, nil // /dev/null: must not hold `go test`'s output pipes open
