@@ -16,6 +16,7 @@ import (
 	"github.com/krateo-platformops/provider-runtime/pkg/reconciler"
 	"github.com/krateo-platformops/provider-runtime/pkg/resource"
 	"github.com/krateo-platformops/provider-runtime/pkg/resource/fake"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
@@ -91,7 +92,7 @@ func TestEnvtest_644_LiveReadHoldsNoRemovedField(t *testing.T) {
 			}},
 		{"all of them", removed, func(cd *compositiondefinitionsv1alpha1.CompositionDefinition) bool {
 			return cd.Spec.ApiRef == nil && cd.Spec.Controller != nil && cd.Spec.Controller.Pool == nil && cd.Spec.Controller.ResyncInterval == nil &&
-				len(cd.Spec.StatusDataTemplate) == 0 && cd.Annotations["gone"] == "" && cd.Annotations["kept"] == "yes" && len(cd.Labels) == 0
+				len(cd.Spec.StatusDataTemplate) == 0
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -147,16 +148,21 @@ func TestEnvtest_644_LiveReadHoldsNoRemovedField(t *testing.T) {
 			if !tc.gone(observed) {
 				t.Errorf("Observe ran on a spec that still carries the removed field, at generation %d", observed.Generation)
 			}
-			// The whole of it: spec and metadata are exactly the served ones, and the status is the
-			// served one under what Observe itself writes before the chart read (conditions, target).
-			if observed.Generation != served.Generation || observed.ResourceVersion != served.ResourceVersion {
-				t.Errorf("generation/resourceVersion = %d/%s, want the served %d/%s", observed.Generation, observed.ResourceVersion, served.Generation, served.ResourceVersion)
+			// The whole of it: the spec is exactly the served one, and the status is the served one under
+			// what Observe itself writes before the chart read (conditions, target). The METADATA is the
+			// pass-start object's, not the served one's (provider-runtime#192, Decision 2026-12-07: Observe
+			// may read the live object to judge, but must not change managed's resourceVersion or
+			// generation; annotations and finalizers are the runtime's): a copy of the live metadata would
+			// let a status write succeed at the live resourceVersion beside the pass-start generation.
+			if observed.Generation != cached.Generation || observed.ResourceVersion != cached.ResourceVersion || observed.Generation == served.Generation || observed.ResourceVersion == served.ResourceVersion {
+				t.Errorf("generation/resourceVersion = %d/%s, want the pass-start %d/%s (the served ones are %d/%s)", observed.Generation, observed.ResourceVersion,
+					cached.Generation, cached.ResourceVersion, served.Generation, served.ResourceVersion)
 			}
 			if !reflect.DeepEqual(observed.Spec, served.Spec) {
 				t.Errorf("spec = %+v\nwant the served %+v", observed.Spec, served.Spec)
 			}
-			if !reflect.DeepEqual(observed.ObjectMeta, served.ObjectMeta) {
-				t.Errorf("metadata = %+v\nwant the served %+v", observed.ObjectMeta, served.ObjectMeta)
+			if !reflect.DeepEqual(observed.ObjectMeta, cached.ObjectMeta) {
+				t.Errorf("metadata = %+v\nwant the pass-start %+v", observed.ObjectMeta, cached.ObjectMeta)
 			}
 			if observed.Status.PackageURL != "" || observed.Status.Digest != "recorded" {
 				t.Errorf("status.packageUrl=%q digest=%q, want the served \"\" and \"recorded\"", observed.Status.PackageURL, observed.Status.Digest)
@@ -170,10 +176,16 @@ func TestEnvtest_644_LiveReadHoldsNoRemovedField(t *testing.T) {
 	}
 }
 
-// The same through provider-runtime's reconciler, on its EFFECT: with a lagging cache, a removed
-// spec.apiRef reaches the rendered controller. Read into the cached copy without zeroing, the pass would
-// render the removed apiRef again, find the digest unchanged, and report the definition up to date at a
-// generation whose spec it never applied.
+// The same through provider-runtime's reconciler, on its EFFECT: with a lagging cache, the pass judges
+// the LIVE spec (the removed spec.apiRef), and that verdict is not persisted against the stale object.
+//
+// DELIBERATE CONTRACT CHANGE (provider-runtime#192, Decision 2026-12-07; core-provider#855). This test
+// was "the removed apiRef reaches the rendered controller and the digest changes in the same pass": the
+// live re-read replaced the runtime's object, resourceVersion included, so the status write succeeded.
+// Observe now keeps the pass-start metadata, so the write carries the cache's resourceVersion and is a 409
+// Conflict: the stored digest and observedGeneration do not move, the definition is never reported up to
+// date at a generation whose spec it did not apply, and the pass from a caught-up cache records the
+// removal. That the live read holds no removed field is TestEnvtest_644_LiveReadHoldsNoRemovedField.
 func TestEnvtest_644_RemovedApiRefIsAppliedWithALaggingCache(t *testing.T) {
 	c := start642(t)
 	c.installAuthnCRD(t, true)
@@ -186,7 +198,8 @@ func TestEnvtest_644_RemovedApiRefIsAppliedWithALaggingCache(t *testing.T) {
 			return b.ext, nil
 		})),
 	)
-	digest := b.cd().Status.Digest
+	before := b.cd()
+	digest := before.Status.Digest
 
 	cached := b.cd()
 	live := cached.DeepCopy()
@@ -195,11 +208,19 @@ func TestEnvtest_644_RemovedApiRefIsAppliedWithALaggingCache(t *testing.T) {
 		t.Fatal(err)
 	}
 	lag.lag(cached)
-	if _, err := b.pass(); err != nil {
-		t.Fatalf("the pass with the lagging cache: %v", err)
+	if _, err := b.pass(); !apierrors.IsConflict(err) {
+		t.Fatalf("the pass with the lagging cache must end in a 409 on the status write, got %v", err)
 	}
 	if lag.served == 0 {
 		t.Fatal("control: the runtime never read the definition from the lagging cache")
+	}
+	if got := b.cd().Status; got.Digest != digest || got.ObservedGeneration != before.Status.ObservedGeneration {
+		t.Errorf("the conflicting pass persisted status: digest %s -> %s, observedGeneration %d -> %d",
+			digest, got.Digest, before.Status.ObservedGeneration, got.ObservedGeneration)
+	}
+	lag.lag(nil)
+	if _, err := b.pass(); err != nil {
+		t.Fatalf("the pass from a caught-up cache: %v", err)
 	}
 	if got := b.cd().Status.Digest; got == digest {
 		t.Errorf("status.digest is unchanged (%s): the removed spec.apiRef was not applied, and the definition reads up to date (Synced=%s, Ready=%s) at generation %d",

@@ -208,15 +208,16 @@ func TestEnvtest_855_UpdatePendingWithNoEarlierReadyRecordsNoGeneration(t *testi
 	d.wantJudged("applied", "True/Available")
 }
 
-// The world TestEnvtest_644_LaggingCache builds, with every resourceVersion named. The stalled cache
-// object is a deep copy of a REAL old read (resourceVersion r1, generation 1), as in production. It does
-// not make the status write conflict, because Observe's live re-read (D3, compositiondefinitions.go
-// `fresh.DeepCopyInto(cr)`) replaces the object the runtime holds, resourceVersion included, with the
-// live one (r3, generation 3): the runtime's Status().Update then carries r3 and succeeds, while the
-// generation it records is the one it read at the START of the pass (1). So a mismatch (conditions
-// computed from generation 3, observedGeneration 1) IS persisted in a real cluster: behind, never ahead.
-// A characterization, not a requirement: it changes when the runtime can take the generation Observe
-// judged (ExternalObservation.ObservedGeneration).
+// The regression for the v1.34.0 bump, with every resourceVersion named: Observe's live re-read must not
+// change the resourceVersion or the generation of the object the runtime holds (provider-runtime#192,
+// Decision 2026-12-07; DELIBERATE contract change from the characterization this test was, which pinned
+// the opposite: the live resourceVersion reached the write, the write succeeded, and a verdict about
+// generation 2 was stored beside observedGeneration 1; stored r267 g2 observedGeneration 1 from cache r237 g1).
+//
+// The stalled cache object is a deep copy of a REAL old read (resourceVersion r1, generation 1), as in
+// production. The pass judges the LIVE spec (the CRD v2-0-0 is applied) but writes status against r1:
+// the write is a 409 Conflict, the stored object keeps its resourceVersion and status (no mismatch is
+// persisted, nothing ahead), and the pass from a caught-up cache records the live generation.
 func TestEnvtest_855_LaggingCacheStatusWriteCarriesTheLiveResourceVersion(t *testing.T) {
 	e := start644(t)
 	d := e.settled(t, "lagrv855")
@@ -233,17 +234,21 @@ func TestEnvtest_855_LaggingCacheStatusWriteCarriesTheLiveResourceVersion(t *tes
 	after := d.cd()
 	t.Logf("cache r%s g%d, live before r%s g%d, stored after r%s g%d observedGeneration %d, pass error: %v",
 		stale.ResourceVersion, stale.Generation, live.ResourceVersion, live.Generation, after.ResourceVersion, after.Generation, after.Status.ObservedGeneration, err)
-	if apierrors.IsConflict(err) {
-		t.Fatalf("the status write conflicted: the lagging cache object's resourceVersion reached the write (%v)", err)
+	if !apierrors.IsConflict(err) {
+		t.Fatalf("the status write must conflict on the pass-start resourceVersion r%s, got %v", stale.ResourceVersion, err)
 	}
-	if err != nil {
-		t.Fatal(err)
+	if after.ResourceVersion != live.ResourceVersion {
+		t.Errorf("the stored object moved r%s -> r%s: the conflicting pass persisted something", live.ResourceVersion, after.ResourceVersion)
 	}
-	if after.Status.ObservedGeneration != stale.Generation {
-		t.Errorf("stored observedGeneration = %d, want %d (the generation read at the start of the pass), beside generation %d",
-			after.Status.ObservedGeneration, stale.Generation, after.Generation)
+	if after.Status.ObservedGeneration != stale.Generation || after.Status.ObservedGeneration > after.Generation {
+		t.Errorf("stored observedGeneration = %d, want it unchanged at %d, beside generation %d", after.Status.ObservedGeneration, stale.Generation, after.Generation)
 	}
-	if got := after.Status.ApiVersion; !strings.HasSuffix(got, "/v2-0-0") {
-		t.Errorf("status.apiVersion = %s: the pass must have applied the live spec", got)
+	if got := after.Status.ApiVersion; strings.HasSuffix(got, "/v2-0-0") {
+		t.Errorf("status.apiVersion = %s: a verdict about the live spec was persisted beside the old generation", got)
+	}
+	d.rest(4)
+	d.want("caught up", live.Generation, live.Generation, "True/Available")
+	if got := d.cd().Status.ApiVersion; !strings.HasSuffix(got, "/v2-0-0") {
+		t.Errorf("status.apiVersion = %s after the caught-up pass", got)
 	}
 }

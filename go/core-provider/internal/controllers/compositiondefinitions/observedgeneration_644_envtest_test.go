@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -830,9 +831,19 @@ func TestEnvtest_644_ReReadMidPassIsNeverAhead(t *testing.T) {
 	w.holds()
 }
 
-// The generation recorded is the one whose spec was used: Observe's live read, while the cache lags.
-// With the cache stuck at the old generation the whole bump is applied and recorded from the live one,
-// and a removed field is applied as removed (liveread_644_envtest_test.go).
+// The generation recorded is the generation of the object the runtime read at the start of the pass.
+//
+// DELIBERATE CONTRACT CHANGE (provider-runtime#192, Decision 2026-12-07; core-provider#855). This test
+// was "the whole bump is applied and recorded from the live read, while the cache lags": Observe's D3
+// re-read replaced the runtime's object (`fresh.DeepCopyInto(cr)`), resourceVersion and generation
+// included, so a pass from a cache stuck at generation 1 applied and recorded generation 3. With the
+// runtime as the only writer of observedGeneration (provider-runtime v1.34.0) that copy would let the
+// write SUCCEED at the live resourceVersion while stamping the pass-start generation, persisting a verdict
+// about generation 3 beside observedGeneration 1. The decision: Observe may read the live object to JUDGE,
+// but must not change `managed`'s resourceVersion or generation. So now, from a cache at generation 1
+// (its real old resourceVersion) with the live object at generation 3, ONE pass makes the runtime's status
+// write a 409 Conflict: nothing is persisted, nothing is ahead, the item requeues, and the next pass from
+// a caught-up cache records 3. Removed spec fields are still applied as removed (liveread_644_envtest_test.go).
 func TestEnvtest_644_LaggingCache(t *testing.T) {
 	e := start644(t)
 	d := e.settled(t, "lagging")
@@ -840,23 +851,39 @@ func TestEnvtest_644_LaggingCache(t *testing.T) {
 	cached := d.cd()
 	d.bump("2.0.0", `{"type":"object"}`)
 	d.edit(func(cd *compositiondefinitionsv1alpha1.CompositionDefinition) { cd.Spec.UpgradePolicy = "Manual" })
+	before := d.cd()
+	if cached.ResourceVersion == before.ResourceVersion || cached.Generation != 1 || before.Generation != 3 {
+		t.Fatalf("premise: cache r%s g%d, live r%s g%d", cached.ResourceVersion, cached.Generation, before.ResourceVersion, before.Generation)
+	}
 	e.kube.lag(cached)
-	for i := 0; i < 4; i++ {
-		if _, err := d.pass(); err != nil {
-			t.Fatalf("pass %d: %v", i, err)
-		}
+	if _, err := d.pass(); !apierrors.IsConflict(err) {
+		t.Fatalf("a pass from a cache at generation 1 over a live generation 3 must end in a 409 Conflict on the status write, got %v", err)
 	}
-	if e.kube.served < 4 {
-		t.Fatalf("control: the lagging cache answered %d reads", e.kube.served)
+	if e.kube.served == 0 {
+		t.Fatal("control: the lagging cache answered no read")
 	}
-	d.want("applied with the cache at generation 1", 3, 3, "True/Available")
+	after := d.cd()
+	if !reflect.DeepEqual(before.Status, after.Status) {
+		t.Errorf("the conflicting pass persisted status: before %+v after %+v", before.Status, after.Status)
+	}
+	if after.Status.ObservedGeneration > after.Generation || after.Status.ObservedGeneration != before.Status.ObservedGeneration {
+		t.Errorf("observedGeneration %d beside generation %d, was %d: nothing may be recorded, and never ahead",
+			after.Status.ObservedGeneration, after.Generation, before.Status.ObservedGeneration)
+	}
+
+	// The next pass, from a cache that has caught up, records the live generation.
+	e.kube.lag(nil)
+	d.rest(4)
+	d.want("caught up", 3, 3, "True/Available")
 	if v := d.cd().Status.ApiVersion; !strings.HasSuffix(v, "/v2-0-0") {
 		t.Errorf("status.apiVersion = %s", v)
 	}
 
-	// The live read fails: the cached copy is used, spec AND generation, and the status write carries
-	// its resourceVersion, so it conflicts and nothing is recorded.
+	// The live read fails: the cached copy is used whole, spec AND metadata, so its resourceVersion
+	// reaches the status write, which conflicts: nothing is recorded (same contract, other cause).
+	snapshot := d.cd()
 	d.edit(func(cd *compositiondefinitionsv1alpha1.CompositionDefinition) { cd.Spec.UpgradePolicy = "Paused" })
+	e.kube.lag(snapshot)
 	e.reader.fail = errors.New("injected")
 	if _, err := d.pass(); err == nil || !apierrors.IsConflict(err) {
 		t.Errorf("a pass on a stale copy must conflict, got %v", err)
@@ -870,6 +897,13 @@ func TestEnvtest_644_LaggingCache(t *testing.T) {
 
 // Connect builds the clients from the CACHED spec and Observe reads the LIVE one. When deploy.targetRef
 // changed in between, the pass observed the cluster the spec no longer names, so it records nothing.
+//
+// Since the metadata of the object the runtime holds is kept (provider-runtime#192; TestEnvtest_644_LaggingCache),
+// a real lagging cache conflicts on the status write before this arm matters. So the cache object here is
+// SYNTHETIC on purpose: the live object's metadata (resourceVersion, generation 2) with the old spec's
+// target, which a real informer cannot serve. It isolates the target arm: the write goes through, the
+// runtime stamps cr's generation (2), and only GenerationNotObserved keeps it at 1. Dropping the arm
+// records 2 and fails the "connected to the old target" assertion.
 func TestEnvtest_644_AnotherTargetRecordsNothing(t *testing.T) {
 	e := start644(t)
 	d := e.settled(t, "retargeted")
@@ -880,9 +914,9 @@ func TestEnvtest_644_AnotherTargetRecordsNothing(t *testing.T) {
 	e.spokeIsThisCluster(t, AuthnURL)
 
 	digest := d.cd().Status.Digest
+	d.edit(func(cd *compositiondefinitionsv1alpha1.CompositionDefinition) { cd.Spec.UpgradePolicy = "Manual" })
 	cached := d.cd()
 	cached.Spec.Deploy = &compositiondefinitionsv1alpha1.DeploymentTarget{TargetRef: &compositiondefinitionsv1alpha1.TargetReference{Name: "spoke"}}
-	d.edit(func(cd *compositiondefinitionsv1alpha1.CompositionDefinition) { cd.Spec.UpgradePolicy = "Manual" })
 	e.kube.lag(cached)
 	if _, err := d.pass(); err != nil {
 		t.Fatalf("premise: the pass must complete on the wrong target, got %v", err)

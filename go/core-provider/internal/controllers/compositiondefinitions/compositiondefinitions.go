@@ -429,7 +429,7 @@ func (c *connector) Connect(ctx context.Context, mg resource.Managed) (reconcile
 	// #669. Connect is the first of core-provider's code in a pass, and provider-runtime writes the
 	// status at the end of every pass that reaches it, including one whose Connect fails (a remote
 	// target that cannot be reached). Stamped here so that write names this binary too. Observe
-	// stamps again after its live re-read, which replaces the object this one was put on.
+	// stamps again after its live re-read, which replaces the status this one was put on.
 	storedStamp := cr.Status.WrittenBy.DeepCopy()
 	writtenby.Set(cr, c.writtenBy)
 
@@ -1025,9 +1025,9 @@ func (e *external) Observe(ctx context.Context, mg resource.Managed) (obs reconc
 	defer span.End()
 	// #855: the one place Observe says whether its verdict describes the spec; provider-runtime records
 	// status.observedGeneration from it (on an error wrapped in ReadyAssessed too, v1.34.0).
-	// When provider-runtime offers ExternalObservation.ObservedGeneration (requested for v1.35.0, for the
-	// pass whose cached copy lags the live read this one judged), it is set here too, from cr.Generation
-	// after the live re-read: this is the one place Observe says which generation it judged.
+	// The generation the runtime records is cr's own, the pass-start one: the live re-read below keeps
+	// cr's metadata (provider-runtime#192), so a pass whose cache lags the live spec it judged ends in a
+	// 409 on the status write instead of recording a generation that does not match the verdict.
 	defer func() { obs.GenerationNotObserved = e.generationNotObserved(cr) }()
 	// Bound to ctx so each record carries the reconcile's trace_id/span_id (review of #434, L1).
 	log := logging.WithContext(e.log, ctx).WithValues("operation", "observe")
@@ -1044,13 +1044,26 @@ func (e *external) Observe(ctx context.Context, mg resource.Managed) (obs reconc
 	// target before decoding (TestEnvtest_644_LiveReadHoldsNoRemovedField).
 	// storedStamp is status.writtenBy as stored, before Connect's stamp: what an unstamped pass leaves.
 	storedStamp := e.storedStamp
+	//
+	// ONLY SPEC AND STATUS COME FROM THE LIVE OBJECT; cr KEEPS ITS OWN ObjectMeta (provider-runtime#192,
+	// Decision 2026-12-07: Observe may read the live object to JUDGE it, but must not change `managed`'s
+	// resourceVersion or generation). Metadata (resourceVersion, generation, annotations, finalizers,
+	// deletionTimestamp) belongs to the runtime's pass-start object: its status write is made against that
+	// resourceVersion and stamps that generation. Copying the live metadata over it (as this did through
+	// 2.13.x, `fresh.DeepCopyInto(cr)`) let a write succeed that stamped the pass-start generation beside
+	// a verdict about a later spec. With the metadata kept, a lagging cache makes the status write a 409
+	// Conflict: nothing is persisted, the item requeues, and the next pass from a caught-up cache records
+	// the right generation. Status is still taken live (the stamp, the conditions Observe reads and
+	// extends): a write built on a stale status would conflict on the same resourceVersion rather than
+	// overwrite what another writer stored.
 	if e.apiReader != nil {
-		fresh := cr.DeepCopy()
+		fresh := &compositiondefinitionsv1alpha1.CompositionDefinition{}
 		if err := e.apiReader.Get(ctx, client.ObjectKeyFromObject(cr), fresh); err != nil {
 			log.Debug("fresh CR re-read failed; using cached copy", "error", err)
 		} else {
 			storedStamp = fresh.Status.WrittenBy.DeepCopy()
-			fresh.DeepCopyInto(cr)
+			cr.Spec = fresh.Spec
+			cr.Status = fresh.Status
 		}
 	}
 	// #669: on the object the rest of the pass builds its status on, so whatever status this pass
