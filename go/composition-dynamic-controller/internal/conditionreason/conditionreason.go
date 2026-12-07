@@ -143,6 +143,52 @@ type Doc struct {
 	// deliberate: consumers vendor the class and a silent change breaks their gates. The same
 	// mechanism, with the same names, as core-provider's internal/cdreason.
 	Reclassified *Reclassified
+	// ClearsBy is who clears a not-True Ready row of this writer, DECLARED here and never derived from the
+	// row's class or clearance (core-provider#852): clearance says how long, ClearsBy says who. It is
+	// published in the registry-schema-v1 file and is required on every row whose status is not True; a True
+	// row has none. See ClearsBy for the vocabulary.
+	ClearsBy ClearsBy
+	// Undetermined is set exactly when ClearsBy is ClearsByUndetermined: the candidate routes and why the
+	// writer cannot tell which applies.
+	Undetermined *Undetermined
+}
+
+// ClearsBy is the route by which a not-True Ready reason is cleared (plumbing's registry schema v1):
+//
+//   - controller: the writer EXPECTS a later pass to clear it with nothing else changing. An incidental
+//     clear (a resync that promises nothing) does not count.
+//   - deliberate: the reason is a deliberate resting state, cleared by neither a pass nor a fix.
+//   - metadata: a person edits an annotation or label.
+//   - spec: a person (or a definition) changes a spec.
+//   - outside: something outside the object and its controller changes (RBAC, a registry, a cluster).
+//   - undetermined: the writer cannot tell which of two or more routes applies; Undetermined names them.
+type ClearsBy string
+
+const (
+	ClearsByController   ClearsBy = "controller"
+	ClearsByDeliberate   ClearsBy = "deliberate"
+	ClearsByMetadata     ClearsBy = "metadata"
+	ClearsBySpec         ClearsBy = "spec"
+	ClearsByOutside      ClearsBy = "outside"
+	ClearsByUndetermined ClearsBy = "undetermined"
+)
+
+// Undetermined is the entry of a registry's `_undetermined` map: at least two distinct routes, from
+// controller, spec, metadata and outside, sorted, and a sentence on why the writer cannot choose.
+type Undetermined struct {
+	Routes []ClearsBy
+	Why    string
+}
+
+// ClearsBy is the declared route, empty on a True row.
+func (r Reason) ClearsBy() ClearsBy { return r.docOf().ClearsBy }
+
+// Undetermined is the candidate routes of an undetermined row, or nil.
+func (r Reason) Undetermined() *Undetermined {
+	if u := r.docOf().Undetermined; u != nil {
+		return &Undetermined{Routes: append([]ClearsBy(nil), u.Routes...), Why: u.Why}
+	}
+	return nil
 }
 
 // Verdict is a reason's class: how a parent composition's rollup reads a child carrying it, the text of
@@ -351,62 +397,62 @@ var (
 	ReconcileGracefullyPausedPending = ready(compositioncondition.ReasonReconcileGracefullyPaused, metav1.ConditionUnknown, WriterCDC,
 		"Observe: krateo.io/gracefully-paused is in effect and the composition's generation is ahead of status.observedGeneration, so a spec change is pending behind the pause (status.observedGeneration is stamped in the same write; message: the pause and the pending change). Once written it stays until the pause is removed",
 		Clearance{Indefinite, "until the composition is resumed: the pause annotation is removed and the pending change is applied"},
-		Doc{Since: "2.13.162", Action: "Resume the composition (remove the pause annotation) to apply the pending change.", Actors: []Actor{ActorAdmin}, Annotation: removeAnnotation(cdcmeta.AnnotationKeyReconciliationGracefullyPaused)})
+		Doc{Since: "2.13.162", Action: "Resume the composition (remove the pause annotation) to apply the pending change.", Actors: []Actor{ActorAdmin}, Annotation: removeAnnotation(cdcmeta.AnnotationKeyReconciliationGracefullyPaused), ClearsBy: ClearsByDeliberate})
 	// ReadyNotObserved is what a cdc pause reason (ReconcileGracefullyPaused, either status) becomes on the first pass
 	// that is not gracefully paused (#842): the pause is gone, and nothing has judged the composition since. It
 	// carries no status.observedGeneration stamp, because it is not a verdict.
 	ReadyNotObserved = ready(plumbingconditions.ReasonNotObserved, metav1.ConditionUnknown, WriterCDC,
 		"resumeReset: the composition was gracefully paused and krateo.io/gracefully-paused is gone, so the pause Ready (ReconcileGracefullyPaused, True or Unknown) was retracted in the first pass that is not paused, and that pass has not stamped a verdict yet (#842); written together with Synced=Unknown/NotObserved, with no status.observedGeneration stamp; a pass that stamps a real Ready never writes it",
 		Clearance{NextPass, "the next pass that observes the composition stamps Ready"},
-		Doc{Since: "2.13.162", Action: "Wait: the composition was resumed and has not been assessed since; the next successful pass records its health. If this lasts, the controller's events say why the pass fails."})
+		Doc{Since: "2.13.162", Action: "Wait: the composition was resumed and has not been assessed since; the next successful pass records its health. If this lasts, the controller's events say why the pass fails.", ClearsBy: ClearsByController})
 	Creating = ready(condition.ReasonCreating, metav1.ConditionFalse, WriterCDC,
 		"stampReady: a child is converging; also stamped after Create's install (ConditionTypeCreating)", Clearance{Indefinite, "until the converging child converges; no deadline (core-provider#498 adds one)"},
-		Doc{Since: "2.12.0", Action: "Wait: it clears when the composition's resources are ready. If it lasts, the message says what is still converging.", DetailFields: []string{"status.installFailures.count", "status.installFailures.lastError"}})
+		Doc{Since: "2.12.0", Action: "Wait: it clears when the composition's resources are ready. If it lasts, the message says what is still converging.", DetailFields: []string{"status.installFailures.count", "status.installFailures.lastError"}, ClearsBy: ClearsByController})
 	Unavailable = ready(condition.ReasonUnavailable, metav1.ConditionFalse, WriterCDC,
 		"stampReady: the health verdict is failing, which includes a StatefulSet, DaemonSet or ReplicaSet child whose rollout made no progress for its deadline (#498); failObserveWithFinding: Observe failed, the message is the error; createFailedOnDerivedRBAC: a first render the chart or the values refuse, or RBAC the API server refuses, the message is the error (#646); any other failure there stays Creating", Clearance{Indefinite, "until the failing child, or the observation, recovers"},
-		Doc{Since: "2.12.0", Action: "Fix what the message names: a failing resource, values the chart refuses, or a missing permission.", Actors: []Actor{ActorYou, ActorAdmin}})
+		Doc{Since: "2.12.0", Action: "Fix what the message names: a failing resource, values the chart refuses, or a missing permission.", Actors: []Actor{ActorYou, ActorAdmin}, ClearsBy: ClearsByController})
 	Degraded = ready(ReasonDegraded, metav1.ConditionFalse, WriterCDC,
 		"stampReady: the chart projects status.health {ready: false, reason: Degraded} (case-insensitive) and the composition was Ready before, which the cdc enforces: honoured only when status.firstReadyTime is set (the cdc writes it once, with the first Ready=True, and never clears it; a composition not Ready at the upgrade to the release that adds it gets it when it next becomes Ready); a composition without it gets Creating with the chart's message instead; a child the rollup observed as failed still wins, as Unavailable; the message is the chart's",
 		Clearance{Indefinite, "as long as the chart projects it; it clears when the chart projects ready or withdraws the projection (an empty object), and the rollup decides again"},
-		Doc{Since: "2.13.161", Action: "Wait: the chart reports some of its parts not ready; its message names which. It usually clears as they recover."})
+		Doc{Since: "2.13.161", Action: "Wait: the chart reports some of its parts not ready; its message names which. It usually clears as they recover.", ClearsBy: ClearsByController})
 	HelmOperationInProgress = ready(ReasonHelmOperationInProgress, metav1.ConditionFalse, WriterCDC,
 		"recordHelmOperation, before an install or uninstall (#410); the message names the start time and the per-hook bound", Clearance{Timer, "until the install or uninstall returns; each hook and each wait must finish within {helmOperationTimeout}, and the message carries the start time"},
-		Doc{Since: "2.13.81", Action: "Wait: it clears when the install or uninstall returns.", DetailFields: []string{"status.helmOperation.phase", "status.helmOperation.startedAt", "status.helmOperation.startedBy"}})
+		Doc{Since: "2.13.81", Action: "Wait: it clears when the install or uninstall returns.", DetailFields: []string{"status.helmOperation.phase", "status.helmOperation.startedAt", "status.helmOperation.startedBy"}, ClearsBy: ClearsByController})
 	InstallFailing = ready(ReasonInstallFailing, metav1.ConditionFalse, WriterCDC,
 		"recordInstallFailure, from the 3rd consecutive failed attempt of a first install (the first two are Creating); kept, with what is running in its message, while a retry is in flight (#636); the message names the failed attempts (status.installFailures.count), the automatic retries (status.installRecovery.count) and the last error. A retried interruption is not a failed attempt",
 		Clearance{Indefinite, "until an attempt succeeds; retried at the error backoff, with no cap"},
-		Doc{Since: "2.13.129", Action: "Fix the error the message names, often in the composition's values; the install is retried automatically.", Actors: []Actor{ActorYou, ActorMaintainers}, DetailFields: []string{"status.installFailures.count", "status.installFailures.lastError", "status.installFailures.lastAt", "status.installRecovery.count"}})
+		Doc{Since: "2.13.129", Action: "Fix the error the message names, often in the composition's values; the install is retried automatically.", Actors: []Actor{ActorYou, ActorMaintainers}, DetailFields: []string{"status.installFailures.count", "status.installFailures.lastError", "status.installFailures.lastAt", "status.installRecovery.count"}, ClearsBy: ClearsByUndetermined, Undetermined: &Undetermined{Routes: []ClearsBy{ClearsByOutside, ClearsBySpec}, Why: "the install is retried at the error backoff with no cap, but a first install that has failed three times does not clear without a changed cause, and the writer records only the error text, not its class: composition values the chart refuses (spec), or something the chart or a hook depends on that lives outside the object (a registry, a hook's target, a permission)"}})
 	PendingHelmOperation = ready(ReasonPendingHelmOperation, metav1.ConditionFalse, WriterCDC,
 		"Observe: a release is pending within its grace period, so this reconcile stands down", Clearance{Timer, "until the pending operation settles; otherwise rolled back once pending longer than {pendingOperationGrace} (at once when the pod that started it is gone); the message says how long it has been pending"},
-		Doc{Since: "2.12.0", Action: "Wait: it clears when the pending helm operation settles, or when it is rolled back automatically after the grace period."})
+		Doc{Since: "2.12.0", Action: "Wait: it clears when the pending helm operation settles, or when it is rolled back automatically after the grace period.", ClearsBy: ClearsByController})
 	HooksMayNotHaveRun = ready(ReasonHooksMayNotHaveRun, metav1.ConditionFalse, WriterCDC,
 		"stampReady: krateo.io/hooks-unverified is set: a release stuck pending with no deployed revision before it was rolled back to itself, so the interrupted operation's hooks may not have run (#563); outranks the rollup, whose reason the message keeps. A FIRST install of this controller's that was interrupted or failed, and never deployed, is instead installed again with every install hook (#629, #636), so this reason then means it was not: krateo.io/interrupted-install-recovery is set, an interrupted one reached its cap, or the management policy withholds create (it was rolled back to itself or upgraded, and the upgrade's hooks are not the install's); or the policy withholds update, so nothing is written to the release (no annotation in that case); or the release was live once or is not this controller's",
 		Clearance{Indefinite, "until a human who has verified the hooks' effects removes krateo.io/hooks-unverified, or the next successful helm install or upgrade after the recovery runs its hooks and removes it"},
-		Doc{Since: "2.13.108", Action: "An admin checks that the chart's install hooks did their work, then marks them as verified.", Actors: []Actor{ActorAdmin}, Annotation: removeAnnotation(cdcmeta.AnnotationKeyHooksUnverified)})
+		Doc{Since: "2.13.108", Action: "An admin checks that the chart's install hooks did their work, then marks them as verified.", Actors: []Actor{ActorAdmin}, Annotation: removeAnnotation(cdcmeta.AnnotationKeyHooksUnverified), ClearsBy: ClearsByMetadata})
 	ZeroEvidence = ready(condition.ReasonZeroEvidence, metav1.ConditionUnknown, WriterCDC,
 		"stampReady: no child could be assessed, because the children read fine and expose no readiness signal this controller can read: nothing to judge (#165). The other two causes of \"nothing assessed\" have their own reasons and outrank it: ChildrenForbidden (a read refused by RBAC) and ChildrenNotObserved (a child's own controller reports ObserveFailed)", Clearance{Indefinite, "until at least one child can be assessed"},
-		Doc{Since: "2.13.36", Action: "None of its resources could be checked yet. Check that they exist and report their state; it clears once one can be checked.", Actors: []Actor{ActorYou}, DetailFields: []string{"status.managedChildrenCount", "status.healthEvaluatedChildren", "status.unevaluatedChildren"}})
+		Doc{Since: "2.13.36", Action: "None of its resources could be checked yet. Check that they exist and report their state; it clears once one can be checked.", Actors: []Actor{ActorYou}, DetailFields: []string{"status.managedChildrenCount", "status.healthEvaluatedChildren", "status.unevaluatedChildren"}, ClearsBy: ClearsByDeliberate})
 	// GrantNotSettled: an already-Ready composition whose RBAC grant (COMPOSITION_CONTROLLER_RBAC_GRANT=wait) is
 	// pending or the granter away, past the 5-minute grace (#577). Unknown, not Creating: the release is live
 	// and untouched, and Creating would read "setting up" and hide its address.
 	GrantNotSettled = ready(ReasonGrantNotSettled, metav1.ConditionUnknown, WriterCDC,
 		"Observe, with COMPOSITION_CONTROLLER_RBAC_GRANT=wait: the composition was Ready, core-provider's RBAC grant has been pending or its granter away for longer than the 5-minute grace, and the running release is left as it is (message: the grant state and since when)",
 		Clearance{Indefinite, "until core-provider records the grant (Ready is then stamped again from the children)"},
-		Doc{Since: "2.13.161", Action: "Read why core-provider's RBAC grant is not in place: the composition's RBAC status says. The running release is untouched.", Actors: []Actor{ActorAdmin}})
+		Doc{Since: "2.13.161", Action: "Read why core-provider's RBAC grant is not in place: the composition's RBAC status says. The running release is untouched.", Actors: []Actor{ActorAdmin}, ClearsBy: ClearsByController})
 	ChildrenForbidden = ready(ReasonChildrenForbidden, metav1.ConditionUnknown, WriterCDC,
 		"stampReady: no child could be assessed, and at least one read was refused by RBAC (#318)", Clearance{Indefinite, "until the controller may read its children (an RBAC change)"},
-		Doc{Since: "2.13.61", Reclassified: &Reclassified{In: "2.13.162", From: Converging}, Action: "An admin lets the composition's controller read its resources.", Actors: []Actor{ActorAdmin}, DetailFields: []string{"status.managedChildrenCount", "status.unreadableChildrenCount"}})
+		Doc{Since: "2.13.61", Reclassified: &Reclassified{In: "2.13.162", From: Converging}, Action: "An admin lets the composition's controller read its resources.", Actors: []Actor{ActorAdmin}, DetailFields: []string{"status.managedChildrenCount", "status.unreadableChildrenCount"}, ClearsBy: ClearsByOutside})
 	ChildrenNotObserved = ready(ReasonChildrenNotObserved, metav1.ConditionUnknown, WriterCDC,
 		"stampReady: no child could be assessed, and at least one was unassessable because its own controller reports it could not observe it (ObserveFailed, #574; reachable ONLY via ObserveFailed since 2026-12-06, when a child at NotObserved became converging and so holds the parent at Creating instead); none was refused by RBAC, which would be ChildrenForbidden; the message names those children",
 		Clearance{Indefinite, "until the children's own controllers observe them again"},
-		Doc{Since: "2.13.162", Action: "Look at the controllers of the resources the message names; they cannot currently observe them.", Actors: []Actor{ActorAdmin}, DetailFields: []string{"status.managedChildrenCount", "status.healthEvaluatedChildren", "status.unevaluatedChildren"}})
+		Doc{Since: "2.13.162", Action: "Look at the controllers of the resources the message names; they cannot currently observe them.", Actors: []Actor{ActorAdmin}, DetailFields: []string{"status.managedChildrenCount", "status.healthEvaluatedChildren", "status.unevaluatedChildren"}, ClearsBy: ClearsByController})
 	InventoryNotRecorded = ready(ReasonInventoryNotRecorded, metav1.ConditionUnknown, WriterCDC,
 		"stampReady: the managed-children inventory was never recorded", Clearance{NextPass, "the next Update records the inventory (core-provider#326)"},
-		Doc{Since: "2.13.61", Action: "Wait: the next reconcile records the composition's resources, and it clears."})
+		Doc{Since: "2.13.61", Action: "Wait: the next reconcile records the composition's resources, and it clears.", ClearsBy: ClearsByController})
 	CreateWithheldByPolicy = ready(ReasonCreateWithheldByPolicy, metav1.ConditionFalse, WriterCDC,
 		"Observe: the release is not installed and krateo.io/management-policy withholds create, so nothing is installed (#110 D4, #597); the message names the policy value and how to allow create",
 		Clearance{Indefinite, "until a human changes krateo.io/management-policy to allow create, or installs the release by other means"},
-		Doc{Since: "2.13.118", Action: "An admin changes its management policy to allow create.", Actors: []Actor{ActorAdmin}, Annotation: editAnnotation(managementpolicy.AnnotationKey)})
+		Doc{Since: "2.13.118", Action: "An admin changes its management policy to allow create.", Actors: []Actor{ActorAdmin}, Annotation: editAnnotation(managementpolicy.AnnotationKey), ClearsBy: ClearsByMetadata})
 	UpdateWithheldByPolicy = ready(ReasonUpdateWithheldByPolicy, metav1.ConditionTrue, WriterCDC,
 		"stampReady: healthy, and krateo.io/management-policy withholds update, so the INSTALLED chart is FROZEN: a changed chart version or values, or drift, is reported and not applied, so the release may not be at the definition's chart version or values (#110 D4/D7, #597); the message names the installed and wanted versions, the drifted children, or why drift could not be assessed. Replaces only Available: a failing rollup keeps its own reason, and its message notes the withheld update",
 		Clearance{Indefinite, "until krateo.io/management-policy allows update, or the definition's chart and the composition's values return to what is installed"},
@@ -414,7 +460,7 @@ var (
 	RecoveryWithheldByPolicy = ready(ReasonRecoveryWithheldByPolicy, metav1.ConditionFalse, WriterCDC,
 		"Observe: the release is stuck in a helm operation past its grace period (or its controller is gone), and the recovery, a helm rollback, is a write krateo.io/management-policy withholds (it withholds update), so the release is not rolled back (#597); the message names the helm status, how long it has been pending, and what would recover it",
 		Clearance{Indefinite, "until a human recovers the release (for example a helm rollback), or krateo.io/management-policy allows update and the next reconcile recovers it"},
-		Doc{Since: "2.13.118", Action: "An admin recovers the failed release, or allows updates in its management policy so it recovers automatically.", Actors: []Actor{ActorAdmin}, Annotation: editAnnotation(managementpolicy.AnnotationKey)})
+		Doc{Since: "2.13.118", Action: "An admin recovers the failed release, or allows updates in its management policy so it recovers automatically.", Actors: []Actor{ActorAdmin}, Annotation: editAnnotation(managementpolicy.AnnotationKey), ClearsBy: ClearsByUndetermined, Undetermined: &Undetermined{Routes: []ClearsBy{ClearsByMetadata, ClearsByOutside}, Why: "two different human steps clear it and the writer recommends both: recover the stuck release itself (a helm rollback, outside the object), or edit krateo.io/management-policy to allow update so the next reconcile recovers it (metadata)"}})
 )
 
 // The reasons unstructured-runtime writes on the same compositions. Unexported: the cdc must not

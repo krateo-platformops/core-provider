@@ -180,6 +180,52 @@ type Doc struct {
 	// testdata/released-classes.txt unless this names the change, so a reclassification is visible
 	// and deliberate: consumers vendor the class and a silent change breaks their gates.
 	Reclassified *Reclassified
+	// ClearsBy is who clears a not-True Ready row of this writer, DECLARED here and never derived from the
+	// row's class or clearance (core-provider#852): clearance says how long, ClearsBy says who. It is
+	// published in the registry-schema-v1 file and is required on every row whose status is not True; a True
+	// row has none. See ClearsBy for the vocabulary.
+	ClearsBy ClearsBy
+	// Undetermined is set exactly when ClearsBy is ClearsByUndetermined: the candidate routes and why the
+	// writer cannot tell which applies.
+	Undetermined *Undetermined
+}
+
+// ClearsBy is the route by which a not-True Ready reason is cleared (plumbing's registry schema v1):
+//
+//   - controller: the writer EXPECTS a later pass to clear it with nothing else changing. An incidental
+//     clear (a resync that promises nothing) does not count.
+//   - deliberate: the reason is a deliberate resting state, cleared by neither a pass nor a fix.
+//   - metadata: a person edits an annotation or label.
+//   - spec: a person (or a definition) changes a spec.
+//   - outside: something outside the object and its controller changes (RBAC, a registry, a cluster).
+//   - undetermined: the writer cannot tell which of two or more routes applies; Undetermined names them.
+type ClearsBy string
+
+const (
+	ClearsByController   ClearsBy = "controller"
+	ClearsByDeliberate   ClearsBy = "deliberate"
+	ClearsByMetadata     ClearsBy = "metadata"
+	ClearsBySpec         ClearsBy = "spec"
+	ClearsByOutside      ClearsBy = "outside"
+	ClearsByUndetermined ClearsBy = "undetermined"
+)
+
+// Undetermined is the entry of a registry's `_undetermined` map: at least two distinct routes, from
+// controller, spec, metadata and outside, sorted, and a sentence on why the writer cannot choose.
+type Undetermined struct {
+	Routes []ClearsBy
+	Why    string
+}
+
+// ClearsBy is the declared route, empty on a True row.
+func (r Reason) ClearsBy() ClearsBy { return r.docOf().ClearsBy }
+
+// Undetermined is the candidate routes of an undetermined row, or nil.
+func (r Reason) Undetermined() *Undetermined {
+	if u := r.docOf().Undetermined; u != nil {
+		return &Undetermined{Routes: append([]ClearsBy(nil), u.Routes...), Why: u.Why}
+	}
+	return nil
 }
 
 // Reclassified records that a released row's class changed: In is the release that ships the new
@@ -358,7 +404,7 @@ var (
 	Creating = ready(rtv1.ReasonCreating, metav1.ConditionFalse, WriterCoreProvider, Converging,
 		"Observe: a first pass (seeded before any work), the CRD does not exist yet or is not yet Established, the controller Deployment is absent or rolling out, an update pending with no earlier verdict to keep (#395), or the definition has just become the controller's owner (#387); for a pool member whose pool runs, its controller is starting there, its ownership Lease not yet held by the pool for less than G (42.5s at the default timings, cdc.ownershipLease), or is taking over from the Lease's current holder (#653). Update: the pass that switches status to a new version, until Observe looks at its controller",
 		Clearance{Indefinite, "until the CRD is Established and the controller Deployment has rolled out; no deadline of its own"},
-		Doc{Since: "2.0.0", Action: "Wait: it clears when the CRD is established and the controller has rolled out."})
+		Doc{Since: "2.0.0", Action: "Wait: it clears when the CRD is established and the controller has rolled out.", ClearsBy: ClearsByController})
 	Unavailable = ready(rtv1.ReasonUnavailable, metav1.ConditionFalse, WriterCoreProvider, Failed,
 		"Observe: a transient cause: a retryable chart-fetch failure (a timeout, connection reset or refused, DNS temporary failure, registry or plain-https chart repo 5xx or 429) that has lasted past its grace of 3 in a row or 2 minutes since the first (while Ready keeps its value, #773); a pool member's controller not running in its pool (its ownership Lease not held by the pool for G or more, #653); or the controller Deployment having just lost availability after a completed rollout, for the first passes of the run in status.controllerAvailability, ending with the first not-ready pod's cause, e.g. \"; pod <name>: restarting (last exit: Error)\" (#559). "+
 			"The permanent causes it used to carry have their own reasons: ChartUnreadable, ScaledToZeroUndeclared, ControllerRolloutFailed, ControllerNotRunning and ServedVersionRefused. "+
@@ -369,59 +415,59 @@ var (
 			"A reader that used only the cluster version would read such a real FAILURE as transient, which is the unsafe direction. "+
 			"The rule applies to group `composition.krateo.io` (any kind) and `core.krateo.io/CompositionDefinition`; objects of every other group (provider-runtime, oasgen-provider, identity-lifecycle and other writers) never carry writtenBy, so it does not apply to them, and their Unavailable becomes converging at step 3, with no field to key on",
 		Clearance{Indefinite, "until the transient cause passes; a chart fetch that keeps failing past its grace, a pool member's Lease the pool does not hold, or a controller that stays unavailable (which becomes ControllerNotRunning)"},
-		Doc{Since: "2.0.0", Action: "Fix what the message names: the chart's registry, the pool or the controller's pods. A transient cause often passes on its own.", Actors: []Actor{ActorAdmin, ActorMaintainers}})
+		Doc{Since: "2.0.0", Action: "Fix what the message names: the chart's registry, the pool or the controller's pods. A transient cause often passes on its own.", Actors: []Actor{ActorAdmin, ActorMaintainers}, ClearsBy: ClearsByController})
 	ChartUnreadable = ready(ReasonChartUnreadable, metav1.ConditionFalse, WriterCoreProvider, Failed,
 		"Observe: the chart cannot be read: 401, 403, 404, an invalid chart, or an unclassified error; the message names the cause. A retryable fetch failure is Unavailable until it passes its grace (#773)",
 		Clearance{Indefinite, "until the chart can be read: the registry credentials or the chart's URL are fixed"},
-		Doc{Since: "2.13.162", Action: "Give the chart's registry credentials or fix its URL.", Actors: []Actor{ActorAdmin, ActorMaintainers}})
+		Doc{Since: "2.13.162", Action: "Give the chart's registry credentials or fix its URL.", Actors: []Actor{ActorAdmin, ActorMaintainers}, ClearsBy: ClearsByUndetermined, Undetermined: &Undetermined{Routes: []ClearsBy{ClearsByOutside, ClearsBySpec}, Why: "the cause is one of 401, 403, 404, an invalid chart or an unclassified error, and the writer records it only in the message: registry credentials or registry content (outside), or the chart reference the definition carries (spec)"}})
 	ScaledToZeroUndeclared = ready(ReasonScaledToZeroUndeclared, metav1.ConditionFalse, WriterCoreProvider, Failed,
 		"Observe: the controller has 0 replicas and the definition did not opt into scale-to-zero, so nothing reconciles its Kind (ControllerActive=False/Unavailable on the same pass)",
 		Clearance{Indefinite, "until the controller has replicas or the definition opts into scale-to-zero"},
-		Doc{Since: "2.13.162", Action: "Scale the controller up, or opt the blueprint into idle scaling.", Actors: []Actor{ActorAdmin}})
+		Doc{Since: "2.13.162", Action: "Scale the controller up, or opt the blueprint into idle scaling.", Actors: []Actor{ActorAdmin}, ClearsBy: ClearsByUndetermined, Undetermined: &Undetermined{Routes: []ClearsBy{ClearsByOutside, ClearsBySpec}, Why: "a person scales the controller Deployment up (outside the definition), or the definition opts into scale-to-zero with spec.controller.scaleToZero (spec); the writer recommends both"}})
 	ControllerRolloutFailed = ready(ReasonControllerRolloutFailed, metav1.ConditionFalse, WriterCoreProvider, Failed,
 		"Observe: the controller Deployment gave up its rollout (Progressing=False/ProgressDeadlineExceeded); the message names the Deployment's reason",
 		Clearance{Indefinite, "until the rollout the message names is fixed"},
-		Doc{Since: "2.13.162", Action: "Fix what the rollout message names.", Actors: []Actor{ActorAdmin}})
+		Doc{Since: "2.13.162", Action: "Fix what the rollout message names.", Actors: []Actor{ActorAdmin}, ClearsBy: ClearsByOutside})
 	ReadyControllerNotRunning = ready(ReasonControllerNotRunning, metav1.ConditionFalse, WriterCoreProvider, Failed,
 		"Observe: the controller has stayed unavailable for 3 consecutive passes over at least 2 minutes after a completed rollout (status.controllerAvailability: count and firstAt, kept on status so a restart does not restart the count); the message ends with the first not-ready pod's cause. Before that the definition reads Unavailable",
 		Clearance{Indefinite, "until the controller Deployment is available again"},
-		Doc{Since: "2.13.162", Action: "Fix what keeps the controller from running; its pods' events name it.", Actors: []Actor{ActorAdmin}, DetailFields: []string{"status.controllerAvailability.count", "status.controllerAvailability.firstAt"}})
+		Doc{Since: "2.13.162", Action: "Fix what keeps the controller from running; its pods' events name it.", Actors: []Actor{ActorAdmin}, DetailFields: []string{"status.controllerAvailability.count", "status.controllerAvailability.firstAt"}, ClearsBy: ClearsByOutside})
 	ServedVersionRefused = ready(ReasonServedVersionRefused, metav1.ConditionFalse, WriterCoreProvider, Failed,
 		"Observe: adding the new API version is refused because older versions that must stay served would make the definition too large for the cluster's store. A version is held while something still uses it (a parent composition's release, existing instances, another definition); the message names each held version and what holds it (#494)",
 		Clearance{Indefinite, "until the held versions are released, which nothing clears on its own"},
-		Doc{Since: "2.13.162", Action: "Release the held versions (for example re-render the parent composition), then retry.", Actors: []Actor{ActorAdmin, ActorMaintainers}, DetailFields: []string{"status.servedVersionsHeld"}})
+		Doc{Since: "2.13.162", Action: "Release the held versions (for example re-render the parent composition), then retry.", Actors: []Actor{ActorAdmin, ActorMaintainers}, DetailFields: []string{"status.servedVersionsHeld"}, ClearsBy: ClearsByOutside})
 	RemoteChartUnreachable = ready(ReasonRemoteChartUnreachable, metav1.ConditionFalse, WriterCoreProvider, Failed,
 		"remote seed: the chart's URL is cluster-local to the management cluster, so the remote target cannot fetch it",
 		Clearance{Indefinite, "until the chart's URL is one the remote target can fetch"},
-		Doc{Since: "2.6.0", Action: "An admin points the blueprint at a chart URL the remote cluster can reach.", Actors: []Actor{ActorAdmin}})
+		Doc{Since: "2.6.0", Action: "An admin points the blueprint at a chart URL the remote cluster can reach.", Actors: []Actor{ActorAdmin}, ClearsBy: ClearsBySpec})
 	SchemaDefaultContradiction = ready(ReasonSchemaDefaultContradiction, metav1.ConditionFalse, WriterCoreProvider, Failed,
 		"Observe: a `default` in the chart's values.schema.json that crdgen carries into the CRD fails its own subschema, so no CRD is generated; the message names each JSON pointer (plumbing#205). Nothing is applied, and a definition that worked before keeps serving its last CRD",
 		Clearance{Indefinite, "until the chart's values.schema.json is fixed"},
-		Doc{Since: "2.13.108", Action: "Fix each default the message names in the chart's values.schema.json, then publish that chart version.", Actors: []Actor{ActorMaintainers}})
+		Doc{Since: "2.13.108", Action: "Fix each default the message names in the chart's values.schema.json, then publish that chart version.", Actors: []Actor{ActorMaintainers}, ClearsBy: ClearsByOutside})
 	ValuesSchemaMissing = ready(ReasonValuesSchemaMissing, metav1.ConditionFalse, WriterCoreProvider, Failed,
 		"Observe: the chart has no values.schema.json at its root, so no typed CRD can be generated and nothing is applied; the message names the chart (#566)",
 		Clearance{Indefinite, "until the chart ships a root values.schema.json, or the definition opts into an inferred schema"},
-		Doc{Since: "2.13.108", Action: "Add a values.schema.json at the chart's root, or let the blueprint infer one from the chart's default values.", Actors: []Actor{ActorMaintainers, ActorAdmin}, Annotation: setAnnotation(chart.ValuesSchemaAnnotation, chart.ValuesSchemaInfer)})
+		Doc{Since: "2.13.108", Action: "Add a values.schema.json at the chart's root, or let the blueprint infer one from the chart's default values.", Actors: []Actor{ActorMaintainers, ActorAdmin}, Annotation: setAnnotation(chart.ValuesSchemaAnnotation, chart.ValuesSchemaInfer), ClearsBy: ClearsByUndetermined, Undetermined: &Undetermined{Routes: []ClearsBy{ClearsByMetadata, ClearsByOutside}, Why: "the writer recommends two steps: add a values.schema.json at the chart's root (outside the definition), or annotate the definition to infer a schema from values.yaml (metadata)"}})
 	DerivedNameTooLong = ready(ReasonDerivedNameTooLong, metav1.ConditionFalse, WriterCoreProvider, Failed,
 		"Observe: a name derived from the chart's name and Chart.yaml version does not fit Kubernetes' limits: the CRD version is not a DNS-1035 label, the controller Deployment's name (also its selector label) is over 63 characters, or, with cdc.metrics.enabled, the controller Service's is; the message names each name, its length and the problem. Nothing is applied, and a definition that worked before keeps what it has (#588)",
 		Clearance{Indefinite, "until the chart's name and Chart.yaml version yield names that fit"},
-		Doc{Since: "2.13.114", Action: "Shorten the chart's name or its version, then publish it again.", Actors: []Actor{ActorMaintainers}})
+		Doc{Since: "2.13.114", Action: "Shorten the chart's name or its version, then publish it again.", Actors: []Actor{ActorMaintainers}, ClearsBy: ClearsByUndetermined, Undetermined: &Undetermined{Routes: []ClearsBy{ClearsByOutside, ClearsBySpec}, Why: "the names derive from the chart's name and its Chart.yaml version: a shorter chart name is a change to the published chart (outside), a shorter version also changes the version the definition points at (spec)"}})
 	ChartDigestMismatch = ready(ReasonChartDigestMismatch, metav1.ConditionFalse, WriterCoreProvider, Failed,
 		"Observe: the definition names its chart by digest (spec.chart.digest) and the manifest the registry returned for it does not hash to that digest, so the content is not what was asked for; nothing is generated or applied, and a definition that worked before keeps what it has. The message names the requested and the received digest",
 		Clearance{Indefinite, "until the registry serves the manifest the digest names, or the digest is corrected"},
-		Doc{Since: "2.13.161", Action: "The registry did not return the chart the digest names, so nothing was installed. Check the registry and the digest the blueprint carries.", Actors: []Actor{ActorAdmin, ActorMaintainers}})
+		Doc{Since: "2.13.161", Action: "The registry did not return the chart the digest names, so nothing was installed. Check the registry and the digest the blueprint carries.", Actors: []Actor{ActorAdmin, ActorMaintainers}, ClearsBy: ClearsByUndetermined, Undetermined: &Undetermined{Routes: []ClearsBy{ClearsByOutside, ClearsBySpec}, Why: "the manifest the registry returned does not hash to spec.chart.digest: either the registry's content is wrong (outside) or the digest the definition carries is (spec); the writer cannot tell which side is wrong"}})
 	ChartVersionMismatch = ready(ReasonChartVersionMismatch, metav1.ConditionFalse, WriterCoreProvider, Failed,
 		"Observe: the chart fetched by spec.chart.digest has a Chart.yaml version other than spec.chart.version, so the declared version names a different build than the digest; nothing is generated or applied, and a definition that worked before keeps what it has. The message names both versions",
 		Clearance{Indefinite, "until spec.chart.version and spec.chart.digest name the same build"},
-		Doc{Since: "2.13.161", Action: "The blueprint's version is not the version of the chart its digest points to. Make the two name the same build.", Actors: []Actor{ActorMaintainers}})
+		Doc{Since: "2.13.161", Action: "The blueprint's version is not the version of the chart its digest points to. Make the two name the same build.", Actors: []Actor{ActorMaintainers}, ClearsBy: ClearsBySpec})
 	Deleting = ready(rtv1.ReasonDeleting, metav1.ConditionFalse, WriterCoreProvider, Converging,
 		"Delete: the definition is being deleted",
 		Clearance{Indefinite, "until the deletion completes"},
-		Doc{Since: "2.0.0", Action: "Wait: it clears when the deletion completes."})
+		Doc{Since: "2.0.0", Action: "Wait: it clears when the deletion completes.", ClearsBy: ClearsByController})
 	TeardownAwaitingDecision = ready(ReasonTeardownAwaitingDecision, metav1.ConditionFalse, WriterCoreProvider, Failed,
 		"Observe, only on a definition being deleted (metadata.deletionTimestamp set): its remote target cannot be reached, identified, or its credentials read (the KubernetesTarget or its kubeconfig Secret is gone or unreadable, or the read of the target's kube-system Namespace failed), so the teardown cannot tell what on the target is safe to delete and deletes nothing; the finalizer is held and the message names the cause. Terminal until a human acts: it clears by itself only if the target becomes reachable, and otherwise only when the definition is annotated core.krateo.io/abandon-remote-seed with a non-empty reason, which releases the finalizer and deletes nothing on the target (an empty value does not count; if the target is reachable the annotation has no effect and the ownership-checked teardown runs) (#779)",
 		Clearance{Indefinite, "until the target is reachable again, or an admin annotates the definition core.krateo.io/abandon-remote-seed with a reason"},
-		Doc{Since: "2.13.158", Action: "Bring the target back. If it is gone for good, an admin can release the blueprint by recording a reason for leaving the target as it is: nothing on it is deleted. The message says how.", Actors: []Actor{ActorAdmin}})
+		Doc{Since: "2.13.158", Action: "Bring the target back. If it is gone for good, an admin can release the blueprint by recording a reason for leaving the target as it is: nothing on it is deleted. The message says how.", Actors: []Actor{ActorAdmin}, ClearsBy: ClearsByUndetermined, Undetermined: &Undetermined{Routes: []ClearsBy{ClearsByMetadata, ClearsByOutside}, Why: "the writer recommends two steps: bring the remote target back so the ownership-checked teardown can run (outside), or annotate the definition core.krateo.io/abandon-remote-seed with a reason to release the finalizer (metadata)"}})
 )
 
 // The condition types a CompositionDefinition carries besides Ready and Synced (#568 child 5). The
