@@ -64,7 +64,10 @@ func (v *inspectorVersions) observe(version string) {
 
 // chartIdent is a chart's identity as the cache sees it: where it comes from and which version.
 // (Credentials do not change what the archive is, so they are not part of it.)
-type chartIdent struct{ URL, Repo, Version string }
+//
+// Digest is the chart's pinned manifest digest ("" when unpinned): the digest is part of the identity,
+// so a chart read by tag is never taken for the build a digest names (core-provider#846).
+type chartIdent struct{ URL, Repo, Version, Digest string }
 
 // chartLookupScanner says whether a chart calls `lookup` (a CALL in a parsed template, not the word:
 // see lookupcall.go), once per chart identity. The archive comes
@@ -100,9 +103,9 @@ func (s *chartLookupScanner) usesLookup(ctx context.Context, pkg *archive.Info, 
 	if s == nil || s.scan == nil {
 		return false, fmt.Errorf("no chart scanner")
 	}
-	ids := []chartIdent{{pkg.URL, pkg.Repo, pkg.Version}}
+	ids := []chartIdent{{pkg.URL, pkg.Repo, pkg.Version, pkg.ChartDigest}}
 	if pkg.DefinitionVersion != "" && pkg.DefinitionVersion != pkg.Version {
-		ids = append(ids, chartIdent{pkg.URL, pkg.Repo, pkg.DefinitionVersion})
+		ids = append(ids, chartIdent{pkg.URL, pkg.Repo, pkg.DefinitionVersion, pkg.DefinitionChartDigest})
 	}
 	var all chartFacts
 	for _, id := range ids {
@@ -141,6 +144,11 @@ func (s *chartLookupScanner) scanArchive(ctx context.Context, id chartIdent, aut
 		getter.WithRepo(id.Repo),
 		getter.WithCache(s.disk),
 		getter.WithInsecureSkipVerifyTLS(insecureTLS),
+	}
+	if id.Digest != "" {
+		// core-provider#846: a pinned chart is fetched by its manifest digest, never by tag, and a digest
+		// the getter cannot honour is an error here, never a read by version.
+		opts = append(opts, getter.WithDigest(id.Digest))
 	}
 	if auth != nil {
 		opts = append(opts, getter.WithCredentials(auth.Username, auth.Password))

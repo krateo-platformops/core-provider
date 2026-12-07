@@ -1098,12 +1098,27 @@ func (e *external) Observe(ctx context.Context, mg resource.Managed) (obs reconc
 	// observeWithoutChart.
 	fetched, err := chart.ChartFromSpec(ctx, e.mgmtDynamic, cr.Spec.Chart, cr.Namespace)
 	if err != nil {
+		// #846: a chart pinned by digest that is not the pinned one is refused on its own reason, not
+		// read as an unreadable chart. Not on a definition being deleted: its teardown must not depend on
+		// its chart.
+		if !deleted {
+			if obs, perr, handled := pinRefusal(cr, err); handled {
+				e.recordObservedGeneration(cr)
+				return obs, perr
+			}
+		}
 		return e.observeWithoutChart(ctx, cr, fmt.Errorf("getting chart info: %w", err), log)
 	}
 	pkgInfo, dir := fetched.FS, fetched.RootDir
 
 	pkg, err := chartfs.ForSpec(ctx, e.mgmtDynamic, cr.Spec.Chart, cr.Namespace)
 	if err != nil {
+		if !deleted {
+			if obs, perr, handled := pinRefusal(cr, err); handled {
+				e.recordObservedGeneration(cr)
+				return obs, perr
+			}
+		}
 		return e.observeWithoutChart(ctx, cr, fmt.Errorf("reading chart: %w", err), log)
 	}
 
@@ -1659,8 +1674,7 @@ func (e *external) Observe(ctx context.Context, mg resource.Managed) (obs reconc
 	// pass could not establish. A remote definition keeps plain Available.
 	placement := controllerPlacement(cr, gvr)
 	cr.Status.Controller = &placement // #580: recorded where the deployment is observed up to date
-	ready, active, ok, readErr := e.controllerConditions(ctx, cr, placement, gvr)
-	if err := applyControllerConditions(cr, ready, active, ok, readErr, func(c rtv1.Condition) rtv1.Condition { return c }, cdreason.Available.Condition()); err != nil {
+	if err := e.applyControllerVerdict(ctx, cr, gvr, placement); err != nil {
 		return reconciler.ExternalObservation{}, err
 	}
 	e.recordObservedGeneration(cr) // #644: status names this spec's version and Ready is its controller's

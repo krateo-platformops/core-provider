@@ -59,6 +59,13 @@ spec:
               valueFrom:
                 fieldRef:
                   fieldPath: metadata.namespace
+            # core-provider#846: the image this pod runs, the same value as the container's image above. The
+            # controller announces it on its ownership Lease with the capabilities of its build, and
+            # core-provider compares it with the Deployment's current image, so an announcement left by
+            # an earlier image is never taken for this one's. An image that predates the field ignores it
+            # and announces nothing, which is the "absent" a definition pinned by digest is refused on.
+            - name: COMPOSITION_CONTROLLER_IMAGE
+              value: {{ include "krateo.image" (dict "img" .Values.cdc.image "global" .Values.global "defaultTag" .Chart.AppVersion) | quote }}
             {{- if include "core-provider.otlpNodeLocal" . }}
             # Node-local OTLP (core-provider.otlpNodeLocal): HOST_IP must come first, because $(VAR)
             # expands only variables defined earlier in this list. Not in the ConfigMap: envFrom

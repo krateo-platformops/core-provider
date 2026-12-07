@@ -224,7 +224,7 @@ func (r *rbacGranterReconciler) Reconcile(ctx context.Context, req grantRequest)
 	digest := rbacgrant.Digest(rbacgrant.DigestInputs{
 		CompositionUID: string(comp.GetUID()), CompositionGeneration: comp.GetGeneration(), ReleaseName: release,
 		DefinitionUID: string(cd.UID), DefinitionGeneration: cd.Generation,
-		ChartURL: chartURL(cd), ChartVersion: chartVersion(cd),
+		ChartURL: chartURL(cd), ChartVersion: chartVersion(cd), ChartDigest: chartDigest(cd),
 	})
 	log.Info("rbac granter shadow: compared the grant it would write with what the cdc wrote; nothing written",
 		"result", result, "clamp", string(verdict), "release", release, "digest", digest,
@@ -344,6 +344,15 @@ func chartURL(cd *compositiondefinitionsv1alpha1.CompositionDefinition) string {
 		return ""
 	}
 	return cd.Spec.Chart.Url
+}
+
+// chartDigest is spec.chart.digest, "" when unset: an input of the grant digest the cdc computes too
+// (rbacgrant.DigestInputs.ChartDigest), so the two sides name the same grant (#846).
+func chartDigest(cd *compositiondefinitionsv1alpha1.CompositionDefinition) string {
+	if cd.Spec.Chart == nil {
+		return ""
+	}
+	return cd.Spec.Chart.Digest
 }
 
 func chartVersion(cd *compositiondefinitionsv1alpha1.CompositionDefinition) string {

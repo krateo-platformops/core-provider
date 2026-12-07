@@ -73,6 +73,8 @@ func ChartFromSpec(ctx context.Context, dyn dynamic.Interface, nfo *v1alpha1.Cha
 		getter.WithVersion(nfo.Version),
 		getter.WithInsecureSkipVerifyTLS(nfo.InsecureSkipVerifyTLS),
 	}
+	// core-provider#846: a chart pinned by spec.chart.digest is fetched by digest, never by tag.
+	opts = append(opts, PinnedOptions(nfo.Digest)...)
 	credOpts, err := resolvers.ChartCredentialOptions(ctx, dyn, nfo, cdNamespace)
 	if err != nil {
 		return nil, err
@@ -80,11 +82,17 @@ func ChartFromSpec(ctx context.Context, dyn dynamic.Interface, nfo *v1alpha1.Cha
 	opts = append(opts, credOpts...)
 	got, err := chartBytesFromSpecWithRetry(ctx, nfo.Url, opts, log)
 	if err != nil {
+		return nil, ClassifyPinned(nfo.Digest, err)
+	}
+	if err := VerifyManifestDigest(nfo.Digest, got.manifestDigest); err != nil {
 		return nil, err
 	}
 
 	pkg, rootDir, err := ChartInfoFromBytes(ctx, got.data)
 	if err != nil {
+		return nil, err
+	}
+	if err := VerifyPinnedVersion(pkg, rootDir, nfo.Digest, nfo.Version); err != nil {
 		return nil, err
 	}
 	return &FetchedChart{FS: pkg, RootDir: rootDir, ManifestDigest: got.manifestDigest}, nil
@@ -158,6 +166,14 @@ func isRetryableChartError(err error) bool {
 	}
 
 	if errors.Is(err, getter.ErrChartNotFound) || errors.Is(err, getter.ErrUnauthorized) {
+		return false
+	}
+
+	// core-provider#846: a pin the getter refuses, or content that does not hash to it, is the same
+	// answer on every try. Retrying five times only delays the verdict, and a registry serving other
+	// bytes is not a transient failure.
+	if errors.Is(err, getter.ErrDigestMismatch) || errors.Is(err, getter.ErrInvalidDigest) ||
+		errors.Is(err, getter.ErrDigestConflict) || errors.Is(err, getter.ErrDigestUnsupported) {
 		return false
 	}
 

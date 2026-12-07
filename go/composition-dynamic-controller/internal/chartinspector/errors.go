@@ -118,6 +118,25 @@ type MissingParameterError struct {
 
 func (e *MissingParameterError) Error() string { return e.Name + " is required" }
 
+// MissingCapabilityError is Resources refusing to ask an inspector that does not say it can honour what
+// the definition requires (core-provider#846). No render was requested: asking an inspector that predates
+// the digest pin would render the chart by version and look like a success. It is version skew between
+// core-provider's components, not a verdict on the blueprint.
+type MissingCapabilityError struct {
+	// Capability is what chart-inspector would have had to announce.
+	Capability string
+	// Version is the build chart-inspector reported ("" for one that reports none).
+	Version string
+}
+
+func (e *MissingCapabilityError) Error() string {
+	v := e.Version
+	if v == "" {
+		v = "none reported"
+	}
+	return fmt.Sprintf("chart-inspector (build %s) does not announce the %q capability", v, e.Capability)
+}
+
 // UnreachableError is a request that got NO answer from chart-inspector: the dial or the exchange
 // failed (refused, timed out, reset), or the response stream was cut before its end. chart-inspector
 // said nothing about the composition, so a caller must not read it as a verdict on the blueprint or
