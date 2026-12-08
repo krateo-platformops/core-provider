@@ -11,9 +11,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	compositiondefinitionsv1alpha1 "github.com/krateo-platformops/core-provider/apis/compositiondefinitions/v1alpha1"
+	"github.com/krateo-platformops/core-provider/internal/cdreason"
 	"github.com/krateo-platformops/core-provider/internal/envtestreap"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -154,8 +154,8 @@ func (d *cd644) refused(when string, gen int64) {
 	d.refusedAt(when, gen, gen)
 }
 
-// refusedAt is refused with the generation the field records named: the refusal an Update makes is one
-// pass behind (see TestEnvtest_649_BumpOfAnExistingRemoteDefinition).
+// refusedAt is refused with the generation the field records named (since #872 every refusal is Observe's
+// and records the generation it is about, so refused is what the tests use).
 func (d *cd644) refusedAt(when string, gen, observed int64) {
 	d.t.Helper()
 	d.want(when, gen, observed, "False/RemoteChartUnreachable")
@@ -231,39 +231,27 @@ func TestEnvtest_649_BumpOfAnExistingRemoteDefinition(t *testing.T) {
 		if _, err := d.pass(); err == nil {
 			t.Fatal("premise: the pass must fail")
 		}
-		if i == 1 {
-			// DELIBERATE CONTRACT CHANGE (provider-runtime v1.34.0, core-provider#855). This pass went through
-			// Update, which refuses the seed: Ready=False/RemoteChartUnreachable is Update's own verdict about
-			// generation 2, and #644's rule would record it. But the runtime is the only writer of
-			// observedGeneration and takes GenerationNotObserved from OBSERVE's return, which happened before
-			// Update ran: Observe had only found the update pending (markUpdatePending keeps Ready, judges
-			// nothing), so the field stays behind for this one pass. Behind is the safe side (a reader sees a
-			// verdict that is not about the current spec). Every later pass reaches the refusal in Observe,
-			// which judges and records it.
-			d.refusedAt("refused through Update: the field is one pass behind", 2, 1)
-		} else {
-			d.refused("refused through Observe", 2)
-		}
+		// #872, DELIBERATE REWRITE BACK of the #855 lag (the first refused pass recorded 2/1). Observe now
+		// evaluates the seed refusal before the update-pending return, so the very first refused pass is
+		// ReadyAssessed in Observe and the runtime records the generation with it (2/2): the runtime is the only
+		// writer of observedGeneration and takes GenerationNotObserved from OBSERVE's return.
+		d.refused("refused through Observe", 2)
 		if v := d.cd().Status.ApiVersion; !strings.HasSuffix(v, "/v1-0-0") {
 			t.Errorf("status.apiVersion = %s: the controller still serves 1.0.0", v)
 		}
 	}
 	d.point(e.publicURL("remotebump", "3.0.0"), "3.0.0")
-	// 2.0.0 was added to the CRD and is vacated by this bump, so the add of 3.0.0 waits out its grace.
-	// Ready is KEPT meanwhile, about the spec before: the field says so.
+	// #872: the refusal is Observe's, before the pass is handed to Update, so Update never ran for 2.0.0 and
+	// the refused version never reached the CRD: 2.0.0 is not a vacated version the add of 3.0.0 must wait
+	// out (before, the first refused pass went through Update, which added 2.0.0 first). Only 1.0.0, the
+	// version the controller still serves, is pending prune.
 	if _, err := d.pass(); err != nil {
 		t.Fatal(err)
 	}
-	d.want("waiting out the grace", 3, 2, "False/RemoteChartUnreachable")
-	cd := d.cd()
-	if len(cd.Status.ServedVersionsPendingPrune) == 0 {
-		t.Fatal("premise: the add must wait out the grace of the refused version")
-	}
-	for i := range cd.Status.ServedVersionsPendingPrune {
-		cd.Status.ServedVersionsPendingPrune[i].EligibleSince = metav1.NewTime(time.Now().Add(-servedVersionPruneGrace - time.Second))
-	}
-	if err := e.c.cl.Status().Update(context.Background(), cd); err != nil {
-		t.Fatal(err)
+	for _, p := range d.cd().Status.ServedVersionsPendingPrune {
+		if p.Version == "v2-0-0" {
+			t.Fatalf("the refused 2.0.0 reached the CRD: %+v", d.cd().Status.ServedVersionsPendingPrune)
+		}
 	}
 	d.rest(6)
 	d.want("at rest at 3.0.0", 3, 3, "True/Available")
@@ -289,6 +277,45 @@ func TestEnvtest_649_SameVersionMovedToAnUnreachableURL(t *testing.T) {
 	d.point(e.publicURL("remotemove", "1.0.0"), "1.0.0")
 	d.rest(6)
 	d.want("moved back", 3, 3, "True/Available")
+}
+
+// #872, the other drift returns: a remote definition whose generated CRD ALSO differs from the served one
+// (a statusDataTemplate field is added in the same edit) hands the pass to Update through markUpdatePending,
+// which judges nothing. The refusal is evaluated before that return, so the first pass is the refusal, recorded.
+func TestEnvtest_872_RefusalComesBeforeADriftReturn(t *testing.T) {
+	e := start644(t)
+	e.remote(t)
+	e.charts.add(t, "remotedrift", "1.0.0", `{"type":"object"}`)
+	d := e.define(t, "remotedrift", "remotedrift", func(cd *compositiondefinitionsv1alpha1.CompositionDefinition) {
+		onSpoke649(cd)
+		cd.Spec.Chart.Url = e.publicURL("remotedrift", "1.0.0")
+	})
+	d.rest(6)
+	d.want("at rest", 1, 1, "True/Available")
+	// What a healthy pass says about the spec schema, and a stored value that says something else: a
+	// refused pass must recompute the condition from the current render, not report what it last recorded.
+	healthy := d.message(string(conditionTypeSpecSchemaCurrent))
+	stored := d.cd()
+	stored.SetConditions(cdreason.SpecSchemaNotLooser.WithMessage("tampered: not what the render says"))
+	if err := e.c.cl.Status().Update(context.Background(), stored); err != nil {
+		t.Fatal(err)
+	}
+	d.edit(func(cd *compositiondefinitionsv1alpha1.CompositionDefinition) {
+		cd.Spec.Chart.Url = e.charts.url("remotedrift", "1.0.0")
+		cd.Spec.StatusDataTemplate = []compositiondefinitionsv1alpha1.StatusFieldMapping{{ForPath: "added", Expression: "${ .spec }"}}
+	})
+	if _, err := d.pass(); err == nil {
+		t.Fatal("premise: the pass must fail on the refusal")
+	}
+	d.refused("the first pass", 2)
+	first := d.message(string(conditionTypeSpecSchemaCurrent))
+	if _, err := d.pass(); err == nil {
+		t.Fatal("premise: the second pass must fail on the refusal")
+	}
+	d.refused("the second pass", 2)
+	if second := d.message(string(conditionTypeSpecSchemaCurrent)); first != second || first != healthy {
+		t.Errorf("SpecSchemaCurrent on the first refused pass %q, the second %q, a healthy pass %q: a refused pass must compute the same condition set", first, second, healthy)
+	}
 }
 
 // The seed's OTHER failures are not the refusal: the spoke could not be seeded, so Ready is not known and
