@@ -387,7 +387,7 @@
         "detail": "until the chart's values.schema.json is fixed"
       },
       "sinceVersion": "2.13.108",
-      "action": "Fix each default the message names in the chart's values.schema.json, then publish that chart version.",
+      "action": "Fix each default the message names in the chart's values.schema.json, then publish that chart version. If the blueprint pins the chart to one build, point it at the new build.",
       "actors": [
         "maintainers"
       ],
@@ -401,7 +401,7 @@
             "detail": "until the chart's values.schema.json is fixed"
           },
           "sinceVersion": "2.13.108",
-          "action": "Fix each default the message names in the chart's values.schema.json, then publish that chart version.",
+          "action": "Fix each default the message names in the chart's values.schema.json, then publish that chart version. If the blueprint pins the chart to one build, point it at the new build.",
           "actors": [
             "maintainers"
           ],
@@ -513,7 +513,7 @@
       "cases": [
         {
           "writer": "core-provider",
-          "meaning": "Observe: the definition names its chart by digest (spec.chart.digest) and the manifest the registry returned for it does not hash to that digest, so the content is not what was asked for; nothing is generated or applied, and a definition that worked before keeps what it has. The message names the requested and the received digest",
+          "meaning": "Observe: the definition names its chart by digest (spec.chart.digest) and what the registry returned for it is not what that digest names: the manifest does not hash to the digest, or the chart layer the manifest names does not hash to its descriptor, so the content is not what was asked for; nothing is generated or applied, and a definition that worked before keeps what it has. The message names the digest that was asked for and what did not match it",
           "clearance": {
             "kind": "indefinite",
             "detail": "until the registry serves the manifest the digest names, or the digest is corrected"
@@ -557,6 +557,43 @@
           "sinceVersion": "2.13.161",
           "action": "The blueprint's version is not the version of the chart its digest points to. Make the two name the same build.",
           "actors": [
+            "maintainers"
+          ],
+          "detailFields": []
+        }
+      ]
+    },
+    {
+      "condition": "Ready",
+      "reason": "ChartDigestNotEnforceable",
+      "status": "False",
+      "verdict": "failed",
+      "writers": [
+        "core-provider"
+      ],
+      "clearance": {
+        "kind": "indefinite",
+        "detail": "until the controller runs an image that announces chart-digest, spec.chart.digest is removed, or (a follower) its digest equals the owner's"
+      },
+      "sinceVersion": "unreleased",
+      "action": "The composition controller is stopped, so no composition of this blueprint is changed, until it runs an image that supports pinning a chart to one build: roll such an image (a held back image, or a target that cannot pull the new one, is the usual cause), or remove the pin from the blueprint. A blueprint that shares its controller with an older one must pin the same build as that one, or none.",
+      "actors": [
+        "admin",
+        "maintainers"
+      ],
+      "detailFields": [],
+      "cases": [
+        {
+          "writer": "core-provider",
+          "meaning": "Observe: the definition pins its chart by digest (spec.chart.digest), the controller Deployment has rolled out on its current template and stayed past a short grace, and the controller has not announced, on its ownership Lease, that this image fetches a pinned chart by digest: the Lease carries no announcement (an image that predates the pin, or one that is not core-provider's), or it names an image other than the Deployment's current one, or it lacks the chart-digest capability. Such a controller would render the chart by version and ignore the pin, so it is STOPPED: Update holds that version's controller at 0 replicas (a hold recorded on the Deployment for that image) and keeps it there until the Deployment's template carries an image that announces the capability, or the pin is removed; the definition reads this reason while it is held at 0 replicas. Not written, and nothing is stopped, while the Deployment is rolling out or for the grace after it completes (that reads Creating), nor on a controller scaled to zero by scale-to-zero, which keeps its state. A pinned definition runs a dedicated controller, never a pool's (its Ready message says so when it names a pool). A FOLLOWER (a definition sharing an older owner's controller) that pins a digest different from the owner's, or pins one while the owner pins none, reads this reason too, without stopping the shared controller: the message names the owner and what the shared controller enforces; a follower whose digest equals the owner's reports the owner's verdict. The message names the version, the cause (absent, another image, lacks the capability), the controller build and image seen, and that the controller is stopped",
+          "clearance": {
+            "kind": "indefinite",
+            "detail": "until the controller runs an image that announces chart-digest, spec.chart.digest is removed, or (a follower) its digest equals the owner's"
+          },
+          "sinceVersion": "unreleased",
+          "action": "The composition controller is stopped, so no composition of this blueprint is changed, until it runs an image that supports pinning a chart to one build: roll such an image (a held back image, or a target that cannot pull the new one, is the usual cause), or remove the pin from the blueprint. A blueprint that shares its controller with an older one must pin the same build as that one, or none.",
+          "actors": [
+            "admin",
             "maintainers"
           ],
           "detailFields": []
@@ -1164,6 +1201,43 @@
           "action": "Give the controller replicas, or let the blueprint scale to zero; for a shared pool, an admin checks the pool.",
           "actors": [
             "admin"
+          ],
+          "detailFields": []
+        }
+      ]
+    },
+    {
+      "condition": "ControllerActive",
+      "reason": "ChartDigestNotEnforceable",
+      "status": "False",
+      "verdict": null,
+      "writers": [
+        "core-provider"
+      ],
+      "clearance": {
+        "kind": "indefinite",
+        "detail": "until the controller runs an image that announces chart-digest, or spec.chart.digest is removed"
+      },
+      "sinceVersion": "unreleased",
+      "action": "The cause is the same as the blueprint's readiness reason: roll an image that supports pinning a chart to one build, or remove the pin from the blueprint.",
+      "actors": [
+        "admin",
+        "maintainers"
+      ],
+      "detailFields": [],
+      "cases": [
+        {
+          "writer": "core-provider",
+          "meaning": "core-provider holds the controller at 0 replicas (the hold recorded on the Deployment) because its image has not announced that it fetches a pinned chart by digest, so it would ignore spec.chart.digest (#846); also when the definition opted into scale-to-zero, which never wakes a held controller. The one cause is Ready's ChartDigestNotEnforceable, with the same reason word so the two conditions join. The release itself (the hold ended, replicas not yet declared again) reads Unavailable, for the pass that writes the replicas",
+          "clearance": {
+            "kind": "indefinite",
+            "detail": "until the controller runs an image that announces chart-digest, or spec.chart.digest is removed"
+          },
+          "sinceVersion": "unreleased",
+          "action": "The cause is the same as the blueprint's readiness reason: roll an image that supports pinning a chart to one build, or remove the pin from the blueprint.",
+          "actors": [
+            "admin",
+            "maintainers"
           ],
           "detailFields": []
         }

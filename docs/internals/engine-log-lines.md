@@ -56,7 +56,7 @@ was rejected (`TestRefusalLineOncePerFailingReconcile`).
 
 The failed-verdict reasons core-provider writes today are `Unavailable`, `ChartUnreadable`, `ScaledToZeroUndeclared`, `ControllerRolloutFailed`, `ControllerNotRunning`, `ServedVersionRefused`, `RemoteChartUnreachable`,
 `SchemaDefaultContradiction`, `ValuesSchemaMissing`, `DerivedNameTooLong`,
-`ChartDigestMismatch`, `ChartVersionMismatch` and `TeardownAwaitingDecision`; the table in
+`ChartDigestMismatch`, `ChartVersionMismatch`, `ChartDigestNotEnforceable` (set without an error, so it has no refusal line) and `TeardownAwaitingDecision`; the table in
 [cd-ready-reasons.md](../cd-ready-reasons.md) is authoritative, and a new failed-verdict reason that is
 returned as a `ReadyAssessed` error is logged without a change here.
 

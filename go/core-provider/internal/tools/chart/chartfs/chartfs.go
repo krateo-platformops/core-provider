@@ -7,6 +7,7 @@ import (
 	"io/fs"
 
 	"github.com/krateo-platformops/core-provider/apis/compositiondefinitions/v1alpha1"
+	"github.com/krateo-platformops/core-provider/internal/tools/chart"
 	"github.com/krateo-platformops/core-provider/internal/tools/resolvers"
 	"github.com/krateo-platformops/core-provider/internal/tools/tgzfs"
 	"github.com/krateo-platformops/plumbing/helm/getter"
@@ -54,20 +55,34 @@ func ForSpec(ctx context.Context, dyn dynamic.Interface, nfo *v1alpha1.ChartInfo
 		getter.WithVersion(nfo.Version),
 		getter.WithInsecureSkipVerifyTLS(nfo.InsecureSkipVerifyTLS),
 	}
+	// core-provider#846: a chart pinned by spec.chart.digest is fetched by digest, never by tag.
+	opts = append(opts, chart.PinnedOptions(nfo.Digest)...)
 	credOpts, err := resolvers.ChartCredentialOptions(ctx, dyn, nfo, cdNamespace)
 	if err != nil {
 		return nil, err
 	}
 	opts = append(opts, credOpts...)
-	dat, url, err := getter.Get(ctx, nfo.Url,
-		opts...,
-	)
+	res, err := chartGetter(ctx, nfo.Url, opts...)
 	if err != nil {
+		return nil, chart.ClassifyPinned(nfo.Digest, err)
+	}
+	if err := chart.VerifyManifestDigest(nfo.Digest, res.ManifestDigest); err != nil {
 		return nil, err
 	}
 
-	return FromReader(dat, url)
+	pkg, err := FromReader(res.Reader, res.ResolvedURI)
+	if err != nil {
+		return nil, err
+	}
+	if err := chart.VerifyPinnedVersion(pkg.fs, pkg.rootdir, nfo.Digest, nfo.Version); err != nil {
+		return nil, err
+	}
+	return pkg, nil
 }
+
+// chartGetter is the chart fetch: plumbing's getter.GetResolved, which reports the OCI manifest digest
+// the chart came from (core-provider#846). A variable so a test can stand in for the registry.
+var chartGetter = getter.GetResolved
 
 var _ fs.FS = (*ChartFS)(nil)
 

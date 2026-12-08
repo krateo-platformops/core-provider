@@ -104,6 +104,7 @@ type Credentials struct {
 
 // +kubebuilder:validation:XValidation:rule="!has(oldSelf.version) || has(self.version)", message="Version is required once set"
 // +kubebuilder:validation:XValidation:rule="!has(oldSelf.repo) || has(self.repo)", message="Repo is required once set"
+// +kubebuilder:validation:XValidation:rule="!has(self.digest) || self.url.startsWith('oci://')", message="spec.chart.digest is valid only with an oci:// url: a digest names an OCI manifest"
 type ChartInfo struct {
 	// Url: oci or tgz full url
 	Url string `json:"url"`
@@ -118,6 +119,16 @@ type ChartInfo struct {
 	// +kubebuilder:validation:Optional
 	// +kubebuilder:validation:MaxLength=256
 	Repo string `json:"repo,omitempty"`
+
+	// Digest pins the chart to one build: the sha256 digest of its OCI manifest. With it set, every
+	// fetch of this chart is by digest, never by tag, and the received manifest must hash to it,
+	// so a tag moved in the registry cannot change what is installed. Valid only with an oci:// url.
+	// spec.chart.version stays the chart's declared version and must equal the Chart.yaml version of
+	// the chart the digest names. Optional and mutable: adding, changing or removing it is allowed
+	// (whether a definition must carry one is the approval policy's decision, not the CRD's).
+	// +kubebuilder:validation:Optional
+	// +kubebuilder:validation:Pattern=`^sha256:[a-f0-9]{64}$`
+	Digest string `json:"digest,omitempty"`
 
 	// InsecureSkipVerifyTLS: skip tls verification
 	// +optional
@@ -139,6 +150,16 @@ type ChartInfoProps struct {
 	// +kubebuilder:validation:Optional
 	// +kubebuilder:validation:MaxLength=256
 	Repo string `json:"repo,omitempty"`
+
+	// Digest pins the chart to one build: the sha256 digest of its OCI manifest. With it set, every
+	// fetch of this chart is by digest, never by tag, and the received manifest must hash to it,
+	// so a tag moved in the registry cannot change what is installed. Valid only with an oci:// url.
+	// spec.chart.version stays the chart's declared version and must equal the Chart.yaml version of
+	// the chart the digest names. Optional and mutable: adding, changing or removing it is allowed
+	// (whether a definition must carry one is the approval policy's decision, not the CRD's).
+	// +kubebuilder:validation:Optional
+	// +kubebuilder:validation:Pattern=`^sha256:[a-f0-9]{64}$`
+	Digest string `json:"digest,omitempty"`
 
 	// InsecureSkipVerifyTLS: skip tls verification
 	// +optional

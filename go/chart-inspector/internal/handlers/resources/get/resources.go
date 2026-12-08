@@ -216,8 +216,11 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// Set namespace to composition's namespace for proper resource isolation
 	installCfg := &helmconfig.InstallConfig{
 		ActionConfig: &helmconfig.ActionConfig{
-			ChartVersion:          compositionDefinition.Spec.Chart.Version,
-			ChartName:             compositionDefinition.Spec.Chart.Repo,
+			ChartVersion: compositionDefinition.Spec.Chart.Version,
+			ChartName:    compositionDefinition.Spec.Chart.Repo,
+			// core-provider#846: a chart pinned by spec.chart.digest is fetched by digest, never by tag;
+			// a digest the getter cannot honour fails the render. Empty: unchanged.
+			Digest:                compositionDefinition.Spec.Chart.Digest,
 			Values:                bValuesMap,
 			Username:              "",
 			Password:              "",

@@ -21,6 +21,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/krateo-platformops/composition-dynamic-controller/internal/announce"
 	"github.com/krateo-platformops/composition-dynamic-controller/internal/auditrec"
 	"github.com/krateo-platformops/composition-dynamic-controller/internal/composition"
 	"github.com/krateo-platformops/composition-dynamic-controller/internal/metrics"
@@ -46,6 +47,7 @@ import (
 	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/selection"
+	k8sdynamic "k8s.io/client-go/dynamic"
 	"k8s.io/client-go/rest"
 )
 
@@ -99,6 +101,11 @@ type Process struct {
 	// WrittenBy is this binary's build stamp (core-provider#669), which every member's handler puts
 	// on each composition status it writes.
 	WrittenBy writtenby.Stamp
+
+	// Image is the container image this process runs, as core-provider rendered it
+	// (COMPOSITION_CONTROLLER_IMAGE). Each member announces it on its ownership Lease with the build
+	// and what the build can do (package announce, core-provider#846); empty announces nothing.
+	Image string
 }
 
 // Member is one controller the process hosts: one Kind x version, and what belongs to it alone.
@@ -294,6 +301,18 @@ func Run(ctx context.Context, p Process, built []Built) error {
 	defer stop()
 	errs := make(chan error, len(built))
 	for _, b := range built {
+		if b.Member.LeaseName != "" && p.Config != nil {
+			// core-provider#846: say which image holds this Lease and what it can do, so a definition
+			// that pins its chart by digest is refused for a controller that cannot honour the pin.
+			if dyn, derr := k8sdynamic.NewForConfig(p.Config); derr != nil {
+				if p.Log != nil {
+					p.Log.Error(derr, "cannot announce the controller image: no dynamic client", "lease", b.Member.LeaseName)
+				}
+			} else {
+				go announce.Run(runCtx, dyn, p.PodNamespace, b.Member.LeaseName, p.PodName,
+					announce.Current(p.Image, p.WrittenBy.Version), announce.DefaultInterval, p.Log)
+			}
+		}
 		go func(b Built) {
 			err := b.Controller.Run(runCtx, b.Member.workers(p))
 			if err != nil {

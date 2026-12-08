@@ -73,6 +73,17 @@ func chartRenderableFailure(err error) (reason conditionreason.Reason, message s
 			"the cdc did not call chart-inspector, because the request lacks %q and chart-inspector "+
 				"refuses a request without it. This is a cdc defect, not the blueprint's", missing.Name)
 	}
+	// core-provider#846: the definition pins its chart by digest and chart-inspector does not say it can
+	// render by digest. Before the status check, like the arm above: no render was requested. It is the
+	// version skew InspectorRejected already names, its action the same: upgrade core-provider's
+	// components to matching versions.
+	var noCap *chartinspector.MissingCapabilityError
+	if errors.As(err, &noCap) {
+		return conditionreason.ChartInspectorRejected, fmt.Sprintf(
+			"the definition pins its chart by digest (spec.chart.digest), so the cdc did not call chart-inspector: %v. "+
+				"An inspector that predates the pin would render the chart by version. Upgrade core-provider's components "+
+				"to matching versions", noCap)
+	}
 	if se, ok := chartinspector.AsStatusError(err); ok {
 		switch {
 		case se.Unprocessable():

@@ -17,6 +17,7 @@ import (
 	rtv1 "github.com/krateo-platformops/provider-runtime/apis/common/v1"
 	"github.com/krateo-platformops/provider-runtime/pkg/logging"
 	"github.com/krateo-platformops/provider-runtime/pkg/scaletozero"
+	appsv1 "k8s.io/api/apps/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	k8slabels "k8s.io/apimachinery/pkg/labels"
@@ -134,6 +135,15 @@ func (r *scaleToZeroReconciler) decide(ctx context.Context, cd *compositiondefin
 	if err != nil {
 		return scaleToZeroDecision{status: unknownStatus(cd)}, err
 	}
+	// A controller core-provider holds at zero because its image cannot enforce spec.chart.digest (#846) is
+	// not woken here: the helper would start an image that renders by version. The hold is the Deployment's
+	// own (annotation = the image it was decided for), so it ends when the template carries another image or
+	// the pin is removed; this pass changes nothing and looks again later.
+	if held, err := r.heldByChartDigest(ctx, cd, gvr); err != nil {
+		return scaleToZeroDecision{status: unknownStatus(cd)}, err
+	} else if held {
+		return scaleToZeroDecision{status: cd.Status.ScaleToZero.DeepCopy(), requeueAfter: chartDigestHoldRecheck}, nil
+	}
 	heldBy := notOptedInSiblings(cd, siblings)
 	lastSeen := lastSeenOf(cd)
 	if len(heldBy) > 0 {
@@ -180,6 +190,27 @@ func (r *scaleToZeroReconciler) decide(ctx context.Context, cd *compositiondefin
 			"gvk", gvk.String(), "replicas", res.Replicas, "reason", string(res.Reason))
 	}
 	return scaleToZeroDecision{status: st, requeueAfter: res.RequeueAfter}, nil
+}
+
+// chartDigestHoldRecheck is how soon a controller held by the chart-digest stop is looked at again.
+const chartDigestHoldRecheck = time.Minute
+
+// heldByChartDigest says whether the controller Deployment is held at zero for the image it runs now.
+// A Deployment that cannot be read is an error, never "not held": waking it is the destructive reading.
+func (r *scaleToZeroReconciler) heldByChartDigest(ctx context.Context, cd *compositiondefinitionsv1alpha1.CompositionDefinition,
+	gvr schema.GroupVersionResource) (bool, error) {
+	if !pinsChartDigest(cd) {
+		return false, nil
+	}
+	var dep appsv1.Deployment
+	if err := r.live.Get(ctx, deploy.ControllerDeploymentKey(controllerNamespace(cd), gvr), &dep); err != nil {
+		return false, client.IgnoreNotFound(err)
+	}
+	image := ""
+	if cs := dep.Spec.Template.Spec.Containers; len(cs) > 0 {
+		image = cs[0].Image
+	}
+	return image != "" && dep.GetAnnotations()[deploy.DigestHoldAnnotation] == image, nil
 }
 
 // unknownStatus keeps what was known when nothing could be decided.

@@ -11,8 +11,14 @@ import (
 )
 
 // poolOf is the pool a definition names, or "" for a dedicated controller.
+//
+// A definition that pins its chart by digest never runs in a pool (#846): a pool Deployment serves other
+// definitions, and the stop that keeps a controller which cannot enforce the pin from rendering by version
+// would stop them too. The pin therefore takes the definition out of its pool, to a dedicated controller,
+// whatever spec.controller.pool says; removing the pin puts it back. One seam: every placement, Deploy,
+// retire and pool-reconcile decision reads the pool through here.
 func poolOf(cd *compositiondefinitionsv1alpha1.CompositionDefinition) string {
-	if cd.Spec.Controller == nil || cd.Spec.Controller.Pool == nil {
+	if cd.Spec.Controller == nil || cd.Spec.Controller.Pool == nil || pinsChartDigest(cd) {
 		return ""
 	}
 	return *cd.Spec.Controller.Pool

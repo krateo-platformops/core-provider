@@ -1282,7 +1282,7 @@ func krateoEval(obj *unstructured.Unstructured) childEval {
 			stringField(cm, "reason") == "ChartDigestMismatch" || stringField(cm, "reason") == "ChartVersionMismatch" ||
 			stringField(cm, "reason") == "ChartUnreadable" || stringField(cm, "reason") == "ScaledToZeroUndeclared" ||
 			stringField(cm, "reason") == "ControllerRolloutFailed" || stringField(cm, "reason") == "ControllerNotRunning" ||
-			stringField(cm, "reason") == "ServedVersionRefused"):
+			stringField(cm, "reason") == "ServedVersionRefused" || stringField(cm, "reason") == "ChartDigestNotEnforceable"):
 			// A CompositionDefinition child's own failures (core-provider internal/cdreason). installer's
 			// umbrella composition renders the definitions, so this rollup reads their Ready. Each is a
 			// config error only a changed chart fixes: a values.schema.json default that fails its own
@@ -1294,6 +1294,8 @@ func krateoEval(obj *unstructured.Unstructured) childEval {
 			// remote target cannot be reached or read: held until a person restores the target or annotates
 			// the definition core.krateo.io/abandon-remote-seed, so failed too. ChartDigestMismatch and
 			// ChartVersionMismatch (core-provider, unreleased; rows only until the digest field emits them) are a
+			// ChartDigestNotEnforceable (core-provider#846, unreleased): the definition pins its chart by digest and the
+			// controller that renders it has not announced that it enforces the pin, so failed until an image that does is rolled.
 			// chart pinned by digest whose fetched content or Chart.yaml version disagrees with the definition:
 			// only a changed definition or registry fixes them, so failed. Literals, matched against core-provider's
 			// strings: TestCompositionDefinitionReasonsRollUpAsDeclared reads docs/cd-ready-reasons.md

@@ -10,10 +10,24 @@ import "net/http"
 // Set on /healthz and /readyz as well, so the controller can learn a new version without a render.
 const VersionHeader = "X-Chart-Inspector-Version"
 
+// CapabilitiesHeader carries what this chart-inspector can do, comma separated, on every response
+// (core-provider#846). The composition controller reads it before asking for a render of a chart pinned
+// by spec.chart.digest: an inspector that predates the pin renders by version, and the controller must
+// not take that for the pinned build. A CONTRACT WITH the cdc (chartinspector.CapabilitiesHeader).
+const CapabilitiesHeader = "X-Chart-Inspector-Capabilities"
+
+// CapabilityChartDigest: this inspector renders a chart pinned by spec.chart.digest by digest, never by
+// tag (ActionConfig.Digest), and refuses the render when it cannot.
+const CapabilityChartDigest = "chart-digest"
+
+// Capabilities is what this build announces.
+const Capabilities = CapabilityChartDigest
+
 // WithVersionHeader sets VersionHeader to version on every response next handler writes.
 func WithVersionHeader(version string, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set(VersionHeader, version)
+		w.Header().Set(CapabilitiesHeader, Capabilities)
 		next.ServeHTTP(w, r)
 	})
 }

@@ -817,6 +817,7 @@ func (h *handler) Observe(ctx context.Context, mg *unstructured.Unstructured) (o
 
 	actionConfig := &helmconfig.ActionConfig{
 		ChartVersion:          pkg.Version,
+		Digest:                pkg.ChartDigest, // core-provider#846: a pinned chart is fetched by digest, never by tag
 		ChartName:             pkg.Repo,
 		Username:              pkg.Auth.Username,
 		Password:              pkg.Auth.Password,
@@ -1297,6 +1298,7 @@ func (h *handler) Create(ctx context.Context, mg *unstructured.Unstructured) (er
 
 	actionConfig := &helmconfig.ActionConfig{
 		ChartVersion:          pkg.Version,
+		Digest:                pkg.ChartDigest, // core-provider#846: a pinned chart is fetched by digest, never by tag
 		ChartName:             pkg.Repo,
 		Values:                values,
 		Username:              pkg.Auth.Username,
@@ -1594,6 +1596,7 @@ func (h *handler) Update(ctx context.Context, mg *unstructured.Unstructured) err
 	helmMetrics := metrics.NewHelmMetrics(ctx)
 	actionConfig := &helmconfig.ActionConfig{
 		ChartVersion:          pkg.Version,
+		Digest:                pkg.ChartDigest, // core-provider#846: a pinned chart is fetched by digest, never by tag
 		ChartName:             pkg.Repo,
 		Username:              pkg.Auth.Username,
 		Password:              pkg.Auth.Password,
@@ -2226,6 +2229,8 @@ func (h *handler) generateDerivedRBAC(ctx context.Context, mg *unstructured.Unst
 			CompositionDefinitionName:      pkg.CompositionDefinitionInfo.Name,
 			CompositionDefinitionNamespace: pkg.CompositionDefinitionInfo.Namespace,
 			CompositionDefintionGVR:        pkg.CompositionDefinitionInfo.GVR,
+			// core-provider#846: chart-inspector renders the definition's chart, pinned or not.
+			RequireChartDigest: pkg.ChartDigest != "" || pkg.DefinitionChartDigest != "",
 		})
 	if err != nil {
 		// #265. Name whose fault this is. A blueprint referencing a kind the cluster does not serve

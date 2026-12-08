@@ -18,6 +18,17 @@ func deploymentApplyOptions(base kubecli.ApplyOptions, opts DeployOptions) kubec
 	if opts.KeepLiveReplicas {
 		base.FromCurrent = keepLiveReplicas
 	}
+	if opts.KeepDigestHold {
+		prev := base.FromCurrent
+		base.FromCurrent = func(current, desired *unstructured.Unstructured) error {
+			if prev != nil {
+				if err := prev(current, desired); err != nil {
+					return err
+				}
+			}
+			return keepDigestHold(current, desired)
+		}
+	}
 	return base
 }
 
