@@ -1312,15 +1312,13 @@ func (e *external) Observe(ctx context.Context, mg resource.Managed) (obs reconc
 		}
 		// #872: a bump to a chart the target cannot reach is refused here, in Observe, before the pass is handed
 		// to Update: the first refused pass is judged and recorded, not one pass late.
-		// Only a definition that would itself seed is refused: a follower runs on the owner's controller and
-		// never reaches the seed in Create or Update, so the owner decision is theirs (controllerOwner).
-		if !deleted && remoteChartRefused(cr, pkg.PackageURL()) {
-			owner, oerr := e.controllerOwner(ctx, cr, chartGVK)
-			if oerr != nil {
-				return reconciler.ExternalObservation{}, oerr
-			}
-			if owner == nil {
-				return reconciler.ExternalObservation{}, fmt.Errorf("error seeding remote target: %w", e.remoteSeedRefusal(cr, pkg.PackageURL()))
+		// No owner check, on purpose: a remote definition never follows (controllerowner.go, "Remote definitions
+		// are out of this"; electControllerOwner returns nil for it), so every definition refused here is one
+		// that seeds itself in Create and Update. TestRemoteDefinitionNeverFollows pins that invariant: if
+		// remote followers are ever introduced, it fails and this site must ask controllerOwner.
+		if !deleted {
+			if rerr := e.remoteSeedRefusal(cr, pkg.PackageURL()); rerr != nil {
+				return reconciler.ExternalObservation{}, fmt.Errorf("error seeding remote target: %w", rerr)
 			}
 		}
 		plan, perr := e.planServedVersionAdd(ctx, cr, chartGVK, generated)
