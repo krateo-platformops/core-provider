@@ -575,7 +575,7 @@
         "kind": "indefinite",
         "detail": "until the controller runs an image that announces chart-digest, spec.chart.digest is removed, or (a follower) its digest equals the owner's"
       },
-      "sinceVersion": "unreleased",
+      "sinceVersion": "2.13.164",
       "action": "The composition controller is stopped, so no composition of this blueprint is changed, until it runs an image that supports pinning a chart to one build: roll such an image (a held back image, or a target that cannot pull the new one, is the usual cause), or remove the pin from the blueprint. A blueprint that shares its controller with an older one must pin the same build as that one, or none.",
       "actors": [
         "admin",
@@ -590,7 +590,7 @@
             "kind": "indefinite",
             "detail": "until the controller runs an image that announces chart-digest, spec.chart.digest is removed, or (a follower) its digest equals the owner's"
           },
-          "sinceVersion": "unreleased",
+          "sinceVersion": "2.13.164",
           "action": "The composition controller is stopped, so no composition of this blueprint is changed, until it runs an image that supports pinning a chart to one build: roll such an image (a held back image, or a target that cannot pull the new one, is the usual cause), or remove the pin from the blueprint. A blueprint that shares its controller with an older one must pin the same build as that one, or none.",
           "actors": [
             "admin",
@@ -803,7 +803,7 @@
         "kind": "steady",
         "detail": "until krateo.io/paused is removed; the next pass then judges the new spec"
       },
-      "sinceVersion": "unreleased",
+      "sinceVersion": "2.13.164",
       "action": "An admin resumes the blueprint by removing its pause: its latest edit is not applied while it is paused.",
       "actors": [
         "admin"
@@ -821,7 +821,7 @@
             "kind": "steady",
             "detail": "until krateo.io/paused is removed; the next pass then judges the new spec"
           },
-          "sinceVersion": "unreleased",
+          "sinceVersion": "2.13.164",
           "action": "An admin resumes the blueprint by removing its pause: its latest edit is not applied while it is paused.",
           "actors": [
             "admin"
@@ -846,7 +846,7 @@
         "kind": "indefinite",
         "detail": "until a human fixes krateo.io/management-policy"
       },
-      "sinceVersion": "unreleased",
+      "sinceVersion": "2.13.164",
       "action": "An admin fixes its management policy: the message names the value that can't be read.",
       "actors": [
         "admin"
@@ -864,7 +864,7 @@
             "kind": "indefinite",
             "detail": "until a human fixes krateo.io/management-policy"
           },
-          "sinceVersion": "unreleased",
+          "sinceVersion": "2.13.164",
           "action": "An admin fixes its management policy: the message names the value that can't be read.",
           "actors": [
             "admin"
@@ -889,7 +889,7 @@
         "kind": "indefinite",
         "detail": "until a human fixes krateo.io/deletion-policy"
       },
-      "sinceVersion": "unreleased",
+      "sinceVersion": "2.13.164",
       "action": "An admin sets its deletion policy to delete or orphan.",
       "actors": [
         "admin"
@@ -907,7 +907,7 @@
             "kind": "indefinite",
             "detail": "until a human fixes krateo.io/deletion-policy"
           },
-          "sinceVersion": "unreleased",
+          "sinceVersion": "2.13.164",
           "action": "An admin sets its deletion policy to delete or orphan.",
           "actors": [
             "admin"
@@ -1218,7 +1218,7 @@
         "kind": "indefinite",
         "detail": "until the controller runs an image that announces chart-digest, or spec.chart.digest is removed"
       },
-      "sinceVersion": "unreleased",
+      "sinceVersion": "2.13.164",
       "action": "The cause is the same as the blueprint's readiness reason: roll an image that supports pinning a chart to one build, or remove the pin from the blueprint.",
       "actors": [
         "admin",
@@ -1233,7 +1233,7 @@
             "kind": "indefinite",
             "detail": "until the controller runs an image that announces chart-digest, or spec.chart.digest is removed"
           },
-          "sinceVersion": "unreleased",
+          "sinceVersion": "2.13.164",
           "action": "The cause is the same as the blueprint's readiness reason: roll an image that supports pinning a chart to one build, or remove the pin from the blueprint.",
           "actors": [
             "admin",

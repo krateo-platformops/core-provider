@@ -77,3 +77,8 @@ Ready/False/ControllerNotRunning/core-provider	failed
 Ready/False/ControllerRolloutFailed/core-provider	failed
 Ready/False/ScaledToZeroUndeclared/core-provider	failed
 Ready/False/ServedVersionRefused/core-provider	failed
+ControllerActive/False/ChartDigestNotEnforceable/core-provider	—
+Ready/False/ChartDigestNotEnforceable/core-provider	failed
+Ready/False/DeletionPolicyInvalid/provider-runtime	failed
+Ready/False/ManagementPolicyInvalid/provider-runtime	failed
+Ready/Unknown/ReconcilePaused/provider-runtime	healthy

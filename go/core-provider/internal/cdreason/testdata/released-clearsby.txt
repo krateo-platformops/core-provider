@@ -50,11 +50,11 @@ Ready/False/Deleting/provider-runtime	none
 Ready/False/DerivedNameTooLong/core-provider	undetermined:outside+spec
 Ready/False/RemoteChartUnreachable/core-provider	spec
 Ready/False/ScaledToZeroUndeclared/core-provider	undetermined:outside+spec
-Ready/False/SchemaDefaultContradiction/core-provider	outside
+Ready/False/SchemaDefaultContradiction/core-provider	undetermined:outside+spec
 Ready/False/ServedVersionRefused/core-provider	outside
 Ready/False/TeardownAwaitingDecision/core-provider	undetermined:metadata+outside
 Ready/False/Unavailable/core-provider	controller
-Ready/False/ValuesSchemaMissing/core-provider	undetermined:metadata+outside
+Ready/False/ValuesSchemaMissing/core-provider	undetermined:metadata+outside+spec
 Ready/True/Available/core-provider	none
 Ready/True/ScaledToZero/core-provider	none
 Ready/True/UpdateWithheldByPolicy/provider-runtime	none
@@ -78,3 +78,8 @@ Synced/True/ReconcileSuccess/provider-runtime	none
 ValuesSchemaAuthored/False/InferredFromValues/core-provider	none
 ValuesSchemaAuthored/True/Authored/core-provider	none
 ValuesSchemaAuthored/Unknown/OwnedByAnotherDefinition/core-provider	none
+ControllerActive/False/ChartDigestNotEnforceable/core-provider	undetermined:outside+spec
+Ready/False/ChartDigestNotEnforceable/core-provider	undetermined:outside+spec
+Ready/False/DeletionPolicyInvalid/provider-runtime	none
+Ready/False/ManagementPolicyInvalid/provider-runtime	none
+Ready/Unknown/ReconcilePaused/provider-runtime	none

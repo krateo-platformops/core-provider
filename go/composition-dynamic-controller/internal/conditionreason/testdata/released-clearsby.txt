@@ -32,7 +32,7 @@ RBACComplete/Unknown/NotEvaluated/composition-dynamic-controller	none
 Ready/False/CreateOutcomeUnanswerable/unstructured-runtime	none
 Ready/False/CreateOutcomeUnknown/unstructured-runtime	none
 Ready/False/CreateOutcomeUnresolved/unstructured-runtime	none
-Ready/False/CreateWithheldByPolicy/composition-dynamic-controller	metadata
+Ready/False/CreateWithheldByPolicy/composition-dynamic-controller	undetermined:metadata+outside
 Ready/False/Creating/composition-dynamic-controller	controller
 Ready/False/Creating/unstructured-runtime	none
 Ready/False/Degraded/composition-dynamic-controller	controller
