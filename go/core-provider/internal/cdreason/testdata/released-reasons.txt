@@ -77,3 +77,8 @@ Ready/False/ControllerNotRunning/core-provider	2.13.162
 Ready/False/ControllerRolloutFailed/core-provider	2.13.162
 Ready/False/ScaledToZeroUndeclared/core-provider	2.13.162
 Ready/False/ServedVersionRefused/core-provider	2.13.162
+ControllerActive/False/ChartDigestNotEnforceable/core-provider	2.13.164
+Ready/False/ChartDigestNotEnforceable/core-provider	2.13.164
+Ready/False/DeletionPolicyInvalid/provider-runtime	2.13.164
+Ready/False/ManagementPolicyInvalid/provider-runtime	2.13.164
+Ready/Unknown/ReconcilePaused/provider-runtime	2.13.164

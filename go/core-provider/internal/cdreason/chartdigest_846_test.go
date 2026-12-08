@@ -11,6 +11,10 @@ import (
 // #846: the digest changes who clears three released rows and adds one. The released-routes guard
 // (releasedclearsby_test.go) already fails a route change without Rerouted; these pin what the change IS.
 
+// chartDigestRelease is the release that shipped #846. These rows said Unreleased until the release
+// rewrote them (docs/release.md step 2); the pin follows the rewrite.
+const chartDigestRelease = "2.13.164"
+
 func TestChartDigestNotEnforceableRow(t *testing.T) {
 	r := ChartDigestNotEnforceable
 	if r.String() != "ChartDigestNotEnforceable" || r.Status() != metav1.ConditionFalse || r.Type() != "Ready" {
@@ -23,8 +27,8 @@ func TestChartDigestNotEnforceableRow(t *testing.T) {
 	if r.ClearsBy() != ClearsByUndetermined || u == nil || !slices.Equal(u.Routes, []ClearsBy{ClearsByOutside, ClearsBySpec}) {
 		t.Errorf("clearsBy = %s %+v, want undetermined [outside spec]", r.ClearsBy(), u)
 	}
-	if r.Since() != Unreleased {
-		t.Errorf("since = %s, want unreleased", r.Since())
+	if r.Since() != chartDigestRelease {
+		t.Errorf("since = %s, want %s", r.Since(), chartDigestRelease)
 	}
 	if !slices.Contains(Table(), r) {
 		t.Error("the row is not in Table()")
@@ -44,8 +48,8 @@ func TestChartDigestRerouteOfReleasedRows(t *testing.T) {
 		{ValuesSchemaMissing, "undetermined:metadata+outside", "undetermined:metadata+outside+spec"},
 	} {
 		rr := c.row.Rerouted()
-		if rr == nil || rr.In != Unreleased || rr.From != c.from {
-			t.Errorf("%s: Rerouted = %+v, want {Unreleased %s}", c.row, rr, c.from)
+		if rr == nil || rr.In != chartDigestRelease || rr.From != c.from {
+			t.Errorf("%s: Rerouted = %+v, want {%s %s}", c.row, rr, chartDigestRelease, c.from)
 		}
 		if got := c.row.Route(); got != c.to {
 			t.Errorf("%s: route = %s, want %s", c.row, got, c.to)
