@@ -85,6 +85,7 @@ func (a *arm636) setDepStatus826(ready bool) {
 	if err != nil {
 		a.t.Fatal(err)
 	}
+	a.e.depWrites.mark(fmt.Sprintf("setDepStatus826(ready=%v) at generation %d", ready, d.Generation))
 	d.Status.ObservedGeneration = d.Generation
 	if ready {
 		d.Status.Replicas, d.Status.ReadyReplicas, d.Status.AvailableReplicas, d.Status.UpdatedReplicas, d.Status.UnavailableReplicas = 1, 1, 1, 1, 0
@@ -113,6 +114,7 @@ func (a *arm636) install826(ctx context.Context, tl *tl826) {
 	if err != nil {
 		a.t.Fatal(err)
 	}
+	a.e.depWrites.mark("install826: Create")
 	tl.add("STEP", "Create()")
 	if err := a.h.Create(ctx, u); err != nil {
 		a.t.Fatalf("create: %v", err)
@@ -122,6 +124,7 @@ func (a *arm636) install826(ctx context.Context, tl *tl826) {
 
 func (a *arm636) pass826(ctx context.Context, tl *tl826, label string) {
 	a.t.Helper()
+	a.e.depWrites.mark(label)
 	tl.add("STEP", label+": Observe()")
 	obs, err := a.h.Observe(ctx, a.get())
 	tl.add("STEP", fmt.Sprintf("%s: Observe returned exists=%v upToDate=%v err=%v", label, obs.ResourceExists, obs.ResourceUpToDate, err))
@@ -137,6 +140,7 @@ func (a *arm636) pass826(ctx context.Context, tl *tl826, label string) {
 
 func (a *arm636) setSpec826(tl *tl826, image string) {
 	a.t.Helper()
+	a.e.depWrites.mark("setSpec826 " + image)
 	a.edit(func(u *unstructured.Unstructured) {
 		_ = unstructured.SetNestedField(u.Object, image, "spec", "image")
 	})
@@ -302,13 +306,13 @@ func TestEnvtest_826_ValuesChangeDoesNotStampReadyBeforeTheChildObservesIt(t *te
 	settle826()
 	if w := lastReady826(r); w.ready != "False/Creating" || w.obsGen != 1 {
 		dump826(t, tl)
-		t.Fatalf("control: after Create the last write is %s, want Ready=False/Creating obsGen=1\n%s", w, dh)
+		t.Fatalf("control: after Create the last write is %s, want Ready=False/Creating obsGen=1\n%s\n%s", w, dh, a.e.depWrites)
 	}
 	a.setDepStatus826(true)
 	a.pass826(ctx, tl, "steady")
 	if w := lastReady826(r); w.ready != "True/Available" || w.gen != 1 || w.obsGen != 1 {
 		dump826(t, tl)
-		t.Fatalf("control: once the child is ready the last write is %s, want True/Available gen=1 obsGen=1\n%s", w, dh)
+		t.Fatalf("control: once the child is ready the last write is %s, want True/Available gen=1 obsGen=1\n%s\n%s", w, dh, a.e.depWrites)
 	}
 
 	a.setSpec826(tl, "web:2")
@@ -338,7 +342,7 @@ func TestEnvtest_826_UpdateDirectDoesNotStampReadyBeforeTheChildObservesIt(t *te
 	a.pass826(ctx, tl, "steady")
 	if w := lastReady826(r); w.ready != "True/Available" {
 		dump826(t, tl)
-		t.Fatalf("control: once the child is ready the last write is %s, want True/Available\n%s", w, dh)
+		t.Fatalf("control: once the child is ready the last write is %s, want True/Available\n%s\n%s", w, dh, a.e.depWrites)
 	}
 	a.setSpec826(tl, "web:2")
 	if err := a.h.Update(ctx, a.get()); err != nil {

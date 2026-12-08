@@ -120,6 +120,7 @@ type env636 struct {
 	mapper    apimeta.RESTMapper
 	inspector string
 	url       string
+	depWrites *depWrites858 // every Deployment write request, for the 826 controls (core-provider#858)
 }
 
 var gvr636 = schema.GroupVersionResource{Group: "composition.krateo.io", Version: "v0-1-0", Resource: "fireworks"}
@@ -137,6 +138,8 @@ func start636(t *testing.T) *env636 {
 		t.Fatalf("start envtest: %v", err)
 	}
 	t.Cleanup(func() { _ = envtestreap.Stop(env) })
+	dw := &depWrites858{t0: time.Now(), pass: "setup"}
+	cfg.WrapTransport = func(rt http.RoundTripper) http.RoundTripper { return depWritesRT858{d: dw, next: rt} }
 	preserve := true
 	if _, err := apiextclient.NewForConfigOrDie(cfg).ApiextensionsV1().CustomResourceDefinitions().Create(ctx, &apixv1.CustomResourceDefinition{
 		ObjectMeta: metav1.ObjectMeta{Name: gvr636.Resource + "." + gvr636.Group},
@@ -170,8 +173,8 @@ func start636(t *testing.T) *env636 {
 	oldPoll := hookJobsGonePoll
 	hookJobsGonePoll = 50 * time.Millisecond
 	t.Cleanup(func() { hookJobsGonePoll = oldPoll })
-	return &env636{ctx: ctx, cfg: cfg, kube: kubernetes.NewForConfigOrDie(cfg), dyn: dynamic.NewForConfigOrDie(cfg),
-		mapper: restmapper.NewDiscoveryRESTMapper(groupResources), inspector: inspector.URL, url: serveChart636(t, "0.1.0", nil)}
+	return &env636{ctx: ctx, cfg: cfg, kube: kubernetes.NewForConfigOrDie(jsonCfg858(cfg)), dyn: dynamic.NewForConfigOrDie(cfg),
+		mapper: restmapper.NewDiscoveryRESTMapper(groupResources), depWrites: dw, inspector: inspector.URL, url: serveChart636(t, "0.1.0", nil)}
 }
 
 // arm636 is one composition in its own namespace.
