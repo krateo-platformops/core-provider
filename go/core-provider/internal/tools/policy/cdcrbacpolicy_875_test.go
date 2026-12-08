@@ -1,6 +1,7 @@
 package policy
 
 import (
+	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -31,9 +32,27 @@ func renderedControllerUsername(t *testing.T, ns string, version string) string 
 	if err != nil {
 		t.Fatal(err)
 	}
+	// The chart ships these templates inside `{{`...`}}` escapes and renders them with tpl, so the files
+	// core-provider reads at runtime (/tmp/assets/cdc-rbac) have the escapes removed. Do the same, to a copy.
+	src := filepath.Join(root, shippedRBACAssets)
+	files, err := filepath.Glob(filepath.Join(src, "*.yaml"))
+	if err != nil || len(files) == 0 {
+		t.Fatalf("no shipped templates under %s (%v)", src, err)
+	}
+	dir := t.TempDir()
+	for _, f := range files {
+		raw, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body := strings.NewReplacer("{{`", "", "`}}", "").Replace(string(raw))
+		if err := os.WriteFile(filepath.Join(dir, filepath.Base(f)), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
 	sa, err := deploy.ControllerServiceAccount(ns, schema.GroupVersionResource{
 		Group: "composition.krateo.io", Version: version, Resource: cdcFixtureKind,
-	}, filepath.Join(root, shippedRBACAssets))
+	}, dir)
 	if err != nil {
 		t.Fatalf("rendering the controller ServiceAccount: %v", err)
 	}
