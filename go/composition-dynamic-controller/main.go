@@ -449,6 +449,7 @@ func main() {
 		OwnershipTimings:        leaseTimings,
 		MetricsBindAddress:      metricsBindAddress,
 		WrittenBy:               writtenBy(),
+		Image:                   env.String("COMPOSITION_CONTROLLER_IMAGE", ""),
 	}
 	if *poolIndex != "" {
 		// The members share ONE governor, Shared, whose ceiling is the pool's total (#561). The

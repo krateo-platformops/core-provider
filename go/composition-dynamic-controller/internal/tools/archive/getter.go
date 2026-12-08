@@ -57,9 +57,17 @@ type Info struct {
 	// instead would read a migration as a genuine delete and uninstall (#461).
 	DefinitionVersion string `json:"definitionVersion,omitempty"`
 
-	// ChartDigest is the CompositionDefinition's spec.chart.digest, "" when unset (it is optional). It is an
-	// input of the RBAC grant digest (docs/design/rbac-grant-contract.md).
+	// ChartDigest is the digest of the chart this controller RENDERS (Version): the OCI manifest digest
+	// the CompositionDefinition recorded for it ("" when unset: it is optional). For the controller of the
+	// definition's current version that is spec.chart.digest; for an older version's controller it is the
+	// digest recorded with that version's chart (status.managed.versionInfo[].chart.digest), never the
+	// current spec's, which names another build (core-provider#846). With it set every fetch of the
+	// chart is by digest. It is also an input of the RBAC grant digest (docs/design/rbac-grant-contract.md).
 	ChartDigest string `json:"chartDigest,omitempty"`
+
+	// DefinitionChartDigest is the CompositionDefinition's CURRENT spec.chart.digest, whichever
+	// controller asks: the pin of the chart DefinitionVersion names, which chart-inspector renders.
+	DefinitionChartDigest string `json:"definitionChartDigest,omitempty"`
 
 	// Repo is the repository name.
 	Repo string `json:"repo,omitempty"`
@@ -323,14 +331,15 @@ func (g *dynamicGetter) get(uns *unstructured.Unstructured, withCredentials bool
 		return nil, fmt.Errorf("converting GVK to GVR for composition definition: %w", err)
 	}
 
-	chartDigest, _, err := unstructured.NestedString(compositionDefinition.UnstructuredContent(), "spec", "chart", "digest")
+	definitionDigest, _, err := unstructured.NestedString(compositionDefinition.UnstructuredContent(), "spec", "chart", "digest")
 	if err != nil {
 		return nil, fmt.Errorf("resolving 'spec.chart.digest': %w", err)
 	}
 
 	return &Info{
 		URL:                   packageUrl,
-		ChartDigest:           chartDigest,
+		ChartDigest:           chart.digest,
+		DefinitionChartDigest: definitionDigest,
 		Version:               packageVersion,
 		DefinitionVersion:     definitionVersion,
 		Repo:                  repo,
@@ -547,6 +556,7 @@ var errNoChartForVersion = errors.New("the composition definition records no cha
 // resolvedChart is the chart a controller renders, from spec.chart or from the version's record.
 type resolvedChart struct {
 	url, version, repo, username string
+	digest                       string // spec.chart.digest, or the digest recorded with this version's chart
 	passwordRef                  map[string]string
 	pullSecretRef                map[string]string
 	insecureSkipVerifyTLS        bool
@@ -612,6 +622,9 @@ func readChart(m map[string]any, source string) (resolvedChart, error) {
 	}
 	if c.version, _, err = unstructured.NestedString(m, "version"); err != nil {
 		return c, fmt.Errorf("%s.version: %w", source, err)
+	}
+	if c.digest, _, err = unstructured.NestedString(m, "digest"); err != nil {
+		return c, fmt.Errorf("%s.digest: %w", source, err)
 	}
 	if c.repo, _, err = unstructured.NestedString(m, "repo"); err != nil {
 		return c, fmt.Errorf("%s.repo: %w", source, err)

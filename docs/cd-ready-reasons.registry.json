@@ -87,7 +87,7 @@
       "type": "Ready",
       "status": "False",
       "writer": "core-provider",
-      "clearsBy": "outside"
+      "clearsBy": "undetermined"
     },
     {
       "reason": "ValuesSchemaMissing",
@@ -118,6 +118,13 @@
       "clearsBy": "spec"
     },
     {
+      "reason": "ChartDigestNotEnforceable",
+      "type": "Ready",
+      "status": "False",
+      "writer": "core-provider",
+      "clearsBy": "undetermined"
+    },
+    {
       "reason": "Deleting",
       "type": "Ready",
       "status": "False",
@@ -138,7 +145,14 @@
         "outside",
         "spec"
       ],
-      "why": "the manifest the registry returned does not hash to spec.chart.digest: either the registry's content is wrong (outside) or the digest the definition carries is (spec); the writer cannot tell which side is wrong"
+      "why": "what the registry returned (the manifest, or the chart layer it names) does not hash to what spec.chart.digest names: either the registry's content is wrong (outside) or the digest the definition carries is (spec); the writer cannot tell which side is wrong"
+    },
+    "Ready/ChartDigestNotEnforceable": {
+      "routes": [
+        "outside",
+        "spec"
+      ],
+      "why": "the controller image is rolled to one that announces chart-digest (outside the definition: the cdc image, a held-back tag, a target's pull access), or the definition drops spec.chart.digest, or a follower's digest is aligned with its owner's (spec); the writer recommends the first and cannot tell which the owner prefers. The owner being deleted so that the follower becomes the owner is outside"
     },
     "Ready/ChartUnreadable": {
       "routes": [
@@ -152,7 +166,7 @@
         "outside",
         "spec"
       ],
-      "why": "the names derive from the chart's name and its Chart.yaml version: a shorter chart name is a change to the published chart (outside), a shorter version also changes the version the definition points at (spec)"
+      "why": "the names derive from the chart's name and its Chart.yaml version: a shorter chart name is a change to the published chart (outside, and for a definition that pins spec.chart.digest also a new digest in the spec), a shorter version also changes the version the definition points at (spec)"
     },
     "Ready/ScaledToZeroUndeclared": {
       "routes": [
@@ -160,6 +174,13 @@
         "spec"
       ],
       "why": "a person scales the controller Deployment up (outside the definition), or the definition opts into scale-to-zero with spec.controller.scaleToZero (spec); the writer recommends both"
+    },
+    "Ready/SchemaDefaultContradiction": {
+      "routes": [
+        "outside",
+        "spec"
+      ],
+      "why": "an unpinned definition reads the chart by version, so republishing the fixed chart under the same version clears it (outside); one that pins spec.chart.digest keeps reading the pinned build, so only a new digest in the spec clears it (spec); the writer cannot tell from the reason alone which applies"
     },
     "Ready/TeardownAwaitingDecision": {
       "routes": [
@@ -171,9 +192,10 @@
     "Ready/ValuesSchemaMissing": {
       "routes": [
         "metadata",
-        "outside"
+        "outside",
+        "spec"
       ],
-      "why": "the writer recommends two steps: add a values.schema.json at the chart's root (outside the definition), or annotate the definition to infer a schema from values.yaml (metadata)"
+      "why": "the writer recommends two steps: add a values.schema.json at the chart's root (outside the definition, which clears a definition that reads the chart by version), or annotate the definition to infer a schema from values.yaml (metadata); a definition that pins spec.chart.digest keeps reading the pinned build, so a chart published again clears it only with a new digest in the spec (spec)"
     }
   }
 }

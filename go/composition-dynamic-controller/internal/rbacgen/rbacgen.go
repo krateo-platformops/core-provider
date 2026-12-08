@@ -27,6 +27,11 @@ type Parameters struct {
 	CompositionDefinitionName      string                      // The name of the composition definition. Required.
 	CompositionDefinitionNamespace string                      // The namespace of the composition definition.
 	CompositionDefintionGVR        schema.GroupVersionResource // The GVR of the composition definition.
+
+	// RequireChartDigest: the chart is pinned by spec.chart.digest, so chart-inspector must render it by
+	// digest. The call is refused, and nothing is sent, when chart-inspector does not say it can
+	// (core-provider#846).
+	RequireChartDigest bool
 }
 
 type RBACGen struct {
@@ -95,7 +100,8 @@ func (r *RBACGen) Generate(ctx context.Context, params Parameters) (*rbac.RBAC, 
 		// r.baseName is the resolved release name, set by WithBaseName at the call site. Sent
 		// explicitly because chart-inspector cannot read it off the live object on the adoption
 		// path, where the label does not exist yet (#329).
-		ReleaseName: r.baseName,
+		ReleaseName:        r.baseName,
+		RequireChartDigest: params.RequireChartDigest,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("getting resources from chart-inspector: %w", err)

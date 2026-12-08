@@ -159,7 +159,7 @@ jobs:
   # workflow_dispatch for regenerating notes by hand.
   release-notes:
     needs: [verify-artifacts]
-    uses: krateo-platformops/.github/.github/workflows/release-notes.yaml@7da11cb60cee5cbfc7d9e8c9328692807b43cefd # 2.0.0
+    uses: krateo-platformops/.github/.github/workflows/release-notes.yaml@b963a32a7dc993fb2b342f4b5caed765e6ec2fea # 3.8.0
     permissions:
       contents: write # the release body and the CHANGELOG commit
       id-token: write # claude-code-action's GitHub App auth; the reusable cannot grant itself this

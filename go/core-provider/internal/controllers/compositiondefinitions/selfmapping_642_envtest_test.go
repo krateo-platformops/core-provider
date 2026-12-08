@@ -195,6 +195,11 @@ type cluster642 struct {
 	cs  kubernetes.Interface
 	// raw bypasses the recording transport: the test's own reads and writes.
 	raw *dynamic.DynamicClient
+	// rawCl is a typed client on the same unrecorded config: the test's own background writers (the stand-in
+	// Deployment controller, markAvailable) go through it, so their PUTs are not attributed to the controller
+	// under test by takeAll (#867: a 200 ms status PUT landing inside a "writes nothing" window failed the
+	// paused subtest of TestEnvtest_642_WithheldDefinitionWritesNothing).
+	rawCl client.Client
 	// cfg is what raw was built from.
 	cfg *rest.Config
 
@@ -204,6 +209,13 @@ type cluster642 struct {
 	all []string
 	// fail, when set, answers a mapping request itself.
 	fail func(*http.Request) *http.Response
+}
+
+// simulateAvailability starts the stand-in Deployment controller (markAvailable) for ns, on the UNRECORDED
+// client: it is the test's own background writer, never the controller under test, so takeAll must not see
+// its PUTs (see rawCl). TestEnvtest_642_TheAvailabilitySimulatorIsNotAttributed pins it.
+func (c *cluster642) simulateAvailability(ns string, stop <-chan struct{}) {
+	go markAvailable(context.Background(), c.rawCl, ns, stop)
 }
 
 type rec642 struct {
@@ -302,6 +314,9 @@ func start642(t *testing.T) *cluster642 {
 	c.dyn = dynamic.NewForConfigOrDie(cfg)
 	c.cs = kubernetes.NewForConfigOrDie(cfg)
 	c.raw = dynamic.NewForConfigOrDie(rawCfg)
+	if c.rawCl, err = client.New(rawCfg, client.Options{Scheme: sc}); err != nil {
+		t.Fatal(err)
+	}
 	c.cfg = rawCfg
 	for _, ns := range []string{self642NS, self642CDNS} {
 		if err := c.cl.Create(context.Background(), &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: ns}}); err != nil {
@@ -402,7 +417,7 @@ func newBench642(t *testing.T, hub, target *cluster642) *bench642 {
 
 	stop := make(chan struct{})
 	t.Cleanup(func() { close(stop) })
-	go markAvailable(context.Background(), target.cl, self642NS, stop)
+	target.simulateAvailability(self642NS, stop)
 
 	cd := &compositiondefinitionsv1alpha1.CompositionDefinition{ObjectMeta: metav1.ObjectMeta{Name: "contents", Namespace: self642CDNS}}
 	cd.Spec.Chart = &compositiondefinitionsv1alpha1.ChartInfo{Url: chartSrv.URL + "/contents-1.0.0.tgz", Version: "1.0.0"}

@@ -7,6 +7,8 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
+	"strings"
 	"time"
 
 	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
@@ -54,6 +56,12 @@ type Parameters struct {
 	// THE CALLER KNOWS THE NAME. A callee that re-derives what the caller already computed is
 	// coupled to the caller's persistence schedule, which is not a thing a callee can see.
 	ReleaseName string `json:"releaseName"`
+
+	// RequireChartDigest: the chart is pinned by spec.chart.digest (core-provider#846). chart-inspector
+	// reads the definition itself, so an inspector that predates the pin renders by version and says
+	// nothing. Resources therefore asks, before the render, whether it announces CapabilityChartDigest,
+	// and refuses with *MissingCapabilityError when it does not. Not sent as a query parameter.
+	RequireChartDigest bool `json:"-"`
 }
 
 // ForQueryParam is the query parameter naming the cdc that asks, so chart-inspector can put it in
@@ -87,6 +95,16 @@ type ChartInspectorInterface interface {
 // modules cannot share a declaration, so each pins the literal in a test. An inspector that predates
 // it sends none, and that is the version "".
 const VersionHeader = "X-Chart-Inspector-Version"
+
+// CapabilitiesHeader is the response header chart-inspector sets, on every response, to the
+// comma-separated list of what it can do (core-provider#846). A CONTRACT WITH chart-inspector
+// (internal/handlers.CapabilitiesHeader), pinned by a test on each side. An inspector that predates it
+// sends none, which reads as no capability.
+const CapabilitiesHeader = "X-Chart-Inspector-Capabilities"
+
+// CapabilityChartDigest: chart-inspector renders a chart pinned by spec.chart.digest by digest, never
+// by tag, and refuses one it cannot fetch that way.
+const CapabilityChartDigest = "chart-digest"
 
 type ChartInspector struct {
 	server     string
@@ -176,9 +194,44 @@ func (c *ChartInspector) Validate(params Parameters) error {
 	return nil
 }
 
+// Capabilities asks chart-inspector what it can do through /healthz, which sets CapabilitiesHeader like
+// every other response and costs no render, with the build version it reported. An inspector that sends
+// no header has no capability: the list is empty, which is not an error.
+func (c *ChartInspector) Capabilities(ctx context.Context) (capabilities []string, version string, err error) {
+	u, err := url.JoinPath(c.server, "/healthz")
+	if err != nil {
+		return nil, "", fmt.Errorf("joining server url: %w", err)
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
+	if err != nil {
+		return nil, "", fmt.Errorf("creating request: %w", err)
+	}
+	resp, err := c.httpClient.Do(req)
+	if err != nil {
+		return nil, "", &UnreachableError{Err: fmt.Errorf("getting chartinspector: %w", err)}
+	}
+	defer resp.Body.Close()
+	_, _ = io.Copy(io.Discard, resp.Body)
+	for _, f := range strings.Split(resp.Header.Get(CapabilitiesHeader), ",") {
+		if f = strings.TrimSpace(f); f != "" {
+			capabilities = append(capabilities, f)
+		}
+	}
+	return capabilities, resp.Header.Get(VersionHeader), nil
+}
+
 func (c *ChartInspector) Resources(ctx context.Context, params Parameters) ([]Resource, error) {
 	if err := c.Validate(params); err != nil {
 		return nil, fmt.Errorf("validating parameters: %w", err)
+	}
+	if params.RequireChartDigest {
+		caps, version, err := c.Capabilities(ctx)
+		if err != nil {
+			return nil, err
+		}
+		if !slices.Contains(caps, CapabilityChartDigest) {
+			return nil, &MissingCapabilityError{Capability: CapabilityChartDigest, Version: version}
+		}
 	}
 	u, err := url.JoinPath(c.server, "/resources")
 	if err != nil {

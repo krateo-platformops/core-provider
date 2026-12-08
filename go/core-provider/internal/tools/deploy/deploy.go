@@ -233,6 +233,11 @@ type DeployOptions struct {
 	// replicaCount is rendered. When false (not opted in, or opted out), the chart value is rendered
 	// and applied, which also wakes a controller that was at 0.
 	KeepLiveReplicas bool
+	// KeepDigestHold is set for a definition that pins its chart by digest (#846): an apply keeps a
+	// controller Deployment core-provider holds at zero for its current image held (digesthold.go), and
+	// releases it when the template carries another image. Not set, the chart's replicas are rendered,
+	// which also releases a hold left from before the pin was removed.
+	KeepDigestHold bool
 }
 
 func resourceNamer(resourceName string, chartVersion string) string {

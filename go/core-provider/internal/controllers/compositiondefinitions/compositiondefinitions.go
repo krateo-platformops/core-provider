@@ -490,6 +490,9 @@ func (c *connector) Connect(ctx context.Context, mg resource.Managed) (reconcile
 type external struct {
 	// clock is the time source for the chart-fetch grace (#773); nil is time.Now.
 	clock func() time.Time
+	// chartReplicas is the replica count a released controller is restored to (the chart's
+	// cdc.replicaCount); nil reads it from the shipped Deployment template (wakeReplicas).
+	chartReplicas func(schema.GroupVersionResource) (int32, error)
 	// planner: see connector.planner.
 	planner *apiRefPlanner
 	// audit records this reconcile's writes (core-provider#423); nil records nothing.
@@ -1144,12 +1147,25 @@ func (e *external) Observe(ctx context.Context, mg resource.Managed) (obs reconc
 	// observeWithoutChart.
 	fetched, err := chart.ChartFromSpec(ctx, e.mgmtDynamic, cr.Spec.Chart, cr.Namespace)
 	if err != nil {
+		// #846: a chart pinned by digest that is not the pinned one is refused on its own reason, not
+		// read as an unreadable chart. Not on a definition being deleted: its teardown must not depend on
+		// its chart.
+		if !deleted {
+			if obs, perr, handled := e.refusePin(cr, err); handled {
+				return obs, perr
+			}
+		}
 		return e.observeWithoutChart(ctx, cr, fmt.Errorf("getting chart info: %w", err), log)
 	}
 	pkgInfo, dir := fetched.FS, fetched.RootDir
 
 	pkg, err := chartfs.ForSpec(ctx, e.mgmtDynamic, cr.Spec.Chart, cr.Namespace)
 	if err != nil {
+		if !deleted {
+			if obs, perr, handled := e.refusePin(cr, err); handled {
+				return obs, perr
+			}
+		}
 		return e.observeWithoutChart(ctx, cr, fmt.Errorf("reading chart: %w", err), log)
 	}
 
@@ -1551,6 +1567,7 @@ func (e *external) Observe(ctx context.Context, mg resource.Managed) (obs reconc
 		AuthnURL:                       AuthnURL,
 		ControllerAuthnURL:             controllerAuthnURL(e.remote, e.targetAuthnURL, AuthnURL, AuthnNamespace),
 		KeepLiveReplicas:               scaleToZeroOptedIn(cr),
+		KeepDigestHold:                 pinsChartDigest(cr),
 		CredentialGrantNeededElsewhere: e.credentialGrantNeededElsewhere(cr, chartGVK),
 		CredentialGrantCleanupDeferred: e.credentialGrantCleanupDeferred(cr),
 		DefinitionName:                 cr.Name,
@@ -1743,15 +1760,26 @@ func (e *external) Observe(ctx context.Context, mg resource.Managed) (obs reconc
 	// pass could not establish. A remote definition keeps plain Available.
 	placement := controllerPlacement(cr, gvr)
 	cr.Status.Controller = &placement // #580: recorded where the deployment is observed up to date
-	ready, active, ok, readErr := e.controllerConditions(ctx, cr, placement, gvr)
-	if err := applyControllerConditions(cr, ready, active, ok, readErr, func(c rtv1.Condition) rtv1.Condition { return c }, cdreason.Available.Condition()); err != nil {
+	return e.observeController(ctx, cr, gvr, placement)
+}
+
+// observeController is Observe's last step: Ready and ControllerActive from the controller (including the
+// chart-digest gate, #846), judged for this spec. A pass that cannot read the controller returns the error
+// and judges nothing. Every other pass is a judgment of this spec (markSpecJudged, #644/#855): a digest
+// refusal, a converging pass inside the grace and a rollout's Creating all say Ready is this spec's
+// controller's, so the runtime records the generation beside it. Whether Update has a stop or a release to
+// perform (#846) is ResourceUpToDate=false; Observe itself only reads, and this runs after the stale-cache
+// Conflict, which returns before any of it.
+func (e *external) observeController(ctx context.Context, cr *compositiondefinitionsv1alpha1.CompositionDefinition,
+	gvr schema.GroupVersionResource, placement compositiondefinitionsv1alpha1.ControllerStatus) (reconciler.ExternalObservation, error) {
+	stopPending, err := e.applyControllerVerdict(ctx, cr, gvr, placement)
+	if err != nil {
 		return reconciler.ExternalObservation{}, err
 	}
 	e.markSpecJudged() // #644: status names this spec's version and Ready is its controller's
-
 	return reconciler.ExternalObservation{
 		ResourceExists:   true,
-		ResourceUpToDate: true,
+		ResourceUpToDate: !stopPending,
 	}, nil
 }
 
@@ -2046,6 +2074,7 @@ func (e *external) Create(ctx context.Context, mg resource.Managed) error {
 		AuthnURL:                       AuthnURL,
 		ControllerAuthnURL:             controllerAuthnURL(e.remote, e.targetAuthnURL, AuthnURL, AuthnNamespace),
 		KeepLiveReplicas:               scaleToZeroOptedIn(cr),
+		KeepDigestHold:                 pinsChartDigest(cr),
 		CredentialGrantNeededElsewhere: e.credentialGrantNeededElsewhere(cr, gvk),
 		CredentialGrantCleanupDeferred: e.credentialGrantCleanupDeferred(cr),
 		DefinitionName:                 cr.Name,
@@ -2346,6 +2375,21 @@ func (e *external) Update(ctx context.Context, mg resource.Managed) error {
 	ctx = contexttools.CtxWithLogger(ctx, log)
 
 	log.Info("Updating CompositionDefinition")
+
+	// #846: stop a controller that cannot enforce the pin, and release one that no longer needs holding,
+	// before anything below that can fail on the chart.
+	// A follower never stops the controller it shares: only its owner's Update does, for the owner's pin.
+	if heldGVR, ok := statusGVR(cr); ok {
+		holdOwner, err := e.controllerOwner(ctx, cr, cr.Status.CurrentGVK())
+		if err != nil {
+			return err
+		}
+		if holdOwner == nil {
+			if err := e.reconcileDigestHold(ctx, cr, heldGVR, controllerPlacement(cr, heldGVR)); err != nil {
+				return fmt.Errorf("stopping a controller that cannot enforce spec.chart.digest: %w", err)
+			}
+		}
+	}
 
 	pkg, dir, err := chart.ChartInfoFromSpec(ctx, e.mgmtDynamic, cr.Spec.Chart, cr.Namespace)
 	if err != nil {
@@ -2660,6 +2704,7 @@ func (e *external) deployController(ctx context.Context, cr *compositiondefiniti
 		AuthnURL:                       AuthnURL,
 		ControllerAuthnURL:             controllerAuthnURL(e.remote, e.targetAuthnURL, AuthnURL, AuthnNamespace),
 		KeepLiveReplicas:               scaleToZeroOptedIn(cr),
+		KeepDigestHold:                 pinsChartDigest(cr),
 		CredentialGrantNeededElsewhere: e.credentialGrantNeededElsewhere(cr, gvk),
 		CredentialGrantCleanupDeferred: e.credentialGrantCleanupDeferred(cr),
 		DefinitionName:                 cr.Name,
