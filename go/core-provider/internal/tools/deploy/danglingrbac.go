@@ -42,7 +42,13 @@ import (
 // modelconfigs-v1alpha2 in the controller namespace must never read as a retired controller's
 // (Diego, 2026-11-10, from installer's finding). Every served composition.krateo.io version on 057
 // other than vacuum matches.
-var compositionVersion = regexp.MustCompile(`^v[0-9]+-[0-9]+-[0-9]+(-[0-9A-Za-z-]+)?$`)
+var compositionVersion = regexp.MustCompile("^" + CompositionVersionExpr + "$")
+
+// CompositionVersionExpr is compositionVersion without its anchors. The cdc-RBAC admission policies
+// (helm/core-provider/templates/cdc-rbac-policy.yaml) embed it to tell a dedicated controller's
+// ServiceAccount, <resource>-<version>, from a lookalike such as kagent's modelconfigs-v1alpha2; a
+// test asserts the rendered policy carries exactly this text, so the two cannot diverge (#875).
+const CompositionVersionExpr = `v[0-9]+-[0-9]+-[0-9]+(-[0-9A-Za-z-]+)?`
 
 // helmReleaseNameAnnotation marks an object helm owns (also used by errIfHelmOwned in the RBAC
 // installer of the cdc).

@@ -1294,6 +1294,20 @@ func ControllerDeploymentKey(namespace string, gvr schema.GroupVersionResource) 
 	})
 }
 
+// ControllerServiceAccount is the ServiceAccount Deploy renders for gvr's dedicated controller in
+// namespace, from the templates in rbacFolderPath, by the same call Deploy makes. Its name is
+// <resource>-<version> with NO -controller suffix (the Deployment's name has one; the ServiceAccount's
+// does not), and the Deployment runs as it. The cdc-RBAC admission policies (#812) match that username,
+// so their tests take it from here rather than spelling it (#875).
+func ControllerServiceAccount(namespace string, gvr schema.GroupVersionResource, rbacFolderPath string) (corev1.ServiceAccount, error) {
+	nn, err := controllerObjectName(namespace, gvr)
+	if err != nil {
+		return corev1.ServiceAccount{}, err
+	}
+	sa, _, _, _, _, err := createRBACResources(gvr, getCDCrbacNN(nn), getCDCrbacNN(types.NamespacedName{Namespace: namespace, Name: nn.Name}), rbacFolderPath)
+	return sa, err
+}
+
 // ErrDrainUnobservable reports that the retiring controller's pods could not be LISTED at all,
 // as distinct from being listed and still present. #270: the two demand opposite responses.
 //

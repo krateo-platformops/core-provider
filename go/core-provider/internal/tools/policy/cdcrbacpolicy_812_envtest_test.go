@@ -34,10 +34,8 @@ import (
 // are the same writes and must be admitted, and the admitted real-chart shapes show the policy does not
 // refuse what charts render.
 const (
-	cdcNS       = "krateo-system"
-	cdcSA       = "fireworksapps-v1-0-0-controller" // resourceNamer("fireworksapps","v1-0-0") + controllerResourceSuffix
-	cdcPoolSA   = "cdc-pool-alerts"                 // pool.go: poolPrefix + pool
-	cdcTemplate = "helm/core-provider/templates/cdc-rbac-policy.yaml"
+	cdcNS     = "krateo-system"
+	cdcPoolSA = "cdc-pool-alerts" // pool.go: poolPrefix + pool
 )
 
 type warnings struct {
@@ -147,12 +145,17 @@ func TestCDCRBACPolicyOnARealApiserverEnvtest_812(t *testing.T) {
 		t.Fatal(err)
 	}
 	user := func(ns, sa string) string { return "system:serviceaccount:" + ns + ":" + sa }
+	// The dedicated controller's username is what Deploy renders from the shipped templates (#875), in
+	// the policy's namespace and in another one; never a literal.
 	subjects := map[string]string{
-		"cdc":            user(cdcNS, cdcSA),
-		"pool":           user(cdcNS, cdcPoolSA),
-		"core-provider":  user(cdcNS, "core-provider"),
-		"cdc-elsewhere":  user("other", cdcSA),
+		"cdc":           renderedControllerUsername(t, cdcNS, "v1-0-0"),
+		"pool":          user(cdcNS, cdcPoolSA),
+		"core-provider": user(cdcNS, "core-provider"),
+		"cdc-elsewhere": renderedControllerUsername(t, "other", "v1-0-0"),
+		// not a cdc: no version shape, and kagent's modelconfigs-v1alpha2, the lookalike that
+		// danglingrbac.go's version discriminator exists to exclude.
 		"not-controller": user(cdcNS, "snowplow-controller"),
+		"kagent":         user(cdcNS, "modelconfigs-v1alpha2"),
 	}
 	for _, u := range subjects {
 		parts := strings.Split(u, ":")
@@ -360,7 +363,7 @@ func TestCDCRBACPolicyOnARealApiserverEnvtest_812(t *testing.T) {
 		}
 	})
 	t.Run("controls: the same writes by an identity that is not a cdc are admitted, in Deny mode", func(t *testing.T) {
-		for _, who := range []string{"core-provider", "cdc-elsewhere", "not-controller"} {
+		for _, who := range []string{"core-provider", "cdc-elsewhere", "not-controller", "kagent"} {
 			c, _ := as(subjects[who])
 			for _, w := range denied {
 				if err := w.do(c); err != nil {
