@@ -187,9 +187,12 @@ rules:
   - get
   - list
   - watch
-{{- if .Values.leaderElection.enabled }}
+{{- if or .Values.leaderElection.enabled (eq ((.Values.rbacGranter | default dict).mode | default "off") "write") }}
 # Leader election (on by default, #382): the controller-runtime manager holds a coordination.k8s.io
 # Lease so only one replica reconciles at a time, including the old and new pod of a rolling update.
+# Also the RBAC granter's heartbeat in write mode (#812 stage 2): it renews the Lease
+# core-provider-rbac-granter, so it needs create and update even with leader election off; without it a
+# forbidden renewal reads, to a controller, as a granter that is not running.
 - apiGroups:
   - coordination.k8s.io
   resources:

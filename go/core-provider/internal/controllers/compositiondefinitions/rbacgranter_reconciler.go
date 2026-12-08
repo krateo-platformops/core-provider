@@ -4,8 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"slices"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -22,7 +24,9 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/dynamic"
+	"k8s.io/client-go/util/workqueue"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/cache"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -64,6 +68,11 @@ type grantRequest struct {
 	GVK       schema.GroupVersionKind
 	Namespace string
 	Name      string
+	// RevokeUID is set only by a composition's delete event, and only in write mode: the UID of the
+	// composition that went. GVR is then the resource it lived under, for the live read that confirms it
+	// is gone. A request with RevokeUID reads no composition and renders nothing.
+	RevokeUID types.UID
+	GVR       schema.GroupVersionResource
 }
 
 const (
@@ -92,6 +101,9 @@ const (
 	granterResultInspectorRefused   = "inspector_refused"
 	granterResultInspectorError     = "inspector_error"
 	granterMeterScope               = "github.com/krateo-platformops/core-provider/rbacgranter"
+	MetricRBACGranterWrite          = "core_provider_rbac_granter_write_total"
+	MetricRBACGranterObjects        = "core_provider_rbac_granter_objects_written_total"
+	MetricRBACGranterRevoke         = "core_provider_rbac_granter_revoke_total"
 	MetricRBACGranterShadow         = "core_provider_rbac_granter_shadow_total"
 	MetricRBACGranterClamp          = "core_provider_rbac_granter_clamp_total"
 	MetricRBACGranterAtoms          = "core_provider_rbac_granter_shadow_atoms_total"
@@ -99,10 +111,13 @@ const (
 )
 
 type granterMetrics struct {
-	shadow metric.Int64Counter
-	clamp  metric.Int64Counter
-	atoms  metric.Int64Counter
-	render metric.Float64Histogram
+	write   metric.Int64Counter
+	objects metric.Int64Counter
+	revoke  metric.Int64Counter
+	shadow  metric.Int64Counter
+	clamp   metric.Int64Counter
+	atoms   metric.Int64Counter
+	render  metric.Float64Histogram
 }
 
 func newGranterMetrics(mp metric.MeterProvider) (*granterMetrics, error) {
@@ -127,7 +142,22 @@ func newGranterMetrics(mp metric.MeterProvider) (*granterMetrics, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &granterMetrics{shadow: shadow, clamp: clamp, atoms: atoms, render: render}, nil
+	write, err := m.Int64Counter(MetricRBACGranterWrite,
+		metric.WithDescription("Write-mode passes of the RBAC granter by result: granted, refused, namespace_pending, error."))
+	if err != nil {
+		return nil, err
+	}
+	objects, err := m.Int64Counter(MetricRBACGranterObjects,
+		metric.WithDescription("RBAC objects the granter persisted, by kind and verb (create, update, marker, release, delete)."))
+	if err != nil {
+		return nil, err
+	}
+	revoke, err := m.Int64Counter(MetricRBACGranterRevoke,
+		metric.WithDescription("Revocations after a composition was deleted, by result: done, still_exists, error; and the objects skipped because they carried the owner key under a name the platform does not generate."))
+	if err != nil {
+		return nil, err
+	}
+	return &granterMetrics{write: write, objects: objects, revoke: revoke, shadow: shadow, clamp: clamp, atoms: atoms, render: render}, nil
 }
 
 // rbacGranterSkipNameValidation is nil in production; the envtests, which start several managers in one
@@ -146,7 +176,9 @@ type rbacGranterReconciler struct {
 	met        *granterMetrics
 
 	ctrl    controller.TypedController[grantRequest]
-	watched sync.Map // schema.GroupVersionKind -> struct{}
+	watched sync.Map // schema.GroupVersionKind -> schema.GroupVersionResource
+	// subjects remembers the ServiceAccount last seen serving each Kind (write mode only).
+	subjects sync.Map // schema.GroupVersionKind -> rbacv1.Subject
 }
 
 var (
@@ -155,8 +187,16 @@ var (
 	cdGVR           = compositiondefinitionsv1alpha1.SchemeGroupVersion.WithResource("compositiondefinitions")
 )
 
-// Reconcile computes and compares one composition. It never writes.
+// writes is the single gate every write of the granter goes through. It is rbacgrant.Mode.Writes, an
+// allow-list: only the write mode writes, so off and shadow cannot.
+func (r *rbacGranterReconciler) writes() bool { return r.mode.Writes() }
+
+// Reconcile computes and compares one composition. In shadow mode it never writes. In write mode it then
+// writes the grant, behind r.writes().
 func (r *rbacGranterReconciler) Reconcile(ctx context.Context, req grantRequest) (reconcile.Result, error) {
+	if req.RevokeUID != "" {
+		return r.revokeFor(ctx, req)
+	}
 	comp := &metav1.PartialObjectMetadata{}
 	comp.SetGroupVersionKind(req.GVK)
 	if err := r.kube.Get(ctx, client.ObjectKey{Namespace: req.Namespace, Name: req.Name}, comp); err != nil {
@@ -194,6 +234,11 @@ func (r *rbacGranterReconciler) Reconcile(ctx context.Context, req grantRequest)
 		return reconcile.Result{RequeueAfter: rbacGranterLiveAbsentRetry}, nil
 	}
 
+	digest := rbacgrant.Digest(rbacgrant.DigestInputs{
+		CompositionUID: string(comp.GetUID()), CompositionGeneration: comp.GetGeneration(), ReleaseName: release,
+		DefinitionUID: string(cd.UID), DefinitionGeneration: cd.Generation,
+		ChartURL: chartURL(cd), ChartVersion: chartVersion(cd), ChartDigest: chartDigest(cd),
+	})
 	params := rbacgrant.Parameters{
 		CompositionName: req.Name, CompositionNamespace: req.Namespace,
 		CompositionGroup: req.GVK.Group, CompositionVersion: req.GVK.Version, CompositionResource: cd.Status.Resource,
@@ -205,7 +250,7 @@ func (r *rbacGranterReconciler) Reconcile(ctx context.Context, req grantRequest)
 	resources, err := r.inspector.Resources(ctx, params)
 	r.met.render.Record(ctx, time.Since(start).Seconds())
 	if err != nil {
-		return r.inspectorFailure(ctx, log, err)
+		return r.inspectorFailure(ctx, log, err, comp, release, digest)
 	}
 	want := rbacgrant.Compute(resources)
 	verdict, refusals := rbacgrant.Clamp(want, release, r.exceptions)
@@ -221,22 +266,120 @@ func (r *rbacGranterReconciler) Reconcile(ctx context.Context, req grantRequest)
 	result := diff.Class()
 	r.count(ctx, result)
 
-	digest := rbacgrant.Digest(rbacgrant.DigestInputs{
-		CompositionUID: string(comp.GetUID()), CompositionGeneration: comp.GetGeneration(), ReleaseName: release,
-		DefinitionUID: string(cd.UID), DefinitionGeneration: cd.Generation,
-		ChartURL: chartURL(cd), ChartVersion: chartVersion(cd), ChartDigest: chartDigest(cd),
-	})
-	log.Info("rbac granter shadow: compared the grant it would write with what the cdc wrote; nothing written",
+	msg := "rbac granter shadow: compared the grant it would write with what the cdc wrote; nothing written"
+	if r.writes() {
+		msg = "rbac granter write: compared the grant it will write with what the cdc wrote"
+	}
+	log.Info(msg,
 		"result", result, "clamp", string(verdict), "release", release, "digest", digest,
 		"wouldGrantClusterRules", len(want.Cluster), "wouldGrantNamespaces", len(want.Namespaced),
 		"missingInLive", diff.Missing(), "extraInLive", diff.Extra(),
 		"missingSample", sample(diff, true), "extraSample", sample(diff, false),
 		"liveAbsent", absentScopes(diff), "refusals", refusalStrings(refusals))
 
+	if r.writes() {
+		return r.writeGrant(ctx, log, cd, req.GVK, comp, release, want, verdict, refusals, digest)
+	}
 	if len(absentScopes(diff)) > 0 {
 		return reconcile.Result{RequeueAfter: rbacGranterLiveAbsentRetry}, nil
 	}
 	return reconcile.Result{RequeueAfter: rbacGranterResync}, nil
+}
+
+func (r *rbacGranterReconciler) writer() *grantWriter {
+	return &grantWriter{dyn: r.dyn, onWrite: func(ctx context.Context, kind, verb string) {
+		r.met.objects.Add(ctx, 1, metric.WithAttributes(attribute.String("kind", kind), attribute.String("verb", verb)))
+	}}
+}
+
+func (r *rbacGranterReconciler) countWrite(ctx context.Context, result string) {
+	r.met.write.Add(ctx, 1, metric.WithAttributes(attribute.String("result", result)))
+}
+
+// writeGrant is the write mode's second half, reached only through r.writes(): by now the composition has
+// a definition, is local, has a release name, chart-inspector answered, and the live roles were READ
+// successfully (a failed read returned before this point). Anything this function cannot decide is an
+// error and writes nothing further.
+func (r *rbacGranterReconciler) writeGrant(ctx context.Context, log logging.Logger, cd *compositiondefinitionsv1alpha1.CompositionDefinition,
+	gvk schema.GroupVersionKind, comp *metav1.PartialObjectMetadata, release string, want rbacgrant.Grant,
+	verdict rbacgrant.Verdict, refusals []rbacgrant.Refusal, digest string) (reconcile.Result, error) {
+	w := r.writer()
+	if verdict == rbacgrant.VerdictRefused {
+		// A refusal writes the marker and no rule. The wildcard is not written even for the rules that
+		// are not wildcards: the grant is whole or it is refused.
+		n, err := w.refuse(ctx, release, comp.GetUID(), digest, refusalMessage(release, refusals))
+		if err != nil {
+			r.countWrite(ctx, "error")
+			return reconcile.Result{}, fmt.Errorf("writing the refused marker of release %s: %w", release, err)
+		}
+		r.countWrite(ctx, "refused")
+		log.Info("rbac granter write: grant REFUSED by the clamp; only the marker was written", "result", "refused", "release", release,
+			"digest", digest, "objectsWritten", n, "refusals", refusalStrings(refusals))
+		return reconcile.Result{RequeueAfter: rbacGranterResync}, nil
+	}
+	subject, err := r.controllerSubject(ctx, cd, gvk)
+	if err != nil {
+		r.countWrite(ctx, "error")
+		return reconcile.Result{}, fmt.Errorf("naming the controller's ServiceAccount for release %s: %w", release, err)
+	}
+	n, err := w.grant(ctx, grantInput{release: release, uid: comp.GetUID(), want: want, subject: subject, digest: digest})
+	var np *namespacePending
+	var gr *grantRefusal
+	switch {
+	case err == nil:
+		r.countWrite(ctx, "granted")
+		log.Info("rbac granter write: granted", "result", "granted", "release", release, "digest", digest, "objectsWritten", n,
+			"subject", subject.Namespace+"/"+subject.Name, "clamp", string(verdict))
+		return reconcile.Result{RequeueAfter: rbacGranterResync}, nil
+	case errors.As(err, &np):
+		// No marker: a grant with a Role missing is not committed. The cdc creates the Namespace.
+		r.countWrite(ctx, "namespace_pending")
+		log.Info("rbac granter write: a namespace does not exist yet; no marker written", "result", "namespace_pending",
+			"release", release, "namespaces", np.namespaces, "objectsWritten", n)
+		return reconcile.Result{RequeueAfter: rbacGranterUnreachable}, nil
+	case errors.As(err, &gr):
+		// An object the granter must not touch. Deny, visibly: the marker says Refused.
+		if _, merr := w.refuse(ctx, release, comp.GetUID(), digest, gr.msg); merr != nil {
+			r.countWrite(ctx, "error")
+			return reconcile.Result{}, fmt.Errorf("the grant for release %s is refused (%s) and the marker could not be written: %w", release, gr.msg, merr)
+		}
+		r.countWrite(ctx, "refused")
+		log.Info("rbac granter write: grant REFUSED; only the marker was written", "result", "refused", "release", release, "reason", gr.msg)
+		return reconcile.Result{RequeueAfter: rbacGranterResync}, nil
+	}
+	r.countWrite(ctx, "error")
+	return reconcile.Result{}, fmt.Errorf("granting release %s: %w", release, err)
+}
+
+// revokeFor handles a composition's delete event: it confirms with a LIVE read that the composition is
+// gone (a failed read is an error and revokes nothing), then releases its owner key everywhere.
+func (r *rbacGranterReconciler) revokeFor(ctx context.Context, req grantRequest) (reconcile.Result, error) {
+	log := r.log.WithValues("controller", "rbacgranter", "gvk", req.GVK.String(), "composition", req.Namespace+"/"+req.Name, "uid", string(req.RevokeUID))
+	if !r.writes() {
+		return reconcile.Result{}, nil
+	}
+	gone, err := compositionGone(ctx, r.dyn, req.GVR, req.Namespace, req.Name, req.RevokeUID)
+	if err != nil {
+		r.met.revoke.Add(ctx, 1, metric.WithAttributes(attribute.String("result", "error")))
+		return reconcile.Result{}, fmt.Errorf("confirming the composition is gone before revoking its RBAC: %w", err)
+	}
+	if !gone {
+		r.met.revoke.Add(ctx, 1, metric.WithAttributes(attribute.String("result", "still_exists")))
+		log.Info("rbac granter write: the composition still exists; nothing revoked")
+		return reconcile.Result{}, nil
+	}
+	res, err := r.writer().revoke(ctx, req.RevokeUID)
+	if res.SkippedForeign > 0 {
+		r.met.revoke.Add(ctx, int64(res.SkippedForeign), metric.WithAttributes(attribute.String("result", "skipped_foreign")))
+	}
+	if err != nil {
+		r.met.revoke.Add(ctx, 1, metric.WithAttributes(attribute.String("result", "error")))
+		return reconcile.Result{}, err
+	}
+	r.met.revoke.Add(ctx, 1, metric.WithAttributes(attribute.String("result", "done")))
+	log.Info("rbac granter write: revoked the deleted composition's RBAC by owner label",
+		"deleted", res.Deleted, "released", res.Released, "skippedForeign", res.SkippedForeign)
+	return reconcile.Result{}, nil
 }
 
 // ReleaseNameLabel is the label that carries a composition's helm release name. It is the cdc's
@@ -250,7 +393,7 @@ func (r *rbacGranterReconciler) count(ctx context.Context, result string) {
 // inspectorFailure classifies a failed render. An unreachable chart-inspector says nothing about the
 // composition and is retried soon; a refusal is chart-inspector's answer about this composition and is
 // recorded as such.
-func (r *rbacGranterReconciler) inspectorFailure(ctx context.Context, log logging.Logger, err error) (reconcile.Result, error) {
+func (r *rbacGranterReconciler) inspectorFailure(ctx context.Context, log logging.Logger, err error, comp *metav1.PartialObjectMetadata, release, digest string) (reconcile.Result, error) {
 	var se *rbacgrant.StatusError
 	switch {
 	case rbacgrant.IsUnreachable(err):
@@ -259,6 +402,28 @@ func (r *rbacGranterReconciler) inspectorFailure(ctx context.Context, log loggin
 		return reconcile.Result{RequeueAfter: rbacGranterUnreachable}, nil
 	case errors.As(err, &se) && se.Code >= 400 && se.Code < 500:
 		r.count(ctx, granterResultInspectorRefused)
+		if r.writes() {
+			// chart-inspector's verdict on THIS composition (400 ValuesSchemaViolation or TemplateRefused,
+			// 422 a kind that is not served) is a refusal the cdc must see. Any other 4xx (408, 429, an
+			// auth failure) says nothing about the composition: no marker, a retry.
+			if se.Code != http.StatusBadRequest && se.Code != http.StatusUnprocessableEntity {
+				log.Info("rbac granter write: chart-inspector answered a 4xx that is not a verdict on the composition; no marker written",
+					"result", granterResultInspectorRefused, "status", se.Code)
+				return reconcile.Result{RequeueAfter: rbacGranterUnreachable}, nil
+			}
+			body := se.Body
+			if len(body) > 300 {
+				body = body[:300]
+			}
+			msg := fmt.Sprintf("chart-inspector refused release %s (HTTP %d): %s", release, se.Code, strings.TrimSpace(body))
+			if _, werr := r.writer().refuse(ctx, release, comp.GetUID(), digest, msg); werr != nil {
+				r.countWrite(ctx, "error")
+				return reconcile.Result{}, fmt.Errorf("writing the refused marker of release %s: %w", release, werr)
+			}
+			r.countWrite(ctx, "refused")
+			log.Info("rbac granter write: chart-inspector refused the composition; only the marker was written", "result", "refused", "status", se.Code)
+			return reconcile.Result{RequeueAfter: rbacGranterResync}, nil
+		}
 		log.Info("rbac granter shadow: chart-inspector refused the composition; nothing compared", "result", granterResultInspectorRefused, "status", se.Code)
 		return reconcile.Result{RequeueAfter: rbacGranterResync}, nil
 	}
@@ -404,21 +569,38 @@ func refusalStrings(rs []rbacgrant.Refusal) []string {
 }
 
 // ensureWatch starts, once per Kind and version, a metadata-only watch on the Kind's compositions that
-// enqueues a composition when it is created or its generation changes. Delete is not a trigger: shadow
-// revokes nothing.
-func (r *rbacGranterReconciler) ensureWatch(gvk schema.GroupVersionKind) error {
-	if _, loaded := r.watched.LoadOrStore(gvk, struct{}{}); loaded {
+// enqueues a composition when it is created or its generation changes. In write mode a delete is also a
+// trigger: it enqueues a revocation request (the composition's UID and the resource it lived under), which
+// revokeFor confirms with a live read before it touches anything. In shadow mode Delete is not a trigger:
+// shadow revokes nothing.
+func (r *rbacGranterReconciler) ensureWatch(gvk schema.GroupVersionKind, gvr schema.GroupVersionResource) error {
+	if _, loaded := r.watched.LoadOrStore(gvk, gvr); loaded {
 		return nil
 	}
 	obj := &metav1.PartialObjectMetadata{}
 	obj.SetGroupVersionKind(gvk)
+	enqueue := func(o client.Object) grantRequest {
+		return grantRequest{GVK: gvk, Namespace: o.GetNamespace(), Name: o.GetName()}
+	}
 	src := source.TypedKind[client.Object, grantRequest](r.cache, obj,
-		handler.TypedEnqueueRequestsFromMapFunc[client.Object, grantRequest](func(_ context.Context, o client.Object) []grantRequest {
-			return []grantRequest{{GVK: gvk, Namespace: o.GetNamespace(), Name: o.GetName()}}
-		}),
+		handler.TypedFuncs[client.Object, grantRequest]{
+			CreateFunc: func(_ context.Context, e event.TypedCreateEvent[client.Object], q workqueue.TypedRateLimitingInterface[grantRequest]) {
+				q.Add(enqueue(e.Object))
+			},
+			UpdateFunc: func(_ context.Context, e event.TypedUpdateEvent[client.Object], q workqueue.TypedRateLimitingInterface[grantRequest]) {
+				q.Add(enqueue(e.ObjectNew))
+			},
+			DeleteFunc: func(_ context.Context, e event.TypedDeleteEvent[client.Object], q workqueue.TypedRateLimitingInterface[grantRequest]) {
+				if !r.writes() {
+					return
+				}
+				q.Add(grantRequest{GVK: gvk, Namespace: e.Object.GetNamespace(), Name: e.Object.GetName(),
+					RevokeUID: e.Object.GetUID(), GVR: gvr})
+			},
+		},
 		predicate.Funcs{
 			CreateFunc: func(event.CreateEvent) bool { return true },
-			DeleteFunc: func(event.DeleteEvent) bool { return false },
+			DeleteFunc: func(event.DeleteEvent) bool { return r.writes() },
 			// metadata.generation moves with the composition's spec (the CRD has a status subresource, so a
 			// status write does not move it).
 			UpdateFunc:  func(e event.UpdateEvent) bool { return e.ObjectOld.GetGeneration() != e.ObjectNew.GetGeneration() },
@@ -431,21 +613,47 @@ func (r *rbacGranterReconciler) ensureWatch(gvk schema.GroupVersionKind) error {
 	return nil
 }
 
-// definitionEvent starts the watch for a deployed, local definition's Kind. It enqueues nothing: the
-// watch's own create events enqueue the compositions.
-func (r *rbacGranterReconciler) definitionEvent(_ context.Context, o client.Object) []grantRequest {
+// definitionEvent starts the watch for a deployed, local definition's Kind. The watch's own create events
+// enqueue the compositions, so it enqueues nothing itself, EXCEPT in write mode when the ServiceAccount
+// that serves the Kind has changed since it last looked (a pool joined, the controller's owner moved):
+// that is the re-subject trigger of the design, and every composition of the Kind is enqueued so its
+// bindings gain the new subject. The first sight of a Kind enqueues nothing (the creates do).
+func (r *rbacGranterReconciler) definitionEvent(ctx context.Context, o client.Object) []grantRequest {
 	cd, ok := o.(*compositiondefinitionsv1alpha1.CompositionDefinition)
 	if !ok || cd.GetDeletionTimestamp() != nil || clusterkube.IsRemote(cd.Spec.Deploy) {
 		return nil
 	}
-	if _, ok := statusGVR(cd); !ok {
+	gvr, ok := statusGVR(cd)
+	if !ok {
 		return nil
 	}
-	if err := r.ensureWatch(cd.Status.CurrentGVK()); err != nil {
+	gvk := cd.Status.CurrentGVK()
+	if err := r.ensureWatch(gvk, gvr); err != nil {
 		r.log.Info("rbac granter shadow: could not start a composition watch; the next definition event retries",
 			"definition", cd.Namespace+"/"+cd.Name, "error", err.Error())
 	}
-	return nil
+	if !r.writes() {
+		return nil
+	}
+	subject, err := r.controllerSubject(ctx, cd, gvk)
+	if err != nil {
+		return nil // undecidable now: the composition passes decide for themselves, and fail closed
+	}
+	prev, seen := r.subjects.Swap(gvk, subject)
+	if !seen || prev == subject {
+		return nil
+	}
+	var list metav1.PartialObjectMetadataList
+	list.SetGroupVersionKind(gvk.GroupVersion().WithKind(gvk.Kind + "List"))
+	if err := r.kube.List(ctx, &list); err != nil {
+		r.subjects.Store(gvk, prev) // look again at the next event
+		return nil
+	}
+	reqs := make([]grantRequest, 0, len(list.Items))
+	for i := range list.Items {
+		reqs = append(reqs, grantRequest{GVK: gvk, Namespace: list.Items[i].Namespace, Name: list.Items[i].Name})
+	}
+	return reqs
 }
 
 // RBACGranterOptions are what SetupRBACGranter needs beyond the manager.

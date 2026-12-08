@@ -12,7 +12,7 @@ import (
 )
 
 // SetupRBACGranterFromConfig is main's single call: it parses the two settings (the mode and the
-// exceptions JSON), and registers the granter when the mode is not off. An unknown mode or malformed
+// exceptions JSON), and registers the granter when the mode is not off (shadow or write). An unknown mode or malformed
 // exceptions is an error, so the process does not start rather than run in a mode nobody chose.
 //
 // It reaches chart-inspector at the URL every cdc is given (URL_CHART_INSPECTOR in the cdc ConfigMap

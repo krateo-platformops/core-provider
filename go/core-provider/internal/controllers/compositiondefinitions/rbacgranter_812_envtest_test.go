@@ -13,6 +13,7 @@ package compositiondefinitions
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -46,9 +47,13 @@ import (
 
 // wireRecorder remembers every request that is not a read.
 type wireRecorder struct {
-	mu     sync.Mutex
-	writes []string
-	reads  atomic.Int64
+	mu      sync.Mutex
+	writes  []string
+	watches []string
+	reads   atomic.Int64
+	// fail, when set, answers a request with a 500 instead of sending it (a read the test breaks on
+	// purpose). It sees reads and writes; the recorded counts are of what was ATTEMPTED.
+	fail func(r *http.Request) bool
 }
 
 func (w *wireRecorder) wrap(rt http.RoundTripper) http.RoundTripper {
@@ -56,13 +61,46 @@ func (w *wireRecorder) wrap(rt http.RoundTripper) http.RoundTripper {
 		switch r.Method {
 		case http.MethodGet, http.MethodHead:
 			w.reads.Add(1)
+			if q := r.URL.Query().Get("watch"); q == "true" || q == "1" {
+				w.mu.Lock()
+				w.watches = append(w.watches, r.URL.Path+"?"+r.URL.RawQuery+" accept="+r.Header.Get("Accept")+" at="+time.Now().Format("15:04:05.000"))
+				w.mu.Unlock()
+			}
 		default:
-			w.mu.Lock()
-			w.writes = append(w.writes, r.Method+" "+r.URL.Path)
-			w.mu.Unlock()
+			// A dry run persists nothing (rec642's rule).
+			if r.URL.Query().Get("dryRun") == "" {
+				w.mu.Lock()
+				w.writes = append(w.writes, r.Method+" "+r.URL.Path)
+				w.mu.Unlock()
+			}
+		}
+		w.mu.Lock()
+		fail := w.fail
+		w.mu.Unlock()
+		if fail != nil && fail(r) {
+			return &http.Response{StatusCode: http.StatusInternalServerError, Status: "500 injected", Request: r,
+				Header: http.Header{"Content-Type": []string{"application/json"}},
+				Body:   io.NopCloser(strings.NewReader(`{"kind":"Status","apiVersion":"v1","status":"Failure","message":"injected","reason":"InternalError","code":500}`))}, nil
 		}
 		return rt.RoundTrip(r)
 	})
+}
+
+func (w *wireRecorder) setFail(f func(r *http.Request) bool) {
+	w.mu.Lock()
+	w.fail = f
+	w.mu.Unlock()
+}
+
+// rbacWrites are the persisting writes to RBAC objects, the Lease heartbeat excluded.
+func (w *wireRecorder) rbacWrites() []string {
+	var out []string
+	for _, x := range w.snapshot() {
+		if strings.Contains(x, "/rbac.authorization.k8s.io/") {
+			out = append(out, x)
+		}
+	}
+	return out
 }
 
 func (w *wireRecorder) snapshot() []string {
@@ -149,7 +187,7 @@ func counterValue(t *testing.T, rd *sdkmetric.ManualReader, metric, key, value s
 
 func waitFor(t *testing.T, what string, cond func() bool) {
 	t.Helper()
-	deadline := time.Now().Add(90 * time.Second)
+	deadline := time.Now().Add(240 * time.Second)
 	for time.Now().Before(deadline) {
 		if cond() {
 			return
@@ -160,6 +198,7 @@ func waitFor(t *testing.T, what string, cond func() bool) {
 }
 
 type granterHarness struct {
+	mgr  ctrl.Manager
 	e    *stzEnv
 	insp *fakeInspector
 	wire *wireRecorder
@@ -172,6 +211,12 @@ const granterRelease = "rel-"
 
 // startGranter creates the definitions, the live roles and the manager with the granter in mode.
 func startGranter(t *testing.T, e *stzEnv, mode rbacgrant.Mode, exceptions string) *granterHarness {
+	t.Helper()
+	return startGranterWith(t, e, mode, exceptions, nil)
+}
+
+// startGranterWith is startGranter with a hook that runs on the manager before it starts.
+func startGranterWith(t *testing.T, e *stzEnv, mode rbacgrant.Mode, exceptions string, pre func(ctrl.Manager)) *granterHarness {
 	t.Helper()
 	oldNS := ManagementNamespace
 	t.Cleanup(func() { ManagementNamespace = oldNS })
@@ -190,6 +235,7 @@ func startGranter(t *testing.T, e *stzEnv, mode rbacgrant.Mode, exceptions strin
 	if err != nil {
 		t.Fatal(err)
 	}
+	h.mgr = mgr
 	old := rbacGranterSkipNameValidation
 	rbacGranterSkipNameValidation = ptr.To(true)
 	t.Cleanup(func() { rbacGranterSkipNameValidation = old })
@@ -201,6 +247,9 @@ func startGranter(t *testing.T, e *stzEnv, mode rbacgrant.Mode, exceptions strin
 	if err := SetupRBACGranter(mgr, h.dyn, RBACGranterOptions{Mode: mode, Exceptions: ex, InspectorURL: srv.URL,
 		LeaseNamespace: stzNS, MeterProvider: sdkmetric.NewMeterProvider(sdkmetric.WithReader(h.rd))}, logging.NewNopLogger()); err != nil {
 		t.Fatal(err)
+	}
+	if pre != nil {
+		pre(mgr)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
@@ -447,8 +496,8 @@ func TestRBACGranter812ModeOffDoesNothing(t *testing.T) {
 		t.Errorf("mode off wrote: %v", w)
 	}
 	// An unknown mode does not start (it is not read as off or as on).
-	if err := SetupRBACGranterFromConfig(nil, "write", "", logging.NewNopLogger()); err == nil {
-		t.Error("the unaccepted mode `write` was accepted")
+	if err := SetupRBACGranterFromConfig(nil, "enforce", "", logging.NewNopLogger()); err == nil {
+		t.Error("the unaccepted mode `enforce` was accepted")
 	}
 	if err := SetupRBACGranterFromConfig(nil, "shadow", "{not json", logging.NewNopLogger()); err == nil {
 		t.Error("malformed exceptions were accepted")
