@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"github.com/krateo-platformops/composition-dynamic-controller/internal/conditionreason"
+	"github.com/krateo-platformops/plumbing/conditions"
 	"github.com/krateo-platformops/plumbing/managementpolicy"
 	"strings"
 
@@ -1228,310 +1229,25 @@ func krateoEval(obj *unstructured.Unstructured) childEval {
 			// holds the control, an unmapped False reason, beside it). Unlike Unavailable it does not
 			// propagate a fault to the parent.
 			return is(childConverging)
-		case stringField(cm, "status") == "False" && stringField(cm, "reason") == "TerminalByDesign":
-			// #498 (Diego, 2026-11-14): the child DECLARES that resting at Ready=False is its
-			// healthy end state, so it is healthy here, and the stall deadline (when it ships) never
-			// applies to it. Example: an Ironic NodeProvision, a create the vendor answers 202 that
-			// must never be driven again, because driving to "active" again wipes the disk.
-			//
-			// UNREACHABLE TODAY, BY DESIGN: no producer emits it yet. rest-dynamic-controller will,
-			// from an explicit per-verb declaration in the RestDefinition (oasgen-provider, after
-			// their 0.68.0). Mapped ahead of arrival for the reason CreateFailed is below: waiting
-			// for a child's reason to appear is waiting for the defect. So the silence of this arm
-			// is not evidence of anything until that release exists.
-			//
-			// The opposite verdict to NoCreateVerbDeclared and CreateUnreachable (failed, below):
-			// those say a definition must change, this says nothing is wrong. And never inferred
-			// from Pending, which stays converging: Pending means both "in flight" and "resting for
-			// good", which is the ambiguity this declaration removes.
-			//
-			// A LITERAL, matched against the child's own controller's string, for the reason the
-			// ObserveFailed arm gives. The shared constant is plumbing's
-			// conditions.ReasonTerminalByDesign; reasoncontract_test.go pins this literal to it.
-			// READ ONLY: the cdc never writes it on a composition (installer's dependency gate would
-			// withhold a composition carrying it); a test pins that too.
-			return is(childHealthy)
+		case plumbingTableClass(cm) != nil:
+			// plumbing's shared reason tables (conditions.IsTerminalReadyReason, IsDeliberateReadyReason; #847),
+			// the ONE list of which Ready reasons are permanent-pending-a-person (failed) and which are a
+			// deliberate resting state (healthy), read here instead of one arm per reason. A reason plumbing adds
+			// to either table classifies the same way here without a cdc change;
+			// TestKrateoEvalClassifiesEveryPlumbingTableEntry walks both tables and fails if it does not.
+			// The reasons the tables do NOT cover, or cover differently, keep their own arms below and are listed
+			// at plumbingTableClass.
+			return *plumbingTableClass(cm)
 		case stringField(cm, "reason") == "Unavailable":
 			return is(childFailed)
-		case stringField(cm, "status") == "Unknown" && stringField(cm, "reason") == ReasonChildrenForbidden:
-			// #851 (owner decision, 2026-12-06): a child composition at Unknown/ChildrenForbidden reads
-			// FAILED, like Unavailable. Its controller's ServiceAccount was refused a read of its own
-			// children, a defect in the RBAC core-provider generates, and permission-propagation lag has
-			// its own reason (GrantNotSettled), so no later pass clears it without a fix. Converging
-			// would hold this parent at Creating for ever. The status stays Unknown; only the class is
-			// failed. ZeroEvidence, InventoryNotRecorded and ChildrenNotObserved are NOT claimed here.
-			return is(childFailed)
-		case stringField(cm, "status") == "False" && stringField(cm, "reason") == "BlockedUntilSpecChange":
-			// Written by any Krateo provider, through plumbing's shared reason
-			// conditions.ReasonBlockedUntilSpecChange (added in plumbing v1.125.0; this module pins
-			// v1.124.0, so the LITERAL is used until the plumbing bump lands). The first adopter is
-			// oasgen-provider's RestDefinition render failure, a template that cannot render
-			// (oasgen#1113/#1131), which moves from Ready=False/Unavailable to this reason. Plumbing's
-			// conditions/terminal.go lists it as terminal when False. FAILED, because only a changed
-			// spec clears it: retrying will not help, and without this arm the rename would fall to the
-			// converging default and hold the parent at Creating for ever. A composition renders
-			// RestDefinitions, so this rollup reads them.
-			//
-			// Status scope: ONLY False. True and Unknown carrying this reason stay on their existing
-			// paths (this arm does not claim them). The Unavailable step-2 PR replaces these literals
-			// with plumbing's tables.
-			return is(childFailed)
-		case stringField(cm, "status") == "False" && (stringField(cm, "reason") == "SchemaDefaultContradiction" ||
-			stringField(cm, "reason") == "RemoteChartUnreachable" || stringField(cm, "reason") == "ValuesSchemaMissing" ||
-			stringField(cm, "reason") == "DerivedNameTooLong" || stringField(cm, "reason") == "TeardownAwaitingDecision" ||
-			stringField(cm, "reason") == "ChartDigestMismatch" || stringField(cm, "reason") == "ChartVersionMismatch" ||
-			stringField(cm, "reason") == "ChartUnreadable" || stringField(cm, "reason") == "ScaledToZeroUndeclared" ||
-			stringField(cm, "reason") == "ControllerRolloutFailed" || stringField(cm, "reason") == "ControllerNotRunning" ||
-			stringField(cm, "reason") == "ServedVersionRefused" || stringField(cm, "reason") == "ChartDigestNotEnforceable"):
-			// A CompositionDefinition child's own failures (core-provider internal/cdreason). installer's
-			// umbrella composition renders the definitions, so this rollup reads their Ready. Each is a
-			// config error only a changed chart fixes: a values.schema.json default that fails its own
-			// subschema (no CRD can be generated), a remote definition's chart URL the target cannot
-			// reach, a chart with no root values.schema.json at all (#566), or a chart whose name and version
-			// derive object names Kubernetes refuses or the templates truncate (#588). Before these arms each
-			// fell to the converging default and held the umbrella at Creating for as long as the chart
-			// stayed broken. TeardownAwaitingDecision (core-provider#779) is a definition being deleted whose
-			// remote target cannot be reached or read: held until a person restores the target or annotates
-			// the definition core.krateo.io/abandon-remote-seed, so failed too. ChartDigestMismatch and
-			// ChartVersionMismatch (core-provider, unreleased; rows only until the digest field emits them) are a
-			// ChartDigestNotEnforceable (core-provider#846, unreleased): the definition pins its chart by digest and the
-			// controller that renders it has not announced that it enforces the pin, so failed until an image that does is rolled.
-			// chart pinned by digest whose fetched content or Chart.yaml version disagrees with the definition:
-			// only a changed definition or registry fixes them, so failed. Literals, matched against core-provider's
-			// strings: TestCompositionDefinitionReasonsRollUpAsDeclared reads docs/cd-ready-reasons.md
-			// and fails when a row's parent verdict and this rollup disagree.
-			//
-			// The five permanent causes split out of Unavailable (the Unavailable split; Unavailable itself
-			// stays failed through its own arm above in this release). ChartUnreadable: the chart cannot be
-			// read (401, 403, 404, an invalid chart or an unclassified error), so only a changed definition or
-			// registry fixes it; a retryable fetch failure stays Unavailable until its grace passes.
-			// ScaledToZeroUndeclared: the controller has 0 replicas and the definition did not opt into
-			// scale-to-zero, so nothing reconciles its Kind until a person scales it up or declares the opt-in.
-			// ControllerRolloutFailed: the controller Deployment gave up its rollout (ProgressDeadlineExceeded),
-			// which a retry does not undo. ControllerNotRunning: the controller stayed unavailable for 3
-			// consecutive passes over at least 2 minutes after a completed rollout, so it is not a blip.
-			// ServedVersionRefused: adding the new API version is refused because the older versions that must
-			// stay served would make the definition too large for the cluster's store, so only a changed
-			// definition fixes it.
-			return is(childFailed)
-		case stringField(cm, "status") == "False" && stringField(cm, "reason") == "HooksMayNotHaveRun":
-			// A child composition of this controller whose interrupted first install was rolled back
-			// to itself (#563): its hooks may not have run, and only a human, or a later upgrade,
-			// clears it. Without this arm it fell to the converging default, "still working on it".
-			return is(childFailed)
-		case stringField(cm, "status") == "False" && stringField(cm, "reason") == "InstallFailing":
-			// A child composition of this controller whose first install has failed three times or more
-			// (#636). Retried at the error backoff and never capped, so not permanent; FAILED anyway (Diego,
-			// 2026-11-23): read as converging, a hook that never passes held the parent at Creating for ever.
-			//
-			// NAMED by its reason only: the child's message counts attempts and quotes helm's error, so
-			// copying it would rewrite this parent's Ready on every attempt.
-			return childEval{state: childFailed, detail: "InstallFailing"}
-		case stringField(cm, "reason") == "CreateFailed",
-			stringField(cm, "reason") == "UpdateFailed":
-			// rest-dynamic-controller's reasons for a create or update that FAILED, as opposed to
-			// one still in progress. Both are permanent-pending-human, so both are failures here.
-			//
-			// MERGED, no longer ahead of arrival (oasgen-provider#438, merged 2026-11-04; this arm was
-			// written while it was a draft). In the oasgen-provider monorepo's
-			// go/rest-dynamic-controller/internal/controllers: both constructors, CreateFailed and
-			// UpdateFailed, are built by permanentVerbFailure (condition/condition.go; Type=Ready,
-			// Status=False), and the writer that records them today is stopOnEndpointRefusal
-			// (restResources.go). Contrast DriftNotConverging below, whose arm fixed a live defect
-			// rather than pre-empting one.
-			//
-			// AND NARROWER THAN THE NAME SUGGESTS. The only permanence their author was willing to
-			// establish is a POLICY REFUSAL -- PermitsURL's six refusals now wrap a sentinel, so a
-			// request that was never sent is distinguishable from a vendor having a bad minute. No
-			// status-code permanence rule was invented: a 500 stays transient, with a control arm
-			// proving it. So this fires for "the allowlist forbids this endpoint", not for every
-			// failed create, which is the right conservatism and worth knowing before anyone reads
-			// the absence of this reason as evidence a create succeeded.
-			//
-			// MAPPED BEFORE THE REASONS SHIP, deliberately, and that is the correction to a mistake
-			// in this very file. The ObserveFailed deferral used to be justified with "core-provider
-			// pins v1.7.5 ... so no cluster can produce a reason this rollup does not understand" —
-			// false the day it was written, because the rollup reads CHILDREN and a child's reason
-			// comes from the child's own controller, on the child's own release schedule
-			// (core-provider#320). Waiting for the reason to appear is waiting for the defect.
-			//
-			// An unmapped reason falls to the converging default, which is the inversion this whole
-			// issue is about: the reason invented to say "this will not progress" would report as
-			// "still working on it". Adding the case early costs nothing if the reason never
-			// arrives.
-			//
-			// WHY THE VERB IS IN THE REASON AT ALL, since it was previously in the message: the
-			// runtime sets Creating on BOTH create outcomes and the distinction lived in prose
-			// ("message=create failed: 422"). The portal cannot branch on free text that is ours to
-			// reword, which was the frontend session's objection and the reason oasgen-provider
-			// moved the verb into the reason instead (their #42/#433 resolution).
-			//
-			// NO DeleteFailed, and its absence is a decision rather than an omission. A refused
-			// delete must HOLD the finalizer (#261): giving it a terminal-looking Ready reason
-			// invites exactly the finalizer removal that orphans a paid resource. If a
-			// `DeleteFailed` ever appears, it does not belong in this arm.
-			return is(childFailed)
-		case stringField(cm, "reason") == "AuthorizationDenied":
-			// rest-dynamic-controller's reason for a refusal that WILL NOT BE RETRIED — a 403 with
-			// no rate-limit signal is a decision, and nothing the controller does next can change
-			// it (oasgen-provider#313). So it is a failure, not a convergence.
-			//
-			// Without this arm it fell to the default and the parent reported Ready=False/Creating:
-			// THE CONDITION BUILT SPECIFICALLY TO SAY "STOP, THIS IS PERMANENT" READ UPSTREAM AS
-			// "STILL WORKING ON IT", indefinitely. Found by the oasgen-provider session reading
-			// what RDC publishes against this mapping (their #436, core-provider#320).
-			//
-			// AND NOTE WHY IT WAS MISSED, because the next specific reason will arrive the same
-			// way: a GENERIC `Unavailable` would have bucketed correctly here all along. The more
-			// precise RDC made the child's reason, the less this rollup understood it. Specificity
-			// in a child's reason is a cost paid by every consumer that matches on reasons, and
-			// nothing in either repo makes that visible — the trip-wire in
-			// reasoncontract_test.go is the only thing that can.
-			//
-			// Keyed on the reason, not on Status=False, deliberately: a converging child also
-			// reports False and must keep holding the parent back rather than failing it.
-			return is(childFailed)
-		case stringField(cm, "reason") == "DriftNotConverging":
-			// THE ONLY ONE OF THESE THAT WAS WRONG ABOUT A LIVE CLUSTER. Unlike CreateFailed and
-			// UpdateFailed above, which are mapped ahead of their arrival, DriftNotConverging has
-			// shipped since oasgen-provider 0.33.0 (now 0.50.0) and every composition carrying a
-			// child in that state has been reported as CONVERGING by this rollup the whole time.
-			//
-			// Verified first-hand rather than taken on report, at
-			// krateo-platformops/oasgen-provider, go/rest-dynamic-controller/internal/controllers/
-			// condition/condition.go:109-128 -- Type=TypeReady, Status=False,
-			// Reason=ReasonDriftNotConverging. Introduced by 156bc83 (2026-10-26, their #216),
-			// which `compare` puts BEHIND tag 0.33.0 by 5 commits and AHEAD of 0.32.0 by 5, so
-			// 0.33.0 is the first tag that carries it.
-			//
-			// Terminal by construction, in the constructor's own words: "a difference has been
-			// reported repeatedly and the update issued for it has not resolved it, so the
-			// controller has stopped issuing that update ... nothing is retryable either, because
-			// the one action available has been tried and changed nothing. The remedy is a
-			// declaration change ... which is a human's decision, so the condition's job is to say
-			// which field and stop."
-			//
-			// Same shape as AuthorizationDenied, and found the same way: the more precisely RDC
-			// named the state, the less this rollup understood it. A generic Unavailable would have
-			// bucketed correctly all along.
-			return is(childFailed)
-		case stringField(cm, "status") == "False" && stringField(cm, "reason") == conditionreason.ReasonCreateWithheldByPolicy:
-			// #110 D4 / #597: the child's krateo.io/management-policy withholds create, so it is not
-			// installed and will not be until a human changes the policy. FAILED, not converging: a
-			// parent reading "Creating" would wait forever on a deliberate refusal. Distinct from
-			// NoCreateVerbDeclared below (the API declares no create; the remedy is a declaration
-			// change), so the parent names this reason beside the child. The literal is plumbing
-			// managementpolicy's, which every writer of it reports.
-			return childEval{state: childFailed, detail: conditionreason.ReasonCreateWithheldByPolicy}
-		case stringField(cm, "status") == "False" && stringField(cm, "reason") == conditionreason.ReasonRecoveryWithheldByPolicy:
-			// #597: the child's release is stuck in a helm operation and its policy withholds the
-			// rollback that would recover it. FAILED: nothing clears it but a human or a policy change,
-			// so a parent counting it converging would wait forever. Named beside the child, as above.
-			return childEval{state: childFailed, detail: conditionreason.ReasonRecoveryWithheldByPolicy}
-		case stringField(cm, "status") == "False" && stringField(cm, "reason") == "CreateNotDeclared":
-			// oasgen-provider#1044. unstructured-runtime's gate fires BEFORE rest-dynamic-controller's own
-			// for a kind that declares no create verb, so the child reads Ready=False/CreateNotDeclared
-			// where it used to read NoCreateVerbDeclared (below). FAILED, the runtime-side twin of that
-			// arm: the API declares no create, so only a declaration change fixes it. Unmapped it fell to
-			// the converging default and held the parent at Creating forever. Named beside the child, as
-			// the withheld arms above are. Literal pinned to plumbing managementpolicy.ReasonCreateNotDeclared.
-			return childEval{state: childFailed, detail: "CreateNotDeclared"}
-		case stringField(cm, "reason") == "CreateUnreachable",
-			stringField(cm, "reason") == "NoCreateVerbDeclared",
-			stringField(cm, "reason") == "NoIdentifierRecorded":
-			// rest-dynamic-controller's two "this will never be created" reasons. Both are
-			// permanent: nothing failed, nothing is retryable, and the remedy is a declaration change.
-			//
-			// CreateUnreachable: SHIPPED in oasgen-provider 0.64.0 (b82990b, their #636/#629),
-			// verified first-hand at condition.go ReasonCreateUnreachable. Type=Ready, Status=False:
-			// the create is the Kind's only write verb and its findby matches, so the runtime (which
-			// queues a create only on !ResourceExists) can never queue it. Their own constructor
-			// comment: "nothing failed and nothing is retryable ... a declaration change ... which is
-			// a human's decision". Without this arm it fell to the converging default, so a parent
-			// reported Creating forever.
-			//
-			// NoCreateVerbDeclared: MAPPED AHEAD OF ARRIVAL. oasgen-provider removed it in #645 because
-			// the runtime's create-error path overwrote it with Creating; unstructured-runtime v1.17.0's
-			// ResultCreator lets it survive (Requested=false with Ready/Synced=False and this reason),
-			// and oasgen is reviving it with that exact string (their #660). Mapped now for the same
-			// reason as CreateFailed above: waiting for a child's reason to appear is waiting for the
-			// defect. Until it arrives such a child reads Ready=False/Creating, which must stay
-			// converging, because a create genuinely in flight says the same thing. Only the specific
-			// reason can tell the two apart.
-			//
-			// NoIdentifierRecorded: MAPPED AHEAD OF ARRIVAL, for oasgen-provider 0.69.0 (#687; verified
-			// at oasgen-provider main b30652f, go/rest-dynamic-controller/internal/controllers/condition/
-			// condition.go:60, constructor :417, sole producer restResources.go:446-464; Ready=False,
-			// written under controller.ReadyAssessed so it survives the runtime's observe-failed path).
-			// The create reported success but recorded no identifier, and the kind declares a get verb
-			// but no findby, so the resource can be neither addressed nor re-found: every later pass
-			// reaches the same answer. STRUCTURAL, not "cannot assess" (ObserveFailed/NotObserved are
-			// attempts that may succeed later), so NOT childUnevaluated: that would never affect Ready
-			// and would hide a vendor resource that may exist unreferenced. Cleared only by a human: an
-			// identifier written into the CR's status, or a findby declared on the RestDefinition.
-			// Falsifier (oasgen-provider): a child leaving this reason without either means it is not
-			// permanent and this mapping must be revisited.
-			return is(childFailed)
-		case stringField(cm, "status") == "False" && stringField(cm, "reason") == "CreateRefusedPersistently":
-			// rest-dynamic-controller: the vendor has refused this child's create for long enough that
-			// its in-cycle retry budget is spent (oasgen-provider 0.90.0, go/rest-dynamic-controller/
-			// internal/controllers/condition/condition.go:26 the const, :150-199 the constructor).
-			// Contract confirmed with oasgen (core-provider#619): one const, one producer
-			// (create_refusal_report.go:50), written only as Type=Ready, Status=False, and a rename is
-			// announced before it ships.
-			//
-			// NOT permanent, unlike the arm above: the controller retries on EVERY resync (oasgen #768
-			// measured six POSTs per resync), so a later vendor accept turns the child Ready=True and
-			// this parent recomputes on its next pass. FAILED anyway (Diego, 2026-11-22): the refusal is
-			// persistent and the vendor's, so reading it as converging held the parent at Creating
-			// indefinitely while naming nothing (#619).
-			//
-			// NAMED beside the child by its REASON only. The child's message is deliberately not
-			// copied: oasgen says its wording has changed and will change again, and it embeds a
-			// duration ("has not been Ready for <d>") that grows every pass, so carrying it would
-			// rewrite this parent's Ready message on every reconcile. The child's own condition holds it.
-			//
-			// Kept apart from oasgen #898 (a RestDefinition stuck at Creating on a fresh install): that is
-			// the generator's own object, not a REST child, and it reports Creating, which stays converging.
-			return childEval{state: childFailed, detail: "CreateRefusedPersistently"}
-		case stringField(cm, "status") == "False" && stringField(cm, "reason") == reasonSpecChangeNoUpdateVerb,
-			stringField(cm, "status") == "False" && stringField(cm, "reason") == reasonSpecChangeOutsideCompareScope:
-			// MAPPED AHEAD OF ARRIVAL, as TerminalByDesign and NoCreateVerbDeclared were (oasgen #1050).
-			// SHIPPED in oasgen-provider 1.8.1 (tag commit 28b2302), which SPLIT the single
-			// SpecChangeNotApplied reason this arm first mapped into two, with no alias:
-			// ReasonSpecChangeNoUpdateVerb and ReasonSpecChangeOutsideCompareScope
-			// (go/rest-dynamic-controller/internal/controllers/condition/condition.go:33 and :39).
-			// rest-dynamic-controller: a spec edit bumped the generation but no write was issued and
-			// none ever will be for that field, because the kind declares no update verb
-			// (NoUpdateVerb) or its compareScope excludes the edited field (OutsideCompareScope).
-			// Type=Ready, Status=False, terminal=false: it clears when the spec is reverted or the
-			// definition changes.
-			//
-			// FAILED (Diego, 2026-12-01): the edit is dropped, so the parent must not read healthy
-			// or converging while the user's change silently goes nowhere. Distinct from
-			// UpdateNotDeclared, which stays healthy for a no-update kind with NO pending edit; this
-			// reason exists only when an edit is pending and unapplied. Named beside the child by its
-			// reason, as CreateRefusedPersistently is: the two causes have different remedies and oasgen
-			// says a consumer picks the remedy by reason, never by parsing the message. The literals are
-			// pinned against oasgen 1.8.1 in testdata/oasgen-1.8.1-specchange-reasons.txt.
-			return childEval{state: childFailed, detail: stringField(cm, "reason")}
-		case stringField(cm, "status") == "False" && (stringField(cm, "reason") == managementpolicy.ReasonInvalid ||
-			stringField(cm, "reason") == managementpolicy.ReasonDeletionPolicyInvalid):
-			// provider-runtime (after #174) writes Ready=False/ManagementPolicyInvalid or
-			// Ready=False/DeletionPolicyInvalid on a managed resource whose krateo.io/management-policy
-			// or krateo.io/deletion-policy annotation does not parse. Plumbing's terminal table
-			// (conditions/terminal.go, needsFalse) lists both as terminal when False: nothing clears
-			// them but a human fixing the annotation. provider-runtime kinds are composition children
-			// (alert-provider Alerts), so without this arm the reason would fall to the converging
-			// default and hold the parent at Creating for ever. FAILED, named beside the child by its
-			// REASON (the same detail convention as CorrelationTokenMissing), so the parent says which
-			// child and which annotation. Reader before writer: this ships before provider-runtime.
-			//
-			// Status scope: ONLY False. True keeps the generic healthy path and Unknown is unchanged.
-			// These are CHILD reasons: the cdc never writes them on a composition.
-			return childEval{state: childFailed, detail: stringField(cm, "reason")}
-		case stringField(cm, "status") == "False" && stringField(cm, "reason") == "DispatchedButNotObserved",
-			stringField(cm, "status") == "False" && stringField(cm, "reason") == "CorrelationTokenMissing":
+		case stringField(cm, "status") == "False" && stringField(cm, "reason") == "DispatchedButNotObserved":
+			// KEPT, NOT ON plumbing's TABLE (#847): plumbing v1.135.0 removed DispatchedButNotObserved from
+			// the terminal table (plumbing#287: rest-dynamic-controller keeps observing, a later pass that finds
+			// the token clears it), because "terminal" there means "will not clear without outside action".
+			// This rollup's FAILED is the weaker "red, named beside the child" (see Unavailable above, also
+			// failed and also absent from the table), and docs/ready-reasons.json carries failed for it, so the
+			// class stays failed here. CorrelationTokenMissing, written alongside it, IS on the table and is read
+			// through plumbingTableClass (named beside the child by its reason).
 			// rest-dynamic-controller, SHIPPED TODAY in oasgen-provider 1.7.0 (not mapped ahead of
 			// arrival), go/rest-dynamic-controller/internal/controllers/dispatch.go:297
 			// (DispatchedButNotObserved) and :165 (CorrelationTokenMissing). Both build
@@ -1562,37 +1278,6 @@ func krateoEval(obj *unstructured.Unstructured) childEval {
 			// CreateRefusedPersistently). PartialFieldMergeUnavailable is NOT mapped: it clears on the
 			// next successful read, so it stays converging.
 			return childEval{state: childFailed, detail: stringField(cm, "reason")}
-		case stringField(cm, "reason") == condition.ReasonCreateOutcomeUnanswerable,
-			stringField(cm, "reason") == condition.ReasonCreateOutcomeUnresolved,
-			stringField(cm, "reason") == condition.ReasonDeletionWaitsOnCreateOutcome:
-			// FAILED: each of these is a state where a human must act, and nothing a parent waits for
-			// will clear it by itself.
-			//
-			// CreateOutcomeUnresolved (unstructured-runtime v1.37.0, #140) is CreateOutcomeUnknown that
-			// outlasted Options.CreateOutcomeUnresolvedAfter (15m by default, and this controller does
-			// not set it): the existence check has had that long to answer and has not, so the runtime
-			// stops promising that it clears by itself. DeletionWaitsOnCreateOutcome is a delete held by
-			// the same unanswered marker ("Verdict: failed"). Without them here a child that escalated
-			// would fall to the converging default below and flip from failed to converging exactly when
-			// the runtime says it has waited too long.
-			//
-			// CreateOutcomeUnanswerable (unstructured-runtime v1.40.0, #154) is the state where the
-			// handler declared the existence check can NEVER answer ("Verdict: failed", condition.go
-			// ReasonCreateOutcomeUnanswerable). It was CreateOutcomeUnknown before the split, it never
-			// escalates, and a human must act on it, so it stays failed rather than falling to the
-			// converging default.
-			return is(childFailed)
-		case stringField(cm, "status") == "Unknown" && (stringField(cm, "reason") == "ReconcileGracefullyPaused" ||
-			stringField(cm, "reason") == "ReconcilePaused"):
-			// Literals: plumbing v1.127.0 names them conditions.ReasonReconcileGracefullyPaused and
-			// conditions.ReasonReconcilePaused, with (reason, Unknown) in its deliberate table. They become
-			// those constants once the module pin moves (core-provider#835).
-			// #831 (Diego, 2026-12-05). A child composition that is paused (graceful, or krateo.io/paused) with a
-			// spec change waiting behind the pause. HEALTHY, as the same pause is when nothing waits (the True
-			// form falls to the generic True arm below): a deliberate operator state, neither failed nor
-			// converging. Converging would hold this parent at Creating for as long as the child is paused.
-			// Keyed on the Unknown status AND the reason, never on bare Unknown.
-			return is(childHealthy)
 		case stringField(cm, "reason") == condition.ReasonCreateOutcomeUnknown:
 			// CONVERGING (Diego, 2026-12-05), and a CHANGE of class: it was failed from unstructured-runtime
 			// v1.21.0 (#93) until now. Diego's 2026-11-15 "failed" rested on "a parent would wait forever
@@ -1751,6 +1436,58 @@ func krateoEval(obj *unstructured.Unstructured) childEval {
 // A list rather than a negation: a new apps kind should arrive as unmodelled-and-healthy, which is
 // recoverable, instead of as silently-converging, which wedges a composition. Adding a kind here is
 // a deliberate claim that workloadReady reads it correctly.
+// failedNamedBesideChild are the table-failed reasons the parent's message names beside the child by their
+// reason (childEval.detail, #597): a deliberate refusal a reader would otherwise take for a malfunction. It is
+// the one thing the plumbing tables do not say, and it is not a class: dropping a reason from it changes the
+// message, never the rollup.
+var failedNamedBesideChild = map[string]bool{
+	"CorrelationTokenMissing":                      true,
+	"CreateNotDeclared":                            true,
+	"CreateRefusedPersistently":                    true,
+	conditionreason.ReasonCreateWithheldByPolicy:   true,
+	managementpolicy.ReasonDeletionPolicyInvalid:   true,
+	"InstallFailing":                               true,
+	managementpolicy.ReasonInvalid:                 true,
+	conditionreason.ReasonRecoveryWithheldByPolicy: true,
+	reasonSpecChangeNoUpdateVerb:                   true,
+	reasonSpecChangeOutsideCompareScope:            true,
+}
+
+// plumbingTableClass reads a Ready condition (not True) against plumbing's shared reason tables (#847) and
+// returns its class, or nil when the tables do not decide it and krateoEval's own arms must.
+//
+//   - terminal (conditions.IsTerminalReadyReason, status-aware: NeedsFalse rows only under False): FAILED.
+//   - deliberate (conditions.IsDeliberateReadyReason, exact status): HEALTHY, a resting state by declaration.
+//
+// Where the tables and this rollup DISAGREE, the rollup's class is the released one
+// (TestReleasedClassesAreUnchanged) and the table is not read:
+//   - ZeroEvidence/Unknown is deliberate in plumbing but this rollup reads it UNEVALUATED (nothing below says
+//     whether it is healthy), not healthy: its own arm further down answers.
+//   - ChildrenForbidden is terminal under ANY non-True status in plumbing, but this rollup claims only
+//     Unknown (#851); Ready=False/ChildrenForbidden stays on the default, converging.
+//
+// Reasons this rollup answers FAILED that the tables do not list (Unavailable, DispatchedButNotObserved) keep
+// their arms; see the comments there.
+func plumbingTableClass(cm map[string]any) *childEval {
+	status, reason := stringField(cm, "status"), stringField(cm, "reason")
+	switch {
+	case reason == condition.ReasonZeroEvidence:
+		return nil
+	case reason == ReasonChildrenForbidden && status != "Unknown":
+		return nil
+	case conditions.IsDeliberateReadyReason(status, reason):
+		ev := is(childHealthy)
+		return &ev
+	case conditions.IsTerminalReadyReason(status, reason):
+		ev := is(childFailed)
+		if failedNamedBesideChild[reason] {
+			ev.detail = reason
+		}
+		return &ev
+	}
+	return nil
+}
+
 func isWorkloadKind(kind string) bool {
 	switch kind {
 	case "Deployment", "StatefulSet", "DaemonSet", "ReplicaSet":

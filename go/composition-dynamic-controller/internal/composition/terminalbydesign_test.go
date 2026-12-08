@@ -64,9 +64,9 @@ func TestTerminalByDesign_LiteralIsPlumbingsContract(t *testing.T) {
 // READ ONLY. The cdc must never write TerminalByDesign on a composition: installer's dependency gate
 // withholds a composition with an unrecognised Ready reason, which would drop its dependants from the
 // umbrella render (installer, 2026-11-14). Writing it needs the string, so the guard is that the
-// string, or plumbing's constant, appears in this module's non-test code ONLY inside krateoEval (krateoReady's
-// evaluator since the unevaluated-cause split),
-// exactly once (that one is the read arm; the count also fails if the arm is removed).
+// string, or plumbing's constant, appears NOWHERE in this module's non-test code. Since #847 the read goes
+// through plumbing's deliberate table (plumbingTableClass), so there is no arm that names it; the read itself
+// is held by TestTerminalByDesign_ChildIsHealthy, which fails if the table lookup stops answering it.
 func TestTerminalByDesign_IsNeverWrittenOnAComposition(t *testing.T) {
 	root := filepath.Join("..", "..") // the cdc module root
 	fset := token.NewFileSet()
@@ -121,7 +121,7 @@ func TestTerminalByDesign_IsNeverWrittenOnAComposition(t *testing.T) {
 	if len(elsewhere) > 0 {
 		t.Errorf("TerminalByDesign appears outside krateoReady, the only place the cdc may READ it: %v", elsewhere)
 	}
-	if inReader != 1 {
-		t.Errorf("TerminalByDesign appears %d times in krateoReady, want exactly 1 (the read arm)", inReader)
+	if inReader != 0 {
+		t.Errorf("TerminalByDesign appears %d times in krateoEval, want 0: the read goes through plumbing's deliberate table (#847)", inReader)
 	}
 }
