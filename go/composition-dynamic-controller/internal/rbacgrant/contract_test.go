@@ -51,50 +51,101 @@ func TestDigestAndStateFormat(t *testing.T) {
 	}
 }
 
-// TestGrantReasonsAreEmittedOnlyFromTheWaitPath narrows PR 1's "nothing emits the grant reasons" to what
-// is true since PR 4: the cdc IS the emitter, from one file. Only the wait path
-// (internal/composition/grantwait.go) may name a grant reason or the marker; the registry that declares
-// the reasons and this package are the definitions; main.go may import this package, to read the
-// flag, and may not name a reason. A second emitter, an emission added to the self-grant path, or a
-// reason named from anywhere else fails here. go/core-provider is held to the old rule until the
-// granter's PR (it writes the marker, never a reason).
-func TestGrantReasonsAreEmittedOnlyFromTheWaitPath(t *testing.T) {
-	reasons := []string{
+// The grant contract has exactly two sides, and this guard names both.
+//
+//   - The READER and the only emitter of a grant reason is the cdc's wait path
+//     (internal/composition/grantwait.go). A reason named anywhere else, a second emitter, or an emission
+//     added to the self-grant path fails here.
+//   - The WRITER of the marker, the heartbeat Lease and the field manager is core-provider's granter
+//     (PR 3 of #812 stage 2): go/core-provider/internal/tools/rbacgrant/write.go. It may name the
+//     marker keys and the granter's literals; it may NOT name a reason, because the granter emits no
+//     condition (it writes a state, and the cdc turns the state into a reason).
+//
+// Every other file, in either module, fails for either kind of name. The allow-list is a function
+// (grantGuardAllows) so that TestGrantGuardRejectsAThirdFile can calibrate it.
+const (
+	grantRegistry = "go/composition-dynamic-controller/internal/conditionreason/conditionreason.go"
+	grantWaitPath = "go/composition-dynamic-controller/internal/composition/grantwait.go"
+	grantFlagMain = "go/composition-dynamic-controller/main.go"
+	// the cdc's own child rollup READS a child's Ready=Unknown/GrantNotSettled (it emits nothing).
+	grantRollup = "go/composition-dynamic-controller/internal/composition/childhealth.go"
+	// core-provider's mirror of the contract constants may name the marker keys, the Lease and the cdc
+	// package path (it says it mirrors it). It may NOT name a reason.
+	grantMirror = "go/core-provider/internal/tools/rbacgrant/contract.go"
+	// core-provider's granter write path (PR 3): the one file that names the field manager
+	// "core-provider-rbac-granter" and the marker keys it writes. It may NOT name a reason.
+	grantWriter = "go/core-provider/internal/tools/rbacgrant/write.go"
+	grantPkgDir = "go/composition-dynamic-controller/internal/rbacgrant/"
+)
+
+var (
+	grantReasonNeedles = []string{
 		"RBACGrantPending", "RBACGrantRefused", "RBACGrantorUnavailable",
 		"ReasonRBACGrant", `"GrantPending"`, `"GrantRefused"`, `"GrantorUnavailable"`,
 		"GrantNotSettled",
 	}
-	contract := []string{"rbac.krateo.io/grant-", "core-provider-rbac-granter", "internal/rbacgrant"}
-	const (
-		registry = "go/composition-dynamic-controller/internal/conditionreason/conditionreason.go"
-		waitPath = "go/composition-dynamic-controller/internal/composition/grantwait.go"
-		flagMain = "go/composition-dynamic-controller/main.go"
-		// the cdc's own child rollup READS a child's Ready=Unknown/GrantNotSettled (it emits nothing).
-		rollup = "go/composition-dynamic-controller/internal/composition/childhealth.go"
-		// PR 2 (the granter in shadow mode): core-provider's mirror of the contract constants may name the
-		// marker keys, the Lease and the cdc package path (it says it mirrors it). It may NOT name a reason:
-		// shadow mode emits no condition.
-		mirror = "go/core-provider/internal/tools/rbacgrant/contract.go"
-		pkgDir = "go/composition-dynamic-controller/internal/rbacgrant/"
-	)
-	// May this file name this needle?
-	allowed := func(rel, needle string, isReason bool) bool {
-		switch {
-		case rel == registry:
-			return isReason
-		case strings.HasPrefix(rel, pkgDir):
-			return true
-		case rel == waitPath:
-			return true
-		case rel == flagMain:
-			return !isReason && needle == "internal/rbacgrant"
-		case rel == rollup:
-			return isReason && needle == "GrantNotSettled"
-		case rel == mirror:
-			return !isReason
-		}
-		return false
+	grantContractNeedles = []string{"rbac.krateo.io/grant-", "core-provider-rbac-granter", "internal/rbacgrant"}
+)
+
+// grantGuardAllows reports whether the file rel (slash-separated, from the repository root) may name
+// needle; isReason is whether needle is one of grantReasonNeedles (else a contract literal).
+func grantGuardAllows(rel, needle string, isReason bool) bool {
+	switch {
+	case rel == grantRegistry:
+		return isReason
+	case strings.HasPrefix(rel, grantPkgDir):
+		return true
+	case rel == grantWaitPath:
+		return true
+	case rel == grantFlagMain:
+		return !isReason && needle == "internal/rbacgrant"
+	case rel == grantRollup:
+		return isReason && needle == "GrantNotSettled"
+	case rel == grantMirror, rel == grantWriter:
+		return !isReason
 	}
+	return false
+}
+
+// TestGrantGuardRejectsAThirdFile is the calibration of the guard below: its allow-list says yes to the
+// two sides of the contract and no to anything else, for a reason and for the marker.
+func TestGrantGuardRejectsAThirdFile(t *testing.T) {
+	const third = "go/core-provider/internal/controllers/compositiondefinitions/anything.go"
+	for _, n := range grantContractNeedles {
+		if grantGuardAllows(third, n, false) {
+			t.Errorf("a third file may name the contract literal %q", n)
+		}
+		if grantGuardAllows(grantWriter, n, false) != true || grantGuardAllows(grantWaitPath, n, false) != true {
+			t.Errorf("the writer and the wait path must be allowed to name %q", n)
+		}
+	}
+	for _, n := range grantReasonNeedles {
+		if grantGuardAllows(third, n, true) {
+			t.Errorf("a third file may name the reason %q", n)
+		}
+		if grantGuardAllows(grantWriter, n, true) {
+			t.Errorf("the granter's write file may name the reason %q: it emits no condition", n)
+		}
+		if grantGuardAllows(grantMirror, n, true) {
+			t.Errorf("the contract mirror may name the reason %q", n)
+		}
+	}
+	// A sibling of the writer, and of the wait path, in the same directory is a third file.
+	for _, rel := range []string{
+		"go/core-provider/internal/tools/rbacgrant/other.go",
+		"go/composition-dynamic-controller/internal/composition/grantwait2.go",
+		"go/core-provider/internal/controllers/compositiondefinitions/rbacgranter_write.go",
+	} {
+		if grantGuardAllows(rel, "rbac.krateo.io/grant-", false) {
+			t.Errorf("%s may name the marker", rel)
+		}
+	}
+}
+
+func TestGrantReasonsAreEmittedOnlyFromTheWaitPath(t *testing.T) {
+	reasons, contract := grantReasonNeedles, grantContractNeedles
+	registry, waitPath, mirror, pkgDir := grantRegistry, grantWaitPath, grantMirror, grantPkgDir
+	allowed := grantGuardAllows
 	scanned, controlHits, emitterHits := 0, 0, map[string]bool{}
 	for _, mod := range []string{"go/composition-dynamic-controller", "go/core-provider"} {
 		root := filepath.Join(repoRoot, mod)
@@ -133,7 +184,7 @@ func TestGrantReasonsAreEmittedOnlyFromTheWaitPath(t *testing.T) {
 						emitterHits[n] = true
 					}
 					if !allowed(rel, n, group.isReason) {
-						t.Errorf("%s names %q: only the wait path (%s) may emit a grant reason or touch the marker", rel, n, waitPath)
+						t.Errorf("%s names %q: only the wait path (%s) may emit a grant reason or read the marker, and only the granter's write file (%s) may write it", rel, n, waitPath, grantWriter)
 					}
 				}
 			}
