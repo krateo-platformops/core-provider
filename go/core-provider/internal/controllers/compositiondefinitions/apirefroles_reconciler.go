@@ -108,11 +108,27 @@ func (r *apiRefRolesReconciler) Reconcile(ctx context.Context, req reconcile.Req
 		return reconcile.Result{}, err
 	}
 	composed := restactionrbac.Compose(nil, plan.Compositions, group, name)
-	if err := deploy.ApplyApiRefRoles(ctx, r.dyn, gvr, key, composed, plan.additive()); err != nil {
+	if err := deploy.ApplyApiRefRoles(ctx, r.dyn, gvr, key, composed, plan.additive(), plan.digest); err != nil {
 		return reconcile.Result{}, err
 	}
 	r.planner.markApplied(key, name, plan.digest)
 	r.log.Info("apiRef Roles applied", "definition", key.String(), "name", name, "namespaces", composed.Namespaces(), "compositions", len(plan.Compositions))
+	// #885 b: the Roles of versions that have gone are removed here, and only here, once these are
+	// confirmed. A failure is retried with backoff and never undoes what was applied.
+	if err := r.pruneRetiredVersionRoles(ctx, gvr, key, name, plan); err != nil {
+		return reconcile.Result{}, err
+	}
+	// The definition's status may have moved to another version while this pass applied the one it read
+	// at the start. Its own pass (noteObserved) decides whether to kick from what was last APPLIED, and
+	// until markApplied above it still read the previous version as applied, so it may have seen "same"
+	// and sent no kick; nothing else would wake this reconciler for the new version. Look again, and
+	// come back at once if the version differs (#885 b).
+	var after compositiondefinitionsv1alpha1.CompositionDefinition
+	if err := r.kube.Get(ctx, req.NamespacedName, &after); err == nil {
+		if g, ok := statusGVR(&after); ok && deploy.ApiRefRBACName(g) != name {
+			return reconcile.Result{Requeue: true}, nil
+		}
+	}
 	if plan.RetryPending {
 		// A stage could not be read for a reason that is not its own (discovery): ask again.
 		return reconcile.Result{RequeueAfter: notDeployedRequeue}, nil

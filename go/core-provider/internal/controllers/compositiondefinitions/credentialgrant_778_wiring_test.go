@@ -56,8 +56,8 @@ func TestEveryDeployAndUndeployOptionsNamesTheDefinition(t *testing.T) {
 			return true
 		})
 	}
-	if seen["DeployOptions"] < 3 || seen["UndeployOptions"] < 4 {
-		t.Fatalf("control: found %v literals, the guard is not reading the code (3 Deploy and 4 Undeploy at the time of writing)", seen)
+	if seen["DeployOptions"] < 3 || seen["UndeployOptions"] < 3 {
+		t.Fatalf("control: found %v literals, the guard is not reading the code (3 Deploy and 3 Undeploy at the time of writing; Delete's two calls share deleteUndeployOptions since #885 b)", seen)
 	}
 }
 

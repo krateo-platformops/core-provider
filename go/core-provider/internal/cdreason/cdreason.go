@@ -643,9 +643,16 @@ var (
 		Clearance{Steady, "while the RESTAction has such reads"},
 		Doc{Since: "2.13.138", Action: "To scope these reads to a namespace, derive the stage's namespace from the composition (its name, namespace or id) rather than from an earlier stage's output.", Actors: []Actor{ActorMaintainers}, DetailFields: []string{"status.apiRefRBAC.clusterWide"}})
 	ApiRefRolesNotDetermined = on(TypeApiRefRBACComplete, "RolesNotDetermined", metav1.ConditionUnknown, WriterCoreProvider,
-		"snowplow could not be asked, or failed, while resolving a composition's reads, so which namespaces need a Role is not known; the Roles that exist are left exactly as they are (not knowing is not the same as needing none) and the pass is retried",
+		"snowplow could not be asked, or failed, while resolving a composition's reads, so which namespaces need a Role is not known, or the Roles and RoleBindings that exist could not be read; the Roles that exist are left exactly as they are (not knowing is not the same as needing none) and the pass is retried",
 		Clearance{NextPass, "retried until snowplow answers"},
 		Doc{Since: "2.13.138", Action: "Wait: it is retried. If it lasts, an admin checks that snowplow is running."})
+	// ApiRefRolesPending: the read-set is resolved, but the Roles and RoleBindings that grant it do not
+	// all exist yet with the current plan's digest (#885 b). The condition reports what EXISTS, read from
+	// the cluster, not what this process applied.
+	ApiRefRolesPending = on(TypeApiRefRBACComplete, "RolesPending", metav1.ConditionUnknown, WriterCoreProvider,
+		"the apiRef's read-set was resolved, but the Roles and RoleBindings that grant it are not yet all present with the current plan's digest (core.krateo.io/apiref-rbac-digest) in every namespace the plan needs; the message gives how many namespaces lack them and names the first. Read from the cluster on every pass; the Roles reconciler is asked to write them",
+		Clearance{NextPass, "written by the apiRef Roles reconciler; re-checked every pass"},
+		Doc{Since: Unreleased, Action: "Wait: the Roles are being written. If it lasts, an admin checks core-provider's log for errors writing them."})
 
 	AuthnDelegationRendered = on(TypeAuthnDelegation, "Rendered", metav1.ConditionTrue, WriterCoreProvider,
 		"the authn mapping CRD serves spec.delegation and it is rendered onto the mapping",
@@ -793,7 +800,7 @@ func nonReady() []Reason {
 		ControllerRunning, ControllerScaledToZero, ControllerUnavailable, ControllerChartDigestNotEnforceable, ControllerNotObserved,
 		SchemaFullyEnforced, SchemaConstraintsNotEnforced, SchemaEnforcedOwnedElsewhere, SchemaInferred,
 		SpecSchemaCurrent, SpecSchemaLooserPending, SpecSchemaNotLooser, SpecSchemaOwnedElsewhere,
-		ApiRefReadSetResolved, ApiRefClusterWide, ApiRefRolesNotDetermined,
+		ApiRefReadSetResolved, ApiRefClusterWide, ApiRefRolesNotDetermined, ApiRefRolesPending,
 	}
 	for _, c := range []restactionrbac.Cause{
 		restactionrbac.CauseRESTActionNotFound, restactionrbac.CauseRESTActionForbidden, restactionrbac.CauseStageUnresolvable,

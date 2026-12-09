@@ -41,6 +41,7 @@ const maxNamedStages = 20
 // or a remote one, is left on the single ClusterRole.
 func (e *external) planApiRef(ctx context.Context, cr *compositiondefinitionsv1alpha1.CompositionDefinition,
 	gvr schema.GroupVersionResource, opts *deploy.DeployOptions) error {
+	e.roles = nil
 	if !usesPerNamespaceRBAC(cr, e.remote) || e.planner == nil {
 		cr.Status.ApiRefRBAC = nil
 		return nil
@@ -54,7 +55,22 @@ func (e *external) planApiRef(ctx context.Context, cr *compositiondefinitionsv1a
 	opts.ApiRefCompositions = plan.Compositions
 	opts.ApiRefKeepClusterRules = plan.additive()
 	cr.Status.ApiRefRBAC = apiRefRBACStatus(plan)
-	e.planner.noteObserved(client.ObjectKeyFromObject(cr), deploy.ApiRefRBACName(gvr), plan)
+	def := client.ObjectKeyFromObject(cr)
+	name := deploy.ApiRefRBACName(gvr)
+	// #885 b: what EXISTS, read from the cluster, decides the kick. A Roles reconciler pass that is
+	// stale (it applied the old version while this definition moved on) leaves an applied record that
+	// says "same, no kick" for a version whose Roles were never written; the cluster does not.
+	e.roles = nil
+	if e.kube != nil {
+		e.roles = e.checkApiRefRoles(ctx, name, plan)
+		if !e.roles.complete() && e.planner.kick != nil {
+			e.planner.kick(def)
+		}
+		return nil
+	}
+	// Without a cluster reader the check cannot run: the in-memory applied record is the only signal,
+	// and it is only a heuristic.
+	e.planner.noteObserved(def, name, plan)
 	return nil
 }
 

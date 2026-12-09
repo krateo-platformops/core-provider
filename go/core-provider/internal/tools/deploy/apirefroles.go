@@ -30,6 +30,10 @@ const (
 	// ApiRefRBACDefinitionLabel and ApiRefRBACDefinitionNamespaceLabel name the definition that wrote it.
 	ApiRefRBACDefinitionLabel          = "core.krateo.io/apiref-rbac-definition"
 	ApiRefRBACDefinitionNamespaceLabel = "core.krateo.io/apiref-rbac-definition-namespace"
+	// ApiRefRBACDigestAnnotation is the digest of the plan a Role or RoleBinding was applied for
+	// (#885 b). It is what lets a reader tell the Roles of the CURRENT plan from older ones: in
+	// additive mode a Role holds a union of rules, and this still names the plan that was applied.
+	ApiRefRBACDigestAnnotation = "core.krateo.io/apiref-rbac-digest"
 )
 
 // ApiRefRBACName is the name of a definition version's apiRef RBAC objects, shared by its
@@ -61,14 +65,15 @@ func ApiRefRBACGroup(ctx context.Context, dyn dynamic.Interface, gvr schema.Grou
 	return "", false, nil
 }
 
-// ApplyApiRefRoles applies composed's Roles and RoleBindings, labelled with the definition, and then
-// deletes the ones this definition version has in a namespace composed no longer names.
+// ApplyApiRefRoles applies composed's Roles and RoleBindings, labelled with the definition and stamped
+// with digest (ApiRefRBACDigestAnnotation), and then deletes the ones this definition version has in
+// a namespace composed no longer names.
 //
 // composed must come from a read-set that WAS determined: the caller never reaches here when snowplow
 // could not be asked, because an empty or partial plan reads as "no namespace needs a Role" and this
 // deletes on that. A failure to LIST what exists is an error and deletes nothing.
 func ApplyApiRefRoles(ctx context.Context, dyn dynamic.Interface, gvr schema.GroupVersionResource,
-	definition client.ObjectKey, composed restactionrbac.Composed, additive bool) error {
+	definition client.ObjectKey, composed restactionrbac.Composed, additive bool, digest string) error {
 	name := ApiRefRBACName(gvr)
 	labels := map[string]string{
 		ApiRefRBACLabel:                    name,
@@ -80,6 +85,8 @@ func ApplyApiRefRoles(ctx context.Context, dyn dynamic.Interface, gvr schema.Gro
 	for i := range composed.Roles {
 		role, binding := composed.Roles[i], composed.RoleBindings[i]
 		role.Labels, binding.Labels = labels, labels
+		role.Annotations = map[string]string{ApiRefRBACDigestAnnotation: digest}
+		binding.Annotations = map[string]string{ApiRefRBACDigestAnnotation: digest}
 		want[role.Namespace] = true
 		if additive {
 			// A composition's reads are unknown (its request was refused), so what a Role already holds
@@ -133,6 +140,57 @@ func unionRules(cur, want []rbacv1.PolicyRule) []rbacv1.PolicyRule {
 // grants would be left (here) or deleted (where the same mistake is made on the other side).
 func DeleteApiRefRoles(ctx context.Context, dyn dynamic.Interface, name string) error {
 	return pruneApiRefRoles(ctx, dyn, name, nil)
+}
+
+// PruneOtherVersionsApiRefRoles deletes the Roles and RoleBindings that `definition` wrote for any
+// version whose ApiRefRBACName is not in keep (#885 b): the Roles of versions that have gone. The
+// caller decides which names to keep and calls this only after the current version's Roles are
+// confirmed; this function decides nothing about safety except that a failed LIST deletes nothing,
+// and that both LISTs are made before the first delete.
+func PruneOtherVersionsApiRefRoles(ctx context.Context, dyn dynamic.Interface, definition client.ObjectKey, keep map[string]bool) (deleted int, err error) {
+	sel := ApiRefRBACDefinitionLabel + "=" + definition.Name + "," + ApiRefRBACDefinitionNamespaceLabel + "=" + definition.Namespace
+	type victim struct {
+		gvr  schema.GroupVersionResource
+		kind string
+		ns   string
+		name string
+		obj  client.Object
+	}
+	var victims []victim
+	for _, k := range []struct {
+		gvr  schema.GroupVersionResource
+		kind string
+		obj  func(ns, n string) client.Object
+	}{
+		{roleBindingGVR, "RoleBinding", func(ns, n string) client.Object {
+			return &rbacv1.RoleBinding{ObjectMeta: metav1.ObjectMeta{Namespace: ns, Name: n}}
+		}},
+		{roleGVR, "Role", func(ns, n string) client.Object {
+			return &rbacv1.Role{ObjectMeta: metav1.ObjectMeta{Namespace: ns, Name: n}}
+		}},
+	} {
+		list, lerr := dyn.Resource(k.gvr).Namespace(metav1.NamespaceAll).List(ctx, metav1.ListOptions{LabelSelector: sel})
+		if lerr != nil {
+			return 0, fmt.Errorf("listing the apiRef %ss of %s (nothing is deleted): %w", k.kind, definition, lerr)
+		}
+		for i := range list.Items {
+			it := &list.Items[i]
+			v, ok := it.GetLabels()[ApiRefRBACLabel]
+			if !ok || keep[v] {
+				continue
+			}
+			victims = append(victims, victim{k.gvr, k.kind, it.GetNamespace(), it.GetName(), k.obj(it.GetNamespace(), it.GetName())})
+		}
+	}
+	var errs []error
+	for _, v := range victims {
+		if _, derr := uninstallRecorded(ctx, dyn, v.gvr, v.kind, auditrec.ActionRBACDelete, v.obj, kubecli.UninstallOptions{}); derr != nil {
+			errs = append(errs, fmt.Errorf("deleting %s %s/%s: %w", v.kind, v.ns, v.name, derr))
+			continue
+		}
+		deleted++
+	}
+	return deleted, errors.Join(errs...)
 }
 
 // pruneApiRefRoles deletes the labelled Roles and RoleBindings whose namespace is not in keep.
