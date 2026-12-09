@@ -118,6 +118,17 @@ func (r *apiRefRolesReconciler) Reconcile(ctx context.Context, req reconcile.Req
 	if err := r.pruneRetiredVersionRoles(ctx, gvr, key, name, plan); err != nil {
 		return reconcile.Result{}, err
 	}
+	// The definition's status may have moved to another version while this pass applied the one it read
+	// at the start. Its own pass (noteObserved) decides whether to kick from what was last APPLIED, and
+	// until markApplied above it still read the previous version as applied, so it may have seen "same"
+	// and sent no kick; nothing else would wake this reconciler for the new version. Look again, and
+	// come back at once if the version differs (#885 b).
+	var after compositiondefinitionsv1alpha1.CompositionDefinition
+	if err := r.kube.Get(ctx, req.NamespacedName, &after); err == nil {
+		if g, ok := statusGVR(&after); ok && deploy.ApiRefRBACName(g) != name {
+			return reconcile.Result{Requeue: true}, nil
+		}
+	}
 	if plan.RetryPending {
 		// A stage could not be read for a reason that is not its own (discovery): ask again.
 		return reconcile.Result{RequeueAfter: notDeployedRequeue}, nil
