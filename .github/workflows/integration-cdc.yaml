@@ -56,10 +56,10 @@ jobs:
           # Denominator, BY NAME. The `integration` tag also compiles each package's ~200 unit tests,
           # so a count of passing tests is satisfied without either cluster suite running: a build
           # constraint that dropped them would still print hundreds of PASS lines and exit 0.
-          for suite in TestController TestGetter; do
+          for suite in TestController TestGetter TestAggregatedClusterRoleIsNotSelfHealed; do
             if ! grep -q -- "^--- PASS: ${suite} " /tmp/integration.log; then
               echo "::error::the kind suite ${suite} did not run and pass"
               exit 1
             fi
           done
-          echo "kind suites passed: TestController, TestGetter"
+          echo "kind suites passed: TestController, TestGetter, TestAggregatedClusterRoleIsNotSelfHealed"
