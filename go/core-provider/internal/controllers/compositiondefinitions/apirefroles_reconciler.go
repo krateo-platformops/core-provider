@@ -112,8 +112,8 @@ func (r *apiRefRolesReconciler) Reconcile(ctx context.Context, req reconcile.Req
 	if err := deploy.ApplyApiRefRoles(ctx, r.dyn, gvr, key, composed, plan.additive()); err != nil {
 		return reconcile.Result{}, err
 	}
-	r.planner.markApplied(key, plan.digest)
-	r.log.Debug("apiRef Roles applied", "definition", key.String(), "namespaces", composed.Namespaces(), "compositions", len(plan.Compositions))
+	r.planner.markApplied(key, name, plan.digest)
+	r.log.Info("apiRef Roles applied", "definition", key.String(), "name", name, "namespaces", composed.Namespaces(), "compositions", len(plan.Compositions))
 	if plan.RetryPending {
 		// A stage could not be read for a reason that is not its own (discovery): ask again.
 		return reconcile.Result{RequeueAfter: notDeployedRequeue}, nil
@@ -193,6 +193,7 @@ func SetupApiRefRoles(mgr ctrl.Manager, dyn dynamic.Interface, log logging.Logge
 }
 
 func setupApiRefRoles(mgr ctrl.Manager, dyn dynamic.Interface, planner *apiRefPlanner, kicks <-chan event.GenericEvent, log logging.Logger) error {
+	planner.log = log
 	r := &apiRefRolesReconciler{
 		kube:    mgr.GetClient(),
 		dyn:     dyn,
