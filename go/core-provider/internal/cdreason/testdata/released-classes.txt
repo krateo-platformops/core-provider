@@ -82,3 +82,4 @@ Ready/False/ChartDigestNotEnforceable/core-provider	failed
 Ready/False/DeletionPolicyInvalid/provider-runtime	failed
 Ready/False/ManagementPolicyInvalid/provider-runtime	failed
 Ready/Unknown/ReconcilePaused/provider-runtime	healthy
+ApiRefRBACComplete/Unknown/RolesPending/core-provider	—

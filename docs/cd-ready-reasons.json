@@ -1651,7 +1651,7 @@
         "kind": "next pass",
         "detail": "written by the apiRef Roles reconciler; re-checked every pass"
       },
-      "sinceVersion": "unreleased",
+      "sinceVersion": "2.13.169",
       "action": "Wait: the Roles are being written. If it lasts, an admin checks core-provider's log for errors writing them.",
       "detailFields": [],
       "cases": [
@@ -1662,7 +1662,7 @@
             "kind": "next pass",
             "detail": "written by the apiRef Roles reconciler; re-checked every pass"
           },
-          "sinceVersion": "unreleased",
+          "sinceVersion": "2.13.169",
           "action": "Wait: the Roles are being written. If it lasts, an admin checks core-provider's log for errors writing them.",
           "detailFields": []
         }
