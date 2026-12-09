@@ -164,7 +164,7 @@ func TestApiRefPartialReadSet691Envtest(t *testing.T) {
 	eventually691(t, "the Roles reconciler applied an add-only plan", func() bool {
 		planner.mu.Lock()
 		defer planner.mu.Unlock()
-		return strings.HasSuffix(planner.applied[types.NamespacedName{Namespace: "default", Name: "d"}], "+additive")
+		return strings.HasSuffix(planner.applied[types.NamespacedName{Namespace: "default", Name: "d"}].digest, "+additive")
 	})
 	if roleIn("team-z") == nil {
 		t.Fatal("under a 422 team-z's Role was pruned: nothing may be pruned while a stage is unresolved")

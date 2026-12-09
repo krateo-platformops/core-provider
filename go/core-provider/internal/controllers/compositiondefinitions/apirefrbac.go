@@ -54,7 +54,7 @@ func (e *external) planApiRef(ctx context.Context, cr *compositiondefinitionsv1a
 	opts.ApiRefCompositions = plan.Compositions
 	opts.ApiRefKeepClusterRules = plan.additive()
 	cr.Status.ApiRefRBAC = apiRefRBACStatus(plan)
-	e.planner.noteObserved(client.ObjectKeyFromObject(cr), plan)
+	e.planner.noteObserved(client.ObjectKeyFromObject(cr), deploy.ApiRefRBACName(gvr), plan)
 	return nil
 }
 

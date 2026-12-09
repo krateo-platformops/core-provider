@@ -16,6 +16,7 @@ import (
 	"github.com/krateo-platformops/core-provider/internal/tools/deploy"
 	"github.com/krateo-platformops/core-provider/internal/tools/restactionrbac"
 	"github.com/krateo-platformops/plumbing/apiref"
+	"github.com/krateo-platformops/provider-runtime/pkg/logging"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
@@ -114,8 +115,13 @@ type apiRefPlanner struct {
 
 	mu    sync.Mutex
 	cache map[planKey][]restactionrbac.Resource
-	// applied is the digest of the plan whose Roles were last applied, per definition.
-	applied map[types.NamespacedName]string
+	// applied is what the Roles were last applied FOR, per definition: the RBAC name (which encodes
+	// the version) and the digest of the plan. A pass for one version must never satisfy another.
+	applied map[types.NamespacedName]appliedRoles
+	// noted is the last noteObserved decision logged per definition, so a repeated decision is
+	// logged once, not on every pass.
+	noted map[types.NamespacedName]string
+	log   logging.Logger
 	// kick asks the Roles reconciler to look at a definition again.
 	kick func(types.NamespacedName)
 }
@@ -131,7 +137,8 @@ type planKey struct {
 
 func newAPIRefPlanner(dyn dynamic.Interface, inspect func() *restactionrbac.Client) *apiRefPlanner {
 	return &apiRefPlanner{dyn: dyn, inspect: inspect,
-		cache: map[planKey][]restactionrbac.Resource{}, applied: map[types.NamespacedName]string{}}
+		cache: map[planKey][]restactionrbac.Resource{}, applied: map[types.NamespacedName]appliedRoles{},
+		noted: map[types.NamespacedName]string{}, log: logging.NewNopLogger()}
 }
 
 // restActionGeneration is the RESTAction's generation, or 0 when it cannot be read: a resolution is
@@ -338,19 +345,42 @@ func (p *apiRefPlan) namespaces() []string {
 	return restactionrbac.Compose(nil, p.Compositions, "g", "n").Namespaces()
 }
 
-func (p *apiRefPlanner) markApplied(def types.NamespacedName, digest string) {
+// appliedRoles names what a Roles pass applied: the RBAC name of the version it was for and the digest
+// of the rows. The digest alone cannot tell versions apart, because it hashes only the rows, which a
+// chart-version change leaves as they were (#885). The group is not part of it: noteObserved's caller
+// has only the gvr, the group is read from the ClusterRoleBinding named by the same RBAC name, and a
+// pool member's group is fixed by that binding.
+type appliedRoles struct {
+	name   string
+	digest string
+}
+
+func (p *apiRefPlanner) markApplied(def types.NamespacedName, name, digest string) {
 	p.mu.Lock()
-	p.applied[def] = digest
+	p.applied[def] = appliedRoles{name: name, digest: digest}
 	p.mu.Unlock()
 }
 
 // noteObserved asks the Roles reconciler to look at def again when the plan the definition's own pass
-// just computed is not the one whose Roles were last applied (a RESTAction or composition changed
-// since). The Roles reconciler is event-driven; this is how a change nothing watches reaches it.
-func (p *apiRefPlanner) noteObserved(def types.NamespacedName, plan *apiRefPlan) {
+// just computed, for the version named by name, is not what the Roles were last applied for (a
+// RESTAction or composition changed since, or the Roles pass ran for another version). The Roles
+// reconciler is event-driven; this is how a change nothing watches reaches it.
+func (p *apiRefPlanner) noteObserved(def types.NamespacedName, name string, plan *apiRefPlan) {
 	p.mu.Lock()
-	same := p.applied[def] == plan.digest
+	got, had := p.applied[def]
+	same := had && got.name == name && got.digest == plan.digest
+	decision := fmt.Sprintf("same=%t name=%s digest=%s", same, name, plan.digest)
+	changed := p.noted[def] != decision
+	p.noted[def] = decision
 	p.mu.Unlock()
+	if changed {
+		if same {
+			p.log.Info("apiRef Roles already applied for this version and plan: no kick", "definition", def.String(), "name", name)
+		} else {
+			p.log.Info("apiRef Roles not applied for this version and plan: kicking the Roles reconciler",
+				"definition", def.String(), "name", name, "appliedName", got.name, "sameName", had && got.name == name, "sameDigest", had && got.digest == plan.digest)
+		}
+	}
 	if !same && p.kick != nil {
 		p.kick(def)
 	}
