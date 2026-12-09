@@ -108,11 +108,16 @@ func (r *apiRefRolesReconciler) Reconcile(ctx context.Context, req reconcile.Req
 		return reconcile.Result{}, err
 	}
 	composed := restactionrbac.Compose(nil, plan.Compositions, group, name)
-	if err := deploy.ApplyApiRefRoles(ctx, r.dyn, gvr, key, composed, plan.additive()); err != nil {
+	if err := deploy.ApplyApiRefRoles(ctx, r.dyn, gvr, key, composed, plan.additive(), plan.digest); err != nil {
 		return reconcile.Result{}, err
 	}
 	r.planner.markApplied(key, name, plan.digest)
 	r.log.Info("apiRef Roles applied", "definition", key.String(), "name", name, "namespaces", composed.Namespaces(), "compositions", len(plan.Compositions))
+	// #885 b: the Roles of versions that have gone are removed here, and only here, once these are
+	// confirmed. A failure is retried with backoff and never undoes what was applied.
+	if err := r.pruneRetiredVersionRoles(ctx, gvr, key, name, plan); err != nil {
+		return reconcile.Result{}, err
+	}
 	if plan.RetryPending {
 		// A stage could not be read for a reason that is not its own (discovery): ask again.
 		return reconcile.Result{RequeueAfter: notDeployedRequeue}, nil

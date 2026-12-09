@@ -174,7 +174,11 @@ func (e *external) retiredUndeployOptions(cr *compositiondefinitionsv1alpha1.Com
 		AuthnNamespace:         AuthnNamespace,
 		LocalPools:             !clusterkube.IsRemote(cr.Spec.Deploy),
 		ApiRefPerNamespace:     !clusterkube.IsRemote(cr.Spec.Deploy),
-		LeaseTimings:           e.leaseTimings,
+		// The Roles reconciler alone removes a retired version's apiRef Roles, once the current
+		// version's are confirmed (#885 b). Delete (a teardown) builds its own options and does not
+		// set this.
+		KeepApiRefRoles: true,
+		LeaseTimings:    e.leaseTimings,
 	}
 }
 

@@ -87,6 +87,11 @@ type UndeployOptions struct {
 	// (#691), which Undeploy then removes by label. A definition without an apiRef, or a remote one,
 	// has none.
 	ApiRefPerNamespace bool
+	// KeepApiRefRoles leaves the apiRef Roles and RoleBindings of this version in place (#885 b). It is
+	// set by the version-retire path only: the Roles reconciler is the single writer of apiRef Roles and
+	// removes a retired version's once the current version's are confirmed (PruneRetiredApiRefRoles).
+	// Full definition teardown leaves it false, because there is no successor to wait for.
+	KeepApiRefRoles bool
 	// LocalPools says ControllerNamespace may hold pools (a local definition). Undeploy then stops a
 	// controller a pool runs, and waits for its ownership Lease, before removing what it runs with.
 	LocalPools bool
@@ -937,7 +942,7 @@ func Undeploy(ctx context.Context, kube client.Client, opts UndeployOptions) err
 		}
 		// ...and the Roles that grant its namespaced reads, found by label across every namespace. A
 		// failed LIST is an error here, never "none".
-		if opts.ApiRefPerNamespace {
+		if opts.ApiRefPerNamespace && !opts.KeepApiRefRoles {
 			if err = DeleteApiRefRoles(ctx, opts.DynamicClient, restActionRBACName(sa.Name)); err != nil {
 				return err
 			}

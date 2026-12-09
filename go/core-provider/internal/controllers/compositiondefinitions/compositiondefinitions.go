@@ -502,6 +502,9 @@ type external struct {
 	planner *apiRefPlanner
 	// watches: see connector.watches; nil retires nothing.
 	watches *compositionWatches
+	// roles is what planApiRef read of the apiRef Roles that exist, for this pass (#885 b); nil when
+	// the pass did not read them.
+	roles *rolesState
 	// audit records this reconcile's writes (core-provider#423); nil records nothing.
 	audit *auditrec.Recorder
 	// mgmt is the management-cluster client: it holds the CompositionDefinition
@@ -879,6 +882,11 @@ func (e *external) pruneStaleServedVersions(ctx context.Context, cr *composition
 	// while it was still served, so this is where its composition watches go.
 	for _, v := range prunable {
 		e.retireCompositionWatches(ctx, gvk.Kind, schema.GroupVersionResource{Group: gvr.Group, Version: v, Resource: gvr.Resource}, cr.Name, cr.Namespace)
+	}
+	// #885 b: a version that left the CRD is "gone" for the apiRef Roles too: the Roles reconciler
+	// removes its Roles once the current version's are confirmed, and nothing else wakes it for this.
+	if e.planner != nil && e.planner.kick != nil && !e.remote {
+		e.planner.kick(client.ObjectKeyFromObject(cr))
 	}
 	// #776: the policy of a version that is gone matches nothing and must not outlive it. Best effort:
 	// the sweep in ensureNumberOrStringPolicy removes what this leaves.
@@ -1587,7 +1595,7 @@ func (e *external) Observe(ctx context.Context, mg resource.Managed) (obs reconc
 		return reconciler.ExternalObservation{}, perr
 	}
 	dig, err := deploy.Deploy(ctx, e.kube, opts)
-	recordApiRefRBAC(cr, err)
+	e.recordApiRef(cr, err)
 	recordAuthnDelegation(cr, authnSupport)
 	controllerMapping := recordLiveAuthnMappings(ctx, cr, opts, selfMapping)
 	if err != nil {
@@ -2094,7 +2102,7 @@ func (e *external) Create(ctx context.Context, mg resource.Managed) error {
 		return perr
 	}
 	dig, err := deploy.Deploy(ctx, e.kube, opts)
-	recordApiRefRBAC(cr, err)
+	e.recordApiRef(cr, err)
 	recordAuthnDelegation(cr, authnSupport)
 	recordLiveAuthnMappings(ctx, cr, opts, selfMapping)
 	if err != nil {
@@ -2724,7 +2732,7 @@ func (e *external) deployController(ctx context.Context, cr *compositiondefiniti
 		return gvr, perr
 	}
 	dig, err := deploy.Deploy(ctx, e.kube, opts)
-	recordApiRefRBAC(cr, err)
+	e.recordApiRef(cr, err)
 	recordAuthnDelegation(cr, authnSupport)
 	recordLiveAuthnMappings(ctx, cr, opts, selfMapping)
 	if err != nil {

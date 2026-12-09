@@ -21,6 +21,9 @@ import (
 	"github.com/krateo-platformops/plumbing/env"
 	"github.com/krateo-platformops/plumbing/ptr"
 	coordinationv1 "k8s.io/api/coordination/v1"
+	rbacv1 "k8s.io/api/rbac/v1"
+	"k8s.io/apimachinery/pkg/labels"
+	"k8s.io/apimachinery/pkg/selection"
 	"k8s.io/client-go/dynamic"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/cache"
@@ -257,6 +260,10 @@ func run() int {
 			// node's Lease (kube-node-lease) renews every 10s and is none of this process's business.
 			ByObject: map[client.Object]cache.ByObject{
 				&coordinationv1.Lease{}: {Namespaces: map[string]cache.Config{compositiondefinitions.ManagementNamespace: {}}},
+				// #885 b: ApiRefRBACComplete reads the apiRef Roles and RoleBindings that exist. Only the ones
+				// core-provider labels as such are cached, never every Role in the cluster.
+				&rbacv1.Role{}:        {Label: apiRefRBACSelector},
+				&rbacv1.RoleBinding{}: {Label: apiRefRBACSelector},
 			},
 		},
 		Metrics: metricsserver.Options{
@@ -382,3 +389,13 @@ func run() int {
 	}
 	return 0
 }
+
+// apiRefRBACSelector selects the Roles and RoleBindings core-provider writes for a definition's apiRef
+// (#691): the ones carrying deploy.ApiRefRBACLabel, whatever its value.
+var apiRefRBACSelector = func() labels.Selector {
+	req, err := labels.NewRequirement(deploy.ApiRefRBACLabel, selection.Exists, nil)
+	if err != nil {
+		panic(err)
+	}
+	return labels.NewSelector().Add(*req)
+}()

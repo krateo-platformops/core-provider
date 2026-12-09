@@ -41,6 +41,7 @@ const maxNamedStages = 20
 // or a remote one, is left on the single ClusterRole.
 func (e *external) planApiRef(ctx context.Context, cr *compositiondefinitionsv1alpha1.CompositionDefinition,
 	gvr schema.GroupVersionResource, opts *deploy.DeployOptions) error {
+	e.roles = nil
 	if !usesPerNamespaceRBAC(cr, e.remote) || e.planner == nil {
 		cr.Status.ApiRefRBAC = nil
 		return nil
@@ -54,7 +55,18 @@ func (e *external) planApiRef(ctx context.Context, cr *compositiondefinitionsv1a
 	opts.ApiRefCompositions = plan.Compositions
 	opts.ApiRefKeepClusterRules = plan.additive()
 	cr.Status.ApiRefRBAC = apiRefRBACStatus(plan)
-	e.planner.noteObserved(client.ObjectKeyFromObject(cr), deploy.ApiRefRBACName(gvr), plan)
+	def := client.ObjectKeyFromObject(cr)
+	name := deploy.ApiRefRBACName(gvr)
+	e.planner.noteObserved(def, name, plan)
+	// #885 b: what EXISTS, read from the cluster. applied/noteObserved above stay what they were, the
+	// heuristic that decides to kick; no condition is computed from them.
+	e.roles = nil
+	if e.kube != nil {
+		e.roles = e.checkApiRefRoles(ctx, name, plan)
+		if !e.roles.complete() && e.planner.kick != nil {
+			e.planner.kick(def)
+		}
+	}
 	return nil
 }
 
