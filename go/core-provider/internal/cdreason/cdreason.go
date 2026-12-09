@@ -652,7 +652,7 @@ var (
 	ApiRefRolesPending = on(TypeApiRefRBACComplete, "RolesPending", metav1.ConditionUnknown, WriterCoreProvider,
 		"the apiRef's read-set was resolved, but the Roles and RoleBindings that grant it are not yet all present with the current plan's digest (core.krateo.io/apiref-rbac-digest) in every namespace the plan needs; the message gives how many namespaces lack them and names the first. Read from the cluster on every pass; the Roles reconciler is asked to write them",
 		Clearance{NextPass, "written by the apiRef Roles reconciler; re-checked every pass"},
-		Doc{Since: Unreleased, Action: "Wait: the Roles are being written. If it lasts, an admin checks core-provider's log for errors writing them."})
+		Doc{Since: "2.13.169", Action: "Wait: the Roles are being written. If it lasts, an admin checks core-provider's log for errors writing them."})
 
 	AuthnDelegationRendered = on(TypeAuthnDelegation, "Rendered", metav1.ConditionTrue, WriterCoreProvider,
 		"the authn mapping CRD serves spec.delegation and it is rendered onto the mapping",

@@ -83,3 +83,4 @@ Ready/False/ChartDigestNotEnforceable/core-provider	undetermined:outside+spec
 Ready/False/DeletionPolicyInvalid/provider-runtime	none
 Ready/False/ManagementPolicyInvalid/provider-runtime	none
 Ready/Unknown/ReconcilePaused/provider-runtime	none
+ApiRefRBACComplete/Unknown/RolesPending/core-provider	none
