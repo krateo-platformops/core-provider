@@ -77,6 +77,9 @@ func (e *external) retireController(ctx context.Context, cr *compositiondefiniti
 		log.Debug("Re-subjected derived RBAC onto the current controller ServiceAccount",
 			"count", repaired, "from", retired.String(), "to", current.String())
 	}
+	// #885 d: the composition watches of the retired version go with its controller, unless the version
+	// is still in the CRD (held) or another definition is at it. Never fails the retirement.
+	e.retireCompositionWatches(ctx, cr.Status.Managed.Kind, retired, cr.Name, cr.Namespace)
 	return nil
 }
 
