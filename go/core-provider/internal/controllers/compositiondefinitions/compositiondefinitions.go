@@ -208,6 +208,7 @@ func Setup(mgr ctrl.Manager, o Options) error {
 			client:     kubernetes.NewForConfigOrDie(mgr.GetConfig()),
 			dynamic:    dyn,
 			planner:    plannerFor(dyn),
+			watches:    watchesFor(mgr.GetCache()),
 			kube:       cli,
 			apiReader:  mgr.GetAPIReader(),
 			log:        l,
@@ -416,6 +417,9 @@ type connector struct {
 
 	// planner resolves each composition's apiRef read-set (#691), shared with the Roles reconciler.
 	planner *apiRefPlanner
+	// watches owns the per-version composition metadata watches (#885 d), shared with the three
+	// reconcilers that start them.
+	watches *compositionWatches
 }
 
 func (c *connector) Connect(ctx context.Context, mg resource.Managed) (reconciler.ExternalClient, error) {
@@ -439,6 +443,7 @@ func (c *connector) Connect(ctx context.Context, mg resource.Managed) (reconcile
 
 		audit:       c.audit,
 		planner:     c.planner,
+		watches:     c.watches,
 		mgmt:        c.kube,
 		mgmtDynamic: c.dynamic,
 		apiReader:   c.apiReader,
@@ -495,6 +500,8 @@ type external struct {
 	chartReplicas func(schema.GroupVersionResource) (int32, error)
 	// planner: see connector.planner.
 	planner *apiRefPlanner
+	// watches: see connector.watches; nil retires nothing.
+	watches *compositionWatches
 	// audit records this reconcile's writes (core-provider#423); nil records nothing.
 	audit *auditrec.Recorder
 	// mgmt is the management-cluster client: it holds the CompositionDefinition
@@ -868,6 +875,11 @@ func (e *external) pruneStaleServedVersions(ctx context.Context, cr *composition
 		return fmt.Errorf("applying pruned CRD: %w", err)
 	}
 	e.log.Info("Pruned stale served versions from CRD", "gvr", gvr.String(), "pruned", prunable)
+	// #885 d: a version that left the CRD has nothing to watch. The retirement of its controller ran
+	// while it was still served, so this is where its composition watches go.
+	for _, v := range prunable {
+		e.retireCompositionWatches(ctx, gvk.Kind, schema.GroupVersionResource{Group: gvr.Group, Version: v, Resource: gvr.Resource}, cr.Name, cr.Namespace)
+	}
 	// #776: the policy of a version that is gone matches nothing and must not outlive it. Best effort:
 	// the sweep in ensureNumberOrStringPolicy removes what this leaves.
 	for _, v := range prunable {
@@ -3104,6 +3116,7 @@ func (e *external) Delete(ctx context.Context, mg resource.Managed) error {
 		// torn down by the main Undeploy). All composition instances were already deleted above via the
 		// current served endpoint (None conversion serves every version's objects), so this only sheds
 		// the extra controllers.
+		var goneVersions []schema.GroupVersionResource // old versions whose controller this delete removed (#885 d)
 		for _, vi := range cr.Status.Managed.VersionInfo {
 			if vi.Version == gvr.Version {
 				continue
@@ -3153,6 +3166,8 @@ func (e *external) Delete(ctx context.Context, mg resource.Managed) error {
 				return uerr
 			} else if uerr != nil && !errors.Is(uerr, deploy.ErrCompositionStillExist) {
 				log.Debug("Best-effort retire of coexisting old-version controller on delete failed", "version", vi.Version, "error", uerr.Error())
+			} else if uerr == nil {
+				goneVersions = append(goneVersions, oldVerGVR)
 			}
 		}
 
@@ -3197,6 +3212,13 @@ func (e *external) Delete(ctx context.Context, mg resource.Managed) error {
 			}
 			return fmt.Errorf("error undeploying CompositionDefinition: %w", err)
 
+		}
+
+		// #885 d: with the definition gone, the composition watches of every version it ran go too, unless
+		// another definition is at that version or the CRD (kept for another definition of the Kind)
+		// still carries it; the prune retires those when it takes them. Never fails the delete.
+		for _, v := range append(goneVersions, gvr) {
+			e.retireCompositionWatches(ctx, gvk.Kind, v, cr.Name, cr.Namespace)
 		}
 
 		// #776: this Delete removed the Kind's CRD, so its number|string policies go with it. Not when

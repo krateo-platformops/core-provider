@@ -175,8 +175,7 @@ type rbacGranterReconciler struct {
 	mode       rbacgrant.Mode
 	met        *granterMetrics
 
-	ctrl    controller.TypedController[grantRequest]
-	watched sync.Map // schema.GroupVersionKind -> schema.GroupVersionResource
+	ctrl controller.TypedController[grantRequest]
 	// subjects remembers the ServiceAccount last seen serving each Kind (write mode only).
 	subjects sync.Map // schema.GroupVersionKind -> rbacv1.Subject
 }
@@ -574,9 +573,10 @@ func refusalStrings(rs []rbacgrant.Refusal) []string {
 // revokeFor confirms with a live read before it touches anything. In shadow mode Delete is not a trigger:
 // shadow revokes nothing.
 func (r *rbacGranterReconciler) ensureWatch(gvk schema.GroupVersionKind, gvr schema.GroupVersionResource) error {
-	if _, loaded := r.watched.LoadOrStore(gvk, gvr); loaded {
-		return nil
-	}
+	return watchesFor(r.cache).Ensure(gvk, watchSubscriberRBACGranter, func() error { return r.startWatch(gvk, gvr) })
+}
+
+func (r *rbacGranterReconciler) startWatch(gvk schema.GroupVersionKind, gvr schema.GroupVersionResource) error {
 	obj := &metav1.PartialObjectMetadata{}
 	obj.SetGroupVersionKind(gvk)
 	enqueue := func(o client.Object) grantRequest {
@@ -607,7 +607,7 @@ func (r *rbacGranterReconciler) ensureWatch(gvk schema.GroupVersionKind, gvr sch
 			GenericFunc: func(event.GenericEvent) bool { return false },
 		})
 	if err := r.ctrl.Watch(src); err != nil {
-		r.watched.Delete(gvk) // let the next definition event try again
+		// not registered: the next definition event tries again
 		return fmt.Errorf("starting the rbac granter composition watch on %s: %w", gvk.String(), err)
 	}
 	return nil

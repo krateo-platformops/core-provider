@@ -48,8 +48,7 @@ type apiRefRolesReconciler struct {
 	log     logging.Logger
 	planner *apiRefPlanner
 
-	ctrl    controller.Controller
-	watched sync.Map // schema.GroupVersionKind -> struct{}
+	ctrl controller.Controller
 }
 
 func (r *apiRefRolesReconciler) Reconcile(ctx context.Context, req reconcile.Request) (reconcile.Result, error) {
@@ -125,9 +124,10 @@ func (r *apiRefRolesReconciler) Reconcile(ctx context.Context, req reconcile.Req
 // that enqueues every definition of that Kind and version when one is created or deleted. An instance's
 // name, namespace and UID never change, so an update changes no extras and wakes nothing.
 func (r *apiRefRolesReconciler) ensureCompositionWatch(gvk schema.GroupVersionKind) error {
-	if _, loaded := r.watched.LoadOrStore(gvk, struct{}{}); loaded {
-		return nil
-	}
+	return watchesFor(r.cache).Ensure(gvk, watchSubscriberApiRefRoles, func() error { return r.startCompositionWatch(gvk) })
+}
+
+func (r *apiRefRolesReconciler) startCompositionWatch(gvk schema.GroupVersionKind) error {
 	obj := &metav1.PartialObjectMetadata{}
 	obj.SetGroupVersionKind(gvk)
 	src := source.Kind[client.Object](r.cache, obj,
@@ -139,7 +139,7 @@ func (r *apiRefRolesReconciler) ensureCompositionWatch(gvk schema.GroupVersionKi
 			GenericFunc: func(event.GenericEvent) bool { return false },
 		})
 	if err := r.ctrl.Watch(src); err != nil {
-		r.watched.Delete(gvk) // let the next pass try again
+		// not registered: the next pass tries again
 		return fmt.Errorf("starting the apiRef Roles composition watch on %s: %w", gvk.String(), err)
 	}
 	return nil

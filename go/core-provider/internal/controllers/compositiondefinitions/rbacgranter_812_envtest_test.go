@@ -472,7 +472,7 @@ func TestRBACGranter812RemoteDefinitionStartsNoWatch(t *testing.T) {
 	if got := r.definitionEvent(context.Background(), mk(true)); got != nil {
 		t.Errorf("a remote definition enqueued %v", got)
 	}
-	if _, started := r.watched.Load(stzGVK); started {
+	if watchesFor(r.cache).Registered(stzGVK, watchSubscriberRBACGranter) {
 		t.Error("a remote definition started a composition watch")
 	}
 }

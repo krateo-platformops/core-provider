@@ -167,7 +167,7 @@ func (e *stzEnv) instance(t *testing.T, name string) {
 func (e *stzEnv) reconcile(t *testing.T, cd *compositiondefinitionsv1alpha1.CompositionDefinition) (reconcile.Result, *compositiondefinitionsv1alpha1.ScaleToZeroStatus) {
 	t.Helper()
 	// The wake watch needs a running manager; it is covered by the manager test below.
-	e.r.watched.Store(stzGVK, struct{}{})
+	_ = watchesFor(e.r.cache).Ensure(stzGVK, watchSubscriberScaleToZero, func() error { return nil })
 	res, err := e.r.Reconcile(context.Background(), reconcile.Request{NamespacedName: types.NamespacedName{Namespace: cd.Namespace, Name: cd.Name}})
 	if err != nil {
 		t.Fatalf("Reconcile: %v", err)

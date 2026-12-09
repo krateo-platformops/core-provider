@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"slices"
 	"sort"
-	"sync"
 	"time"
 
 	compositiondefinitionsv1alpha1 "github.com/krateo-platformops/core-provider/apis/compositiondefinitions/v1alpha1"
@@ -69,8 +68,7 @@ type scaleToZeroReconciler struct {
 	// writtenBy is this binary's stamp (#669), carried by every status patch this reconciler sends.
 	writtenBy compositiondefinitionsv1alpha1.WrittenBy
 
-	ctrl    controller.Controller
-	watched sync.Map // schema.GroupVersionKind -> struct{}
+	ctrl controller.Controller
 }
 
 func (r *scaleToZeroReconciler) Reconcile(ctx context.Context, req reconcile.Request) (reconcile.Result, error) {
@@ -345,9 +343,10 @@ func (r *scaleToZeroReconciler) persist(ctx context.Context, cd *compositiondefi
 // enqueues every definition of that Kind and version when one is created or deleted. Creation is
 // the wake-up; deletion starts the hold-down without waiting for any poll.
 func (r *scaleToZeroReconciler) ensureWakeWatch(gvk schema.GroupVersionKind) error {
-	if _, loaded := r.watched.LoadOrStore(gvk, struct{}{}); loaded {
-		return nil
-	}
+	return watchesFor(r.cache).Ensure(gvk, watchSubscriberScaleToZero, func() error { return r.startWakeWatch(gvk) })
+}
+
+func (r *scaleToZeroReconciler) startWakeWatch(gvk schema.GroupVersionKind) error {
 	obj := &metav1.PartialObjectMetadata{}
 	obj.SetGroupVersionKind(gvk)
 	src := source.Kind[client.Object](r.cache, obj,
@@ -359,7 +358,7 @@ func (r *scaleToZeroReconciler) ensureWakeWatch(gvk schema.GroupVersionKind) err
 			GenericFunc: func(event.GenericEvent) bool { return false },
 		})
 	if err := r.ctrl.Watch(src); err != nil {
-		r.watched.Delete(gvk) // let the next pass try again
+		// not registered: the next pass tries again
 		return fmt.Errorf("starting the scale-to-zero wake watch on %s: %w", gvk.String(), err)
 	}
 	return nil
