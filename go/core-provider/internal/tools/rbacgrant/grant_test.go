@@ -192,25 +192,25 @@ func TestAnAbsentClusterRoleIsMissingEvenWithNoRules(t *testing.T) {
 }
 
 func TestModeIsFailClosed(t *testing.T) {
-	for in, want := range map[string]Mode{"": ModeOff, "off": ModeOff, "shadow": ModeShadow} {
+	for in, want := range map[string]Mode{"": ModeOff, "off": ModeOff, "shadow": ModeShadow, "write": ModeWrite} {
 		got, err := ParseMode(in)
 		if err != nil || got != want {
 			t.Errorf("ParseMode(%q) = %q, %v", in, got, err)
 		}
 	}
-	// "write" is PR 3's: not accepted, and neither is anything else, so no value reads as on by accident.
-	for _, bad := range []string{"write", "Shadow", "on", "true", "shadow ", "enforce"} {
+	// Nothing else is accepted, so no value reads as on (or as write) by accident.
+	for _, bad := range []string{"Write", "WRITE", "write ", "Shadow", "on", "true", "shadow ", "enforce"} {
 		if m, err := ParseMode(bad); err == nil || m.Enabled() || m.Writes() {
 			t.Errorf("ParseMode(%q) = %q, %v: an unknown mode must be refused", bad, m, err)
 		}
 	}
-	if ModeOff.Enabled() || !ModeShadow.Enabled() {
+	if ModeOff.Enabled() || !ModeShadow.Enabled() || !ModeWrite.Enabled() {
 		t.Error("Enabled is wrong")
 	}
 	if ModeOff.Writes() || ModeShadow.Writes() || Mode("").Writes() || Mode("anything").Writes() {
 		t.Error("a mode that is not the write mode writes")
 	}
-	if !modeWrite.Writes() {
+	if !ModeWrite.Writes() {
 		t.Error("control: the write mode does not write, so the gate tests below prove nothing")
 	}
 }
@@ -245,7 +245,7 @@ func TestHeartbeatIsNotBuiltInShadowMode(t *testing.T) {
 		}
 	}
 	// Control: the write mode builds one and it renews the Lease named by the contract.
-	hb, err := HeartbeatFor(modeWrite, w, "krateo-system", "cp")
+	hb, err := HeartbeatFor(ModeWrite, w, "krateo-system", "cp")
 	if hb == nil || err != nil {
 		t.Fatalf("write mode: %v, %v", hb, err)
 	}

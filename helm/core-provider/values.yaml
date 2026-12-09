@@ -247,8 +247,17 @@ cdcRBACPolicy:
 #           composition and counts core_provider_rbac_granter_* metrics. A wildcard on the
 #           rbac.authorization.k8s.io or composition.krateo.io groups is a clamp refusal unless
 #           cdcRBACPolicy.exceptions (below, the same list the admission policy uses) names the object.
-# Remote-target definitions are skipped: they keep the controller's self-grant. Later modes (write) arrive
-# with the granter's write path.
+#   write   shadow, then WRITE what it computed, for local compositions only: the <release>-krateo-rbac
+#           ClusterRole, ClusterRoleBinding, and per namespace Role and RoleBinding, adopted by UNION (an
+#           existing rule, subject or label is never removed; removing stale rules is #814), each labelled
+#           with the composition's owner key; then the commit marker annotations on the ClusterRole; the
+#           heartbeat Lease core-provider-rbac-granter; and, when a composition is deleted, revocation by
+#           owner label. A chart that renders a wildcard on the rbac or composition groups is REFUSED (the
+#           marker says Refused, no rule is written) unless cdcRBACPolicy.exceptions names it. The
+#           composition controller still self-grants in this mode (its wait path is a separate flag), so
+#           both converge. Before enabling it: install, upgrade and uninstall selfservice-krateo C1 on a
+#           disposable cluster (#812 stage 2, PR 3).
+# Remote-target definitions are skipped in every mode: they keep the controller's self-grant.
 rbacGranter:
   mode: "off"
 # apiRefRBAC — auto-generate the RBAC that authorizes a CompositionDefinition's apiRef RESTAction

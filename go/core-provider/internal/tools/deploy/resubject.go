@@ -29,6 +29,14 @@ import (
 // would silently hand it whatever rules the orphaned role still holds.
 const DerivedRBACNameSuffix = "-krateo-rbac"
 
+// ControllerServiceAccountName is the name of the per-version ServiceAccount a Kind's controller runs
+// as: <resource>-<version>, the one ResubjectDerivedRBAC names as the retired and the new identity. It
+// is exported so the RBAC granter (#812 stage 2) names the subject of a derived binding by the same
+// function, not by a copy of the format.
+func ControllerServiceAccountName(gvr schema.GroupVersionResource) string {
+	return resourceNamer(gvr.Resource, gvr.Version)
+}
+
 // ResubjectOptions describes one controller-identity rotation: the per-version ServiceAccount being
 // retired, and the one taking over. Namespace is where the retired one lives — the
 // CompositionDefinition's namespace — not the namespace of the bindings, which follow their

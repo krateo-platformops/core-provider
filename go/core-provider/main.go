@@ -109,7 +109,7 @@ func run() int {
 		"The port serving /healthz (liveness: the process answers) and /readyz (readiness: the manager's informers have completed their first successful list). 0 disables both.")
 
 	rbacGranterMode := flag.String("rbac-granter-mode", env.String(fmt.Sprintf("%s_RBAC_GRANTER_MODE", envVarPrefix), "off"),
-		"The RBAC granter (#812 stage 2): off (default) or shadow. Shadow computes what core-provider would grant each composition and compares it with what its controller self-granted; it writes nothing.")
+		"The RBAC granter (#812 stage 2): off (default), shadow or write. Shadow computes what core-provider would grant each composition and compares it with what its controller self-granted; it writes nothing. Write also writes the grant (union-only), the commit marker and the heartbeat Lease, and revokes by owner label when a composition is deleted.")
 	rbacGranterExceptions := flag.String("rbac-granter-exceptions", env.String(fmt.Sprintf("%s_RBAC_GRANTER_EXCEPTIONS", envVarPrefix), ""),
 		"JSON array of the approved clamp exceptions: the chart value cdcRBACPolicy.exceptions, the same list the ValidatingAdmissionPolicy renders.")
 	flag.Parse()
