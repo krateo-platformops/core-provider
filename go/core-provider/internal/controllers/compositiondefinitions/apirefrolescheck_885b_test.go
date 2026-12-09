@@ -406,3 +406,21 @@ func TestPrune_CannotDetermineDeletesNothing(t *testing.T) {
 		t.Fatal("a failed LIST deleted Roles")
 	}
 }
+
+// A stale applied record ("already applied for this version", left by a Roles reconciler pass that raced
+// a version bump) must not suppress the kick: the cluster lacks the current version's Roles, so Observe
+// reads RolesPending and kicks.
+func TestObserveKicksFromTheClusterWhateverTheAppliedRecordSays(t *testing.T) {
+	p := partialPlanner(t, newPartialSnowplow(t), "a/c1", "b/c2")
+	digest := planDigest885b(t, p)
+	cd := planDefinition()
+	p.markApplied(client.ObjectKeyFromObject(cd), deploy.ApiRefRBACName(planGVR), digest)
+	kube := clientfake.NewClientBuilder().WithScheme(scheme885b(t)).Build()
+	c, kicks, _ := pass(t, kube, p)
+	if c.reason != "RolesPending" {
+		t.Fatalf("condition = %+v, want RolesPending", c)
+	}
+	if len(*kicks) == 0 {
+		t.Fatal("the applied record said \"same\" and the cluster has no Roles: Observe did not kick the Roles reconciler")
+	}
+}

@@ -57,16 +57,20 @@ func (e *external) planApiRef(ctx context.Context, cr *compositiondefinitionsv1a
 	cr.Status.ApiRefRBAC = apiRefRBACStatus(plan)
 	def := client.ObjectKeyFromObject(cr)
 	name := deploy.ApiRefRBACName(gvr)
-	e.planner.noteObserved(def, name, plan)
-	// #885 b: what EXISTS, read from the cluster. applied/noteObserved above stay what they were, the
-	// heuristic that decides to kick; no condition is computed from them.
+	// #885 b: what EXISTS, read from the cluster, decides the kick. A Roles reconciler pass that is
+	// stale (it applied the old version while this definition moved on) leaves an applied record that
+	// says "same, no kick" for a version whose Roles were never written; the cluster does not.
 	e.roles = nil
 	if e.kube != nil {
 		e.roles = e.checkApiRefRoles(ctx, name, plan)
 		if !e.roles.complete() && e.planner.kick != nil {
 			e.planner.kick(def)
 		}
+		return nil
 	}
+	// Without a cluster reader the check cannot run: the in-memory applied record is the only signal,
+	// and it is only a heuristic.
+	e.planner.noteObserved(def, name, plan)
 	return nil
 }
 
