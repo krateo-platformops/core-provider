@@ -11,6 +11,7 @@ import (
 	"io/fs"
 	appsv1 "k8s.io/api/apps/v1"
 	coordinationv1 "k8s.io/api/coordination/v1"
+	rbacv1 "k8s.io/api/rbac/v1"
 	"os"
 	"path/filepath"
 	"strings"
@@ -234,6 +235,14 @@ func Setup(mgr ctrl.Manager, o Options) error {
 		reconciler.WithThrottledRecorder(event.NewAPIRecorder(throttledRecorder)),
 	)
 
+	return definitionControllerBuilder(mgr, name, o, cli, leases).
+		Complete(ratelimiter.New(name, r, o.ControllerOptions.GlobalRateLimiter))
+}
+
+// definitionControllerBuilder is the CompositionDefinition controller's sources: the definition itself and
+// every object whose change wakes one. Split from Setup so a test can run these exact watches against a
+// recording reconciler.
+func definitionControllerBuilder(mgr ctrl.Manager, name string, o Options, cli client.Client, leases *leaseClock) *builder.Builder {
 	return ctrl.NewControllerManagedBy(mgr).
 		Named(name).
 		WithOptions(o.ControllerOptions.ForControllerRuntime()).
@@ -259,7 +268,12 @@ func Setup(mgr ctrl.Manager, o Options) error {
 		// #653: a pool member's state is its Lease. A holder that changes, a Lease created or deleted,
 		// and a renewal after a silence wake the definitions it is for; a renewal does not.
 		Watches(&coordinationv1.Lease{}, leaseHandler(leases, cli)).
-		Complete(ratelimiter.New(name, r, o.ControllerOptions.GlobalRateLimiter))
+		// #885 b: ApiRefRBACComplete reads the apiRef Roles that exist, so a Role or RoleBinding written,
+		// re-stamped or pruned by the Roles reconciler wakes its definition: the condition follows the
+		// Roles instead of waiting for the next poll (apirefrolescheck.go). The manager's cache holds only
+		// the apiRef-labelled ones (main.go).
+		Watches(&rbacv1.Role{}, handler.EnqueueRequestsFromMapFunc(enqueueForApiRefRole), builder.WithPredicates(apiRefRolePredicate())).
+		Watches(&rbacv1.RoleBinding{}, handler.EnqueueRequestsFromMapFunc(enqueueForApiRefRole), builder.WithPredicates(apiRefRolePredicate()))
 }
 
 // enqueueForReferencedSecret maps a Secret event to reconcile requests for every
@@ -624,6 +638,35 @@ func (e *external) ensureCompositionVersionPolicy(ctx context.Context) error {
 		return fmt.Errorf("error projecting composition-version policy into target: %w", err)
 	}
 	return nil
+}
+
+// deleteUndeployOptions are the options of the teardown of a definition (Delete): the Undeploy of each
+// version it ran and of the current one. KeepApiRefRoles is NOT set: this is the one path that removes
+// a version's apiRef Roles itself, because there is no successor version for the Roles reconciler to
+// wait for (#885 b). The version-retire path is retiredUndeployOptions, which keeps them.
+func (e *external) deleteUndeployOptions(cr *compositiondefinitionsv1alpha1.CompositionDefinition,
+	spec *compositiondefinitionsv1alpha1.ChartInfo, gvr schema.GroupVersionResource, skipCRD, remote bool) deploy.UndeployOptions {
+	return deploy.UndeployOptions{
+		DiscoveryClient:        memory.NewMemCacheClient(e.client.Discovery()),
+		Spec:                   spec,
+		KubeClient:             e.kube,
+		GVR:                    gvr,
+		Namespace:              cr.Namespace,
+		DefinitionName:         cr.Name,
+		ControllerNamespace:    controllerNamespace(cr),
+		SkipCRD:                skipCRD,
+		DynamicClient:          e.dynamic,
+		HubDynamicClient:       e.mgmtDynamic,
+		RBACFolderPath:         CDCrbacConfigFolder,
+		DeploymentTemplatePath: CDCtemplateDeploymentPath,
+		ServiceTemplatePath:    ServiceTemplatePath,
+		ConfigmapTemplatePath:  CDCtemplateConfigmapPath,
+		JsonSchemaTemplatePath: JSONSchemaTemplateConfigmapPath,
+		AuthnNamespace:         AuthnNamespace,
+		LocalPools:             !remote,
+		ApiRefPerNamespace:     !remote,
+		LeaseTimings:           e.leaseTimings,
+	}
 }
 
 // versionReferencedByAnotherDefinition reports whether any CompositionDefinition OTHER than
@@ -3149,27 +3192,8 @@ func (e *external) Delete(ctx context.Context, mg resource.Managed) error {
 					continue
 				}
 			}
-			if uerr := deploy.Undeploy(ctx, e.kube, deploy.UndeployOptions{
-				DiscoveryClient:        memory.NewMemCacheClient(e.client.Discovery()),
-				Spec:                   (*compositiondefinitionsv1alpha1.ChartInfo)(vi.Chart),
-				KubeClient:             e.kube,
-				GVR:                    oldVerGVR,
-				Namespace:              cr.Namespace,
-				DefinitionName:         cr.Name,
-				ControllerNamespace:    controllerNamespace(cr),
-				SkipCRD:                true,
-				DynamicClient:          e.dynamic,
-				HubDynamicClient:       e.mgmtDynamic,
-				RBACFolderPath:         CDCrbacConfigFolder,
-				DeploymentTemplatePath: CDCtemplateDeploymentPath,
-				ServiceTemplatePath:    ServiceTemplatePath,
-				ConfigmapTemplatePath:  CDCtemplateConfigmapPath,
-				JsonSchemaTemplatePath: JSONSchemaTemplateConfigmapPath,
-				AuthnNamespace:         AuthnNamespace,
-				LocalPools:             !remote,
-				ApiRefPerNamespace:     !remote,
-				LeaseTimings:           e.leaseTimings,
-			}); errors.Is(uerr, deploy.ErrPoolMemberNotDrained) {
+			if uerr := deploy.Undeploy(ctx, e.kube, e.deleteUndeployOptions(cr,
+				(*compositiondefinitionsv1alpha1.ChartInfo)(vi.Chart), oldVerGVR, true, remote)); errors.Is(uerr, deploy.ErrPoolMemberNotDrained) {
 				// Not best effort: its pool may still be running it, and what follows removes the CRD.
 				return uerr
 			} else if uerr != nil && !errors.Is(uerr, deploy.ErrCompositionStillExist) {
@@ -3191,27 +3215,7 @@ func (e *external) Delete(ctx context.Context, mg resource.Managed) error {
 			return e.teardownRemoteSeedIfNeeded(ctx, cr)
 		}
 
-		opts := deploy.UndeployOptions{
-			DiscoveryClient:        memory.NewMemCacheClient(e.client.Discovery()),
-			Spec:                   cr.Spec.Chart.DeepCopy(),
-			KubeClient:             e.kube,
-			GVR:                    gvr,
-			Namespace:              cr.Namespace,
-			DefinitionName:         cr.Name,
-			ControllerNamespace:    controllerNamespace(cr),
-			SkipCRD:                skipCRD,
-			DynamicClient:          e.dynamic,
-			HubDynamicClient:       e.mgmtDynamic,
-			RBACFolderPath:         CDCrbacConfigFolder,
-			DeploymentTemplatePath: CDCtemplateDeploymentPath,
-			ServiceTemplatePath:    ServiceTemplatePath,
-			ConfigmapTemplatePath:  CDCtemplateConfigmapPath,
-			JsonSchemaTemplatePath: JSONSchemaTemplateConfigmapPath,
-			AuthnNamespace:         AuthnNamespace,
-			LocalPools:             !remote,
-			ApiRefPerNamespace:     !remote,
-			LeaseTimings:           e.leaseTimings,
-		}
+		opts := e.deleteUndeployOptions(cr, cr.Spec.Chart.DeepCopy(), gvr, skipCRD, remote)
 
 		err = deploy.Undeploy(ctx, e.kube, opts)
 		if err != nil {
