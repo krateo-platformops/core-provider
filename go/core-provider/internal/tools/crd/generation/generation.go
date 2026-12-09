@@ -21,27 +21,23 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 )
 
-// crdgen.Generate shells out to the Go toolchain at runtime (`go mod tidy` + `go run controller-gen`
-// on generated sources). That is expensive, and Observe calls it on EVERY CompositionDefinition
-// reconcile purely to diff the desired CRD against the live one. On cold start the 5 managed
-// workers fire it concurrently, and the parallel `go` invocations thrash the shared build/module
-// cache into a multi-core livelock — the engine pegs every CPU it has and makes zero reconcile
-// progress, so component versions never advance and the CDCs never roll (observed wedging the
-// installer-release cluster after a restart; a warm cluster with few observes never hits the storm).
-//
-// Fix both dimensions here, at the single call site, without touching crdgen:
-//   - memoize by the (effective spec+status schema, gvk) digest so the toolchain runs once per
+// crdgen.GenerateWithDiagnostics transpiles the chart schema to a CRD in-process (plumbing's direct
+// transpiler; the controller-gen / `go mod tidy` / `go run` toolchain path it replaced is gone, and
+// nothing here shells out). Observe still calls it on EVERY CompositionDefinition reconcile purely to
+// diff the desired CRD against the live one, and a transpile of a large chart schema is not free,
+// so the call site keeps two things:
+//   - memoize by the (effective spec+status schema, gvk) digest so the transpile runs once per
 //     distinct schema instead of once per Observe (the schema is stable across the vast majority
 //     of reconciles), and
-//   - serialize the actual invocation so concurrent cache-misses on cold start run the toolchain
-//     one at a time instead of stampeding it.
+//   - serialize the cache-miss path so concurrent misses for the same schema on cold start do the
+//     work once (the second worker finds the first one's result) instead of N times.
 var (
 	crdGenCache sync.Map   // digest string -> crdGenResult (generated CRD manifest AND its warnings)
-	crdGenMu    sync.Mutex // serializes crdgen.Generate (the go-toolchain exec) across goroutines
-	// crdGenRuns counts ACTUAL toolchain invocations, i.e. cache misses. It exists so the cache can
+	crdGenMu    sync.Mutex // serializes the cache-miss transpile so concurrent misses do the work once
+	// crdGenRuns counts ACTUAL transpiles, i.e. cache misses. It exists so the cache can
 	// be tested by observing the thing it is meant to prevent, instead of by timing two calls and
-	// inferring a cache hit from the second being faster. That inference is not sound: when the
-	// toolchain's own build cache is warm a cold call costs ~16ms, so the two durations are noise
+	// inferring a cache hit from the second being faster. That inference is not sound: the
+	// transpile of a small schema costs well under a millisecond, so the two durations are noise
 	// and the comparison flips on an unrelated GC pause. It did, intermittently, on CI and locally.
 	crdGenRuns atomic.Int64
 )
@@ -442,18 +438,17 @@ func generateCRD(specSchema []byte, gvk schema.GroupVersionKind, onlyMetadata bo
 		statusSchema = []byte(emptyJsonSchema)
 	}
 
-	// Normalize int-or-string unions before handing the schema to crdgen. A chart
+	// Normalize number|string unions before handing the schema to crdgen. A chart
 	// values.schema.json expresses a Kubernetes quantity as a JSON-Schema union —
 	// oneOf/anyOf of {type:number|integer} and {type:string} (e.g. the ACK ec2-chart's
-	// resources.requests/limits.cpu/memory). controller-gen (which crdgen shells out to)
-	// cannot emit a structural CRD for that union and fails the whole run with "not all
-	// generators ran successfully", so the CompositionDefinition never installs. Each such
-	// union is rewritten (see normalizeIntOrStringUnions: a number|string union becomes an untyped
-	// field), and a bare `type: number` becomes a string. Any other schema is
+	// resources.requests/limits.cpu/memory). A CRD cannot carry "a number or a string", so a
+	// {number, string} union is rewritten to an untyped field (see normalizeIntOrStringUnions) and
+	// the narrowing is enforced by the generated admission policy. A bare `type: number` is NOT
+	// touched: it generates `type: number` with its format and default. Any other schema is
 	// passed through untouched; the emptyJsonSchema no-ops here.
 	specSchema = normalizeIntOrStringUnions(specSchema)
 
-	// Cache/serialize the go-toolchain invocation (see the crdGenCache comment above). Key on the
+	// Cache/serialize the transpile (see the crdGenCache comment above). Key on the
 	// EFFECTIVE schemas (post onlyMetadata substitution) so metadata-only calls collapse to one entry.
 	key := crdGenKey(specSchema, statusSchema, gvk)
 	if v, ok := crdGenCache.Load(key); ok {
@@ -546,18 +541,11 @@ func normalizeSchemaNode(node interface{}) {
 			// a null is never a value here (the policy lists null_type only when authored, for a
 			// null reaching it by another route).
 		}
-		// controller-gen refuses to emit a float64 field for a bare `type: number` (errors
-		// "found float … re-run with crd:allowDangerousTypes=true" and fails the WHOLE
-		// generation — e.g. the ec2-chart's reconcile.defaultResyncPeriod/maxConcurentSyncs).
-		// Represent it as a string so the CRD generates + instances validate; `integer`/
-		// `string`/`boolean`/`object`/`array` are untouched. Numeric `default`s (invalid on
-		// a string field) are dropped. A bare number that is truly a float loses its numeric
-		// type at the API boundary — an accepted, documented trade against no install at all.
-		if t, ok := n["type"].(string); ok && t == "number" {
-			n["type"] = "string"
-			delete(n, "format")
-			delete(n, "default")
-		}
+		// A bare `type: number` is NOT rewritten: the direct transpiler keeps `type: number` with its
+		// `format` and `default`, and a number field is a number in the CRD, as it is in the chart's
+		// values.schema.json. (Until this change it became `string` with `format` and `default`
+		// deleted, a controller-gen-era workaround; a chart's `trialUsd: {type: number, default: 7.5}`
+		// then lost its default and could only be sent as a string, which helm's own schema refuses.)
 		for _, v := range n {
 			normalizeSchemaNode(v)
 		}

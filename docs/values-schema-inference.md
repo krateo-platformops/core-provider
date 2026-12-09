@@ -75,7 +75,7 @@ non-empty map           {type: object, properties, additionalProperties: true}  
 null / ~                {}                                              untyped (D7: no hints)
 bool                    {type: boolean, default}                        D4 default
 int, string             {x-kubernetes-int-or-string: true, default}      D5: "25%" and 1 both pass
-float                   {default}                                       type: number becomes string in crdgen's caller
+float                   {default}                                       untyped: inference never emits `number`; 0.5 and "0.5" both pass
 []                      {type: array, default}
 list of one kind        {type: array, items: <kind>, default}
 mixed list              {type: array, items: {}, default}

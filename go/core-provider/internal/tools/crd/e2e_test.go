@@ -356,13 +356,11 @@ func TestE2E_PolicyDoesNotDenyQuantityStrings(t *testing.T) {
 	// A CRD whose schema types the field numerically, as a chart's values.schema.json did when
 	// it declared `cpu: {type: number}`, while the real value is a Quantity string.
 	//
-	// Built DIRECTLY rather than through GenerateCRD, and that is the whole fixture. The generator
-	// deliberately rewrites every bare `type: number` to `type: string` (generation.go, 31f1f8d:
-	// controller-gen refuses to emit a float64 field and fails the entire generation otherwise).
-	// So a fixture routed through it cannot hold a numeric field, "200m" is then a perfectly valid
-	// string, and NOTHING about this test fires: the ApplyConfiguration converts cleanly and the
-	// write is admitted. The CRD here is the fixture, not the subject — the subject is the policy
-	// — and generating it was a convenience that silently neutralised the arm it feeds.
+	// Built DIRECTLY rather than through GenerateCRD: the CRD here is the fixture, not the subject
+	// (the subject is the policy), and a hand-built numeric field keeps the fixture independent of
+	// the generator. (Before the number→string rewrite was removed, a fixture routed through the
+	// generator could not hold a numeric field at all, "200m" was then a valid string and nothing
+	// in this test fired; that is no longer why, but the direct build is still the simpler fixture.)
 	kind := fmt.Sprintf("Qty%d", time.Now().UnixNano()%100000)
 	gvk := schema.GroupVersionKind{Group: compositionGroup, Version: "v1-0-0", Kind: kind}
 	crd := numericFieldCRD(gvk)
