@@ -38,6 +38,22 @@ const (
 	// depend on what the apiserver defaults into the spec.
 	digestAnnotation = "krateo.io/number-or-string-digest"
 
+	// crdNameAnnotation and versionAnnotation record the full CRD name and version the object is
+	// for. The name and the CRD label value are bounded and can be shortened, so these are the
+	// lossless record.
+	crdNameAnnotation = "krateo.io/number-or-string-crd-name"
+	versionAnnotation = "krateo.io/number-or-string-version-name"
+
+	// maxNameLen is the longest name or label segment Kyverno accepts: it puts every
+	// ValidatingAdmissionPolicyBinding name into a label KEY name segment, which is capped at 63.
+	maxNameLen = 63
+	// hashLen is the hex characters of the hash in a policy name. 10 hex digits are 40 bits, so two
+	// distinct (CRD, version) pairs sharing a truncated prefix collide with probability ~1e-12 each.
+	hashLen = 10
+	// maxVersionLen bounds the version part of a name, so a 63-character version cannot crowd the
+	// plural out. Versions in practice are a few characters ("v1", "v1-11-0").
+	maxVersionLen = 14
+
 	policyKind  = "ValidatingAdmissionPolicy"
 	bindingKind = "ValidatingAdmissionPolicyBinding"
 )
@@ -81,9 +97,58 @@ func ParseActions(v string) ([]string, error) {
 	return out, nil
 }
 
-// NumberOrStringPolicyName is the policy's and the binding's name for a CRD version.
+// NumberOrStringPolicyName is the policy's and the binding's name for a CRD version:
+//
+//	krateo-nos-<plural>-<version>-<hash>
+//
+// It is at most 63 characters for any CRD name (up to 253) and any version (up to 63), because
+// Kyverno puts the binding's name into a label key (see maxNameLen). The shape keeps the name
+// readable (the plural and the version are what an operator looks for) and puts the uniqueness in
+// the hash: <hash> is the first hashLen hex digits of sha256(crdName NUL version), so truncating the
+// plural or the version never makes two CRD versions share a name. The plural is the CRD name up to
+// its first dot (a CRD is plural.group); the group is dropped from the name because the hash and the
+// crd-name annotation carry it. The name is a pure function of its inputs: the same CRD version
+// always gets the same name. The full CRD name and version are in annotations on both objects.
 func NumberOrStringPolicyName(crdName, version string) string {
-	return "krateo-nos-" + crdName + "-" + version
+	sum := sha256.Sum256([]byte(crdName + "\x00" + version))
+	hash := hex.EncodeToString(sum[:])[:hashLen]
+
+	plural, _, _ := strings.Cut(crdName, ".")
+	ver := trimNonAlnum(truncate(version, maxVersionLen))
+	// "krateo-nos-" + plural + "-" + ver + "-" + hash
+	fixed := len("krateo-nos-") + 1 + len(ver) + 1 + hashLen
+	pl := trimNonAlnum(truncate(plural, maxNameLen-fixed))
+	parts := []string{"krateo-nos"}
+	for _, p := range []string{pl, ver, hash} {
+		if p != "" {
+			parts = append(parts, p)
+		}
+	}
+	return strings.Join(parts, "-")
+}
+
+func truncate(s string, n int) string {
+	if len(s) > n {
+		return s[:n]
+	}
+	return s
+}
+
+// trimNonAlnum removes the '-' and '.' a truncation can leave at either end, which a DNS name may
+// not start or end with.
+func trimNonAlnum(s string) string { return strings.Trim(s, "-.") }
+
+// crdLabelValue is the CRDLabel value for a CRD. A label value is capped at 63 characters and a CRD
+// name at 253, so a name that fits is used as is (readable, and the same value a release before
+// this wrote, which is what lets those objects be found and replaced) and a longer one is replaced
+// by "sha256-" and 40 hex digits of its hash. The hashed form has no dot, and a CRD name always has
+// one (plural.group), so it can never equal a real CRD name.
+func crdLabelValue(crdName string) string {
+	if len(crdName) <= maxNameLen {
+		return crdName
+	}
+	sum := sha256.Sum256([]byte(crdName))
+	return "sha256-" + hex.EncodeToString(sum[:])[:40]
 }
 
 func (s NumberOrStringSpec) actions() []string {
@@ -103,7 +168,57 @@ func (s NumberOrStringSpec) digest() string {
 }
 
 func (s NumberOrStringSpec) labels() map[string]string {
-	return map[string]string{ManagedByLabel: managedByValue, CRDLabel: s.CRDName, VersionLabel: s.Version}
+	return map[string]string{ManagedByLabel: managedByValue, CRDLabel: crdLabelValue(s.CRDName), VersionLabel: s.Version}
+}
+
+func (s NumberOrStringSpec) annotations() map[string]string {
+	return map[string]string{digestAnnotation: s.digest(), crdNameAnnotation: s.CRDName, versionAnnotation: s.Version}
+}
+
+// versionSelector selects every object of ours for one CRD version, whatever its name: the label
+// value of a CRD of 63 characters or fewer is unchanged, so this also finds objects written under
+// the old unbounded name.
+func versionSelector(crdName, version string) client.MatchingLabels {
+	return client.MatchingLabels{ManagedByLabel: managedByValue, CRDLabel: crdLabelValue(crdName), VersionLabel: version}
+}
+
+func crdSelector(crdName string) client.MatchingLabels {
+	return client.MatchingLabels{ManagedByLabel: managedByValue, CRDLabel: crdLabelValue(crdName)}
+}
+
+// listOurs lists the policies and bindings that carry sel, nothing when the API is absent.
+func listOurs(ctx context.Context, kube client.Client, sel client.MatchingLabels) ([]unstructured.Unstructured, error) {
+	var out []unstructured.Unstructured
+	for _, kind := range []string{bindingKind, policyKind} {
+		list := &unstructured.UnstructuredList{}
+		list.SetAPIVersion(policyAPIVersion)
+		list.SetKind(kind + "List")
+		if err := kube.List(ctx, list, sel); err != nil {
+			if apierrors.IsNotFound(err) || meta.IsNoMatchError(err) {
+				continue // the API is absent on this cluster: nothing of ours can be there
+			}
+			return nil, fmt.Errorf("listing %s: %w", kind, err)
+		}
+		out = append(out, list.Items...)
+	}
+	return out, nil
+}
+
+// staleOurs are the objects of ours for s's CRD version whose name is not the current one: what an
+// earlier release wrote under the unbounded name.
+func staleOurs(ctx context.Context, kube client.Client, s NumberOrStringSpec) ([]unstructured.Unstructured, error) {
+	all, err := listOurs(ctx, kube, versionSelector(s.CRDName, s.Version))
+	if err != nil {
+		return nil, err
+	}
+	name := NumberOrStringPolicyName(s.CRDName, s.Version)
+	var out []unstructured.Unstructured
+	for _, it := range all {
+		if it.GetName() != name {
+			out = append(out, it)
+		}
+	}
+	return out, nil
 }
 
 // NumberOrStringObjects returns the policy and the binding for s, nil when s has no paths to check.
@@ -122,7 +237,7 @@ func NumberOrStringObjects(s NumberOrStringSpec) (*unstructured.Unstructured, *u
 	p.SetKind(policyKind)
 	p.SetName(name)
 	p.SetLabels(s.labels())
-	p.SetAnnotations(map[string]string{digestAnnotation: s.digest()})
+	p.SetAnnotations(s.annotations())
 	p.Object["spec"] = map[string]any{
 		"failurePolicy": "Fail",
 		"matchConstraints": map[string]any{
@@ -147,7 +262,7 @@ func NumberOrStringObjects(s NumberOrStringSpec) (*unstructured.Unstructured, *u
 	b.SetKind(bindingKind)
 	b.SetName(name)
 	b.SetLabels(s.labels())
-	b.SetAnnotations(map[string]string{digestAnnotation: s.digest()})
+	b.SetAnnotations(s.annotations())
 	b.Object["spec"] = map[string]any{"policyName": name, "validationActions": actions}
 	return p, b
 }
@@ -189,7 +304,13 @@ func EnsureNumberOrString(ctx context.Context, kube client.Client, s NumberOrStr
 			}
 		}
 	}
-	return nil
+	// Only now that the new policy and binding exist: remove what an earlier release wrote under the
+	// old name, so enforcement never has a gap. Bindings go first, as in deleteOurs.
+	stale, err := staleOurs(ctx, kube, s)
+	if err != nil {
+		return err
+	}
+	return deleteItems(ctx, kube, stale)
 }
 
 // NumberOrStringInSync reports whether the policy and binding for s exist and are current, so a
@@ -198,17 +319,9 @@ func NumberOrStringInSync(ctx context.Context, kube client.Client, s NumberOrStr
 	p, b := NumberOrStringObjects(s)
 	if p == nil {
 		// Nothing wanted: in sync when nothing of ours is there.
-		for _, kind := range []string{policyKind, bindingKind} {
-			cur := emptyOf(kind)
-			err := kube.Get(ctx, client.ObjectKey{Name: NumberOrStringPolicyName(s.CRDName, s.Version)}, cur)
-			if err == nil && cur.GetLabels()[ManagedByLabel] == managedByValue {
-				return false, nil
-			}
-			if err != nil && !apierrors.IsNotFound(err) && !meta.IsNoMatchError(err) {
-				return false, err
-			}
-		}
-		return true, nil
+		// By label and not by name, so what an earlier release wrote under the old name counts too.
+		ours, err := listOurs(ctx, kube, versionSelector(s.CRDName, s.Version))
+		return len(ours) == 0, err
 	}
 	for _, want := range []*unstructured.Unstructured{p, b} {
 		cur := emptyOf(want.GetKind())
@@ -222,33 +335,31 @@ func NumberOrStringInSync(ctx context.Context, kube client.Client, s NumberOrStr
 			return false, nil
 		}
 	}
-	return true, nil
+	// An old-named object left over means the replacement has not finished.
+	stale, err := staleOurs(ctx, kube, s)
+	return len(stale) == 0, err
 }
 
 // DeleteNumberOrStringVersion removes the policy and binding of one CRD version, if they are ours.
 func DeleteNumberOrStringVersion(ctx context.Context, kube client.Client, crdName, version string) error {
-	return deleteOurs(ctx, kube, client.MatchingLabels{ManagedByLabel: managedByValue, CRDLabel: crdName, VersionLabel: version})
+	return deleteOurs(ctx, kube, versionSelector(crdName, version))
 }
 
 // DeleteNumberOrStringCRD removes every policy and binding of a CRD, for all its versions.
 func DeleteNumberOrStringCRD(ctx context.Context, kube client.Client, crdName string) error {
-	return deleteOurs(ctx, kube, client.MatchingLabels{ManagedByLabel: managedByValue, CRDLabel: crdName})
+	return deleteOurs(ctx, kube, crdSelector(crdName))
 }
 
 // SweepNumberOrString removes the policies and bindings of a CRD whose version is not in keep: the
 // versions a prune dropped, whose own delete may have failed after the CRD write succeeded.
 func SweepNumberOrString(ctx context.Context, kube client.Client, crdName string, keep map[string]bool) error {
-	list := &unstructured.UnstructuredList{}
-	list.SetAPIVersion(policyAPIVersion)
-	list.SetKind(policyKind + "List")
-	if err := kube.List(ctx, list, client.MatchingLabels{ManagedByLabel: managedByValue, CRDLabel: crdName}); err != nil {
-		if apierrors.IsNotFound(err) || meta.IsNoMatchError(err) {
-			return nil
-		}
-		return fmt.Errorf("listing %s: %w", policyKind, err)
+	// Policies AND bindings: a binding whose policy is already gone is otherwise never found.
+	items, err := listOurs(ctx, kube, crdSelector(crdName))
+	if err != nil {
+		return err
 	}
 	gone := map[string]bool{}
-	for _, it := range list.Items {
+	for _, it := range items {
 		if v := it.GetLabels()[VersionLabel]; !keep[v] {
 			gone[v] = true
 		}
@@ -264,19 +375,22 @@ func SweepNumberOrString(ctx context.Context, kube client.Client, crdName string
 // deleteOurs deletes the bindings and then the policies that carry the labels. Only objects with
 // ManagedByLabel are listed, so another owner's policy cannot be reached.
 func deleteOurs(ctx context.Context, kube client.Client, sel client.MatchingLabels) error {
+	items, err := listOurs(ctx, kube, sel)
+	if err != nil {
+		return err
+	}
+	return deleteItems(ctx, kube, items)
+}
+
+// deleteItems deletes bindings before policies.
+func deleteItems(ctx context.Context, kube client.Client, items []unstructured.Unstructured) error {
 	for _, kind := range []string{bindingKind, policyKind} {
-		list := &unstructured.UnstructuredList{}
-		list.SetAPIVersion(policyAPIVersion)
-		list.SetKind(kind + "List")
-		if err := kube.List(ctx, list, sel); err != nil {
-			if apierrors.IsNotFound(err) || meta.IsNoMatchError(err) {
-				continue // the API is absent on this cluster: nothing of ours can be there
+		for i := range items {
+			if items[i].GetKind() != kind {
+				continue
 			}
-			return fmt.Errorf("listing %s: %w", kind, err)
-		}
-		for i := range list.Items {
-			if err := kube.Delete(ctx, &list.Items[i]); err != nil && !apierrors.IsNotFound(err) {
-				return fmt.Errorf("deleting %s %s: %w", kind, list.Items[i].GetName(), err)
+			if err := kube.Delete(ctx, &items[i]); err != nil && !apierrors.IsNotFound(err) {
+				return fmt.Errorf("deleting %s %s: %w", kind, items[i].GetName(), err)
 			}
 		}
 	}
