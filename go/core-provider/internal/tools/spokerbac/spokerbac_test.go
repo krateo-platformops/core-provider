@@ -107,14 +107,14 @@ var spokeCalls = []spokeCall{
 	// The number|string ValidatingAdmissionPolicy and its binding.
 	{"admissionregistration.k8s.io", "validatingadmissionpolicies", "create", "policy/numberorstring.go EnsureNumberOrString"},
 	{"admissionregistration.k8s.io", "validatingadmissionpolicies", "get", "policy/numberorstring.go EnsureNumberOrString, NumberOrStringInSync, TypeCheckWarnings"},
-	{"admissionregistration.k8s.io", "validatingadmissionpolicies", "list", "policy/numberorstring.go SweepNumberOrString"},
+	{"admissionregistration.k8s.io", "validatingadmissionpolicies", "list", "policy/numberorstring.go listOurs (SweepNumberOrString, DeleteNumberOrString*, NumberOrStringInSync, EnsureNumberOrString stale cleanup)"},
 	{"admissionregistration.k8s.io", "validatingadmissionpolicies", "update", "policy/numberorstring.go EnsureNumberOrString"},
-	{"admissionregistration.k8s.io", "validatingadmissionpolicies", "delete", "policy/numberorstring.go SweepNumberOrString, DeleteNumberOrString*"},
+	{"admissionregistration.k8s.io", "validatingadmissionpolicies", "delete", "policy/numberorstring.go deleteItems (SweepNumberOrString, DeleteNumberOrString*, EnsureNumberOrString stale cleanup)"},
 	{"admissionregistration.k8s.io", "validatingadmissionpolicybindings", "create", "policy/numberorstring.go EnsureNumberOrString"},
 	{"admissionregistration.k8s.io", "validatingadmissionpolicybindings", "get", "policy/numberorstring.go EnsureNumberOrString, NumberOrStringInSync"},
-	{"admissionregistration.k8s.io", "validatingadmissionpolicybindings", "list", "policy/numberorstring.go SweepNumberOrString"},
+	{"admissionregistration.k8s.io", "validatingadmissionpolicybindings", "list", "policy/numberorstring.go listOurs (SweepNumberOrString, DeleteNumberOrString*, NumberOrStringInSync, EnsureNumberOrString stale cleanup)"},
 	{"admissionregistration.k8s.io", "validatingadmissionpolicybindings", "update", "policy/numberorstring.go EnsureNumberOrString"},
-	{"admissionregistration.k8s.io", "validatingadmissionpolicybindings", "delete", "policy/numberorstring.go SweepNumberOrString"},
+	{"admissionregistration.k8s.io", "validatingadmissionpolicybindings", "delete", "policy/numberorstring.go deleteItems (SweepNumberOrString, DeleteNumberOrString*, EnsureNumberOrString stale cleanup)"},
 	// Only when the spoke runs krateo authn.
 	{"serviceaccount.authn.krateo.io", "serviceaccounts", "create", "deploy/authnmapping.go applyAuthnServiceAccountMapping (Apply), only when the authn CRD exists"},
 	{"serviceaccount.authn.krateo.io", "serviceaccounts", "get", "deploy/authnmapping.go (Apply), only when the authn CRD exists"},
