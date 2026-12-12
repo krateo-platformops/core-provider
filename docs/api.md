@@ -359,7 +359,7 @@ the approved chart that renders that image (acmp's billing input):
 status:
   chartImages:
     chartDigest: sha256:...      # manifest digest of the OCI chart rendered; omitted for a non-OCI chart
-    renderedWith: defaults       # the chart's own default values only
+    renderedWith: defaults       # the chart's own default values only; defaults+render-values with the annotation below
     images:                      # deduplicated by ref, sorted by ref
     - ref: ghcr.io/org/app:1.2.3
     - ref: ghcr.io/org/pinned@sha256:...
@@ -387,6 +387,16 @@ status:
   the count and the fixed cap of 256. A chart that does not render at its defaults, or that renders an
   image reference over 512 bytes, is `Unknown/NotRendered`, and the field is likewise absent.
   **Absent means unknown, never "no images"**: a chart that runs nothing has `images: []`.
+- **Render values (#906, opt-in).** A chart whose `values.schema.json` requires an input with no sensible
+  default (a tenant name) cannot render at its defaults and is `Unknown/NotRendered`. Its author can ship the
+  values for the render: the root chart's `Chart.yaml` carries
+  `annotations: {krateo.io/render-values: ci/render-values.yaml}`, a path relative to the chart root. The
+  file's values are passed as user values, as `helm template -f <file>` would, and the schema still applies.
+  `renderedWith` is then `defaults+render-values` (and `status.contents.values` is `default+render-values`);
+  without the annotation it is `defaults` and `default`, unchanged. An absolute path, or one with a `..`
+  segment, a missing file, or a file that is not a YAML map is `Unknown/NotRendered` with a message naming
+  the annotation and the path. A subchart's annotation is ignored. The file is part of the chart package,
+  so the OCI chart digest covers it, and so does the render cache key.
 - **Read once.** It comes from the render that already produces `status.contents` (core-provider's own
   offline render of the chart at its defaults, #599), memoised by the chart's files: no second fetch,
   no second render. It is refreshed when the chart (url, version or digest) changes and writes nothing

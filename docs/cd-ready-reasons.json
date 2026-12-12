@@ -2613,7 +2613,7 @@
       "cases": [
         {
           "writer": "core-provider",
-          "meaning": "status.chartImages lists every distinct image the chart renders at its default values, and the digest of the chart manifest it was read from when the chart comes from an OCI registry; recorded when the chart (url, version or digest) changes, not on every pass",
+          "meaning": "status.chartImages lists every distinct image the chart renders at its default values (plus the render values its Chart.yaml names in krateo.io/render-values, when it names one), and the digest of the chart manifest it was read from when the chart comes from an OCI registry; recorded when the chart (url, version or digest) changes, not on every pass",
           "clearance": {
             "kind": "steady",
             "detail": "the healthy end state, until the chart changes"
@@ -2647,7 +2647,7 @@
       "cases": [
         {
           "writer": "core-provider",
-          "meaning": "the chart renders more distinct images at its default values than the fixed cap (256, a constant) allows; NOTHING is recorded: status.chartImages is absent (a list from an earlier chart version is cleared), never a truncated list, and the message names the count and the cap",
+          "meaning": "the chart renders more distinct images at its default values (plus the render values its Chart.yaml names in krateo.io/render-values, when it names one) than the fixed cap (256, a constant) allows; NOTHING is recorded: status.chartImages is absent (a list from an earlier chart version is cleared), never a truncated list, and the message names the count and the cap",
           "clearance": {
             "kind": "indefinite",
             "detail": "until the chart renders no more than 256 distinct images"
@@ -2671,10 +2671,10 @@
       ],
       "clearance": {
         "kind": "indefinite",
-        "detail": "until the chart renders at its default values"
+        "detail": "until the chart renders at its default values, or at them with the render values it names"
       },
       "sinceVersion": "2.13.161",
-      "action": "Make the chart render at its default values, as the message says; until then its images are not recorded.",
+      "action": "Make the chart render at its default values, or, for an input with no sensible default, name render values in the chart's Chart.yaml (the chart author ships them with the chart, core-provider#906); until then its images are not recorded.",
       "actors": [
         "maintainers"
       ],
@@ -2682,13 +2682,13 @@
       "cases": [
         {
           "writer": "core-provider",
-          "meaning": "the chart does not render at its default values (a value it requires, a values.schema.json the defaults violate, a missing dependency) or an image reference in it cannot be recorded; NOTHING is recorded: status.chartImages is absent (a list from an earlier chart version is cleared), and the message says why",
+          "meaning": "the chart does not render at its default values, nor with the render values its Chart.yaml names in krateo.io/render-values when it names one (a value it requires, a values.schema.json the values violate, a missing dependency, a render values file that is missing or not a YAML map) or an image reference in it cannot be recorded; NOTHING is recorded: status.chartImages is absent (a list from an earlier chart version is cleared), and the message says why",
           "clearance": {
             "kind": "indefinite",
-            "detail": "until the chart renders at its default values"
+            "detail": "until the chart renders at its default values, or at them with the render values it names"
           },
           "sinceVersion": "2.13.161",
-          "action": "Make the chart render at its default values, as the message says; until then its images are not recorded.",
+          "action": "Make the chart render at its default values, or, for an input with no sensible default, name render values in the chart's Chart.yaml (the chart author ships them with the chart, core-provider#906); until then its images are not recorded.",
           "actors": [
             "maintainers"
           ],

@@ -301,7 +301,7 @@ A CompositionDefinition's status says what its chart renders **at the chart's de
 status:
   contents:
     chartVersion: 0.3.0     # the chart this was rendered from
-    values: default         # always: a composition's own values can change the counts
+    values: default         # default, or default+render-values (Chart.yaml krateo.io/render-values, see api.md); never a composition's values
     kinds:                  # by count desc, then apiVersion, then kind; at most 50
       - {apiVersion: rds.services.k8s.aws/v1alpha1, kind: DBInstance, count: 1}
       - {apiVersion: ec2.services.k8s.aws/v1alpha1, kind: Subnet, count: 3}

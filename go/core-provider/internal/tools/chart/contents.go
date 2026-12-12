@@ -33,6 +33,18 @@ import (
 // ContentsValues is ChartContents.Values: the render uses the chart's own defaults only.
 const ContentsValues = "default"
 
+// ContentsValuesWithRenderValues is ChartContents.Values when the root chart's Chart.yaml names a render
+// values file (RenderValuesAnnotation) and the render used it (core-provider#906).
+const ContentsValuesWithRenderValues = "default+render-values"
+
+// RenderValuesAnnotation is the root chart's Chart.yaml annotation naming, relative to the chart root,
+// a file of the chart package whose values are the user values of the offline render, as
+// `helm template -f <file>` would pass them (core-provider#906). It lets a chart whose schema requires
+// an input with no sensible default (a tenant name) still have its images and contents recorded. The
+// file is part of the chart package, so the OCI chart digest covers it. Only the ROOT chart's annotation
+// is read; a subchart's is ignored.
+const RenderValuesAnnotation = "krateo.io/render-values"
+
 // contentsKubeVersion is the cluster version the render assumes for .Capabilities: the chart floor
 // of core-provider itself (helm/core-provider/Chart.yaml kubeVersion), so a chart gating a template
 // on the Kubernetes version renders the way it would where core-provider runs.
@@ -119,10 +131,13 @@ func chartFiles(fsys fs.FS, dir string) ([]*loader.BufferedFile, string, error) 
 
 // renderChart is the uncached render, a pure function of the files.
 func renderChart(files []*loader.BufferedFile) Rendered {
+	// valuesLabel is ChartContents.Values of an Unknown result: what the attempted render used. It
+	// changes to ContentsValuesWithRenderValues once the render values file has been read.
+	valuesLabel, imagesLabel := ContentsValues, ChartImagesRenderedWith
 	unknown := func(version, format string, a ...any) Rendered {
 		msg := capUnknown(fmt.Sprintf(format, a...))
 		return Rendered{
-			Contents: v1alpha1.ChartContents{ChartVersion: version, Values: ContentsValues, Unknown: msg},
+			Contents: v1alpha1.ChartContents{ChartVersion: version, Values: valuesLabel, Unknown: msg},
 			Images:   ImagesResult{Unknown: msg},
 		}
 	}
@@ -138,24 +153,38 @@ func renderChart(files []*loader.BufferedFile) Rendered {
 			return unknown(version, "a dependency of the chart is missing: %v", err)
 		}
 	}
-	// Dependency conditions and tags, evaluated against the defaults, decide which subcharts render.
-	if err := chartutil.ProcessDependenciesWithMerge(chrt, map[string]interface{}{}); err != nil {
-		return unknown(version, "the chart's dependencies cannot be resolved at its default values: %v", err)
+	// The render values the root chart's annotation names (core-provider#906), or none.
+	userVals := map[string]interface{}{}
+	// with is what the messages below add to "default values" when the render values were applied.
+	with := ""
+	if p, ok := chrt.Metadata.Annotations[RenderValuesAnnotation]; ok {
+		v, err := readRenderValues(files, p)
+		if err != nil {
+			return unknown(version, "%s: %v", RenderValuesAnnotation, err)
+		}
+		userVals = v
+		valuesLabel, imagesLabel = ContentsValuesWithRenderValues, ChartImagesRenderedWithRenderValues
+		with = " with its render values (" + shownPath(p) + ")"
+	}
+	// Dependency conditions and tags, evaluated against the values (as `helm install` does, with the
+	// user values), decide which subcharts render.
+	if err := chartutil.ProcessDependenciesWithMerge(chrt, userVals); err != nil {
+		return unknown(version, "the chart's dependencies cannot be resolved at its default values%s: %v", with, err)
 	}
 	caps := chartutil.DefaultCapabilities.Copy()
 	caps.KubeVersion = contentsKubeVersion
 	// ToRenderValues coalesces the defaults (subcharts included) and validates them against every
 	// values.schema.json, so defaults that violate the chart's own schema are reported, not rendered.
-	vals, err := chartutil.ToRenderValues(chrt, map[string]interface{}{},
+	vals, err := chartutil.ToRenderValues(chrt, userVals,
 		chartutil.ReleaseOptions{Name: "contents", Namespace: "default", Revision: 1, IsInstall: true}, caps)
 	if err != nil {
-		return unknown(version, "the chart's default values are not valid for it: %v", err)
+		return unknown(version, "the chart's default values%s are not valid for it: %v", with, err)
 	}
 	// engine.Render, not RenderWithClient: no cluster. A template's `lookup` returns an empty
 	// result, as in `helm template`.
 	rendered, err := engine.Render(chrt, vals)
 	if err != nil {
-		return unknown(version, "the chart does not render at its default values: %v", err)
+		return unknown(version, "the chart does not render at its default values%s: %v", with, err)
 	}
 	for name := range rendered {
 		if strings.HasSuffix(name, "NOTES.txt") {
@@ -183,7 +212,49 @@ func renderChart(files []*loader.BufferedFile) Rendered {
 	for _, h := range hooks {
 		docs = append(docs, h.Manifest)
 	}
-	return Rendered{Contents: summarise(version, counts), Images: ExtractImages(docs)}
+	c := summarise(version, counts)
+	c.Values = valuesLabel
+	imgs := ExtractImages(docs)
+	imgs.RenderedWith = imagesLabel
+	return Rendered{Contents: c, Images: imgs}
+}
+
+// shownPath is the annotation's path as the messages show it, bounded.
+func shownPath(p string) string {
+	if len(p) > 128 {
+		return p[:128] + "..."
+	}
+	return p
+}
+
+// readRenderValues reads the render values file the annotation names. The path must be relative and,
+// once cleaned, must not climb out of the chart (no ".." segment); the file must exist in the chart
+// package and be a YAML map.
+func readRenderValues(files []*loader.BufferedFile, p string) (map[string]interface{}, error) {
+	shown := shownPath(p)
+	if p == "" || strings.HasPrefix(p, "/") {
+		return nil, fmt.Errorf("the path %q must be a relative path inside the chart", shown)
+	}
+	clean := path.Clean(p)
+	for _, seg := range strings.Split(clean, "/") {
+		if seg == ".." {
+			return nil, fmt.Errorf("the path %q must not contain \"..\"", shown)
+		}
+	}
+	for _, f := range files {
+		if f.Name != clean {
+			continue
+		}
+		var m map[string]interface{}
+		if err := yaml.Unmarshal(f.Data, &m); err != nil {
+			return nil, fmt.Errorf("the file %q is not a YAML map of values: %v", shown, err)
+		}
+		if m == nil {
+			m = map[string]interface{}{}
+		}
+		return m, nil
+	}
+	return nil, fmt.Errorf("the file %q does not exist in the chart", shown)
 }
 
 // countManifest counts one rendered document: its own kind, or each item of a List.
