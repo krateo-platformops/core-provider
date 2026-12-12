@@ -33,6 +33,7 @@ const CRDsChart = "core-provider-crds"
 var Required = []schema.GroupVersionKind{
 	v1alpha1.CompositionDefinitionGroupVersionKind,
 	v1alpha1.SchemeGroupVersion.WithKind("KubernetesTarget"),
+	v1alpha1.SchemeGroupVersion.WithKind("ControllerProfile"),
 }
 
 // NotServedError says which Required Kinds the API server does not serve, and what to install.

@@ -20,6 +20,15 @@ rules:
   - remoteinstalls/status
   verbs:
   - '*'
+# #901: ControllerProfiles are only read (cluster-scoped; a Get through the cache lists and watches them).
+- apiGroups:
+  - core.krateo.io
+  resources:
+  - controllerprofiles
+  verbs:
+  - get
+  - list
+  - watch
 - apiGroups:
   - apiextensions.k8s.io
   resources:

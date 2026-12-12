@@ -216,6 +216,10 @@ type DeployOptions struct {
 	// nil fields within, are omitted from the Deployment template render so the template's
 	// chart-global defaults apply — existing definitions render byte-identically.
 	Controller *definitionsv1alpha1.ControllerConfig
+	// Profile is the ControllerProfile settings this controller is rendered with (#901), nil for a
+	// definition that references none. A field of Controller beats it; a pool member is rendered only
+	// its per-member fields (controllerprofile.go).
+	Profile *definitionsv1alpha1.ControllerProfileApplied
 
 	// Pool is the controller pool this Kind x version's controller is a member of
 	// (spec.controller.pool, docs/design/cdc-pooling.md §5c), or "" for a dedicated controller. A

@@ -42,14 +42,13 @@ func schemaConfigMapValues(schema string) []any {
 // those as arguments, and its ConfigMap, and the checksum its pod carries, do not move with them
 // (TestPoolMemberConfigMapKeys).
 func envConfigMapValues(saName, saNamespace string, o DeployOptions) []any {
-	var workers, resyncInterval any = unset, unset
-	if c := o.Controller; c != nil {
-		if c.Workers != nil {
-			workers = *c.Workers
-		}
-		if c.ResyncInterval != nil {
-			resyncInterval = *c.ResyncInterval
-		}
+	var workers any = unset
+	if c := o.Controller; c != nil && c.Workers != nil {
+		workers = *c.Workers
+	}
+	var resyncInterval any = unset
+	if r := profileResync(o); r != "" {
+		resyncInterval = r
 	}
 	return []any{
 		"composition_controller_sa_name", saName,
@@ -62,6 +61,8 @@ func envConfigMapValues(saName, saNamespace string, o DeployOptions) []any {
 		"pool", o.Pool,
 		"workers", workers,
 		"resyncInterval", resyncInterval,
+		"helmTimeout", profileHelmTimeout(o),
+		"helmMaxHistory", profileHelmMaxHistory(o),
 	}
 }
 
@@ -75,6 +76,7 @@ func deploymentIdentityValues(saName, apiRefName string) []any {
 		"workers", unset,
 		"resyncInterval", unset,
 		"resources", unset,
+		"goMemLimit", unset,
 	}
 }
 
@@ -111,6 +113,10 @@ func poolConfigMapValues(o PoolOptions, pool string, sizing PoolSizing) []any {
 		"composition_controller_sa_name", sa.Name,
 		"composition_controller_sa_namespace", sa.Namespace,
 		"authn_url", o.Assets.AuthnURL,
+		// A pool's process takes the chart's values (a ControllerProfile is refused for a member's
+		// process-wide fields, #901).
+		"helmTimeout", unset,
+		"helmMaxHistory", unset,
 	}
 }
 
