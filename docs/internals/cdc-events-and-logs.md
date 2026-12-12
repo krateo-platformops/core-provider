@@ -280,6 +280,11 @@ go func() {
 }()
 ```
 
+**Heap-profile sampling is off by default** (core-provider #900): CPU, goroutine and block profiles
+work as before, but `/debug/pprof/heap` has no sampled stacks, because the heap-profile buckets
+grew with process age and made every GC costly. To re-enable it, set `GODEBUG=memprofilerate=524288`
+on the controller container; the same applies to chart-inspector and core-provider.
+
 **Bound to `localhost`.** Reachable only from inside the pod's network namespace.
 
 That is the right security posture for an endpoint that dumps heap contents, and it is why nothing

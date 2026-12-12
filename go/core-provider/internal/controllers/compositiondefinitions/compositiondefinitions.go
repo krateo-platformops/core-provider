@@ -235,6 +235,9 @@ func Setup(mgr ctrl.Manager, o Options) error {
 		reconciler.WithThrottledRecorder(event.NewAPIRecorder(throttledRecorder)),
 	)
 
+	if err := IndexControllerProfiles(context.Background(), mgr); err != nil {
+		return err
+	}
 	return definitionControllerBuilder(mgr, name, o, cli, leases).
 		Complete(ratelimiter.New(name, r, o.ControllerOptions.GlobalRateLimiter))
 }
@@ -273,7 +276,19 @@ func definitionControllerBuilder(mgr ctrl.Manager, name string, o Options, cli c
 		// Roles instead of waiting for the next poll (apirefrolescheck.go). The manager's cache holds only
 		// the apiRef-labelled ones (main.go).
 		Watches(&rbacv1.Role{}, handler.EnqueueRequestsFromMapFunc(enqueueForApiRefRole), builder.WithPredicates(apiRefRolePredicate())).
-		Watches(&rbacv1.RoleBinding{}, handler.EnqueueRequestsFromMapFunc(enqueueForApiRefRole), builder.WithPredicates(apiRefRolePredicate()))
+		Watches(&rbacv1.RoleBinding{}, handler.EnqueueRequestsFromMapFunc(enqueueForApiRefRole), builder.WithPredicates(apiRefRolePredicate())).
+		// #901: a ControllerProfile created, changed or deleted wakes every definition that references it
+		// (the index IndexControllerProfiles registers, which the manager needs before this runs): a change
+		// rolls their controllers, a deletion reports NotFound, and a profile created AFTER its definition
+		// clears NotFound and renders, with no edit of the definition.
+		Watches(&compositiondefinitionsv1alpha1.ControllerProfile{}, handler.EnqueueRequestsFromMapFunc(enqueueForControllerProfile(cli)))
+}
+
+// IndexControllerProfiles registers the cache index on spec.controller.profile that
+// enqueueForControllerProfile lists definitions by. Setup calls it; a test that builds the controller's
+// sources with definitionControllerBuilder must too.
+func IndexControllerProfiles(ctx context.Context, mgr ctrl.Manager) error {
+	return mgr.GetFieldIndexer().IndexField(ctx, &compositiondefinitionsv1alpha1.CompositionDefinition{}, ControllerProfileIndex, controllerProfileIndexFunc)
 }
 
 // enqueueForReferencedSecret maps a Secret event to reconcile requests for every
@@ -1184,6 +1199,18 @@ func (e *external) Observe(ctx context.Context, mg resource.Managed) (obs reconc
 	// Record where the controller is deployed and whether that cluster is reachable.
 	e.setTargetStatus(cr)
 
+	// #901: the definition's ControllerProfile, on EVERY pass (the condition follows the profile and the
+	// definition, not only their changes). A definition being deleted renders nothing, so it neither
+	// reads nor reports one. It does not feed Ready.
+	var profile profileResolution
+	if !deleted {
+		var perr error
+		if profile, perr = resolveControllerProfile(ctx, e.kube, cr); perr != nil {
+			return reconciler.ExternalObservation{}, perr
+		}
+		recordControllerProfile(cr, profile)
+	}
+
 	// Seed Ready=False before any of the work that can fail. Every error path below returns bare,
 	// so a definition that fails before anything sets Ready ends up carrying Synced=False and NO
 	// Ready condition at all. That is a far worse state than Ready=False: a sweep filtering
@@ -1608,6 +1635,7 @@ func (e *external) Observe(ctx context.Context, mg resource.Managed) (obs reconc
 		GVR:                            gvr,
 		Spec:                           cr.Spec.Chart.DeepCopy(),
 		Controller:                     cr.Spec.Controller.DeepCopy(),
+		Profile:                        profile.settings,
 		Pool:                           poolOf(cr),
 		Pools:                          e.poolOptions(cr),
 		DeploymentTemplatePath:         CDCtemplateDeploymentPath,
@@ -1819,6 +1847,9 @@ func (e *external) Observe(ctx context.Context, mg resource.Managed) (obs reconc
 	// controller is Available only once its rollout is complete (controllerReadiness). An unreadable
 	// Deployment is returned as an error, so the runtime reports NotObserved rather than a Ready this
 	// pass could not establish. A remote definition keeps plain Available.
+	// The digests above agree, so the controller runs what was rendered with these settings: they are what
+	// a missing or invalid profile holds (#901).
+	recordAppliedControllerProfile(cr, profile)
 	placement := controllerPlacement(cr, gvr)
 	cr.Status.Controller = &placement // #580: recorded where the deployment is observed up to date
 	return e.observeController(ctx, cr, gvr, placement)
@@ -2106,6 +2137,10 @@ func (e *external) Create(ctx context.Context, mg resource.Managed) error {
 	if aerr != nil {
 		return aerr
 	}
+	profile, perr := e.controllerProfileFor(ctx, cr)
+	if perr != nil {
+		return perr
+	}
 	opts := deploy.DeployOptions{
 		RBACFolderPath:                 CDCrbacConfigFolder,
 		DiscoveryClient:                memory.NewMemCacheClient(e.client.Discovery()),
@@ -2115,6 +2150,7 @@ func (e *external) Create(ctx context.Context, mg resource.Managed) error {
 		GVR:                            gvr,
 		Spec:                           cr.Spec.Chart.DeepCopy(),
 		Controller:                     cr.Spec.Controller.DeepCopy(),
+		Profile:                        profile.settings,
 		Pool:                           poolOf(cr),
 		Pools:                          e.poolOptions(cr),
 		DeploymentTemplatePath:         CDCtemplateDeploymentPath,
@@ -2162,6 +2198,7 @@ func (e *external) Create(ctx context.Context, mg resource.Managed) error {
 	)
 
 	cr.Status.Digest = dig
+	recordAppliedControllerProfile(cr, profile) // #901: with the digest, what a missing profile holds
 
 	return nil
 }
@@ -2736,6 +2773,10 @@ func (e *external) deployController(ctx context.Context, cr *compositiondefiniti
 	if aerr != nil {
 		return gvr, aerr
 	}
+	profile, perr := e.controllerProfileFor(ctx, cr)
+	if perr != nil {
+		return gvr, perr
+	}
 	opts := deploy.DeployOptions{
 		RBACFolderPath:                 CDCrbacConfigFolder,
 		DiscoveryClient:                memory.NewMemCacheClient(e.client.Discovery()),
@@ -2745,6 +2786,7 @@ func (e *external) deployController(ctx context.Context, cr *compositiondefiniti
 		GVR:                            gvr,
 		Spec:                           cr.Spec.Chart.DeepCopy(),
 		Controller:                     cr.Spec.Controller.DeepCopy(),
+		Profile:                        profile.settings,
 		Pool:                           poolOf(cr),
 		Pools:                          e.poolOptions(cr),
 		DeploymentTemplatePath:         CDCtemplateDeploymentPath,
@@ -2782,6 +2824,7 @@ func (e *external) deployController(ctx context.Context, cr *compositiondefiniti
 		return gvr, fmt.Errorf("error deploying dynamic controller: %w", err)
 	}
 	cr.Status.Digest = dig
+	recordAppliedControllerProfile(cr, profile) // #901: with the digest, what a missing profile holds
 
 	log.Debug("Dynamic Controller successfully updated",
 		"gvr", gvr.String(),

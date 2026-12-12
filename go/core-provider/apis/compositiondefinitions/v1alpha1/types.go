@@ -328,6 +328,18 @@ type ControllerConfig struct {
 	// (cdc.resources) applies, so existing definitions render byte-identically.
 	// +optional
 	Resources *corev1.ResourceRequirements `json:"resources,omitempty"`
+
+	// Profile names a cluster-scoped ControllerProfile (#901) whose settings this Kind's controller
+	// takes: the helm timeout and max history, GOMEMLIMIT and the resync interval. A field set on this
+	// object (resyncInterval) beats the profile, which beats the chart's value. Absent, nothing changes. A
+	// profile that does not exist or is invalid does not roll the controller: it keeps its last settings
+	// and the ControllerProfileResolved condition says why. For a pool member, only the resync interval
+	// applies; the process-wide fields are refused (ControllerProfileResolved=False/NotApplicableInPool).
+	// +optional
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=253
+	// +kubebuilder:validation:Pattern=`^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$`
+	Profile *string `json:"profile,omitempty"`
 }
 
 // UpgradePolicy selects the composition-instance migration strategy on a chart-version bump.
@@ -836,6 +848,12 @@ type CompositionDefinitionStatus struct {
 	// Digest: the digest of the managed resources
 	// +optional
 	Digest string `json:"digest,omitempty"`
+
+	// AppliedControllerProfile is the profile settings the controller was last rendered with (#901),
+	// recorded with Digest. A profile that is missing or invalid holds these: the controller is not
+	// re-rendered with the chart's values. Absent: no profile was applied.
+	// +optional
+	AppliedControllerProfile *ControllerProfileApplied `json:"appliedControllerProfile,omitempty"`
 
 	// Contents is what the chart renders at its DEFAULT values: the kinds, and how many objects of
 	// each, of the release manifest helm would install (core-provider#599). It is for display (the

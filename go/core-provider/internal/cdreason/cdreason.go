@@ -571,6 +571,12 @@ const (
 	// Diego 2026-12-05), is recorded. Present once the chart has been rendered. Ready is unaffected: an
 	// unrecorded image list never stops a definition from serving.
 	TypeChartImagesRecorded rtv1.ConditionType = "ChartImagesRecorded"
+	// TypeControllerProfileResolved: whether the ControllerProfile that spec.controller.profile names
+	// was read, valid and applied to this definition's controller (#901). Absent ONLY while the
+	// definition references no profile: a reference to one that does not exist is False/NotFound, never
+	// absent. Recomputed on every pass. Ready is unaffected: the running controller keeps working, with
+	// the settings it was last rendered with.
+	TypeControllerProfileResolved rtv1.ConditionType = "ControllerProfileResolved"
 )
 
 // The reasons of those types, each with the one status it is written with.
@@ -732,6 +738,23 @@ var (
 		Clearance{Indefinite, "until the chart renders at its default values, or at them with the render values it names"},
 		Doc{Since: "2.13.161", Action: "Make the chart render at its default values, or, for an input with no sensible default, name render values in the chart's Chart.yaml (the chart author ships them with the chart, core-provider#906); until then its images are not recorded.", Actors: []Actor{ActorMaintainers}})
 
+	ControllerProfileResolved = on(TypeControllerProfileResolved, "Resolved", metav1.ConditionTrue, WriterCoreProvider,
+		"the ControllerProfile spec.controller.profile names exists and is valid, and its settings are rendered into this definition's controller (a field set on the definition itself beats the profile's); the message names the profile",
+		Clearance{Steady, "until the profile or the definition changes"},
+		Doc{Since: "2.13.171"})
+	ControllerProfileNotFound = on(TypeControllerProfileResolved, "NotFound", metav1.ConditionFalse, WriterCoreProvider,
+		"no ControllerProfile has the name spec.controller.profile gives (never created, or deleted): the controller is NOT re-rendered, it keeps the settings it was last rendered with, or the chart's values when none were applied yet. Never absent: the condition is absent only when no profile is referenced",
+		Clearance{Indefinite, "until the profile or the definition changes: creating the profile clears it with no edit of the definition"},
+		Doc{Since: "2.13.171", Action: "An admin creates the controller profile the blueprint names, or corrects the name; the controller keeps its last settings meanwhile.", Actors: []Actor{ActorAdmin}})
+	ControllerProfileInvalid = on(TypeControllerProfileResolved, "Invalid", metav1.ConditionFalse, WriterCoreProvider,
+		"the ControllerProfile exists but fails core-provider's render-time validation (a duration that is not a positive Go duration, a maxHistory below 2, a goMemLimit that sets both or neither of from and size or a size that is not Go syntax such as a Kubernetes quantity); the message names the field. The controller is NOT re-rendered: it keeps its last settings",
+		Clearance{Indefinite, "until the profile or the definition changes"},
+		Doc{Since: "2.13.171", Action: "An admin fixes the controller profile as the message says; the controller keeps its last settings meanwhile.", Actors: []Actor{ActorAdmin}})
+	ControllerProfileNotApplicableInPool = on(TypeControllerProfileResolved, "NotApplicableInPool", metav1.ConditionFalse, WriterCoreProvider,
+		"the definition's controller runs in a pool (spec.controller.pool) and the profile sets fields that are process-wide there (helm.timeout, helm.maxHistory, runtime.goMemLimit): they are NOT applied, and the message names them. reconcile.resyncInterval, a per-member field, is applied",
+		Clearance{Indefinite, "until the profile or the definition changes"},
+		Doc{Since: "2.13.171", Action: "An admin removes the fields the message names from the profile, or takes the blueprint out of its pool; a pool is sized in the chart, not by a profile.", Actors: []Actor{ActorAdmin}})
+
 	MigratedValuesAllValid = on(TypeMigratedValuesValid, "AllValid", metav1.ConditionTrue, WriterCoreProvider,
 		"every instance on the served version satisfies its schema and CEL rules, judged as an update that keeps its values without ratcheting, after the last migration; nothing reopens this until the next migration",
 		Clearance{Steady, "until the next migration"},
@@ -814,7 +837,8 @@ func nonReady() []Reason {
 		SchemaDefaultsAligned, SchemaDefaultsDiffer, SchemaDefaultsOwnedElsewhere,
 		MigratedValuesAllValid, MigratedValuesRefused, MigratedValuesUnchecked,
 		NumberOrStringPolicyChecked, NumberOrStringPolicyTypeCheckFailed, NumberOrStringPolicyNotChecked,
-		ChartImagesRecordedOK, ChartImagesTooMany, ChartImagesNotRendered)
+		ChartImagesRecordedOK, ChartImagesTooMany, ChartImagesNotRendered,
+		ControllerProfileResolved, ControllerProfileNotFound, ControllerProfileInvalid, ControllerProfileNotApplicableInPool)
 }
 
 // The reasons provider-runtime's managed reconciler writes on the same objects. Unexported: core-provider

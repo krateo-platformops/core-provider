@@ -119,7 +119,7 @@ func TestPoolProcessConfigMap(t *testing.T) {
 		"poolConfigMap": "cdc-pool-small-configmap", "namespace": "krateo-system", "pool": "small",
 		"poolDeployment": "cdc-pool-small", "poolIndex": "cdc-pool-small-members", "poolWorkers": 10,
 		"composition_controller_sa_name": "cdc-pool-small", "composition_controller_sa_namespace": "krateo-system",
-		"authn_url": "http://authn.krateo-system.svc:8082",
+		"authn_url": "http://authn.krateo-system.svc:8082", "helmTimeout": "", "helmMaxHistory": "",
 	})
 	for k, want := range map[string]string{
 		"COMPOSITION_CONTROLLER_POOL_INDEX": "cdc-pool-small-members", "COMPOSITION_CONTROLLER_POOL_WORKERS": "10",

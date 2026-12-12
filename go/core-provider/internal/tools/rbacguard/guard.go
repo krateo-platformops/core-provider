@@ -72,6 +72,8 @@ var TypeGrant = map[string]struct{ Group, Resource string }{
 	"compositiondefinitionsv1alpha1.CompositionDefinitionList": {"core.krateo.io", "compositiondefinitions"},
 	"compositiondefinitionsv1alpha1.KubernetesTarget":          {"core.krateo.io", "kubernetestargets"},
 	"compositiondefinitionsv1alpha1.KubernetesTargetList":      {"core.krateo.io", "kubernetestargets"},
+	"compositiondefinitionsv1alpha1.ControllerProfile":         {"core.krateo.io", "controllerprofiles"},
+	"compositiondefinitionsv1alpha1.ControllerProfileList":     {"core.krateo.io", "controllerprofiles"},
 	"compositiondefinitionsv1alpha1.SchemaDefinition":          {"core.krateo.io", "schemadefinitions"},
 	"compositiondefinitionsv1alpha1.SchemaDefinitionList":      {"core.krateo.io", "schemadefinitions"},
 	"compositiondefinitionsv1alpha1.RemoteInstall":             {"core.krateo.io", "remoteinstalls"},

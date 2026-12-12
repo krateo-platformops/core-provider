@@ -305,6 +305,18 @@ spec:
                     minLength: 1
                     pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
                     type: string
+                  profile:
+                    description: |-
+                      Profile names a cluster-scoped ControllerProfile (#901) whose settings this Kind's controller
+                      takes: the helm timeout and max history, GOMEMLIMIT and the resync interval. A field set on this
+                      object (resyncInterval) beats the profile, which beats the chart's value. Absent, nothing changes. A
+                      profile that does not exist or is invalid does not roll the controller: it keeps its last settings
+                      and the ControllerProfileResolved condition says why. For a pool member, only the resync interval
+                      applies; the process-wide fields are refused (ControllerProfileResolved=False/NotApplicableInPool).
+                    maxLength: 253
+                    minLength: 1
+                    pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
+                    type: string
                   resources:
                     description: |-
                       Resources sets the CDC container's compute resource requests/limits for this Kind. The shared
@@ -629,6 +641,39 @@ spec:
                 description: 'ApiVersion: the api version of the custom resource -
                   Last applied apiVersion'
                 type: string
+              appliedControllerProfile:
+                description: |-
+                  AppliedControllerProfile is the profile settings the controller was last rendered with (#901),
+                  recorded with Digest. A profile that is missing or invalid holds these: the controller is not
+                  re-rendered with the chart's values. Absent: no profile was applied.
+                properties:
+                  goMemLimitFrom:
+                    description: GoMemLimitFrom is the profile's runtime.goMemLimit.from,
+                      when it set one.
+                    type: string
+                  goMemLimitSize:
+                    description: GoMemLimitSize is the profile's runtime.goMemLimit.size,
+                      when it set one.
+                    type: string
+                  helmMaxHistory:
+                    description: HelmMaxHistory is the profile's helm.maxHistory,
+                      when it set one.
+                    format: int32
+                    type: integer
+                  helmTimeout:
+                    description: HelmTimeout is the profile's helm.timeout, when it
+                      set one.
+                    type: string
+                  name:
+                    description: Name of the profile the settings came from.
+                    type: string
+                  resyncInterval:
+                    description: ResyncInterval is the profile's reconcile.resyncInterval,
+                      when it set one.
+                    type: string
+                required:
+                - name
+                type: object
               chart:
                 description: |-
                   Chart is what core-provider read from the chart's own Chart.yaml when it read the chart for

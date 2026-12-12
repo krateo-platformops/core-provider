@@ -83,3 +83,7 @@ Ready/False/DeletionPolicyInvalid/provider-runtime	failed
 Ready/False/ManagementPolicyInvalid/provider-runtime	failed
 Ready/Unknown/ReconcilePaused/provider-runtime	healthy
 ApiRefRBACComplete/Unknown/RolesPending/core-provider	—
+ControllerProfileResolved/False/Invalid/core-provider	—
+ControllerProfileResolved/False/NotApplicableInPool/core-provider	—
+ControllerProfileResolved/False/NotFound/core-provider	—
+ControllerProfileResolved/True/Resolved/core-provider	—

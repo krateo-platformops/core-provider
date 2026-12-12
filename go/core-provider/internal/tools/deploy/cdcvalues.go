@@ -20,13 +20,14 @@ import (
 // follow the apply, which was a second template write and rolled the cdc twice whenever the
 // deployment controller synced between the two.
 func cdcDeploymentValues(saName string, opts DeployOptions, envConfig map[string]string) ([]any, error) {
-	var workers, resyncInterval, resources any = unset, unset, unset
+	var workers, resources any = unset, unset
+	var resyncInterval any = unset
+	if r := profileResync(opts); r != "" {
+		resyncInterval = r
+	}
 	if c := opts.Controller; c != nil {
 		if c.Workers != nil {
 			workers = *c.Workers
-		}
-		if c.ResyncInterval != nil {
-			resyncInterval = *c.ResyncInterval
 		}
 		if c.Resources != nil {
 			// Marshal to JSON (valid YAML) and inline it into the template as `resources: {...}`.
@@ -44,6 +45,7 @@ func cdcDeploymentValues(saName string, opts DeployOptions, envConfig map[string
 		"workers", workers,
 		"resyncInterval", resyncInterval,
 		"resources", resources,
+		"goMemLimit", profileGoMemLimit(opts),
 	}, nil
 }
 
