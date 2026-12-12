@@ -247,7 +247,13 @@ COMPOSITION_CONTROLLER_OWNERSHIP_LEASE_RETRY_PERIOD: {{ $p | quote }}
 COMPOSITION_CONTROLLER_HEALTH_PROBE_PORT: "{{ .Values.cdc.healthProbe.port }}"
 {{ include "core-provider.ownershipLeaseEnv" . }}
 # #410: bound on every helm operation, hooks included (values.yaml cdc.helmTimeout).
-COMPOSITION_CONTROLLER_HELM_TIMEOUT: {{ .Values.cdc.helmTimeout | quote }}
+{{- /* #901: a ControllerProfile's helm.timeout (.helmTimeout, rendered per definition) beats the chart's value; so does helm.maxHistory over HELM_MAX_HISTORY, below (when cdc.env sets it) or here (when it does not). */}}
+COMPOSITION_CONTROLLER_HELM_TIMEOUT: {{ "{{" }} (.helmTimeout | default {{ .Values.cdc.helmTimeout | quote }}) | quote {{ "}}" }}
+{{- if not (hasKey (.Values.cdc.env | default dict) "HELM_MAX_HISTORY") }}
+{{ "{{" }}- if .helmMaxHistory }}
+HELM_MAX_HISTORY: {{ "{{" }} .helmMaxHistory | quote {{ "}}" }}
+{{ "{{" }}- end {{ "}}" }}
+{{- end }}
 {{- if .Values.cdc.metrics.enabled }}
 COMPOSITION_CONTROLLER_METRICS_SERVER_PORT: "{{ .Values.cdc.metrics.port | default 0 }}" # Set to 0 to disable metrics server
 {{- end }}
@@ -269,6 +275,11 @@ OTEL_EXPORTER_OTLP_PROTOCOL: {{ .Values.otel.protocol | default "http/protobuf" 
 SERVICE_VERSION: {{ .Values.cdc.image.tag | quote }}
 {{- end }}
 {{- range $key, $value := .Values.cdc.env }}
+{{- if eq $key "HELM_MAX_HISTORY" }}
+{{- /* #901: a ControllerProfile's helm.maxHistory (.helmMaxHistory, rendered per definition) beats the chart's value. */}}
+{{ $key }}: {{ "{{" }} (.helmMaxHistory | default {{ $value | quote }}) | quote {{ "}}" }}
+{{- else }}
 {{ $key }}: {{ $value | quote }}
+{{- end }}
 {{- end }}
 {{- end }}

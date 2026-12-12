@@ -31,10 +31,10 @@ func (e erroringMapper) RESTMapping(schema.GroupKind, ...string) (*meta.RESTMapp
 }
 
 func TestCheck(t *testing.T) {
-	cd, kt := Required[0], Required[1]
+	cd, kt, cp := Required[0], Required[1], Required[2]
 
 	t.Run("every Kind served: no error (the positive control)", func(t *testing.T) {
-		if err := Check(mapperServing(cd, kt), Required, "2.13.114"); err != nil {
+		if err := Check(mapperServing(cd, kt, cp), Required, "2.13.114"); err != nil {
 			t.Fatalf("Check = %v, want nil", err)
 		}
 	})
@@ -45,13 +45,14 @@ func TestCheck(t *testing.T) {
 		if !errors.As(err, &ns) {
 			t.Fatalf("Check = %v (%T), want *NotServedError", err, err)
 		}
-		if len(ns.Missing) != 2 {
-			t.Errorf("Missing = %v, want both Required Kinds", ns.Missing)
+		if len(ns.Missing) != len(Required) {
+			t.Errorf("Missing = %v, want every Required Kind", ns.Missing)
 		}
 		msg := err.Error()
 		for _, want := range []string{
 			"CompositionDefinition.core.krateo.io/v1alpha1",
 			"KubernetesTarget.core.krateo.io/v1alpha1",
+			"ControllerProfile.core.krateo.io/v1alpha1",
 			"install core-provider-crds at version 2.13.114",
 		} {
 			if !strings.Contains(msg, want) {
@@ -61,7 +62,7 @@ func TestCheck(t *testing.T) {
 	})
 
 	t.Run("one CRD missing: names only that one", func(t *testing.T) {
-		err := Check(mapperServing(cd), Required, "2.13.114")
+		err := Check(mapperServing(cd, cp), Required, "2.13.114")
 		var ns *NotServedError
 		if !errors.As(err, &ns) {
 			t.Fatalf("Check = %v, want *NotServedError", err)
@@ -76,7 +77,7 @@ func TestCheck(t *testing.T) {
 
 	t.Run("the Kind served at another version only: not served", func(t *testing.T) {
 		other := schema.GroupVersionKind{Group: cd.Group, Version: "v1alpha2", Kind: cd.Kind}
-		err := Check(mapperServing(other, kt), Required, "2.13.114")
+		err := Check(mapperServing(other, kt, cp), Required, "2.13.114")
 		if !IsNotServed(err) {
 			t.Fatalf("Check = %v, want not served: the binary reads %s", err, cd.Version)
 		}

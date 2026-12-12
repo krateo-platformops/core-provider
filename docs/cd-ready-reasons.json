@@ -2695,6 +2695,140 @@
           "detailFields": []
         }
       ]
+    },
+    {
+      "condition": "ControllerProfileResolved",
+      "reason": "Resolved",
+      "status": "True",
+      "verdict": null,
+      "writers": [
+        "core-provider"
+      ],
+      "clearance": {
+        "kind": "steady",
+        "detail": "until the profile or the definition changes"
+      },
+      "sinceVersion": "unreleased",
+      "action": "",
+      "detailFields": [],
+      "cases": [
+        {
+          "writer": "core-provider",
+          "meaning": "the ControllerProfile spec.controller.profile names exists and is valid, and its settings are rendered into this definition's controller (a field set on the definition itself beats the profile's); the message names the profile",
+          "clearance": {
+            "kind": "steady",
+            "detail": "until the profile or the definition changes"
+          },
+          "sinceVersion": "unreleased",
+          "action": "",
+          "detailFields": []
+        }
+      ]
+    },
+    {
+      "condition": "ControllerProfileResolved",
+      "reason": "NotFound",
+      "status": "False",
+      "verdict": null,
+      "writers": [
+        "core-provider"
+      ],
+      "clearance": {
+        "kind": "indefinite",
+        "detail": "until the profile or the definition changes: creating the profile clears it with no edit of the definition"
+      },
+      "sinceVersion": "unreleased",
+      "action": "An admin creates the controller profile the blueprint names, or corrects the name; the controller keeps its last settings meanwhile.",
+      "actors": [
+        "admin"
+      ],
+      "detailFields": [],
+      "cases": [
+        {
+          "writer": "core-provider",
+          "meaning": "no ControllerProfile has the name spec.controller.profile gives (never created, or deleted): the controller is NOT re-rendered, it keeps the settings it was last rendered with, or the chart's values when none were applied yet. Never absent: the condition is absent only when no profile is referenced",
+          "clearance": {
+            "kind": "indefinite",
+            "detail": "until the profile or the definition changes: creating the profile clears it with no edit of the definition"
+          },
+          "sinceVersion": "unreleased",
+          "action": "An admin creates the controller profile the blueprint names, or corrects the name; the controller keeps its last settings meanwhile.",
+          "actors": [
+            "admin"
+          ],
+          "detailFields": []
+        }
+      ]
+    },
+    {
+      "condition": "ControllerProfileResolved",
+      "reason": "Invalid",
+      "status": "False",
+      "verdict": null,
+      "writers": [
+        "core-provider"
+      ],
+      "clearance": {
+        "kind": "indefinite",
+        "detail": "until the profile or the definition changes"
+      },
+      "sinceVersion": "unreleased",
+      "action": "An admin fixes the controller profile as the message says; the controller keeps its last settings meanwhile.",
+      "actors": [
+        "admin"
+      ],
+      "detailFields": [],
+      "cases": [
+        {
+          "writer": "core-provider",
+          "meaning": "the ControllerProfile exists but fails core-provider's render-time validation (a duration that is not a positive Go duration, a maxHistory below 2, a goMemLimit that sets both or neither of from and size or a size that is not Go syntax such as a Kubernetes quantity); the message names the field. The controller is NOT re-rendered: it keeps its last settings",
+          "clearance": {
+            "kind": "indefinite",
+            "detail": "until the profile or the definition changes"
+          },
+          "sinceVersion": "unreleased",
+          "action": "An admin fixes the controller profile as the message says; the controller keeps its last settings meanwhile.",
+          "actors": [
+            "admin"
+          ],
+          "detailFields": []
+        }
+      ]
+    },
+    {
+      "condition": "ControllerProfileResolved",
+      "reason": "NotApplicableInPool",
+      "status": "False",
+      "verdict": null,
+      "writers": [
+        "core-provider"
+      ],
+      "clearance": {
+        "kind": "indefinite",
+        "detail": "until the profile or the definition changes"
+      },
+      "sinceVersion": "unreleased",
+      "action": "An admin removes the fields the message names from the profile, or takes the blueprint out of its pool; a pool is sized in the chart, not by a profile.",
+      "actors": [
+        "admin"
+      ],
+      "detailFields": [],
+      "cases": [
+        {
+          "writer": "core-provider",
+          "meaning": "the definition's controller runs in a pool (spec.controller.pool) and the profile sets fields that are process-wide there (helm.timeout, helm.maxHistory, runtime.goMemLimit): they are NOT applied, and the message names them. reconcile.resyncInterval, a per-member field, is applied",
+          "clearance": {
+            "kind": "indefinite",
+            "detail": "until the profile or the definition changes"
+          },
+          "sinceVersion": "unreleased",
+          "action": "An admin removes the fields the message names from the profile, or takes the blueprint out of its pool; a pool is sized in the chart, not by a profile.",
+          "actors": [
+            "admin"
+          ],
+          "detailFields": []
+        }
+      ]
     }
   ],
   "deprecated": []

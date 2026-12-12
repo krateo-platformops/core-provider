@@ -77,7 +77,7 @@ spec:
             - name: OTEL_EXPORTER_OTLP_ENDPOINT
               value: "http://$(HOST_IP):{{ include "core-provider.otlpPort" . }}"
             {{- end }}
-            {{- if .Values.cdc.goMemLimit }}
+            {{ "{{" }}- if (.goMemLimit | default {{ .Values.cdc.goMemLimit | quote }}) {{ "}}" }}
             # GOMEMLIMIT caps the Go runtime's total footprint. Without it a CDC's RSS tracks the
             # ARENA HIGH-WATER MARK rather than its live data: measured on krateo-057,
             # agentgatewaycontrollers held HeapSys 206.5 MiB against HeapAlloc of only 20.7 MiB —
@@ -95,16 +95,16 @@ spec:
             # during a render burst, which is the moment it binds. Set cdc.goMemLimit to "" to
             # restore the previous unbounded behaviour.
             - name: GOMEMLIMIT
-              {{- if or (eq .Values.cdc.goMemLimit "request") (eq .Values.cdc.goMemLimit "limit") }}
+              {{ "{{" }}- if or (eq (.goMemLimit | default {{ .Values.cdc.goMemLimit | quote }}) "request") (eq (.goMemLimit | default {{ .Values.cdc.goMemLimit | quote }}) "limit") {{ "}}" }}
               valueFrom:
                 resourceFieldRef:
                   containerName: {{ "{{" }} .resource {{ "}}" }}-{{ "{{" }} .apiVersion {{ "}}" }}-controller
-                  resource: {{ if eq .Values.cdc.goMemLimit "request" }}requests.memory{{ else }}limits.memory{{ end }}
+                  resource: {{ "{{" }} if eq (.goMemLimit | default {{ .Values.cdc.goMemLimit | quote }}) "request" {{ "}}" }}requests.memory{{ "{{" }} else {{ "}}" }}limits.memory{{ "{{" }} end {{ "}}" }}
                   divisor: "1"
-              {{- else }}
-              value: {{ .Values.cdc.goMemLimit | quote }}
-              {{- end }}
-            {{- end }}
+              {{ "{{" }}- else {{ "}}" }}
+              value: {{ "{{" }} (.goMemLimit | default {{ .Values.cdc.goMemLimit | quote }}) | quote {{ "}}" }}
+              {{ "{{" }}- end {{ "}}" }}
+            {{ "{{" }}- end {{ "}}" }}
           securityContext:
             {{- toYaml .Values.cdc.securityContext | nindent 12 }}
           args:

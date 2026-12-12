@@ -39,6 +39,7 @@ The input: "serve this chart as a Kubernetes API".
 | `controller.scaleToZero` | bool | Run this Kind's controller at 0 replicas while it has no instances, and wake it on the first one (#393). Off when unset. **Local definitions only:** set together with a remote `deploy.targetRef` it is rejected at admission (remote is #442). A controller **shared** by several definitions of the same Kind and version scales to zero only when every one of them opts in. Costs one metadata-only watch on the Kind's instances. |
 | `controller.scaleToZeroHoldDown` | duration (default `10m`) | How long the Kind must have no instances before its controller goes to 0, counted from the first time core-provider sees it empty, so a delete followed by a re-create doesn't bounce it. |
 | `controller.pool` | string (DNS-1123 label) | The shared controller pool this Kind's controller runs in (`cdc-pool-<pool>`), instead of a Deployment of its own. Local definitions only, and not with `scaleToZero`. Absent: a dedicated controller. Ignored while `chart.digest` is set: a pinned definition always runs a dedicated controller (a stopped pool Deployment would stop its other members), and returns to the pool when the pin is removed. See [the pool design](design/cdc-pooling.md). |
+| `controller.profile` | string (DNS-1123 name) | A cluster-scoped [`ControllerProfile`](#controllerprofile) whose helm timeout and max history, `GOMEMLIMIT` and resync interval this Kind's controller takes (#901). Optional and additive. A field set on the definition (`controller.resyncInterval`) beats the profile, which beats the chart's value. A profile that does not exist or is invalid does not roll the controller: it keeps its last settings, and `ControllerProfileResolved` says why. |
 
 ### `status`
 
@@ -496,6 +497,34 @@ given `http://authn.<authn namespace>.svc.cluster.local:8082`, the namespace
 core-provider writes the controller's authn mapping into (#251).
 Referenced by name from `CompositionDefinition.spec.deploy.targetRef` and resolved
 in the referencing object's own namespace (no cross-namespace targeting).
+
+## `ControllerProfile`
+
+Cluster-scoped, `core.krateo.io/v1alpha1` (#901). A named set of composition-controller settings that a
+`CompositionDefinition` references by `spec.controller.profile`. Every field is optional and there are no
+defaults: an unset field inherits (definition, then profile, then chart). The shape is closed, so a
+misspelt key is refused by `kubectl` (strict field validation) and pruned by any other client. core-provider
+reads profiles in the management cluster, also for a remote target.
+
+| Field | Type | Meaning |
+|---|---|---|
+| `helm.timeout` | positive Go duration | The helm timeout of every install, upgrade, rollback and uninstall (chart: `cdc.helmTimeout`). |
+| `helm.maxHistory` | int, at least 2 | Helm release revisions kept (`HELM_MAX_HISTORY`; a retry of a failed install needs room for the revision it replaces). |
+| `runtime.goMemLimit` | `{from: request\|limit}` or `{size: 384MiB}` | `GOMEMLIMIT`. Exactly one member. `size` is Go syntax (`B`, `KiB`, `MiB`, `GiB`, `TiB`); a Kubernetes quantity such as `128Mi` is refused. |
+| `reconcile.resyncInterval` | positive Go duration | How often the controller re-observes every instance. |
+
+A profile change rolls every controller that references it. A profile created after its definition clears
+`NotFound` and renders the controller with no edit of the definition. Deleting a profile, or an invalid one,
+holds: the running controller keeps the settings it was last rendered with (`status.appliedControllerProfile`);
+a controller that was never rendered with a profile is deployed with the chart's values.
+
+A **pool member** shares its process with the pool, so `helm.timeout`, `helm.maxHistory` and
+`runtime.goMemLimit` are not applied to it and the definition reports `ControllerProfileResolved=False/NotApplicableInPool`,
+naming the fields. `reconcile.resyncInterval` is per member and applies. Pools are sized in `cdc.pool.overrides`.
+
+The condition `ControllerProfileResolved` is absent only while no profile is referenced: `True/Resolved`,
+`False/NotFound`, `False/Invalid`, `False/NotApplicableInPool`. It does not feed Ready, and it is recomputed
+on every pass.
 
 ## The generated CRDs (per chart)
 
