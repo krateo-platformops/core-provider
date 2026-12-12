@@ -720,17 +720,17 @@ var (
 		Doc{Since: "2.13.157", Action: "Wait: it clears on the next pass. If it lasts, the sync error says why."})
 
 	ChartImagesRecordedOK = on(TypeChartImagesRecorded, "Recorded", metav1.ConditionTrue, WriterCoreProvider,
-		"status.chartImages lists every distinct image the chart renders at its default values, and the digest of the chart manifest it was read from when the chart comes from an OCI registry; recorded when the chart (url, version or digest) changes, not on every pass",
+		"status.chartImages lists every distinct image the chart renders at its default values (plus the render values its Chart.yaml names in krateo.io/render-values, when it names one), and the digest of the chart manifest it was read from when the chart comes from an OCI registry; recorded when the chart (url, version or digest) changes, not on every pass",
 		Clearance{Steady, "the healthy end state, until the chart changes"},
 		Doc{Since: "2.13.161", DetailFields: []string{"status.chartImages"}})
 	ChartImagesTooMany = on(TypeChartImagesRecorded, "TooManyImages", metav1.ConditionFalse, WriterCoreProvider,
-		"the chart renders more distinct images at its default values than the fixed cap (256, a constant) allows; NOTHING is recorded: status.chartImages is absent (a list from an earlier chart version is cleared), never a truncated list, and the message names the count and the cap",
+		"the chart renders more distinct images at its default values (plus the render values its Chart.yaml names in krateo.io/render-values, when it names one) than the fixed cap (256, a constant) allows; NOTHING is recorded: status.chartImages is absent (a list from an earlier chart version is cleared), never a truncated list, and the message names the count and the cap",
 		Clearance{Indefinite, "until the chart renders no more than 256 distinct images"},
 		Doc{Since: "2.13.161", Action: "The chart renders more distinct images than core-provider records, so none are recorded. Reduce the chart's images, or split the chart.", Actors: []Actor{ActorMaintainers}})
 	ChartImagesNotRendered = on(TypeChartImagesRecorded, "NotRendered", metav1.ConditionUnknown, WriterCoreProvider,
-		"the chart does not render at its default values (a value it requires, a values.schema.json the defaults violate, a missing dependency) or an image reference in it cannot be recorded; NOTHING is recorded: status.chartImages is absent (a list from an earlier chart version is cleared), and the message says why",
-		Clearance{Indefinite, "until the chart renders at its default values"},
-		Doc{Since: "2.13.161", Action: "Make the chart render at its default values, as the message says; until then its images are not recorded.", Actors: []Actor{ActorMaintainers}})
+		"the chart does not render at its default values, nor with the render values its Chart.yaml names in krateo.io/render-values when it names one (a value it requires, a values.schema.json the values violate, a missing dependency, a render values file that is missing or not a YAML map) or an image reference in it cannot be recorded; NOTHING is recorded: status.chartImages is absent (a list from an earlier chart version is cleared), and the message says why",
+		Clearance{Indefinite, "until the chart renders at its default values, or at them with the render values it names"},
+		Doc{Since: "2.13.161", Action: "Make the chart render at its default values, or, for an input with no sensible default, name render values in the chart's Chart.yaml (the chart author ships them with the chart, core-provider#906); until then its images are not recorded.", Actors: []Actor{ActorMaintainers}})
 
 	MigratedValuesAllValid = on(TypeMigratedValuesValid, "AllValid", metav1.ConditionTrue, WriterCoreProvider,
 		"every instance on the served version satisfies its schema and CEL rules, judged as an update that keeps its values without ratcheting, after the last migration; nothing reopens this until the next migration",
