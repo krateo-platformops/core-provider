@@ -2708,7 +2708,7 @@
         "kind": "steady",
         "detail": "until the profile or the definition changes"
       },
-      "sinceVersion": "unreleased",
+      "sinceVersion": "2.13.171",
       "action": "",
       "detailFields": [],
       "cases": [
@@ -2719,7 +2719,7 @@
             "kind": "steady",
             "detail": "until the profile or the definition changes"
           },
-          "sinceVersion": "unreleased",
+          "sinceVersion": "2.13.171",
           "action": "",
           "detailFields": []
         }
@@ -2737,7 +2737,7 @@
         "kind": "indefinite",
         "detail": "until the profile or the definition changes: creating the profile clears it with no edit of the definition"
       },
-      "sinceVersion": "unreleased",
+      "sinceVersion": "2.13.171",
       "action": "An admin creates the controller profile the blueprint names, or corrects the name; the controller keeps its last settings meanwhile.",
       "actors": [
         "admin"
@@ -2751,7 +2751,7 @@
             "kind": "indefinite",
             "detail": "until the profile or the definition changes: creating the profile clears it with no edit of the definition"
           },
-          "sinceVersion": "unreleased",
+          "sinceVersion": "2.13.171",
           "action": "An admin creates the controller profile the blueprint names, or corrects the name; the controller keeps its last settings meanwhile.",
           "actors": [
             "admin"
@@ -2772,7 +2772,7 @@
         "kind": "indefinite",
         "detail": "until the profile or the definition changes"
       },
-      "sinceVersion": "unreleased",
+      "sinceVersion": "2.13.171",
       "action": "An admin fixes the controller profile as the message says; the controller keeps its last settings meanwhile.",
       "actors": [
         "admin"
@@ -2786,7 +2786,7 @@
             "kind": "indefinite",
             "detail": "until the profile or the definition changes"
           },
-          "sinceVersion": "unreleased",
+          "sinceVersion": "2.13.171",
           "action": "An admin fixes the controller profile as the message says; the controller keeps its last settings meanwhile.",
           "actors": [
             "admin"
@@ -2807,7 +2807,7 @@
         "kind": "indefinite",
         "detail": "until the profile or the definition changes"
       },
-      "sinceVersion": "unreleased",
+      "sinceVersion": "2.13.171",
       "action": "An admin removes the fields the message names from the profile, or takes the blueprint out of its pool; a pool is sized in the chart, not by a profile.",
       "actors": [
         "admin"
@@ -2821,7 +2821,7 @@
             "kind": "indefinite",
             "detail": "until the profile or the definition changes"
           },
-          "sinceVersion": "unreleased",
+          "sinceVersion": "2.13.171",
           "action": "An admin removes the fields the message names from the profile, or takes the blueprint out of its pool; a pool is sized in the chart, not by a profile.",
           "actors": [
             "admin"
