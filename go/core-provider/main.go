@@ -8,6 +8,7 @@ import (
 	"log"
 	"log/slog"
 	"os"
+	"runtime"
 	"strings"
 	"time"
 
@@ -70,6 +71,41 @@ func writtenBy() compositiondefinitionsv1alpha1.WrittenBy {
 // main exits with run's code. run returns rather than calling os.Exit, so its deferred telemetry
 // and log shutdowns always run and flush buffered spans, metrics and log records; os.Exit inside it
 // skipped every defer (provider-runtime's review of #434, L3).
+// Heap-profile sampling is OFF by default (core-provider #900).
+//
+// Go samples allocations for /debug/pprof/heap (runtime.MemProfileRate, 512 KiB by default).
+// Every distinct allocation stack becomes a profile bucket that is never freed, and every GC
+// walks all buckets in runtime.mProf_FlushLocked. Measured on the demo cluster's kyverno
+// composition controller (90 s CPU profile, 2026-12-12): 150 CPU-s in 90 s, of which
+// handler.Observe was 12.5 s; gcBgMarkWorker 59% cumulative, mProf_Flush 25% (33.6 s flat in
+// (*bucket).mp), unlock2 10%; 103,667 heap-profile buckets (short-lived kind pods: 11-13k);
+// NumGC 1,230,861 in about 17 h with GOMEMLIMIT 128Mi. The cost grows with process age and
+// with the variety of allocation stacks (deeply recursive YAML/JSON parsing of a 3 MiB manifest).
+//
+// Only heap allocation sampling is switched off. pprof CPU, goroutine, block and mutex profiles
+// are unaffected. To re-enable it, set GODEBUG=memprofilerate=524288 (any value the runtime
+// accepts) on the container; the standard Go knob is honoured and no new flag exists.
+func init() {
+	if rate, ok := memProfileRateFor(os.Getenv("GODEBUG")); ok {
+		runtime.MemProfileRate = rate
+	}
+}
+
+// memProfileRateFor decides the heap-profile sampling rate to install. It returns ok=false when
+// godebug (the GODEBUG value) carries a memprofilerate setting, in which case the runtime has
+// already applied it and must be left alone. Otherwise it returns (0, true): sampling off.
+// GODEBUG is a comma-separated list of key=value pairs, so the key is matched exactly:
+// "xmemprofilerate=1" is some other setting and does not count.
+func memProfileRateFor(godebug string) (rate int, ok bool) {
+	for _, kv := range strings.Split(godebug, ",") {
+		key, _, _ := strings.Cut(strings.TrimSpace(kv), "=")
+		if key == "memprofilerate" {
+			return 0, false
+		}
+	}
+	return 0, true
+}
+
 func main() {
 	os.Exit(run())
 }
