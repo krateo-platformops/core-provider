@@ -131,10 +131,13 @@ func chartFiles(fsys fs.FS, dir string) ([]*loader.BufferedFile, string, error) 
 
 // renderChart is the uncached render, a pure function of the files.
 func renderChart(files []*loader.BufferedFile) Rendered {
+	// valuesLabel is ChartContents.Values of an Unknown result: what the attempted render used. It
+	// changes to ContentsValuesWithRenderValues once the render values file has been read.
+	valuesLabel, imagesLabel := ContentsValues, ChartImagesRenderedWith
 	unknown := func(version, format string, a ...any) Rendered {
 		msg := capUnknown(fmt.Sprintf(format, a...))
 		return Rendered{
-			Contents: v1alpha1.ChartContents{ChartVersion: version, Values: ContentsValues, Unknown: msg},
+			Contents: v1alpha1.ChartContents{ChartVersion: version, Values: valuesLabel, Unknown: msg},
 			Images:   ImagesResult{Unknown: msg},
 		}
 	}
@@ -152,7 +155,8 @@ func renderChart(files []*loader.BufferedFile) Rendered {
 	}
 	// The render values the root chart's annotation names (core-provider#906), or none.
 	userVals := map[string]interface{}{}
-	valuesLabel, imagesLabel := ContentsValues, ChartImagesRenderedWith
+	// with is what the messages below add to "default values" when the render values were applied.
+	with := ""
 	if p, ok := chrt.Metadata.Annotations[RenderValuesAnnotation]; ok {
 		v, err := readRenderValues(files, p)
 		if err != nil {
@@ -160,11 +164,12 @@ func renderChart(files []*loader.BufferedFile) Rendered {
 		}
 		userVals = v
 		valuesLabel, imagesLabel = ContentsValuesWithRenderValues, ChartImagesRenderedWithRenderValues
+		with = " with its render values (" + shownPath(p) + ")"
 	}
 	// Dependency conditions and tags, evaluated against the values (as `helm install` does, with the
 	// user values), decide which subcharts render.
 	if err := chartutil.ProcessDependenciesWithMerge(chrt, userVals); err != nil {
-		return unknown(version, "the chart's dependencies cannot be resolved at its default values: %v", err)
+		return unknown(version, "the chart's dependencies cannot be resolved at its default values%s: %v", with, err)
 	}
 	caps := chartutil.DefaultCapabilities.Copy()
 	caps.KubeVersion = contentsKubeVersion
@@ -173,13 +178,13 @@ func renderChart(files []*loader.BufferedFile) Rendered {
 	vals, err := chartutil.ToRenderValues(chrt, userVals,
 		chartutil.ReleaseOptions{Name: "contents", Namespace: "default", Revision: 1, IsInstall: true}, caps)
 	if err != nil {
-		return unknown(version, "the chart's default values are not valid for it: %v", err)
+		return unknown(version, "the chart's default values%s are not valid for it: %v", with, err)
 	}
 	// engine.Render, not RenderWithClient: no cluster. A template's `lookup` returns an empty
 	// result, as in `helm template`.
 	rendered, err := engine.Render(chrt, vals)
 	if err != nil {
-		return unknown(version, "the chart does not render at its default values: %v", err)
+		return unknown(version, "the chart does not render at its default values%s: %v", with, err)
 	}
 	for name := range rendered {
 		if strings.HasSuffix(name, "NOTES.txt") {
@@ -214,14 +219,19 @@ func renderChart(files []*loader.BufferedFile) Rendered {
 	return Rendered{Contents: c, Images: imgs}
 }
 
+// shownPath is the annotation's path as the messages show it, bounded.
+func shownPath(p string) string {
+	if len(p) > 128 {
+		return p[:128] + "..."
+	}
+	return p
+}
+
 // readRenderValues reads the render values file the annotation names. The path must be relative and,
 // once cleaned, must not climb out of the chart (no ".." segment); the file must exist in the chart
 // package and be a YAML map.
 func readRenderValues(files []*loader.BufferedFile, p string) (map[string]interface{}, error) {
-	shown := p
-	if len(shown) > 128 {
-		shown = shown[:128] + "..."
-	}
+	shown := shownPath(p)
 	if p == "" || strings.HasPrefix(p, "/") {
 		return nil, fmt.Errorf("the path %q must be a relative path inside the chart", shown)
 	}

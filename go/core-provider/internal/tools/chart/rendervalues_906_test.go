@@ -50,7 +50,7 @@ func TestRenderValues_906(t *testing.T) {
 		wantValues string
 	}{
 		"no annotation, required input without default": {
-			files: rv906Chart("", ok), unknown: "default values are not valid",
+			files: rv906Chart("", ok), unknown: "the chart's default values are not valid for it: ",
 			wantImages: "defaults", wantValues: "default",
 		},
 		"annotation and a valid file": {
@@ -84,11 +84,11 @@ func TestRenderValues_906(t *testing.T) {
 		},
 		"render values violate the schema": {
 			files:   rv906Chart("ci/render-values.yaml", map[string]string{"ci/render-values.yaml": "instanceName: x\n"}),
-			unknown: "default values are not valid", wantImages: "defaults", wantValues: "default",
+			unknown: "the chart's default values with its render values (ci/render-values.yaml) are not valid for it: ", wantImages: "defaults", wantValues: "default+render-values",
 		},
 		"render values miss the required input": {
 			files:   rv906Chart("ci/render-values.yaml", map[string]string{"ci/render-values.yaml": "other: 1\n"}),
-			unknown: "default values are not valid", wantImages: "defaults", wantValues: "default",
+			unknown: "the chart's default values with its render values (ci/render-values.yaml) are not valid for it: ", wantImages: "defaults", wantValues: "default+render-values",
 		},
 		"subchart annotation is ignored": {
 			files: rv906Chart("", map[string]string{
@@ -96,7 +96,7 @@ func TestRenderValues_906(t *testing.T) {
 				"charts/sub/ci/r.yaml":                  "instanceName: demo\n",
 				"charts/sub/templates/placeholder.yaml": "",
 			}),
-			unknown: "default values are not valid", wantImages: "defaults", wantValues: "default",
+			unknown: "the chart's default values are not valid for it: ", wantImages: "defaults", wantValues: "default",
 		},
 		"root annotation ok, subchart annotation naming a missing file is not read": {
 			files: rv906Chart("ci/render-values.yaml", map[string]string{
