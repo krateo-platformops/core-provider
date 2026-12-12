@@ -68,9 +68,6 @@ func writtenBy() compositiondefinitionsv1alpha1.WrittenBy {
 	return writtenby.New(buildVersion, buildCommit)
 }
 
-// main exits with run's code. run returns rather than calling os.Exit, so its deferred telemetry
-// and log shutdowns always run and flush buffered spans, metrics and log records; os.Exit inside it
-// skipped every defer (provider-runtime's review of #434, L3).
 // Heap-profile sampling is OFF by default (core-provider #900).
 //
 // Go samples allocations for /debug/pprof/heap (runtime.MemProfileRate, 512 KiB by default).
@@ -106,6 +103,9 @@ func memProfileRateFor(godebug string) (rate int, ok bool) {
 	return 0, true
 }
 
+// main exits with run's code. run returns rather than calling os.Exit, so its deferred telemetry
+// and log shutdowns always run and flush buffered spans, metrics and log records; os.Exit inside it
+// skipped every defer (provider-runtime's review of #434, L3).
 func main() {
 	os.Exit(run())
 }
