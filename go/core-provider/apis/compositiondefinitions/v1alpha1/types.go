@@ -840,7 +840,7 @@ type CompositionDefinitionStatus struct {
 	// Contents is what the chart renders at its DEFAULT values: the kinds, and how many objects of
 	// each, of the release manifest helm would install (core-provider#599). It is for display (the
 	// portal's blueprint page); it never affects Ready. A composition's own values can change the
-	// counts, which is why Values is always "default".
+	// counts, which is why Values is "default" (or "default+render-values", see ChartContents.Values).
 	// +optional
 	Contents *ChartContents `json:"contents,omitempty"`
 
@@ -1150,8 +1150,10 @@ type ChartContents struct {
 	// change it still names the previous version until the new render is written.
 	ChartVersion string `json:"chartVersion"`
 
-	// Values is always "default": the chart's own values, no composition's.
-	// +kubebuilder:validation:Enum=default
+	// Values says what the render used: "default" is the chart's own default values, no composition's;
+	// "default+render-values" is those defaults plus the values file the root chart's Chart.yaml names
+	// in the krateo.io/render-values annotation (core-provider#906). Never a composition's values.
+	// +kubebuilder:validation:Enum=default;default+render-values
 	Values string `json:"values"`
 
 	// Kinds lists each kind the release manifest contains with its object count, by count
@@ -1212,7 +1214,7 @@ const ChartImageRefMaxLength = 512
 
 // ChartImages is the images a definition's chart renders at its default values.
 //
-// Rendered with the chart's own default values only (RenderedWith is always "defaults"): a composition's
+// Rendered with the chart's own default values only (RenderedWith is "defaults", or "defaults+render-values" when the root chart's Chart.yaml names a render values file in its krateo.io/render-values annotation): a composition's
 // values can change an image, which is why a running pod may use an image not listed here.
 //
 // Included: the containers and the initContainers of every pod-bearing kind in the render, that is
@@ -1229,8 +1231,10 @@ type ChartImages struct {
 	// +kubebuilder:validation:Pattern=`^sha256:[a-f0-9]{64}$`
 	ChartDigest string `json:"chartDigest,omitempty"`
 
-	// RenderedWith is always "defaults": the chart's own default values, no composition's.
-	// +kubebuilder:validation:Enum=defaults
+	// RenderedWith says what the render used: "defaults" is the chart's own default values, no
+	// composition's; "defaults+render-values" is those defaults plus the values file the root chart's
+	// Chart.yaml names in the krateo.io/render-values annotation (core-provider#906).
+	// +kubebuilder:validation:Enum=defaults;defaults+render-values
 	RenderedWith string `json:"renderedWith"`
 
 	// Images is the distinct image references the render contains, as rendered, deduplicated by

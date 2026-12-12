@@ -13,6 +13,10 @@ import (
 // ChartImagesRenderedWith is ChartImages.RenderedWith: the render uses the chart's own defaults only.
 const ChartImagesRenderedWith = "defaults"
 
+// ChartImagesRenderedWithRenderValues is ChartImages.RenderedWith when the render also used the
+// render values file the chart's Chart.yaml names (core-provider#906).
+const ChartImagesRenderedWithRenderValues = "defaults+render-values"
+
 // ImagesResult is what the images of one render are. It is a pure function of the rendered documents,
 // so it is memoised with the render (see Render): the chart is rendered once, and its images come from
 // that same render, never from a second fetch or a second render.
@@ -29,6 +33,8 @@ type ImagesResult struct {
 	// Unknown, when set, says why the images cannot be read: the chart does not render at its defaults,
 	// or a reference in it cannot be recorded.
 	Unknown string
+	// RenderedWith is ChartImages.RenderedWith for this render; empty means ChartImagesRenderedWith.
+	RenderedWith string
 }
 
 // TooMany reports whether the chart renders more distinct images than the cap.
@@ -180,9 +186,13 @@ func BuildChartImages(r ImagesResult, chartDigest string) *v1alpha1.ChartImages 
 	if r.Unknown != "" || r.TooMany() {
 		return nil
 	}
+	renderedWith := r.RenderedWith
+	if renderedWith == "" {
+		renderedWith = ChartImagesRenderedWith
+	}
 	return &v1alpha1.ChartImages{
 		ChartDigest:  chartDigest,
-		RenderedWith: ChartImagesRenderedWith,
+		RenderedWith: renderedWith,
 		Images:       append([]v1alpha1.ChartImage{}, r.Images...),
 	}
 }
