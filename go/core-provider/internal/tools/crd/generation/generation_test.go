@@ -692,3 +692,26 @@ func makeSchema(props map[string]apiextensionsv1.JSONSchemaProps) *apiextensions
 		},
 	}
 }
+
+// A consumer reads failedFields under pressure, so the generated CRD must carry the statement that
+// absent is not "no failures" (unstructured-runtime#188). Pinning the description keeps it from
+// drifting silently.
+func TestGenerateCRD_FailedFieldsDescriptionStatesAbsentIsNotNoFailures(t *testing.T) {
+	crd, err := GenerateCRD([]byte(`{"type":"object","properties":{"spec":{"type":"object","properties":{"foo":{"type":"string"}}}}}`),
+		schema.GroupVersionKind{Group: "widgets.example.org", Version: "v1beta1", Kind: "Widget"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ff, ok := crd.Spec.Versions[0].Schema.OpenAPIV3Schema.Properties["status"].Properties["failedFields"]
+	if !ok {
+		t.Fatal("the generated CRD does not declare status.failedFields")
+	}
+	if ff.Type != "array" || ff.Items == nil || ff.Items.Schema == nil || ff.Items.Schema.Type != "string" {
+		t.Errorf("failedFields = %+v, want an array of strings", ff)
+	}
+	for _, want := range []string{"`[]` means a projection ran and nothing failed", "ABSENT means no projection ran", "NOT 'no failures'", "unrefreshedFields"} {
+		if !strings.Contains(ff.Description, want) {
+			t.Errorf("failedFields description lacks %q: %s", want, ff.Description)
+		}
+	}
+}

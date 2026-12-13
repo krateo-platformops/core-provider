@@ -388,10 +388,19 @@ func (h *handler) setStatus(ctx context.Context, mg *unstructured.Unstructured, 
 		if err := unstructured.SetNestedStringSlice(mg.Object, report.Unrefreshed(mg), "status", "unrefreshedFields"); err != nil {
 			return fmt.Errorf("setting status.unrefreshedFields: %w", err)
 		}
+		// unstructured-runtime#188: the forPaths whose mapping FAILED this pass (evaluation or write
+		// error; jq `empty` is NoOutput and is not listed). unrefreshedFields cannot show a mapping
+		// that has never written a value, so a source that is missing or misconfigured is otherwise
+		// invisible; a path with an older value that now fails is in both lists. Written on every
+		// projection, `[]` included, so absent means not measured.
+		if err := unstructured.SetNestedStringSlice(mg.Object, report.Failed(), "status", "failedFields"); err != nil {
+			return fmt.Errorf("setting status.failedFields: %w", err)
+		}
 	} else {
 		// No projection ran (paused, or no statusDataTemplate): a list from an earlier pass would
 		// describe a pass that is not this one.
 		unstructured.RemoveNestedField(mg.Object, "status", "unrefreshedFields")
+		unstructured.RemoveNestedField(mg.Object, "status", "failedFields")
 	}
 	// #831: this write's Ready is the verdict of a pass that read this spec (the rollup, a withheld
 	// update, a pause applied by the Update that just ran), so it carries the generation the pass read.

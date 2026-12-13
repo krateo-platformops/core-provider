@@ -60,7 +60,10 @@ var reservedStatusFields = map[string]struct{}{
 	// The projected fields a pass left stale (Diego, 2026-11-16). Reserved because the controller
 	// overwrites it on every projection; a blueprint mapping of the same name would be clobbered.
 	"unrefreshedFields": {},
-	"conditions":        {},
+	// unstructured-runtime#188: the forPaths whose projection mapping failed this pass. Reserved for
+	// the same reason as unrefreshedFields: the controller overwrites it on every projection.
+	"failedFields": {},
+	"conditions":   {},
 	// When the composition was first Ready, written once by the cdc and never overwritten; what a projected
 	// Degraded is checked against. Reserved so a statusDataTemplate cannot project over it.
 	"firstReadyTime":     {},
