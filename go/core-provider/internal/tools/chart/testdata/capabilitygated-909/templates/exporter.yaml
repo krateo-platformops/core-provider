@@ -1,0 +1,12 @@
+{{- if include "capgated.monitoring" . }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: exporter
+spec:
+  template:
+    spec:
+      containers:
+        - name: exporter
+          image: reg/exporter:1
+{{- end }}

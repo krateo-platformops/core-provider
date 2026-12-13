@@ -726,11 +726,11 @@ var (
 		Doc{Since: "2.13.157", Action: "Wait: it clears on the next pass. If it lasts, the sync error says why."})
 
 	ChartImagesRecordedOK = on(TypeChartImagesRecorded, "Recorded", metav1.ConditionTrue, WriterCoreProvider,
-		"status.chartImages lists every distinct image the chart renders at its default values (plus the render values its Chart.yaml names in krateo.io/render-values, when it names one), and the digest of the chart manifest it was read from when the chart comes from an OCI registry; recorded when the chart (url, version or digest) changes, not on every pass",
+		"status.chartImages lists every distinct image the chart renders at its default values (plus the render values its Chart.yaml names in krateo.io/render-values, when it names one) and with the API versions the cluster serves (status.chartImages.capabilities says which, and which groups failed discovery, so an object gated on one of them may be missing), and the digest of the chart manifest it was read from when the chart comes from an OCI registry; recorded when the chart (url, version or digest) or the cluster's served APIs change, not on every pass; the message says what the images were rendered with",
 		Clearance{Steady, "the healthy end state, until the chart changes"},
 		Doc{Since: "2.13.161", DetailFields: []string{"status.chartImages"}})
 	ChartImagesTooMany = on(TypeChartImagesRecorded, "TooManyImages", metav1.ConditionFalse, WriterCoreProvider,
-		"the chart renders more distinct images at its default values (plus the render values its Chart.yaml names in krateo.io/render-values, when it names one) than the fixed cap (256, a constant) allows; NOTHING is recorded: status.chartImages is absent (a list from an earlier chart version is cleared), never a truncated list, and the message names the count and the cap",
+		"the chart renders, at its default values (plus the render values its Chart.yaml names in krateo.io/render-values, when it names one) and with the cluster's API versions, more distinct images than the fixed cap (256, a constant) allows; NOTHING is recorded: status.chartImages is absent (a list from an earlier chart version is cleared), never a truncated list, and the message names the count and the cap",
 		Clearance{Indefinite, "until the chart renders no more than 256 distinct images"},
 		Doc{Since: "2.13.161", Action: "The chart renders more distinct images than core-provider records, so none are recorded. Reduce the chart's images, or split the chart.", Actors: []Actor{ActorMaintainers}})
 	ChartImagesNotRendered = on(TypeChartImagesRecorded, "NotRendered", metav1.ConditionUnknown, WriterCoreProvider,

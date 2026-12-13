@@ -1,0 +1,12 @@
+{{- if .Capabilities.APIVersions.Has "monitoring.coreos.com/v1/ServiceMonitor" }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: kindgated
+spec:
+  template:
+    spec:
+      containers:
+        - name: kindgated
+          image: reg/kindgated:1
+{{- end }}

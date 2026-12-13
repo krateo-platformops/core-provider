@@ -1,0 +1,10 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: base
+spec:
+  template:
+    spec:
+      containers:
+        - name: base
+          image: reg/base:1

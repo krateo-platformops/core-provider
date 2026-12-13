@@ -360,13 +360,20 @@ status:
   chartImages:
     chartDigest: sha256:...      # manifest digest of the OCI chart rendered; omitted for a non-OCI chart
     renderedWith: defaults       # the chart's own default values only; defaults+render-values with the annotation below
+    capabilities:                # the cluster API surface the render saw as .Capabilities (#909)
+      source: cluster            # cluster | default
+      kubeVersion: v1.33.2
+      apiVersionsDigest: sha256:...
+      unavailableGroups:         # ONLY when discovery failed for some groups; sorted
+      - metrics.k8s.io/v1beta1
     images:                      # deduplicated by ref, sorted by ref
     - ref: ghcr.io/org/app:1.2.3
     - ref: ghcr.io/org/pinned@sha256:...
       digest: sha256:...         # ONLY when the rendered ref itself is pinned; omitted otherwise
 ```
 
-- **What is listed.** The `containers` and `initContainers` of every pod-bearing kind the render contains:
+- **What is listed.** The `containers`, the `initContainers` and the image volumes
+  (`volumes[].image.reference`, KEP-4639: the kubelet pulls them) of every pod-bearing kind the render contains:
   Deployment, StatefulSet, DaemonSet, ReplicaSet, Job, CronJob (its `jobTemplate`) and a bare Pod, items of
   a `List` included, and **hooks included** (a hook's pod runs, so its image is an image the chart runs).
   **`ephemeralContainers` are excluded**: they are added to a running pod by a person debugging it and a
@@ -397,11 +404,26 @@ status:
   segment, a missing file, or a file that is not a YAML map is `Unknown/NotRendered` with a message naming
   the annotation and the path. A subchart's annotation is ignored. The file is part of the chart package,
   so the OCI chart digest covers it, and so does the render cache key.
+- **Cluster capabilities (#909).** A template gated on `.Capabilities.APIVersions.Has "<group>/<version>"`
+  (or `"<group>/<version>/<Kind>"`) renders only what the cluster serves, so the render uses the served
+  API versions of the cluster the definition deploys to (the remote target's own discovery for a remote
+  definition), built as `helm install` builds them, and the server's version as `.Capabilities.KubeVersion`.
+  `status.chartImages.capabilities` records what was used: `source` is `cluster` (the discovery of that
+  cluster) or `default` (helm's built-in list, only when no cluster client was available, so an object gated
+  on a custom resource is absent); `apiVersionsDigest` is the sha256 of the sorted set, so a CRD that appears
+  or disappears changes it and re-renders the chart; `unavailableGroups` lists, sorted, the group-versions
+  whose discovery failed (an aggregated API that is registered but not answering). **A list with
+  `unavailableGroups` may be missing objects gated on those groups**: a consumer that needs a complete list
+  checks that it is empty. A discovery that fails in full is an error of the pass and leaves
+  `status.contents` and `status.chartImages` as the last good pass wrote them; it never records a list
+  rendered with default capabilities. The discovery is cached per cluster for five minutes (one minute when
+  partial), so a change in the served APIs is seen within that bound. `renderedWith` is unchanged by this.
 - **Read once.** It comes from the render that already produces `status.contents` (core-provider's own
   offline render of the chart at its defaults, #599), memoised by the chart's files: no second fetch,
   no second render. It is refreshed when the chart (url, version or digest) changes and writes nothing
   while the chart is unchanged. chart-inspector is not involved: it renders per composition, with that
-  composition's values. It never affects Ready, and is not written for a definition being deleted.
+  composition's values. Apart from a discovery that fails in full (above), it never affects Ready, and is not written for a
+  definition being deleted.
 - The condition's rows are in [cd-ready-reasons.md](cd-ready-reasons.md) (`ChartImagesRecorded`).
 
 ### `status.schemaDefaults`: where the chart's schema and values.yaml defaults disagree (#686)

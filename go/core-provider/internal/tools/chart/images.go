@@ -35,6 +35,11 @@ type ImagesResult struct {
 	Unknown string
 	// RenderedWith is ChartImages.RenderedWith for this render; empty means ChartImagesRenderedWith.
 	RenderedWith string
+	// RenderValues is the render values path the render used (bounded), when RenderedWith is
+	// ChartImagesRenderedWithRenderValues; the condition message names it.
+	RenderValues string
+	// Capabilities is the .Capabilities the render used (core-provider#909); nil when not known.
+	Capabilities *v1alpha1.RenderCapabilities
 }
 
 // TooMany reports whether the chart renders more distinct images than the cap.
@@ -49,6 +54,13 @@ var sha256Pinned = regexp.MustCompile(`^sha256:[a-f0-9]{64}$`)
 type podSpec struct {
 	Containers     []imageHolder `json:"containers"`
 	InitContainers []imageHolder `json:"initContainers"`
+	// Volumes are read for image volumes (KEP-4639, spec.volumes[].image.reference): the kubelet pulls
+	// that image though it is in neither container list.
+	Volumes []struct {
+		Image struct {
+			Reference string `json:"reference"`
+		} `json:"image"`
+	} `json:"volumes"`
 }
 
 type imageHolder struct {
@@ -119,24 +131,32 @@ func (w *workload) collect(into map[string]struct{}) error {
 	default:
 		spec = w.Spec.Template.Spec
 	}
+	imgs := make([]string, 0, len(spec.Containers)+len(spec.InitContainers)+len(spec.Volumes))
 	for _, group := range [][]imageHolder{spec.Containers, spec.InitContainers} {
 		for _, c := range group {
-			if c.Image == "" {
-				continue // a container with no image renders nothing to record
-			}
-			if len(c.Image) > v1alpha1.ChartImageRefMaxLength {
-				return fmt.Errorf("a %s renders an image reference of %d bytes, over the %d a reference can have",
-					w.Kind, len(c.Image), v1alpha1.ChartImageRefMaxLength)
-			}
-			into[c.Image] = struct{}{}
+			imgs = append(imgs, c.Image)
 		}
+	}
+	for _, v := range spec.Volumes {
+		imgs = append(imgs, v.Image.Reference)
+	}
+	for _, img := range imgs {
+		if img == "" {
+			continue // a container or volume with no image renders nothing to record
+		}
+		if len(img) > v1alpha1.ChartImageRefMaxLength {
+			return fmt.Errorf("a %s renders an image reference of %d bytes, over the %d a reference can have",
+				w.Kind, len(img), v1alpha1.ChartImageRefMaxLength)
+		}
+		into[img] = struct{}{}
 	}
 	return nil
 }
 
 // ExtractImages is the images of the rendered documents, one YAML object each (a List's items are
-// read too). Containers and initContainers of every pod-bearing kind: Deployment, StatefulSet,
-// DaemonSet, ReplicaSet, Job, CronJob (its jobTemplate) and Pod. Ephemeral containers are excluded.
+// read too). Containers, initContainers and image volumes (volumes[].image.reference, KEP-4639: the
+// kubelet pulls them) of every pod-bearing kind: Deployment, StatefulSet, DaemonSet, ReplicaSet, Job,
+// CronJob (its jobTemplate) and Pod. Ephemeral containers are excluded.
 //
 // References are deduplicated and sorted, so the same chart always gives the same list and a status
 // holding it does not change from one pass to the next. Over v1alpha1.ChartImagesMax distinct
@@ -193,6 +213,7 @@ func BuildChartImages(r ImagesResult, chartDigest string) *v1alpha1.ChartImages 
 	return &v1alpha1.ChartImages{
 		ChartDigest:  chartDigest,
 		RenderedWith: renderedWith,
+		Capabilities: r.Capabilities.DeepCopy(),
 		Images:       append([]v1alpha1.ChartImage{}, r.Images...),
 	}
 }

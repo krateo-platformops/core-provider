@@ -752,6 +752,53 @@ spec:
                   render at its defaults), or this core-provider is older than the field. A reader treats absent as
                   "unknown", never as "no images".
                 properties:
+                  capabilities:
+                    description: |-
+                      Capabilities is the cluster API surface the render saw as .Capabilities (core-provider#909): a
+                      template gated on .Capabilities.APIVersions.Has "<group>/<version>" renders only what that surface
+                      served, so the list below is the list FOR that surface. A reader that needs a complete list checks
+                      that capabilities.unavailableGroups is empty.
+                    properties:
+                      apiVersionsDigest:
+                        description: |-
+                          APIVersionsDigest is the sha256 of the sorted set of API versions the render saw as
+                          .Capabilities.APIVersions ("group/version" and "group/version/Kind", as helm builds it, one per
+                          line), so two renders can be told to have seen the same surface without listing it.
+                        pattern: ^sha256:[a-f0-9]{64}$
+                        type: string
+                      kubeVersion:
+                        description: |-
+                          KubeVersion is the Kubernetes version the render saw as .Capabilities.KubeVersion (the server's
+                          gitVersion for "cluster").
+                        maxLength: 64
+                        type: string
+                      source:
+                        description: |-
+                          Source says where the capabilities came from: "cluster" is the discovery of the cluster the
+                          definition deploys to (the remote target's own discovery for a remote definition); "default" is
+                          helm's built-in list, used only when no cluster client was available, so an object gated on a
+                          custom resource is absent from the render.
+                        enum:
+                        - cluster
+                        - default
+                        type: string
+                      unavailableGroups:
+                        description: |-
+                          UnavailableGroups is the group-versions whose discovery FAILED (an aggregated API that is
+                          registered but not answering), sorted. The render used what the rest of the discovery returned, so
+                          an object gated on a capability of one of these groups may be missing from the list: when this is
+                          not empty the list may be incomplete. At most RenderCapabilitiesMaxUnavailable; "..." ends the
+                          list when more failed.
+                        items:
+                          type: string
+                        maxItems: 256
+                        type: array
+                        x-kubernetes-list-type: atomic
+                    required:
+                    - apiVersionsDigest
+                    - kubeVersion
+                    - source
+                    type: object
                   chartDigest:
                     description: |-
                       ChartDigest is the manifest digest (sha256:...) of the OCI chart the images were rendered from,

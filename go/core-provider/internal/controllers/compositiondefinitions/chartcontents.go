@@ -3,6 +3,7 @@ package compositiondefinitions
 import (
 	"fmt"
 	"reflect"
+	"strings"
 
 	compositiondefinitionsv1alpha1 "github.com/krateo-platformops/core-provider/apis/compositiondefinitions/v1alpha1"
 	"github.com/krateo-platformops/core-provider/internal/cdreason"
@@ -26,19 +27,38 @@ func recordChartImages(cr *compositiondefinitionsv1alpha1.CompositionDefinition,
 	case r.TooMany():
 		cr.Status.ChartImages = nil
 		cr.SetConditions(cdreason.ChartImagesTooMany.WithMessage(fmt.Sprintf(
-			"the chart renders %d distinct images at its default values, over the fixed cap of %d: nothing is recorded, status.chartImages is absent (a truncated list would be read as complete)",
-			r.Distinct, compositiondefinitionsv1alpha1.ChartImagesMax)))
+			"the chart renders %d distinct images%s, over the fixed cap of %d: nothing is recorded, status.chartImages is absent (a truncated list would be read as complete)",
+			r.Distinct, renderedAt(r), compositiondefinitionsv1alpha1.ChartImagesMax)))
 	default:
 		want := chart.BuildChartImages(r, digest)
 		if cr.Status.ChartImages == nil || !reflect.DeepEqual(*cr.Status.ChartImages, *want) {
 			cr.Status.ChartImages = want
 		}
-		msg := fmt.Sprintf("%d distinct image(s) recorded from the chart's default values", len(want.Images))
+		msg := fmt.Sprintf("%d distinct image(s) rendered%s", len(want.Images), renderedAt(r))
+		if c := want.Capabilities; c != nil && len(c.UnavailableGroups) > 0 {
+			msg += fmt.Sprintf("; discovery failed for %s, so objects gated on those APIs may be missing from the list",
+				strings.Join(c.UnavailableGroups, ", "))
+		}
 		if want.ChartDigest != "" {
 			msg += ", chart manifest " + want.ChartDigest
 		}
 		cr.SetConditions(cdreason.ChartImagesRecordedOK.WithMessage(msg))
 	}
+}
+
+// renderedAt says what the render used, for the Recorded and TooMany messages (core-provider#909): the
+// chart's defaults, the render values file when one was applied, and the API versions the templates
+// saw as .Capabilities. The images are what the chart renders under those, not a list valid for every
+// cluster or every composition.
+func renderedAt(r chart.ImagesResult) string {
+	s := " at the chart's defaults"
+	if r.RenderedWith == chart.ChartImagesRenderedWithRenderValues {
+		s += " with its render values (" + r.RenderValues + ")"
+	}
+	if r.Capabilities != nil && r.Capabilities.Source == compositiondefinitionsv1alpha1.RenderCapabilitiesSourceCluster {
+		return s + " and the cluster's API versions"
+	}
+	return s + " and helm's default API versions (no cluster was asked)"
 }
 
 // recordChartContents sets cr.Status.Contents to c when it differs, so an unchanged chart writes no

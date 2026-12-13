@@ -1235,7 +1235,8 @@ const ChartImageRefMaxLength = 512
 // Rendered with the chart's own default values only (RenderedWith is "defaults", or "defaults+render-values" when the root chart's Chart.yaml names a render values file in its krateo.io/render-values annotation): a composition's
 // values can change an image, which is why a running pod may use an image not listed here.
 //
-// Included: the containers and the initContainers of every pod-bearing kind in the render, that is
+// Included: the containers, the initContainers and the image volumes (volumes[].image.reference, which
+// the kubelet pulls) of every pod-bearing kind in the render, that is
 // Deployment, StatefulSet, DaemonSet, ReplicaSet, Job, CronJob (its jobTemplate) and a bare Pod, hooks
 // among them (a hook's pod runs, so its image is an image the chart runs). NOT included:
 // ephemeralContainers, which are added to a running pod by a person debugging it and are never
@@ -1255,12 +1256,63 @@ type ChartImages struct {
 	// +kubebuilder:validation:Enum=defaults;defaults+render-values
 	RenderedWith string `json:"renderedWith"`
 
+	// Capabilities is the cluster API surface the render saw as .Capabilities (core-provider#909): a
+	// template gated on .Capabilities.APIVersions.Has "<group>/<version>" renders only what that surface
+	// served, so the list below is the list FOR that surface. A reader that needs a complete list checks
+	// that capabilities.unavailableGroups is empty.
+	// +optional
+	Capabilities *RenderCapabilities `json:"capabilities,omitempty"`
+
 	// Images is the distinct image references the render contains, as rendered, deduplicated by
 	// reference and sorted by reference (byte order), so an unchanged chart yields an identical list.
 	// At most ChartImagesMax entries; over it nothing is recorded (see ChartImagesMax).
 	// +kubebuilder:validation:MaxItems=256
 	// +listType=atomic
 	Images []ChartImage `json:"images"`
+}
+
+// RenderCapabilitiesSourceCluster is RenderCapabilities.Source when the render's .Capabilities came from
+// the discovery of the cluster the definition deploys to (the management cluster, or the remote target).
+const RenderCapabilitiesSourceCluster = "cluster"
+
+// RenderCapabilitiesSourceDefault is RenderCapabilities.Source when no cluster was asked: helm's own
+// built-in list of Kubernetes' built-in APIs and a fixed Kubernetes version. A template gated on a custom
+// resource's API is then always false.
+const RenderCapabilitiesSourceDefault = "default"
+
+// RenderCapabilitiesMaxUnavailable bounds the failed groups RenderCapabilities names; when more failed the
+// list ends with "...". The CRD MaxItems is one more.
+const RenderCapabilitiesMaxUnavailable = 255
+
+// RenderCapabilities records the .Capabilities one render used (core-provider#909).
+type RenderCapabilities struct {
+	// Source says where the capabilities came from: "cluster" is the discovery of the cluster the
+	// definition deploys to (the remote target's own discovery for a remote definition); "default" is
+	// helm's built-in list, used only when no cluster client was available, so an object gated on a
+	// custom resource is absent from the render.
+	// +kubebuilder:validation:Enum=cluster;default
+	Source string `json:"source"`
+
+	// KubeVersion is the Kubernetes version the render saw as .Capabilities.KubeVersion (the server's
+	// gitVersion for "cluster").
+	// +kubebuilder:validation:MaxLength=64
+	KubeVersion string `json:"kubeVersion"`
+
+	// APIVersionsDigest is the sha256 of the sorted set of API versions the render saw as
+	// .Capabilities.APIVersions ("group/version" and "group/version/Kind", as helm builds it, one per
+	// line), so two renders can be told to have seen the same surface without listing it.
+	// +kubebuilder:validation:Pattern=`^sha256:[a-f0-9]{64}$`
+	APIVersionsDigest string `json:"apiVersionsDigest"`
+
+	// UnavailableGroups is the group-versions whose discovery FAILED (an aggregated API that is
+	// registered but not answering), sorted. The render used what the rest of the discovery returned, so
+	// an object gated on a capability of one of these groups may be missing from the list: when this is
+	// not empty the list may be incomplete. At most RenderCapabilitiesMaxUnavailable; "..." ends the
+	// list when more failed.
+	// +optional
+	// +kubebuilder:validation:MaxItems=256
+	// +listType=atomic
+	UnavailableGroups []string `json:"unavailableGroups,omitempty"`
 }
 
 // ChartImage is one image the chart renders.
