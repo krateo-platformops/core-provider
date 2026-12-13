@@ -438,12 +438,6 @@ def witness_arm(a):
     results.append(("witness", "FAIL" if fails else "PASS", "; ".join(fails), True))
 
 
-# chart-inspector is not built on a pull request, so with --charts-dir its image is a released one. The tag
-# only has to exist and speak the /rbac API; it is not under test. Check: docker manifest inspect
-# ghcr.io/krateo-platformops/chart-inspector:<tag>
-CHART_INSPECTOR_TAG = "2.13.173"
-
-
 def local_chart(src, dest, chart_version, app_version):
     """Copy a checked-in chart and stamp its placeholders the way the release workflow does (release-oci.yaml in
     krateo-platformops/.github): CHART_VERSION and SOURCE_REF -> the chart version in Chart.yaml, CHART_VERSION in
@@ -464,10 +458,12 @@ def local_chart(src, dest, chart_version, app_version):
     return d
 
 
-def install_core_provider(version, image_tag=None, charts_dir=None, chart_inspector_tag=CHART_INSPECTOR_TAG):
+def install_core_provider(version, image_tag=None, charts_dir=None):
     """image_tag: core-provider and the composition controller run this tag (loaded on the node) instead.
     charts_dir: install both charts from this checkout's helm/ dir (the PR's own CRDs and templates, which
-    must match the PR's images) instead of the released OCI charts at `version`."""
+    must match the PR's images) instead of the released OCI charts at `version`. local_chart stamps the chart's
+    appVersion with image_tag, and chartInspector.image.tag defaults to the appVersion, so chart-inspector runs
+    the same image_tag too: all three images are built from the checkout."""
     import os, tempfile
     tmp = tempfile.mkdtemp() if charts_dir else None
     for c, rel, extra in (("core-provider-crds", "core-provider-crds", []),
@@ -476,8 +472,7 @@ def install_core_provider(version, image_tag=None, charts_dir=None, chart_inspec
                               "--set", "chartInspector.replicaCount=1", "--set", "chartInspector.resources.requests.cpu=100m",
                               "--set", "resources.requests.cpu=100m",
                               "--set-string", "cdc.env.COMPOSITION_CONTROLLER_DEBUG=true"]
-                           + (["--set", f"image.tag={image_tag},cdc.image.tag={image_tag}"] if image_tag else [])
-                           + (["--set", f"chartInspector.image.tag={chart_inspector_tag}"] if charts_dir else []))):
+                           + (["--set", f"image.tag={image_tag},cdc.image.tag={image_tag}"] if image_tag else []))):
         if charts_dir:
             log(f"installing {c} from {charts_dir}")
             ref = [local_chart(os.path.join(charts_dir, c), tmp, "0.0.0-ci", image_tag)]
@@ -527,19 +522,21 @@ def define(name, url):
     return st["apiVersion"].split("/")[1]
 
 
-def check_images(version, image_tag=None, chart_inspector_tag=None):
+def check_images(version, image_tag=None, charts_dir=None):
+    # With --charts-dir all three images are the checkout's (image_tag); otherwise chart-inspector is the
+    # released version, as the chart's own appVersion says.
     imgs = {c["image"] for p in kget("pods", ns=CP_NS) for c in p["spec"]["containers"]}
     log("images under test: " + ", ".join(sorted(imgs)))
     want = {f"ghcr.io/krateo-platformops/{n}:{t}" for n, t in (("core-provider", image_tag or version),
-            ("composition-dynamic-controller", image_tag or version), ("chart-inspector", chart_inspector_tag or version))}
+            ("composition-dynamic-controller", image_tag or version), ("chart-inspector", (image_tag if charts_dir else None) or version))}
     if imgs != want:
         raise RuntimeError(f"running {imgs}, want {want}")
 
 
-def setup(version, chart_dir, image_tag, charts_dir=None, chart_inspector_tag=CHART_INSPECTOR_TAG):
-    install_core_provider(version, image_tag, charts_dir, chart_inspector_tag)
+def setup(version, chart_dir, image_tag, charts_dir=None):
+    install_core_provider(version, image_tag, charts_dir)
     v = define("hookprobe", serve_charts(chart_dir)["hookprobe"])
-    check_images(version, image_tag, chart_inspector_tag if charts_dir else None)
+    check_images(version, image_tag, charts_dir)
     return v
 
 
@@ -566,7 +563,6 @@ def main():
     ap.add_argument("--image-tag", default=None)
     ap.add_argument("--charts-dir", default=None, help="the checkout's helm/ dir: install this commit's charts "
                     "instead of the released ones at --version (a PR's images need its own CRDs)")
-    ap.add_argument("--chart-inspector-tag", default=CHART_INSPECTOR_TAG, help="with --charts-dir: the released chart-inspector image")
     ap.add_argument("--control", action="store_true", help="a version before #636: exactly its known arms must FAIL")
     o = ap.parse_args()
     if o.charts_dir and not o.image_tag:
@@ -578,7 +574,7 @@ def main():
         except Exception as e:
             results.append((name, "ERROR", repr(e), True))
     try:
-        v = setup(o.version, o.chart, o.image_tag, o.charts_dir, o.chart_inspector_tag)
+        v = setup(o.version, o.chart, o.image_tag, o.charts_dir)
     except Exception as e:
         results.append(("setup", "ERROR", repr(e), True))
     else:

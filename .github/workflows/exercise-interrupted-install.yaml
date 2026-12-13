@@ -5,8 +5,9 @@ name: exercise-interrupted-install
 # core-provider generates. This installs core-provider on a disposable kind cluster and kills the real
 # controller. Decided by Diego (2026-11-23): exercise it before a cluster runs it.
 #
-# On a pull request it runs the PR's own core-provider and composition controller on the PR's own charts
-# (they must match: core-provider refuses to start without the CRDs its own commit needs, #915). By hand
+# On a pull request it runs the PR's own core-provider, composition controller and chart-inspector, all at
+# one ci-<sha12> tag, on the PR's own charts (they must match: core-provider refuses to start without the
+# CRDs its own commit needs, #915). By hand
 # (workflow_dispatch) it runs a released version. For one before #636 set control: the arms #636 fixed
 # must then FAIL, and that run is green. A red check here is always about the version it names.
 on:
@@ -24,6 +25,8 @@ on:
       - "go/composition-dynamic-controller/hack/interrupted-install-e2e/**"
       - "go/composition-dynamic-controller/internal/composition/**"
       - "go/composition-dynamic-controller/go.mod"
+      - "go/chart-inspector/**"
+      - "helm/**"
       - ".github/workflows/exercise-interrupted-install.yaml"
 
 permissions:
@@ -50,13 +53,18 @@ jobs:
           tag="ci-${GITHUB_SHA::12}"
           for m in core-provider composition-dynamic-controller; do
             docker build -q -t "ghcr.io/krateo-platformops/$m:$tag" "go/$m"
+          done
+          # chart-inspector builds from the shared `go` context (as release-pullrequest.yaml does): its
+          # Dockerfile replaces ../core-provider.
+          docker build -q -t "ghcr.io/krateo-platformops/chart-inspector:$tag" -f go/chart-inspector/Dockerfile go
+          for m in core-provider composition-dynamic-controller chart-inspector; do
             kind load docker-image "ghcr.io/krateo-platformops/$m:$tag" --name exercise
           done
           echo "IMAGE_TAG=$tag" >> "$GITHUB_ENV"
       - name: Exercise
         env:
           # The released version to exercise by hand. On a pull request the charts come from the checkout
-          # (--charts-dir) and this is only a label; chart-inspector runs run.py's released default.
+          # (--charts-dir) and this is only a label; all three images are the checkout's.
           VERSION: ${{ inputs.version || '2.13.129' }}
           CONTROL: ${{ inputs.control }}
         run: |
