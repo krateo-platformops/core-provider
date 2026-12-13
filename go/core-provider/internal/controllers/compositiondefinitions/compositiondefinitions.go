@@ -206,15 +206,16 @@ func Setup(mgr ctrl.Manager, o Options) error {
 	r := reconciler.NewReconciler(mgr,
 		resource.ManagedKind(compositiondefinitionsv1alpha1.CompositionDefinitionGroupVersionKind),
 		reconciler.WithExternalConnecter(&connector{
-			client:     kubernetes.NewForConfigOrDie(mgr.GetConfig()),
-			dynamic:    dyn,
-			planner:    plannerFor(dyn),
-			watches:    watchesFor(mgr.GetCache()),
-			kube:       cli,
-			apiReader:  mgr.GetAPIReader(),
-			log:        l,
-			recorder:   recorder,
-			pluralizer: o.Pluralizer,
+			client:       kubernetes.NewForConfigOrDie(mgr.GetConfig()),
+			capabilities: chart.NewCapabilitiesCache(),
+			dynamic:      dyn,
+			planner:      plannerFor(dyn),
+			watches:      watchesFor(mgr.GetCache()),
+			kube:         cli,
+			apiReader:    mgr.GetAPIReader(),
+			log:          l,
+			recorder:     recorder,
+			pluralizer:   o.Pluralizer,
 
 			removeDanglingRBAC: o.RemoveDanglingRBAC,
 			audit:              o.Audit,
@@ -423,7 +424,10 @@ func cleanupObsoleteFinalizerLabels(ctx context.Context, kube client.Client, log
 type connector struct {
 	dynamic dynamic.Interface
 	client  kubernetes.Interface
-	kube    client.Client
+	// capabilities caches, per target cluster, the served API versions a chart render sees (#909);
+	// shared by every pass.
+	capabilities *chart.CapabilitiesCache
+	kube         client.Client
 	// apiReader reads directly from the API server (bypassing the controller-runtime cache) so
 	// Observe can re-read the CompositionDefinition fresh — see external.apiReader / D3.
 	apiReader  client.Reader
@@ -470,18 +474,19 @@ func (c *connector) Connect(ctx context.Context, mg resource.Managed) (reconcile
 		writtenBy:   c.writtenBy,
 		storedStamp: storedStamp,
 
-		audit:       c.audit,
-		planner:     c.planner,
-		watches:     c.watches,
-		mgmt:        c.kube,
-		mgmtDynamic: c.dynamic,
-		apiReader:   c.apiReader,
-		kube:        c.kube,
-		dynamic:     c.dynamic,
-		client:      c.client,
-		log:         log,
-		rec:         c.recorder,
-		pluralizer:  c.pluralizer,
+		audit:        c.audit,
+		planner:      c.planner,
+		watches:      c.watches,
+		mgmt:         c.kube,
+		mgmtDynamic:  c.dynamic,
+		apiReader:    c.apiReader,
+		kube:         c.kube,
+		dynamic:      c.dynamic,
+		client:       c.client,
+		capabilities: c.capabilities,
+		log:          log,
+		rec:          c.recorder,
+		pluralizer:   c.pluralizer,
 
 		removeDanglingRBAC: c.removeDanglingRBAC,
 		leases:             c.leases,
@@ -551,12 +556,15 @@ type external struct {
 	apiReader client.Reader
 	// kube, dynamic and client target the cluster where the generated CRD, RBAC and the
 	// composition-dynamic-controller are deployed (local == mgmt, or a remote target).
-	dynamic    dynamic.Interface
-	kube       client.Client
-	client     kubernetes.Interface
-	log        logging.Logger
-	rec        record.EventRecorder
-	pluralizer pluralizerlib.PluralizerInterface
+	dynamic dynamic.Interface
+	kube    client.Client
+	client  kubernetes.Interface
+	// capabilities: see connector.capabilities; nil renders with chart.DefaultCapabilities, which
+	// records Source "default".
+	capabilities *chart.CapabilitiesCache
+	log          logging.Logger
+	rec          record.EventRecorder
+	pluralizer   pluralizerlib.PluralizerInterface
 
 	// remote is true when the target is a remote cluster; secretResourceVersion is the
 	// resourceVersion of the kubeconfig Secret used to reach it.
@@ -617,6 +625,21 @@ func (e *external) setTargetStatus(cr *compositiondefinitionsv1alpha1.Compositio
 	}
 
 	cr.Status.Target = ts
+}
+
+// renderCapabilities is the .Capabilities of the chart render: the discovery of the cluster the
+// definition deploys to. e.client is that cluster's client (Connect swaps in the remote target's
+// clientset for a remote definition), so a remote definition is rendered against the TARGET's served
+// APIs, never the management cluster's. The cache is keyed per cluster.
+func (e *external) renderCapabilities(cr *compositiondefinitionsv1alpha1.CompositionDefinition) (chart.Capabilities, error) {
+	if e.capabilities == nil || e.client == nil {
+		return chart.DefaultCapabilities(), nil
+	}
+	key := "local"
+	if e.remote && cr.Spec.Deploy != nil && cr.Spec.Deploy.TargetRef != nil {
+		key = "remote/" + cr.Namespace + "/" + cr.Spec.Deploy.TargetRef.Name
+	}
+	return e.capabilities.Get(key, e.client.Discovery())
 }
 
 // ensureCompositionVersionPolicy makes sure the cluster-wide composition-version
@@ -1275,7 +1298,18 @@ func (e *external) Observe(ctx context.Context, mg resource.Managed) (obs reconc
 		// #534: the images the same render runs, with the manifest digest of the fetch it came from.
 		// One render serves both (it is memoised by the chart's files), so there is no second fetch
 		// and no second render, and nothing is written when the chart is unchanged.
-		rendered := chart.Render(pkgInfo, dir)
+		//
+		// #909: rendered with the served API versions of the cluster the definition deploys to, so an
+		// object gated on .Capabilities.APIVersions is not silently absent. Where that cannot be read
+		// the pass fails BEFORE anything is recorded: status.contents and status.chartImages stay as
+		// the last good pass left them. Falling back to the default capabilities here would record a
+		// confident list that lacks every CRD-gated object, and the record is durable: nothing else
+		// would correct it until the chart or the cluster's APIs next changed.
+		caps, err := e.renderCapabilities(cr)
+		if err != nil {
+			return reconciler.ExternalObservation{}, fmt.Errorf("reading the target cluster's API versions for the chart render: %w", err)
+		}
+		rendered := chart.RenderWith(pkgInfo, dir, caps)
 		recordChartContents(cr, rendered.Contents)
 		recordChartImages(cr, rendered.Images, fetched.ManifestDigest)
 		// #671: the chart's own maintainers and version, from the same chart. A Chart.yaml that cannot

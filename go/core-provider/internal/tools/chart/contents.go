@@ -45,11 +45,6 @@ const ContentsValuesWithRenderValues = "default+render-values"
 // is read; a subchart's is ignored.
 const RenderValuesAnnotation = "krateo.io/render-values"
 
-// contentsKubeVersion is the cluster version the render assumes for .Capabilities: the chart floor
-// of core-provider itself (helm/core-provider/Chart.yaml kubeVersion), so a chart gating a template
-// on the Kubernetes version renders the way it would where core-provider runs.
-var contentsKubeVersion = chartutil.KubeVersion{Version: "v1.36.0", Major: "1", Minor: "36"}
-
 // Contents renders the chart under dir in fsys at its default values and counts the release
 // manifest's objects by kind. It never fails: a chart that cannot be rendered at its defaults
 // returns Unknown with the reason, so the result can always be recorded. It is memoised by the
@@ -57,6 +52,13 @@ var contentsKubeVersion = chartutil.KubeVersion{Version: "v1.36.0", Major: "1", 
 // file is never served a stale result.
 func Contents(fsys fs.FS, dir string) v1alpha1.ChartContents {
 	return Render(fsys, dir).Contents
+}
+
+// Render is RenderWith with DefaultCapabilities: a render with no cluster to ask, whose result records
+// Source "default". The reconciler never calls it; it takes the capabilities of the cluster the
+// definition deploys to (core-provider#909).
+func Render(fsys fs.FS, dir string) Rendered {
+	return RenderWith(fsys, dir, DefaultCapabilities())
 }
 
 // Rendered is what one offline render of a chart yields: the kinds it creates (status.contents) and
@@ -68,9 +70,10 @@ type Rendered struct {
 	Images   ImagesResult
 }
 
-// Render is the render Contents describes, with the images of the same render. It never fails: see
-// Contents.
-func Render(fsys fs.FS, dir string) Rendered {
+// RenderWith is the render Contents describes, with the images of the same render, as a cluster with
+// capabilities caps would see it (.Capabilities). It never fails: see Contents. The memo key includes
+// the capabilities, so the same chart bytes are rendered again when the served APIs differ.
+func RenderWith(fsys fs.FS, dir string, caps Capabilities) Rendered {
 	files, key, err := chartFiles(fsys, dir)
 	if err != nil {
 		msg := fmt.Sprintf("the chart's files cannot be read: %v", err)
@@ -79,10 +82,11 @@ func Render(fsys fs.FS, dir string) Rendered {
 			Images:   ImagesResult{Unknown: capUnknown(msg)},
 		}
 	}
+	key += "\n" + caps.key()
 	if r, ok := contentsCache.get(key); ok {
 		return copyRendered(r)
 	}
-	r := renderChart(files)
+	r := renderChart(files, caps)
 	contentsCache.put(key, r)
 	return copyRendered(r)
 }
@@ -121,7 +125,7 @@ func chartFiles(fsys fs.FS, dir string) ([]*loader.BufferedFile, string, error) 
 	}
 	sort.Slice(files, func(i, j int) bool { return files[i].Name < files[j].Name })
 	h := sha256.New()
-	fmt.Fprintf(h, "max=%d images=%d kube=%s\n", v1alpha1.ChartContentsMaxKinds, v1alpha1.ChartImagesMax, contentsKubeVersion.Version)
+	fmt.Fprintf(h, "max=%d images=%d\n", v1alpha1.ChartContentsMaxKinds, v1alpha1.ChartImagesMax)
 	for _, f := range files {
 		fmt.Fprintf(h, "%s %d\n", f.Name, len(f.Data))
 		h.Write(f.Data)
@@ -129,8 +133,8 @@ func chartFiles(fsys fs.FS, dir string) ([]*loader.BufferedFile, string, error) 
 	return files, hex.EncodeToString(h.Sum(nil)), nil
 }
 
-// renderChart is the uncached render, a pure function of the files.
-func renderChart(files []*loader.BufferedFile) Rendered {
+// renderChart is the uncached render, a pure function of the files and the capabilities.
+func renderChart(files []*loader.BufferedFile, capabilities Capabilities) Rendered {
 	// valuesLabel is ChartContents.Values of an Unknown result: what the attempted render used. It
 	// changes to ContentsValuesWithRenderValues once the render values file has been read.
 	valuesLabel, imagesLabel := ContentsValues, ChartImagesRenderedWith
@@ -156,7 +160,7 @@ func renderChart(files []*loader.BufferedFile) Rendered {
 	// The render values the root chart's annotation names (core-provider#906), or none.
 	userVals := map[string]interface{}{}
 	// with is what the messages below add to "default values" when the render values were applied.
-	with := ""
+	with, renderValues := "", ""
 	if p, ok := chrt.Metadata.Annotations[RenderValuesAnnotation]; ok {
 		v, err := readRenderValues(files, p)
 		if err != nil {
@@ -165,14 +169,14 @@ func renderChart(files []*loader.BufferedFile) Rendered {
 		userVals = v
 		valuesLabel, imagesLabel = ContentsValuesWithRenderValues, ChartImagesRenderedWithRenderValues
 		with = " with its render values (" + shownPath(p) + ")"
+		renderValues = shownPath(p)
 	}
 	// Dependency conditions and tags, evaluated against the values (as `helm install` does, with the
 	// user values), decide which subcharts render.
 	if err := chartutil.ProcessDependenciesWithMerge(chrt, userVals); err != nil {
 		return unknown(version, "the chart's dependencies cannot be resolved at its default values%s: %v", with, err)
 	}
-	caps := chartutil.DefaultCapabilities.Copy()
-	caps.KubeVersion = contentsKubeVersion
+	caps := capabilities.helm()
 	// ToRenderValues coalesces the defaults (subcharts included) and validates them against every
 	// values.schema.json, so defaults that violate the chart's own schema are reported, not rendered.
 	vals, err := chartutil.ToRenderValues(chrt, userVals,
@@ -216,6 +220,8 @@ func renderChart(files []*loader.BufferedFile) Rendered {
 	c.Values = valuesLabel
 	imgs := ExtractImages(docs)
 	imgs.RenderedWith = imagesLabel
+	imgs.RenderValues = renderValues
+	imgs.Capabilities = capabilities.Status()
 	return Rendered{Contents: c, Images: imgs}
 }
 
