@@ -181,3 +181,68 @@ func TestUnrefreshedFieldsIsRemovedWhenNoProjectionRan(t *testing.T) {
 		t.Fatalf("unrefreshedFields = %v survived a pass with no projection", got)
 	}
 }
+
+func failedOf(t *testing.T, mg *unstructured.Unstructured) ([]string, bool) {
+	t.Helper()
+	v, found, err := unstructured.NestedStringSlice(mg.Object, "status", "failedFields")
+	if err != nil {
+		t.Fatalf("status.failedFields: %v", err)
+	}
+	return v, found
+}
+
+// unstructured-runtime#188: status.failedFields names the forPaths whose mapping errored this pass,
+// including one that never held a value (which unrefreshedFields cannot show); jq `empty` is not a
+// failure.
+func TestFailedFieldsNamesTheMappingsThatErrored(t *testing.T) {
+	h, mg, _ := partialFixture(snowplow.StageOutcomes{Present: true})
+	h.statusDataTemplate = []statusprojection.Mapping{
+		{ForPath: "x-path", Expression: `${ error("x") }`},
+		{ForPath: "url", Expression: `${ error("y") }`},
+		{ForPath: "caBundleSynced", Expression: `${ empty }`},
+		{ForPath: "fresh", Expression: `${ .api.urlStage.url }`},
+	}
+	available(t, h, mg)
+	if got, found := failedOf(t, mg); !found || !reflect.DeepEqual(got, []string{"url", "x-path"}) {
+		t.Fatalf("failedFields = %v (found %v), want [url x-path]", got, found)
+	}
+	unref, _ := unrefreshedOf(t, mg)
+	if !reflect.DeepEqual(unref, []string{"caBundleSynced", "url"}) {
+		t.Fatalf("unrefreshedFields = %v, want [caBundleSynced url]: x-path never held a value, so it is failed only", unref)
+	}
+}
+
+func TestFailedFieldsNeverWrittenPathIsNotUnrefreshed(t *testing.T) {
+	h, mg, _ := partialFixture(snowplow.StageOutcomes{Present: true})
+	mg.Object["status"] = map[string]any{}
+	h.statusDataTemplate = []statusprojection.Mapping{{ForPath: "x-path", Expression: `${ error("x") }`}}
+	available(t, h, mg)
+	if got, found := failedOf(t, mg); !found || !reflect.DeepEqual(got, []string{"x-path"}) {
+		t.Fatalf("failedFields = %v (found %v), want [x-path]", got, found)
+	}
+	if got, found := unrefreshedOf(t, mg); !found || len(got) != 0 {
+		t.Fatalf("unrefreshedFields = %v (found %v), want present and empty", got, found)
+	}
+}
+
+// Written on every projection, `[]` included, so absent means not measured.
+func TestFailedFieldsIsAnEmptyListWhenNothingFailed(t *testing.T) {
+	h, mg, _ := partialFixture(snowplow.StageOutcomes{Present: true})
+	available(t, h, mg) // the fixture's `// empty` mapping yields NoOutput, which is not a failure
+	if got, found := failedOf(t, mg); !found || len(got) != 0 {
+		t.Fatalf("failedFields = %v (found %v), want present and empty", got, found)
+	}
+}
+
+// No projection this pass (paused): a list from an earlier pass would describe a pass that is not
+// this one, so it is removed.
+func TestFailedFieldsIsRemovedWhenNoProjectionRan(t *testing.T) {
+	h, mg, _ := partialFixture(snowplow.StageOutcomes{Present: true})
+	_ = unstructured.SetNestedStringSlice(mg.Object, []string{"url"}, "status", "failedFields")
+	if err := h.setStatus(context.Background(), mg, &statusManagerOpts{chartURL: "u", chartVersion: "v", conditionType: ConditionTypeReconcileGracefullyPaused}); err != nil {
+		t.Fatalf("setStatus: %v", err)
+	}
+	if got, found := failedOf(t, mg); found {
+		t.Fatalf("failedFields = %v survived a pass with no projection", got)
+	}
+}

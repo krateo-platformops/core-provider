@@ -33,6 +33,7 @@ func strictStatus(t *testing.T, e *env636, withFirst bool) {
 		"conditions": arr, "managed": arr, "health": obj, "unevaluatedChildren": obj, "writtenBy": obj,
 		"installFailures": obj, "installRecovery": obj, "helmOperation": obj,
 		"unrefreshedFields": {Type: "array", Items: &apixv1.JSONSchemaPropsOrArray{Schema: &str}},
+		"failedFields":      {Type: "array", Items: &apixv1.JSONSchemaPropsOrArray{Schema: &str}},
 		"digest":            {Type: "string", Default: &apixv1.JSON{Raw: []byte(`""`)}},
 		"previousDigest":    str, "managedDigest": str, "helmChartUrl": str, "helmChartVersion": str, "releaseName": str,
 		"observedGeneration": num, "previousManagedCount": num, "managedChildrenCount": num,
