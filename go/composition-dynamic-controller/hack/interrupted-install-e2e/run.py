@@ -438,17 +438,53 @@ def witness_arm(a):
     results.append(("witness", "FAIL" if fails else "PASS", "; ".join(fails), True))
 
 
-def install_core_provider(version, image_tag=None):
-    """image_tag: core-provider and the composition controller run this tag (loaded on the node) instead."""
+# chart-inspector is not built on a pull request, so with --charts-dir its image is a released one. The tag
+# only has to exist and speak the /rbac API; it is not under test. Check: docker manifest inspect
+# ghcr.io/krateo-platformops/chart-inspector:<tag>
+CHART_INSPECTOR_TAG = "2.13.173"
+
+
+def local_chart(src, dest, chart_version, app_version):
+    """Copy a checked-in chart and stamp its placeholders the way the release workflow does (release-oci.yaml in
+    krateo-platformops/.github): CHART_VERSION and SOURCE_REF -> the chart version in Chart.yaml, CHART_VERSION in
+    values.yaml, applied globally and not anchored on a key. APP_VERSION is the image tag the chart deploys."""
+    import os, shutil
+    d = os.path.join(dest, os.path.basename(src))
+    shutil.copytree(src, d)
+    for f, subs in (("Chart.yaml", (("CHART_VERSION", chart_version), ("SOURCE_REF", chart_version), ("APP_VERSION", app_version))),
+                    ("values.yaml", (("CHART_VERSION", chart_version),))):
+        p = os.path.join(d, f)
+        if os.path.exists(p):
+            t = open(p).read()
+            for k, v in subs:
+                t = t.replace(k, v)
+            open(p, "w").write(t)
+    if "\ndependencies:" in open(os.path.join(d, "Chart.yaml")).read():
+        sh("helm", "dependency", "build", d)
+    return d
+
+
+def install_core_provider(version, image_tag=None, charts_dir=None, chart_inspector_tag=CHART_INSPECTOR_TAG):
+    """image_tag: core-provider and the composition controller run this tag (loaded on the node) instead.
+    charts_dir: install both charts from this checkout's helm/ dir (the PR's own CRDs and templates, which
+    must match the PR's images) instead of the released OCI charts at `version`."""
+    import os, tempfile
+    tmp = tempfile.mkdtemp() if charts_dir else None
     for c, rel, extra in (("core-provider-crds", "core-provider-crds", []),
                           ("core-provider", "core-provider", [
                               # A CI runner has 4 CPUs; the chart asks 1 CPU per chart-inspector replica.
                               "--set", "chartInspector.replicaCount=1", "--set", "chartInspector.resources.requests.cpu=100m",
                               "--set", "resources.requests.cpu=100m",
                               "--set-string", "cdc.env.COMPOSITION_CONTROLLER_DEBUG=true"]
-                           + (["--set", f"image.tag={image_tag},cdc.image.tag={image_tag}"] if image_tag else []))):
-        log(f"installing {c} {version}")
-        sh("helm", "upgrade", "--install", rel, f"oci://ghcr.io/krateo-platformops/charts/{c}", "--version", version,
+                           + (["--set", f"image.tag={image_tag},cdc.image.tag={image_tag}"] if image_tag else [])
+                           + (["--set", f"chartInspector.image.tag={chart_inspector_tag}"] if charts_dir else []))):
+        if charts_dir:
+            log(f"installing {c} from {charts_dir}")
+            ref = [local_chart(os.path.join(charts_dir, c), tmp, "0.0.0-ci", image_tag)]
+        else:
+            log(f"installing {c} {version}")
+            ref = [f"oci://ghcr.io/krateo-platformops/charts/{c}", "--version", version]
+        sh("helm", "upgrade", "--install", rel, *ref,
            "-n", CP_NS, "--create-namespace", "--wait", "--timeout", "8m", *extra)
 
 
@@ -491,19 +527,19 @@ def define(name, url):
     return st["apiVersion"].split("/")[1]
 
 
-def check_images(version, image_tag=None):
+def check_images(version, image_tag=None, chart_inspector_tag=None):
     imgs = {c["image"] for p in kget("pods", ns=CP_NS) for c in p["spec"]["containers"]}
     log("images under test: " + ", ".join(sorted(imgs)))
     want = {f"ghcr.io/krateo-platformops/{n}:{t}" for n, t in (("core-provider", image_tag or version),
-            ("composition-dynamic-controller", image_tag or version), ("chart-inspector", version))}
+            ("composition-dynamic-controller", image_tag or version), ("chart-inspector", chart_inspector_tag or version))}
     if imgs != want:
         raise RuntimeError(f"running {imgs}, want {want}")
 
 
-def setup(version, chart_dir, image_tag):
-    install_core_provider(version, image_tag)
+def setup(version, chart_dir, image_tag, charts_dir=None, chart_inspector_tag=CHART_INSPECTOR_TAG):
+    install_core_provider(version, image_tag, charts_dir, chart_inspector_tag)
     v = define("hookprobe", serve_charts(chart_dir)["hookprobe"])
-    check_images(version, image_tag)
+    check_images(version, image_tag, chart_inspector_tag if charts_dir else None)
     return v
 
 
@@ -528,8 +564,13 @@ def main():
     ap.add_argument("--node", required=True, help="the kind node's container name")
     ap.add_argument("--chart", required=True)
     ap.add_argument("--image-tag", default=None)
+    ap.add_argument("--charts-dir", default=None, help="the checkout's helm/ dir: install this commit's charts "
+                    "instead of the released ones at --version (a PR's images need its own CRDs)")
+    ap.add_argument("--chart-inspector-tag", default=CHART_INSPECTOR_TAG, help="with --charts-dir: the released chart-inspector image")
     ap.add_argument("--control", action="store_true", help="a version before #636: exactly its known arms must FAIL")
     o = ap.parse_args()
+    if o.charts_dir and not o.image_tag:
+        ap.error("--charts-dir needs --image-tag: the checkout's charts deploy the checkout's images")
 
     def arm(name, fn):
         try:
@@ -537,7 +578,7 @@ def main():
         except Exception as e:
             results.append((name, "ERROR", repr(e), True))
     try:
-        v = setup(o.version, o.chart, o.image_tag)
+        v = setup(o.version, o.chart, o.image_tag, o.charts_dir, o.chart_inspector_tag)
     except Exception as e:
         results.append(("setup", "ERROR", repr(e), True))
     else:
