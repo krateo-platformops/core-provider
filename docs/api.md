@@ -444,7 +444,9 @@ status:
 - `kind` is crdgen's `WarningKind`, verbatim: `ConstraintDropped` and `StructureLoosened` (the two that
   lose enforcement, counted by `SchemaFullyEnforced`), `AcceptanceNarrowed`, `DefaultDropped`,
   `ParentDefaulted`, `DefaultContradictsSchema`, `ConventionConflict`. It is **not** validated as an enum,
-  so a kind a later crdgen adds is written as is; treat an unknown kind as informational.
+  so a kind a later crdgen adds never makes a status write fail. A reader that gates on enforcement
+  treats a kind it does not recognise as losing enforcement until it knows otherwise:
+  `LosesEnforcement` is true for exactly `ConstraintDropped` and `StructureLoosened` as of plumbing v1.134.0.
 - `path` is crdgen's path (`""` for a warning about the whole CRD); `message` is crdgen's message without it.
 - De-duplicated on the exact (path, kind, message) triple (crdgen can report one twice), sorted by path,
   then kind, then message. The condition counts after the same de-duplication and lists the losing entries

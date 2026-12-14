@@ -1333,8 +1333,10 @@ spec:
                           description: |-
                             Kind is crdgen's WarningKind, verbatim. Known values: ConstraintDropped, StructureLoosened (these
                             two lose enforcement), AcceptanceNarrowed, DefaultDropped, ParentDefaulted,
-                            DefaultContradictsSchema, ConventionConflict. Deliberately not an enum: a kind a later crdgen adds
-                            must not make a status write fail, so a reader treats an unknown kind as informational.
+                            DefaultContradictsSchema, ConventionConflict. Deliberately not an enum, so a kind a later crdgen
+                            adds never makes a status write fail. A reader that gates on enforcement treats a kind it does not
+                            recognise as losing enforcement until it knows otherwise: LosesEnforcement is true for exactly
+                            ConstraintDropped and StructureLoosened as of plumbing v1.134.0.
                           type: string
                         message:
                           description: 'Message is crdgen''s message WITHOUT the "path:
