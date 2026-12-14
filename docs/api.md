@@ -458,6 +458,40 @@ status:
 - **Never a write of its own.** It is set on the object the pass writes anyway: a pass that changes
   nothing else leaves `resourceVersion` unchanged.
 
+### `status.schemaWarnings`: every crdgen warning of the current render (#919)
+
+The `SchemaFullyEnforced` condition message and its Warning Event name at most 10 of the constraints the
+generated CRD does not enforce, then end in `; and N more (all listed in status.schemaWarnings)`. **The
+message is human text, not a contract.** The complete list, of every warning kind, is `status.schemaWarnings`:
+
+```yaml
+status:
+  schemaWarnings:
+    warnings:
+      - path: spec.selfservicePlatform
+        kind: StructureLoosened
+        message: patternProperties unsupported -> preserve-unknown   # no "path: " prefix
+    dropped: 0                 # how many more warnings were not listed
+```
+
+- `kind` is crdgen's `WarningKind`, verbatim: `ConstraintDropped` and `StructureLoosened` (the two that
+  lose enforcement, counted by `SchemaFullyEnforced`), `AcceptanceNarrowed`, `DefaultDropped`,
+  `ParentDefaulted`, `DefaultContradictsSchema`, `ConventionConflict`. It is **not** validated as an enum,
+  so a kind a later crdgen adds never makes a status write fail. A reader that gates on enforcement
+  treats a kind it does not recognise as losing enforcement until it knows otherwise:
+  `LosesEnforcement` is true for exactly `ConstraintDropped` and `StructureLoosened` as of plumbing v1.134.0.
+- `path` is crdgen's path (`""` for a warning about the whole CRD); `message` is crdgen's message without it.
+- De-duplicated on the exact (path, kind, message) triple (crdgen can report one twice), sorted by path,
+  then kind, then message. The condition counts after the same de-duplication and lists the losing entries
+  in the same order: both come from one computed list.
+- At most **256** entries; `dropped` counts the rest. **A reader that gates on completeness must treat
+  `dropped > 0` as incomplete.**
+- **Recomputed on every Observe** from the current render. **Present with `warnings: []` and
+  `dropped: 0`** (an empty list, never null) when the render produced no warning. For an inferred schema
+  (`SchemaFullyEnforced=Unknown/SchemaInferred`) it still lists what crdgen reported.
+- **Absent** on a follower (`SchemaEnforcedOwnedElsewhere`: the owner's status carries it; a definition
+  that becomes a follower has it cleared) and from a core-provider older than this field.
+
 ### The GVK a blueprint must pin
 
 **Read it from the status; never re-derive it.**

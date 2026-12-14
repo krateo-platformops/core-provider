@@ -891,6 +891,22 @@ type CompositionDefinitionStatus struct {
 	// +optional
 	SchemaDefaults *SchemaDefaultsStatus `json:"schemaDefaults,omitempty"`
 
+	// SchemaWarnings is every warning crdgen reported for the CURRENT render of this definition's CRD
+	// (core-provider#919), of every kind: the ones that lose enforcement (ConstraintDropped,
+	// StructureLoosened, the ones SchemaFullyEnforced counts) and the others (AcceptanceNarrowed,
+	// DefaultDropped, ParentDefaulted, DefaultContradictsSchema, ConventionConflict, and whatever kind a
+	// later crdgen adds). The SchemaFullyEnforced condition message and its Event name at most 10 of the
+	// losing ones; this field is the complete list. Read it instead of that message.
+	//
+	// Recomputed on EVERY Observe, in the same place and from the same warnings as SchemaFullyEnforced,
+	// de-duplicated on the exact (path, kind, message) triple and sorted by path, kind, message.
+	// PRESENT with warnings [] and dropped 0 means the render produced no warning (a clean schema, never
+	// null). ABSENT on a definition that does not generate its CRD (SchemaEnforcedOwnedElsewhere: the
+	// owner's status carries it), and from a core-provider older than this field. For an inferred schema
+	// (SchemaFullyEnforced is Unknown/SchemaInferred) it still lists what crdgen reported.
+	// +optional
+	SchemaWarnings *SchemaWarningsStatus `json:"schemaWarnings,omitempty"`
+
 	// ScaleToZero is the scale-to-zero reconciler's state for a definition that opted in (#393).
 	// Absent otherwise. Written ONLY by that reconciler, with a merge patch on this field; the
 	// definition's main reconciler reads it to report Ready and ControllerActive.
@@ -1344,6 +1360,38 @@ const (
 	// constraints refuse, so it was not made a CRD default.
 	SchemaDefaultValuesInvalid SchemaDefaultKind = "valuesValueInvalid"
 )
+
+// SchemaWarningsStatus is crdgen's complete warning list for the current render (core-provider#919),
+// at most 256 entries, sorted by path, kind, message.
+type SchemaWarningsStatus struct {
+	// Warnings is the listed warnings, de-duplicated on (path, kind, message) and sorted by path, then
+	// kind, then message. At most 256; Dropped counts the rest. Empty (never null) when the render
+	// produced none.
+	// +listType=atomic
+	Warnings []SchemaWarning `json:"warnings"`
+
+	// Dropped is how many more warnings exist beyond those listed in Warnings; 0 when all are listed. A
+	// reader that gates on the list being complete must treat Dropped > 0 as incomplete.
+	Dropped int `json:"dropped"`
+}
+
+// SchemaWarning is one thing crdgen could not carry faithfully, or did on the caller's behalf.
+type SchemaWarning struct {
+	// Path is crdgen's location for the warning (e.g. "spec.image.tag"); "" for a warning about the CRD
+	// as a whole.
+	Path string `json:"path"`
+
+	// Kind is crdgen's WarningKind, verbatim. Known values: ConstraintDropped, StructureLoosened (these
+	// two lose enforcement), AcceptanceNarrowed, DefaultDropped, ParentDefaulted,
+	// DefaultContradictsSchema, ConventionConflict. Deliberately not an enum, so a kind a later crdgen
+	// adds never makes a status write fail. A reader that gates on enforcement treats a kind it does not
+	// recognise as losing enforcement until it knows otherwise: LosesEnforcement is true for exactly
+	// ConstraintDropped and StructureLoosened as of plumbing v1.134.0.
+	Kind string `json:"kind"`
+
+	// Message is crdgen's message WITHOUT the "path: " prefix (Path carries it).
+	Message string `json:"message"`
+}
 
 // SchemaDefaultsStatus lists the differences between a chart's values.schema.json defaults and its
 // values.yaml (core-provider#686), at most 10 of them, sorted by path.
