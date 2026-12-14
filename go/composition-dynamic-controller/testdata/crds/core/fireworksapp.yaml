@@ -321,6 +321,14 @@ spec:
                 type: string
                 format: date-time
                 description: 'When this composition was first Ready; written once.'
+              firstInstallStartedTime:
+                type: string
+                format: date-time
+                description: 'When the first helm install started; written once.'
+              firstInstalledTime:
+                type: string
+                format: date-time
+                description: 'When the first helm install returned; written once.'
               writtenBy:
                 type: object
                 description: 'The binary that made the last status write (#669).'

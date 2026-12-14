@@ -658,6 +658,25 @@ only when it is set, otherwise it reads `Creating`.
 - A composition that has been Ready and is not now keeps it, so it is the answer to "has this ever
   been Ready", not to "is it Ready".
 
+### A composition's `status.firstInstallStartedTime` / `status.firstInstalledTime`: first install stage times
+
+| Field | Type | Meaning |
+|---|---|---|
+| `status.firstInstallStartedTime` | RFC3339 date-time string | When the composition-dynamic-controller **first started a helm install** for the composition. Written once, in the same status write that records `status.helmOperation` with phase `install` for a first install (no release exists yet). |
+| `status.firstInstalledTime` | RFC3339 date-time string | When the **first install returned successfully**. Written once, in the same status write that first records `status.managed` after the install; if the first install failed and a later one succeeded, the time of that later success. |
+
+Both are written once and never rewritten, cleared or set by an upgrade, a rollback, an uninstall or a
+retry of a failed first install (the retry does not move the start). They survive later failures,
+uninstall in progress and pause. Both are reserved baseline keys: a `statusDataTemplate` `forPath` of
+either name is rejected.
+
+- **There is no backfill.** **Absent means "the first install predates tracking"** (or, for
+  `firstInstalledTime`, has not succeeded yet), so a reader renders it as "before tracking". The
+  composition's accepted time is `metadata.creationTimestamp` and its first Ready is
+  [`status.firstReadyTime`](#a-compositions-statusfirstreadytime-when-it-was-first-ready).
+- A controller that dies after helm returned but before the status write leaves `firstInstalledTime`
+  unset: the next pass finds the release already installed, which is not an install, so it stays absent.
+
 ## HTTP surfaces
 
 - **Engine `:8080`** — controller-runtime metrics only. No content API; core-provider
