@@ -42,6 +42,14 @@ const (
 	downRetryInterval = 30 * time.Second
 )
 
+// ProbeRequestedAtAnnotation on a KubernetesTarget requests a probe now: set it to a new value. The
+// value is an opaque token (an RFC3339 timestamp is recommended). The reconcile that probes records it
+// in status.lastProbeRequest, in the same write as status.lastProbeTime (#921). It lives here, not
+// beside AbandonProjectedCredentialsAnnotation in the deploy package, because only this controller
+// reads it: deploy has no use for it. The trigger is the controller's unfiltered watch on
+// KubernetesTarget (Setup); a test pins that an annotation-only update still probes.
+const ProbeRequestedAtAnnotation = "core.krateo.io/probe-requested-at"
+
 // Options configures the KubernetesTarget reachability reconciler.
 type Options struct {
 	ControllerOptions controller.Options
@@ -261,6 +269,10 @@ func (r *Reconciler) record(ctx context.Context, kt *compositiondefinitionsv1alp
 	now := metav1.Now()
 	kt.Status.ConnectionStatus = reason.Connection
 	kt.Status.LastProbeTime = &now
+	// The echo is read from kt, the object this reconcile fetched and probed for, never a re-read: a
+	// request written after the fetch is echoed by the pass that fetched it, so the echo describes
+	// exactly the pass whose result is being written. Absent annotation clears the field (#921).
+	kt.Status.LastProbeRequest = kt.GetAnnotations()[ProbeRequestedAtAnnotation]
 	if ver != nil {
 		kt.Status.Version = ver.GitVersion
 	}

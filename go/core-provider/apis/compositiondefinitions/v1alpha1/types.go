@@ -490,6 +490,17 @@ type KubernetesTargetStatus struct {
 	// +optional
 	LastProbeTime *metav1.Time `json:"lastProbeTime,omitempty"`
 
+	// LastProbeRequest echoes the value of the annotation core.krateo.io/probe-requested-at as read by
+	// the reconcile whose probe was most recently recorded. It is written in the same status write as
+	// lastProbeTime, on every probe outcome (Available and every failure reason), and is absent when the
+	// annotation was absent on that pass. Consumer protocol, to probe now and read that probe's result:
+	// write a new value V to the annotation; wait until status.lastProbeRequest == V; then read
+	// lastProbeTime, connectionStatus and the Ready reason and message as that probe's result. It is
+	// never a timestamp comparison: V is an opaque token (an RFC3339 timestamp is recommended), and the
+	// periodic poll cannot be mistaken for the requested probe.
+	// +optional
+	LastProbeRequest string `json:"lastProbeRequest,omitempty"`
+
 	// ClusterID identifies the target CLUSTER, not this object: the UID of its kube-system Namespace,
 	// which exists in every cluster and is never recreated for the cluster's life. Two KubernetesTargets
 	// (in different namespaces, say) that report the same clusterID point at the same cluster. Written by
