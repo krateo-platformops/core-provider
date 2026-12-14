@@ -1299,6 +1299,63 @@ spec:
                 - differ
                 - dropped
                 type: object
+              schemaWarnings:
+                description: |-
+                  SchemaWarnings is every warning crdgen reported for the CURRENT render of this definition's CRD
+                  (core-provider#919), of every kind: the ones that lose enforcement (ConstraintDropped,
+                  StructureLoosened, the ones SchemaFullyEnforced counts) and the others (AcceptanceNarrowed,
+                  DefaultDropped, ParentDefaulted, DefaultContradictsSchema, ConventionConflict, and whatever kind a
+                  later crdgen adds). The SchemaFullyEnforced condition message and its Event name at most 10 of the
+                  losing ones; this field is the complete list. Read it instead of that message.
+
+                  Recomputed on EVERY Observe, in the same place and from the same warnings as SchemaFullyEnforced,
+                  de-duplicated on the exact (path, kind, message) triple and sorted by path, kind, message.
+                  PRESENT with warnings [] and dropped 0 means the render produced no warning (a clean schema, never
+                  null). ABSENT on a definition that does not generate its CRD (SchemaEnforcedOwnedElsewhere: the
+                  owner's status carries it), and from a core-provider older than this field. For an inferred schema
+                  (SchemaFullyEnforced is Unknown/SchemaInferred) it still lists what crdgen reported.
+                properties:
+                  dropped:
+                    description: |-
+                      Dropped is how many more warnings exist beyond those listed in Warnings; 0 when all are listed. A
+                      reader that gates on the list being complete must treat Dropped > 0 as incomplete.
+                    type: integer
+                  warnings:
+                    description: |-
+                      Warnings is the listed warnings, de-duplicated on (path, kind, message) and sorted by path, then
+                      kind, then message. At most 256; Dropped counts the rest. Empty (never null) when the render
+                      produced none.
+                    items:
+                      description: SchemaWarning is one thing crdgen could not carry
+                        faithfully, or did on the caller's behalf.
+                      properties:
+                        kind:
+                          description: |-
+                            Kind is crdgen's WarningKind, verbatim. Known values: ConstraintDropped, StructureLoosened (these
+                            two lose enforcement), AcceptanceNarrowed, DefaultDropped, ParentDefaulted,
+                            DefaultContradictsSchema, ConventionConflict. Deliberately not an enum: a kind a later crdgen adds
+                            must not make a status write fail, so a reader treats an unknown kind as informational.
+                          type: string
+                        message:
+                          description: 'Message is crdgen''s message WITHOUT the "path:
+                            " prefix (Path carries it).'
+                          type: string
+                        path:
+                          description: |-
+                            Path is crdgen's location for the warning (e.g. "spec.image.tag"); "" for a warning about the CRD
+                            as a whole.
+                          type: string
+                      required:
+                      - kind
+                      - message
+                      - path
+                      type: object
+                    type: array
+                    x-kubernetes-list-type: atomic
+                required:
+                - dropped
+                - warnings
+                type: object
               servedVersionsHeld:
                 description: |-
                   ServedVersionsHeld lists, per served version of this definition's CRD that is NOT prune-eligible

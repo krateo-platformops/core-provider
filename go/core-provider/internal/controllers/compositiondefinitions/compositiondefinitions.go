@@ -1459,11 +1459,7 @@ func (e *external) Observe(ctx context.Context, mg resource.Managed) (obs reconc
 		cr.Status.Owner = ownerReference(owner)
 		if owner != nil {
 			// #362: the owner generates the CRD and reports on it; a follower has no verdict of its own.
-			cr.SetConditions(schemaOwnedElsewhereCondition(owner.Namespace, owner.Name))
-			cr.SetConditions(specSchemaOwnedElsewhereCondition(owner.Namespace, owner.Name))
-			cr.SetConditions(valuesSchemaOwnedElsewhereCondition(owner.Namespace, owner.Name))
-			cr.SetConditions(schemaDefaultsOwnedElsewhereCondition(owner.Namespace, owner.Name))
-			cr.Status.SchemaDefaults = nil // the owner's status carries the list
+			markSchemaOwnedElsewhere(cr, owner.Namespace, owner.Name)
 			return e.observeFollower(ctx, cr, crd, gvr, chartGVK, pkg.PackageURL(), owner, specSchemaBytes)
 		}
 		// #387: the owner now, so a follower's Ready message no longer describes this definition.
@@ -1481,6 +1477,10 @@ func (e *external) Observe(ctx context.Context, mg resource.Managed) (obs reconc
 	// the current render (the cache returns the warnings with the CRD); Events fire only when the
 	// render actually ran.
 	cr.SetConditions(schemaSourceConditions(specSchema, generated.Warnings)...)
+	// #919: the complete list, from the same warnings and the same normalization as the condition and the
+	// Events. Published for an inferred schema too: the condition says Unknown there because the schema
+	// has no authored constraints, but crdgen's report of the render is a fact either way.
+	cr.Status.SchemaWarnings = schemaWarningsStatus(generated.Warnings)
 	// #686: the condition and status.schemaDefaults come from one computation.
 	schemaDefaultsCond, schemaDefaults := schemaDefaultsCondition(specSchema, defaultsNotUsed)
 	cr.SetConditions(schemaDefaultsCond)
