@@ -156,6 +156,17 @@ spec:
                   KubeconfigSecretResourceVersion is the resourceVersion of the kubeconfig Secret used by the
                   last successful probe, for rotation traceability.
                 type: string
+              lastProbeRequest:
+                description: |-
+                  LastProbeRequest echoes the value of the annotation core.krateo.io/probe-requested-at as read by
+                  the reconcile whose probe was most recently recorded. It is written in the same status write as
+                  lastProbeTime, on every probe outcome (Available and every failure reason), and is absent when the
+                  annotation was absent on that pass. Consumer protocol, to probe now and read that probe's result:
+                  write a new value V to the annotation; wait until status.lastProbeRequest == V; then read
+                  lastProbeTime, connectionStatus and the Ready reason and message as that probe's result. It is
+                  never a timestamp comparison: V is an opaque token (an RFC3339 timestamp is recommended), and the
+                  periodic poll cannot be mistaken for the requested probe.
+                type: string
               lastProbeTime:
                 description: LastProbeTime is when the target's reachability was last
                   checked.

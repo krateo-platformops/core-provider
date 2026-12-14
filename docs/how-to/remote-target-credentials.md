@@ -282,6 +282,17 @@ condition (reason `ProjectedCredentialsAbandoned`), a Warning event and the log 
 which copies were left behind. An empty reason does not count. The reasons are listed in
 [kubernetestarget-reasons.md](../kubernetestarget-reasons.md).
 
+## Re-checking a target now
+
+A target is probed on every reconcile (every 2 minutes when healthy, 30 seconds when down). To probe now,
+set a new value on the annotation `core.krateo.io/probe-requested-at` and wait until
+`status.lastProbeRequest` equals it; `lastProbeTime`, `connectionStatus` and the Ready reason and message
+are then that probe's result. See the KubernetesTarget section of [api.md](../api.md).
+
+```
+kubectl annotate --overwrite kubernetestarget -n <ns> <name> core.krateo.io/probe-requested-at="$(date -u +%FT%TZ)"
+```
+
 ## Deleting a remote definition whose target cannot be reached
 
 Deleting a remote `CompositionDefinition` removes what core-provider seeded on its target, and only what

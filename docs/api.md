@@ -564,6 +564,22 @@ core-provider writes the controller's authn mapping into (#251).
 Referenced by name from `CompositionDefinition.spec.deploy.targetRef` and resolved
 in the referencing object's own namespace (no cross-namespace targeting).
 
+### Probing on demand (#921)
+
+Every reconcile of a target probes it, and an update to the object (an annotation change included)
+enqueues a reconcile. To ask for a probe now, set the annotation `core.krateo.io/probe-requested-at` to a
+new value: an opaque token, an RFC3339 timestamp recommended.
+
+| Field | Type | Meaning |
+|---|---|---|
+| `status.lastProbeRequest` | string | The value of the annotation as read by the reconcile whose probe was most recently recorded. Written in the same status write as `lastProbeTime`, on every probe outcome (Available and every failure reason). Absent when the annotation was absent on that pass. |
+
+Protocol: write a new value `V`; wait until `status.lastProbeRequest == V`; then read `lastProbeTime`,
+`connectionStatus` and the `Ready` reason and message as that probe's result. Never compare timestamps:
+a periodic poll cannot be mistaken for your probe, and no clock agreement is needed. Bursts of writes are
+de-duplicated by the work queue, so only the last value written before a probe is echoed; wait for your
+own value and, if it was overwritten, write again. No condition type or reason is added.
+
 ## `ControllerProfile`
 
 Cluster-scoped, `core.krateo.io/v1alpha1` (#901). A named set of composition-controller settings that a
