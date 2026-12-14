@@ -17,7 +17,7 @@
         "detail": "the healthy end state"
       },
       "sinceVersion": "2.12.0",
-      "action": "",
+      "action": "Nothing to do: the composition's health verdict is healthy over most of its resources.",
       "detailFields": [],
       "cases": [
         {
@@ -28,7 +28,7 @@
             "detail": "the healthy end state"
           },
           "sinceVersion": "2.12.0",
-          "action": "",
+          "action": "Nothing to do: the composition's health verdict is healthy over most of its resources.",
           "detailFields": []
         }
       ]
@@ -46,7 +46,7 @@
         "detail": "the healthy end state, over a minority of the children named"
       },
       "sinceVersion": "2.13.54",
-      "action": "",
+      "action": "Nothing to do: the composition is healthy, but most of its resources could not be health-evaluated; the message names which.",
       "detailFields": [
         "status.healthEvaluatedChildren",
         "status.managedChildrenCount"
@@ -60,7 +60,7 @@
             "detail": "the healthy end state, over a minority of the children named"
           },
           "sinceVersion": "2.13.54",
-          "action": "",
+          "action": "Nothing to do: the composition is healthy, but most of its resources could not be health-evaluated; the message names which.",
           "detailFields": [
             "status.healthEvaluatedChildren",
             "status.managedChildrenCount"
@@ -1172,7 +1172,7 @@
         "detail": "the healthy end state"
       },
       "sinceVersion": "2.12.0",
-      "action": "",
+      "action": "Nothing to do: the reconcile pass completed.",
       "detailFields": [],
       "cases": [
         {
@@ -1183,7 +1183,7 @@
             "detail": "the healthy end state"
           },
           "sinceVersion": "2.12.0",
-          "action": "",
+          "action": "Nothing to do: the reconcile pass completed.",
           "detailFields": []
         }
       ]
@@ -1390,7 +1390,7 @@
         "detail": "the healthy end state"
       },
       "sinceVersion": "2.13.47",
-      "action": "",
+      "action": "Nothing to do: the chart rendered.",
       "detailFields": [],
       "cases": [
         {
@@ -1401,7 +1401,7 @@
             "detail": "the healthy end state"
           },
           "sinceVersion": "2.13.47",
-          "action": "",
+          "action": "Nothing to do: the chart rendered.",
           "detailFields": []
         }
       ]
@@ -1625,7 +1625,7 @@
         "detail": "the healthy end state"
       },
       "sinceVersion": "2.13.67",
-      "action": "",
+      "action": "Nothing to do: every RBAC object derived from the chart was applied.",
       "detailFields": [],
       "cases": [
         {
@@ -1636,7 +1636,7 @@
             "detail": "the healthy end state"
           },
           "sinceVersion": "2.13.67",
-          "action": "",
+          "action": "Nothing to do: every RBAC object derived from the chart was applied.",
           "detailFields": []
         }
       ]
@@ -1858,7 +1858,7 @@
         "detail": "the healthy end state"
       },
       "sinceVersion": "2.13.44",
-      "action": "",
+      "action": "Nothing to do: the data source resolved and every one of its stages succeeded.",
       "detailFields": [],
       "cases": [
         {
@@ -1869,7 +1869,7 @@
             "detail": "the healthy end state"
           },
           "sinceVersion": "2.13.44",
-          "action": "",
+          "action": "Nothing to do: the data source resolved and every one of its stages succeeded.",
           "detailFields": []
         }
       ]

@@ -17,7 +17,7 @@
         "detail": "the healthy end state"
       },
       "sinceVersion": "2.0.0",
-      "action": "",
+      "action": "Nothing to do: the blueprint's CRD is served and its controller is running.",
       "detailFields": [
         "status.owner"
       ],
@@ -30,7 +30,7 @@
             "detail": "the healthy end state"
           },
           "sinceVersion": "2.0.0",
-          "action": "",
+          "action": "Nothing to do: the blueprint's CRD is served and its controller is running.",
           "detailFields": [
             "status.owner"
           ]
@@ -50,7 +50,7 @@
         "detail": "idle until the first instance, which wakes the controller"
       },
       "sinceVersion": "2.13.84",
-      "action": "",
+      "action": "Nothing to do: the controller is scaled to zero because no instance exists; it scales up when one is created.",
       "detailFields": [
         "status.scaleToZero.replicas",
         "status.scaleToZero.lastSeen"
@@ -64,7 +64,7 @@
             "detail": "idle until the first instance, which wakes the controller"
           },
           "sinceVersion": "2.13.84",
-          "action": "",
+          "action": "Nothing to do: the controller is scaled to zero because no instance exists; it scales up when one is created.",
           "detailFields": [
             "status.scaleToZero.replicas",
             "status.scaleToZero.lastSeen"
@@ -933,7 +933,7 @@
         "detail": "the healthy end state"
       },
       "sinceVersion": "2.0.0",
-      "action": "",
+      "action": "Nothing to do: the reconcile pass completed.",
       "detailFields": [],
       "cases": [
         {
@@ -944,7 +944,7 @@
             "detail": "the healthy end state"
           },
           "sinceVersion": "2.0.0",
-          "action": "",
+          "action": "Nothing to do: the reconcile pass completed.",
           "detailFields": []
         }
       ]
@@ -1120,7 +1120,7 @@
         "detail": "the healthy end state"
       },
       "sinceVersion": "2.13.84",
-      "action": "",
+      "action": "Nothing to do: the controller Deployment has replicas declared.",
       "detailFields": [],
       "cases": [
         {
@@ -1131,7 +1131,7 @@
             "detail": "the healthy end state"
           },
           "sinceVersion": "2.13.84",
-          "action": "",
+          "action": "Nothing to do: the controller Deployment has replicas declared.",
           "detailFields": []
         }
       ]
@@ -1149,7 +1149,7 @@
         "detail": "idle until the first instance, which wakes the controller"
       },
       "sinceVersion": "2.13.84",
-      "action": "",
+      "action": "Nothing to do: the controller is scaled to zero because no instance exists; it scales up when one is created.",
       "detailFields": [
         "status.scaleToZero.replicas",
         "status.scaleToZero.lastSeen"
@@ -1163,7 +1163,7 @@
             "detail": "idle until the first instance, which wakes the controller"
           },
           "sinceVersion": "2.13.84",
-          "action": "",
+          "action": "Nothing to do: the controller is scaled to zero because no instance exists; it scales up when one is created.",
           "detailFields": [
             "status.scaleToZero.replicas",
             "status.scaleToZero.lastSeen"
@@ -1285,7 +1285,7 @@
         "detail": "the healthy end state"
       },
       "sinceVersion": "2.13.68",
-      "action": "",
+      "action": "Nothing to do: the generated CRD enforces every constraint in the chart's values schema.",
       "detailFields": [],
       "cases": [
         {
@@ -1296,7 +1296,7 @@
             "detail": "the healthy end state"
           },
           "sinceVersion": "2.13.68",
-          "action": "",
+          "action": "Nothing to do: the generated CRD enforces every constraint in the chart's values schema.",
           "detailFields": []
         }
       ]
@@ -1423,7 +1423,7 @@
         "detail": "the healthy end state"
       },
       "sinceVersion": "2.13.104",
-      "action": "",
+      "action": "Nothing to do: the served spec schema is the one generated from the chart.",
       "detailFields": [],
       "cases": [
         {
@@ -1434,7 +1434,7 @@
             "detail": "the healthy end state"
           },
           "sinceVersion": "2.13.104",
-          "action": "",
+          "action": "Nothing to do: the served spec schema is the one generated from the chart.",
           "detailFields": []
         }
       ]
@@ -1555,7 +1555,7 @@
         "detail": "the healthy end state"
       },
       "sinceVersion": "2.13.72",
-      "action": "",
+      "action": "Nothing to do: the data source's read-set was resolved and its RBAC rendered.",
       "detailFields": [],
       "cases": [
         {
@@ -1566,7 +1566,7 @@
             "detail": "the healthy end state"
           },
           "sinceVersion": "2.13.72",
-          "action": "",
+          "action": "Nothing to do: the data source's read-set was resolved and its RBAC rendered.",
           "detailFields": []
         }
       ]
@@ -2004,7 +2004,7 @@
         "detail": "the healthy end state"
       },
       "sinceVersion": "2.13.79",
-      "action": "",
+      "action": "Nothing to do: the authn mapping serves delegation and it is rendered onto the mapping.",
       "detailFields": [],
       "cases": [
         {
@@ -2015,7 +2015,7 @@
             "detail": "the healthy end state"
           },
           "sinceVersion": "2.13.79",
-          "action": "",
+          "action": "Nothing to do: the authn mapping serves delegation and it is rendered onto the mapping.",
           "detailFields": []
         }
       ]
@@ -2068,7 +2068,7 @@
         "detail": "the healthy end state"
       },
       "sinceVersion": "2.13.97",
-      "action": "",
+      "action": "Nothing to do: the controller's authn mapping and core-provider's own are both applied.",
       "detailFields": [],
       "cases": [
         {
@@ -2079,7 +2079,7 @@
             "detail": "the healthy end state"
           },
           "sinceVersion": "2.13.97",
-          "action": "",
+          "action": "Nothing to do: the controller's authn mapping and core-provider's own are both applied.",
           "detailFields": []
         }
       ]
@@ -2198,7 +2198,7 @@
         "detail": "the healthy end state"
       },
       "sinceVersion": "2.13.117",
-      "action": "",
+      "action": "Nothing to do: the chart ships a values.schema.json and the CRD is generated from it.",
       "detailFields": [],
       "cases": [
         {
@@ -2209,7 +2209,7 @@
             "detail": "the healthy end state"
           },
           "sinceVersion": "2.13.117",
-          "action": "",
+          "action": "Nothing to do: the chart ships a values.schema.json and the CRD is generated from it.",
           "detailFields": []
         }
       ]
@@ -2301,7 +2301,7 @@
         "detail": "the healthy end state"
       },
       "sinceVersion": "2.13.137",
-      "action": "",
+      "action": "Nothing to do: every default in the chart's values.schema.json equals its value in values.yaml.",
       "detailFields": [],
       "cases": [
         {
@@ -2312,7 +2312,7 @@
             "detail": "the healthy end state"
           },
           "sinceVersion": "2.13.137",
-          "action": "",
+          "action": "Nothing to do: every default in the chart's values.schema.json equals its value in values.yaml.",
           "detailFields": []
         }
       ]
@@ -2404,7 +2404,7 @@
         "detail": "until the next migration"
       },
       "sinceVersion": "2.13.125",
-      "action": "",
+      "action": "Nothing to do: every instance satisfies the schema after the last migration; it is checked again after the next migration.",
       "detailFields": [],
       "cases": [
         {
@@ -2415,7 +2415,7 @@
             "detail": "until the next migration"
           },
           "sinceVersion": "2.13.125",
-          "action": "",
+          "action": "Nothing to do: every instance satisfies the schema after the last migration; it is checked again after the next migration.",
           "detailFields": []
         }
       ]
@@ -2511,7 +2511,7 @@
         "detail": "the healthy end state"
       },
       "sinceVersion": "2.13.157",
-      "action": "",
+      "action": "Nothing to do: the admission policy for the schema's number|string fields is current, or the schema has none.",
       "detailFields": [],
       "cases": [
         {
@@ -2522,7 +2522,7 @@
             "detail": "the healthy end state"
           },
           "sinceVersion": "2.13.157",
-          "action": "",
+          "action": "Nothing to do: the admission policy for the schema's number|string fields is current, or the schema has none.",
           "detailFields": []
         }
       ]
@@ -2606,7 +2606,7 @@
         "detail": "the healthy end state, until the chart changes"
       },
       "sinceVersion": "2.13.161",
-      "action": "",
+      "action": "Nothing to do: the images the chart renders are recorded; they are refreshed when the chart or the cluster's served APIs change.",
       "detailFields": [
         "status.chartImages"
       ],
@@ -2619,7 +2619,7 @@
             "detail": "the healthy end state, until the chart changes"
           },
           "sinceVersion": "2.13.161",
-          "action": "",
+          "action": "Nothing to do: the images the chart renders are recorded; they are refreshed when the chart or the cluster's served APIs change.",
           "detailFields": [
             "status.chartImages"
           ]
@@ -2709,7 +2709,7 @@
         "detail": "until the profile or the definition changes"
       },
       "sinceVersion": "2.13.171",
-      "action": "",
+      "action": "Nothing to do: the profile the blueprint names is valid and rendered into its controller.",
       "detailFields": [],
       "cases": [
         {
@@ -2720,7 +2720,7 @@
             "detail": "until the profile or the definition changes"
           },
           "sinceVersion": "2.13.171",
-          "action": "",
+          "action": "Nothing to do: the profile the blueprint names is valid and rendered into its controller.",
           "detailFields": []
         }
       ]

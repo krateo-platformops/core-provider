@@ -443,11 +443,11 @@ var (
 	Available = ready(rtv1.ReasonAvailable, metav1.ConditionTrue, WriterCoreProvider, Healthy,
 		"Observe: the CRD serves the version and is Established, and the controller Deployment has rolled out and is available for its current generation (Diego, 2026-11-16); on a follower, the shared controller, and the message names the definition that owns it",
 		Clearance{Steady, "the healthy end state"},
-		Doc{Since: "2.0.0", DetailFields: []string{"status.owner"}})
+		Doc{Since: "2.0.0", Action: "Nothing to do: the blueprint's CRD is served and its controller is running.", DetailFields: []string{"status.owner"}})
 	ScaledToZero = ready(conditions.ReasonScaledToZero, metav1.ConditionTrue, WriterCoreProvider, Healthy,
 		"Observe: the controller is at 0 replicas and the definition opted into scale-to-zero (#393); it wakes on the first instance",
 		Clearance{Steady, "idle until the first instance, which wakes the controller"},
-		Doc{Since: "2.13.84", DetailFields: []string{"status.scaleToZero.replicas", "status.scaleToZero.lastSeen"}})
+		Doc{Since: "2.13.84", Action: "Nothing to do: the controller is scaled to zero because no instance exists; it scales up when one is created.", DetailFields: []string{"status.scaleToZero.replicas", "status.scaleToZero.lastSeen"}})
 	Creating = ready(rtv1.ReasonCreating, metav1.ConditionFalse, WriterCoreProvider, Converging,
 		"Observe: a first pass (seeded before any work), the CRD does not exist yet or is not yet Established, the controller Deployment is absent or rolling out, an update pending with no earlier verdict to keep (#395), or the definition has just become the controller's owner (#387); for a pool member whose pool runs, its controller is starting there, its ownership Lease not yet held by the pool for less than G (42.5s at the default timings, cdc.ownershipLease), or is taking over from the Lease's current holder (#653). Update: the pass that switches status to a new version, until Observe looks at its controller",
 		Clearance{Indefinite, "until the CRD is Established and the controller Deployment has rolled out; no deadline of its own"},
@@ -584,11 +584,11 @@ var (
 	ControllerRunning = on(TypeControllerActive, conditions.ReasonRunning, metav1.ConditionTrue, WriterCoreProvider,
 		"the controller Deployment has replicas declared; the message says whether scale-to-zero applies and when; for a pool member, its pool runs, and its controller holds its ownership Lease, is starting or is taking over (#653)",
 		Clearance{Steady, "the healthy end state"},
-		Doc{Since: "2.13.84"})
+		Doc{Since: "2.13.84", Action: "Nothing to do: the controller Deployment has replicas declared."})
 	ControllerScaledToZero = on(TypeControllerActive, conditions.ReasonScaledToZero, metav1.ConditionFalse, WriterCoreProvider,
 		"0 replicas, and the definition opted into scale-to-zero: idle, wakes on the first instance (#393)",
 		Clearance{Steady, "idle until the first instance, which wakes the controller"},
-		Doc{Since: "2.13.84", DetailFields: []string{"status.scaleToZero.replicas", "status.scaleToZero.lastSeen"}})
+		Doc{Since: "2.13.84", Action: "Nothing to do: the controller is scaled to zero because no instance exists; it scales up when one is created.", DetailFields: []string{"status.scaleToZero.replicas", "status.scaleToZero.lastSeen"}})
 	ControllerUnavailable = on(TypeControllerActive, rtv1.ReasonUnavailable, metav1.ConditionFalse, WriterCoreProvider,
 		"0 replicas, and the definition did NOT opt into scale-to-zero, or, for a pool member, its ownership Lease has not been held by the pool for G or more (#653): nothing reconciles the Kind",
 		Clearance{Indefinite, "until the controller has replicas, the definition opts into scale-to-zero, or the pool holds the member's Lease"},
@@ -605,7 +605,7 @@ var (
 	SchemaFullyEnforced = on(TypeSchemaFullyEnforced, "FullyEnforced", metav1.ConditionTrue, WriterCoreProvider,
 		"the generated CRD enforces every constraint in the chart's values schema",
 		Clearance{Steady, "the healthy end state"},
-		Doc{Since: "2.13.68"})
+		Doc{Since: "2.13.68", Action: "Nothing to do: the generated CRD enforces every constraint in the chart's values schema."})
 	SchemaConstraintsNotEnforced = on(TypeSchemaFullyEnforced, "ConstraintsNotEnforced", metav1.ConditionFalse, WriterCoreProvider,
 		"crdgen could not express some constraints, so the cluster accepts values the schema rejects; the message names them (recomputed on every Observe)",
 		Clearance{Indefinite, "until the chart's schema or crdgen changes; recomputed on every Observe"},
@@ -622,7 +622,7 @@ var (
 	SpecSchemaCurrent = on(TypeSpecSchemaCurrent, "Current", metav1.ConditionTrue, WriterCoreProvider,
 		"the served and generated spec schemas are identical",
 		Clearance{Steady, "the healthy end state"},
-		Doc{Since: "2.13.104"})
+		Doc{Since: "2.13.104", Action: "Nothing to do: the served spec schema is the one generated from the chart."})
 	SpecSchemaLooserPending = on(TypeSpecSchemaCurrent, "LooserSchemaPending", metav1.ConditionFalse, WriterCoreProvider,
 		"transient: the generated schema is provably looser, or differs from the served one only in its defaults, or in its defaults and provable loosenings (#686), and the next Update writes it",
 		Clearance{NextPass, "the next Update writes the generated schema"},
@@ -639,7 +639,7 @@ var (
 	ApiRefReadSetResolved = on(TypeApiRefRBACComplete, "ReadSetResolved", metav1.ConditionTrue, WriterCoreProvider,
 		"the apiRef's RESTAction read-set was resolved and its RBAC rendered",
 		Clearance{Steady, "the healthy end state"},
-		Doc{Since: "2.13.72"})
+		Doc{Since: "2.13.72", Action: "Nothing to do: the data source's read-set was resolved and its RBAC rendered."})
 
 	// ApiRefClusterWide: the read-set is resolved and granted, with the rows whose namespace no composition
 	// can resolve kept cluster-wide and named in status.apiRefRBAC.clusterWide (#691). It stays True: the
@@ -663,7 +663,7 @@ var (
 	AuthnDelegationRendered = on(TypeAuthnDelegation, "Rendered", metav1.ConditionTrue, WriterCoreProvider,
 		"the authn mapping CRD serves spec.delegation and it is rendered onto the mapping",
 		Clearance{Steady, "the healthy end state"},
-		Doc{Since: "2.13.79"})
+		Doc{Since: "2.13.79", Action: "Nothing to do: the authn mapping serves delegation and it is rendered onto the mapping."})
 	AuthnDelegationUnsupported = on(TypeAuthnDelegation, "DelegationUnsupported", metav1.ConditionFalse, WriterCoreProvider,
 		"the installed authn mapping CRD does not serve spec.delegation (authn-crds < 0.37.0), so it is not rendered rather than pruned",
 		Clearance{Indefinite, "until authn-crds 0.37.0 or later is installed"},
@@ -672,7 +672,7 @@ var (
 	AuthnMappingApplied = on(TypeAuthnMappingApplied, "Applied", metav1.ConditionTrue, WriterCoreProvider,
 		"read live on this pass, both authorize: the controller's mapping, where the controller runs, and core-provider's own, on the management cluster (#642)",
 		Clearance{Steady, "the healthy end state"},
-		Doc{Since: "2.13.97"})
+		Doc{Since: "2.13.97", Action: "Nothing to do: the controller's authn mapping and core-provider's own are both applied."})
 	AuthnNotInstalled = on(TypeAuthnMappingApplied, "AuthnNotInstalled", metav1.ConditionFalse, WriterCoreProvider,
 		"the cluster the controller runs in, or the management cluster (for core-provider's own mapping, #642), serves no serviceaccounts.serviceaccount.authn.krateo.io, so the mapping that belongs there is not written; the message names the cluster and what waits on it, and every pass looks again",
 		Clearance{Indefinite, "until authn is installed on that cluster; every pass looks again"},
@@ -689,7 +689,7 @@ var (
 	ValuesSchemaAuthored = on(TypeValuesSchemaAuthored, "Authored", metav1.ConditionTrue, WriterCoreProvider,
 		"the chart ships values.schema.json at its root, and the CRD is generated from it",
 		Clearance{Steady, "the healthy end state"},
-		Doc{Since: "2.13.117"})
+		Doc{Since: "2.13.117", Action: "Nothing to do: the chart ships a values.schema.json and the CRD is generated from it."})
 	ValuesSchemaInferred = on(TypeValuesSchemaAuthored, "InferredFromValues", metav1.ConditionFalse, WriterCoreProvider,
 		"the chart ships no values.schema.json and the definition opted in (krateo.io/values-schema: infer): the schema is inferred from values.yaml, typed-open, with no authored constraints; the message gives the rules version and the untyped paths",
 		Clearance{Steady, "while the chart ships no values.schema.json and the definition opts into inference"},
@@ -702,7 +702,7 @@ var (
 	SchemaDefaultsAligned = on(TypeSchemaDefaultsMatchValues, "Aligned", metav1.ConditionTrue, WriterCoreProvider,
 		"every default in the chart's values.schema.json equals the value at the same path in values.yaml, or the schema declares none",
 		Clearance{Steady, "the healthy end state"},
-		Doc{Since: "2.13.137"})
+		Doc{Since: "2.13.137", Action: "Nothing to do: every default in the chart's values.schema.json equals its value in values.yaml."})
 	SchemaDefaultsDiffer = on(TypeSchemaDefaultsMatchValues, "SchemaDefaultsDiffer", metav1.ConditionFalse, WriterCoreProvider,
 		"the schema declares a default that values.yaml does not agree with: a different value, or no key at that path; the generated CRD defaults from values.yaml, what helm uses, so a composition and a helm install of the chart agree; the message names each path (capped), and any values.yaml value the schema refuses as a default (recomputed on every Observe)",
 		Clearance{Indefinite, "until the chart's values.schema.json and values.yaml agree; recomputed on every Observe"},
@@ -715,7 +715,7 @@ var (
 	NumberOrStringPolicyChecked = on(TypeNumberOrStringPolicyChecked, "Checked", metav1.ConditionTrue, WriterCoreProvider,
 		"the admission policy for the schema's number|string fields exists, is current, and the apiserver's type check reported nothing; or the schema has none now",
 		Clearance{Steady, "the healthy end state"},
-		Doc{Since: "2.13.157"})
+		Doc{Since: "2.13.157", Action: "Nothing to do: the admission policy for the schema's number|string fields is current, or the schema has none."})
 	NumberOrStringPolicyTypeCheckFailed = on(TypeNumberOrStringPolicyChecked, "TypeCheckFailed", metav1.ConditionFalse, WriterCoreProvider,
 		"the apiserver's type checker reported a problem in the number|string admission policy (the message gives the policy and the warnings, recomputed on every Observe). On apiserver 1.36 admission still evaluates correctly on the unstructured object; a future apiserver that enforces type checking at admission could refuse writes of the kind",
 		Clearance{Indefinite, "until the policy type-checks; recomputed on every Observe"},
@@ -728,7 +728,7 @@ var (
 	ChartImagesRecordedOK = on(TypeChartImagesRecorded, "Recorded", metav1.ConditionTrue, WriterCoreProvider,
 		"status.chartImages lists every distinct image the chart renders at its default values (plus the render values its Chart.yaml names in krateo.io/render-values, when it names one) and with the API versions the cluster serves (status.chartImages.capabilities says which, and which groups failed discovery, so an object gated on one of them may be missing), and the digest of the chart manifest it was read from when the chart comes from an OCI registry; recorded when the chart (url, version or digest) or the cluster's served APIs change, not on every pass; the message says what the images were rendered with",
 		Clearance{Steady, "the healthy end state, until the chart changes"},
-		Doc{Since: "2.13.161", DetailFields: []string{"status.chartImages"}})
+		Doc{Since: "2.13.161", Action: "Nothing to do: the images the chart renders are recorded; they are refreshed when the chart or the cluster's served APIs change.", DetailFields: []string{"status.chartImages"}})
 	ChartImagesTooMany = on(TypeChartImagesRecorded, "TooManyImages", metav1.ConditionFalse, WriterCoreProvider,
 		"the chart renders, at its default values (plus the render values its Chart.yaml names in krateo.io/render-values, when it names one) and with the cluster's API versions, more distinct images than the fixed cap (256, a constant) allows; NOTHING is recorded: status.chartImages is absent (a list from an earlier chart version is cleared), never a truncated list, and the message names the count and the cap",
 		Clearance{Indefinite, "until the chart renders no more than 256 distinct images"},
@@ -741,7 +741,7 @@ var (
 	ControllerProfileResolved = on(TypeControllerProfileResolved, "Resolved", metav1.ConditionTrue, WriterCoreProvider,
 		"the ControllerProfile spec.controller.profile names exists and is valid, and its settings are rendered into this definition's controller (a field set on the definition itself beats the profile's); the message names the profile",
 		Clearance{Steady, "until the profile or the definition changes"},
-		Doc{Since: "2.13.171"})
+		Doc{Since: "2.13.171", Action: "Nothing to do: the profile the blueprint names is valid and rendered into its controller."})
 	ControllerProfileNotFound = on(TypeControllerProfileResolved, "NotFound", metav1.ConditionFalse, WriterCoreProvider,
 		"no ControllerProfile has the name spec.controller.profile gives (never created, or deleted): the controller is NOT re-rendered, it keeps the settings it was last rendered with, or the chart's values when none were applied yet. Never absent: the condition is absent only when no profile is referenced",
 		Clearance{Indefinite, "until the profile or the definition changes: creating the profile clears it with no edit of the definition"},
@@ -758,7 +758,7 @@ var (
 	MigratedValuesAllValid = on(TypeMigratedValuesValid, "AllValid", metav1.ConditionTrue, WriterCoreProvider,
 		"every instance on the served version satisfies its schema and CEL rules, judged as an update that keeps its values without ratcheting, after the last migration; nothing reopens this until the next migration",
 		Clearance{Steady, "until the next migration"},
-		Doc{Since: "2.13.125"})
+		Doc{Since: "2.13.125", Action: "Nothing to do: every instance satisfies the schema after the last migration; it is checked again after the next migration."})
 	MigratedValuesRefused = on(TypeMigratedValuesValid, "ValuesRefusedByNewVersion", metav1.ConditionFalse, WriterCoreProvider,
 		"some instances hold values the served version refuses (validation ratcheting let the migration through); the message names them and the fields, and a write that changes those fields will be refused until they satisfy the new schema; rechecked on every Observe until all pass",
 		Clearance{Indefinite, "until the named instances satisfy the served version's schema; rechecked on every Observe"},
@@ -862,7 +862,7 @@ var (
 	runtimeSyncedSuccess = on(rtv1.TypeSynced, rtv1.ReasonReconcileSuccess, metav1.ConditionTrue, WriterRuntime,
 		"the pass completed",
 		Clearance{Steady, "the healthy end state"},
-		Doc{Since: "2.0.0"})
+		Doc{Since: "2.0.0", Action: "Nothing to do: the reconcile pass completed."})
 	runtimeSyncedError = on(rtv1.TypeSynced, rtv1.ReasonReconcileError, metav1.ConditionFalse, WriterRuntime,
 		"the pass failed (message: the error); with Ready=False/SchemaDefaultContradiction it reads \"observe failed: \" followed by Ready's message",
 		Clearance{NextPass, "retried with backoff; persists while the cause does"},

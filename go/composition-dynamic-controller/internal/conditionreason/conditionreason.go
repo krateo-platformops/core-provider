@@ -425,10 +425,10 @@ func (r Reason) WithMessage(message string) metav1.Condition {
 var (
 	Available = ready(condition.ReasonAvailable, metav1.ConditionTrue, WriterCDC,
 		"stampReady: the health verdict is healthy, over most of the children it names", Clearance{Steady, "the healthy end state"},
-		Doc{Since: "2.12.0"})
+		Doc{Since: "2.12.0", Action: "Nothing to do: the composition's health verdict is healthy over most of its resources."})
 	AvailablePartialCoverage = ready(ReasonAvailablePartialCoverage, metav1.ConditionTrue, WriterCDC,
 		"stampReady: healthy, but the rollup assessed a minority of the children it names (#297)", Clearance{Steady, "the healthy end state, over a minority of the children named"},
-		Doc{Since: "2.13.54", DetailFields: []string{"status.healthEvaluatedChildren", "status.managedChildrenCount"}})
+		Doc{Since: "2.13.54", Action: "Nothing to do: the composition is healthy, but most of its resources could not be health-evaluated; the message names which.", DetailFields: []string{"status.healthEvaluatedChildren", "status.managedChildrenCount"}})
 	ReconcileGracefullyPaused = ready(compositioncondition.ReasonReconcileGracefullyPaused, metav1.ConditionTrue, WriterCDC,
 		"Observe, and setGracefullyPausedCondition: krateo.io/gracefully-paused is in effect (Synced=False is the liveness half)", Clearance{Steady, "until krateo.io/gracefully-paused is removed; paired with Synced=False/ReconcileGracefullyPaused"},
 		Doc{Since: "2.12.0", Action: "An admin resumes it by removing the graceful pause.", Actors: []Actor{ActorAdmin}, Annotation: removeAnnotation(cdcmeta.AnnotationKeyReconciliationGracefullyPaused)})
@@ -615,7 +615,7 @@ var (
 		Doc{Since: "2.13.75", Action: "Wait: the pause takes effect after the next change to the composition is applied."})
 	runtimeSyncedSuccess = on(condition.TypeSynced, condition.ReasonReconcileSuccess, metav1.ConditionTrue, WriterRuntime,
 		"worker: the pass completed", Clearance{Steady, "the healthy end state"},
-		Doc{Since: "2.12.0"})
+		Doc{Since: "2.12.0", Action: "Nothing to do: the reconcile pass completed."})
 	runtimeSyncedError = on(condition.TypeSynced, condition.ReasonReconcileError, metav1.ConditionFalse, WriterRuntime,
 		"worker: the pass failed (message: the error)", Clearance{NextPass, "retried with backoff; persists while the cause does"},
 		Doc{Since: "2.12.0", Action: "Wait: the pass is retried. If it lasts, fix the error the message names."})
@@ -642,7 +642,7 @@ var (
 var (
 	ChartRenderable = on(TypeChartRenderable, ReasonChartRenderable, metav1.ConditionTrue, WriterCDC,
 		"chart-inspector rendered the blueprint", Clearance{Steady, "the healthy end state"},
-		Doc{Since: "2.13.47"})
+		Doc{Since: "2.13.47", Action: "Nothing to do: the chart rendered."})
 	ChartUnservedKind = on(TypeChartRenderable, ReasonUnservedKind, metav1.ConditionFalse, WriterCDC,
 		"chart-inspector answered 422: the blueprint references a kind this cluster does not serve",
 		Clearance{Indefinite, "until the kind is served (it resolves itself once its CRD exists)"},
@@ -669,7 +669,7 @@ var (
 var (
 	RBACApplied = on(TypeRBACComplete, ReasonRBACApplied, metav1.ConditionTrue, WriterCDC,
 		"every RBAC object derived from the chart was applied", Clearance{Steady, "the healthy end state"},
-		Doc{Since: "2.13.67"})
+		Doc{Since: "2.13.67", Action: "Nothing to do: every RBAC object derived from the chart was applied."})
 	RBACApplyFailed = on(TypeRBACComplete, ReasonRBACApplyFailed, metav1.ConditionFalse, WriterCDC,
 		"applying the derived RBAC failed (message: the error)", Clearance{NextPass, "retried on the next reconcile; persists while the cause does"},
 		Doc{Since: "2.13.67", Action: "Wait: it is retried. If it lasts, an admin fixes the error the message names."})
@@ -711,7 +711,7 @@ var (
 var (
 	ApiResolved = on(TypeApiResolved, ReasonApiResolved, metav1.ConditionTrue, WriterCDC,
 		"the apiRef resolved and snowplow confirmed every RESTAction stage succeeded (X-Snowplow-Stage-Outcomes: [])", Clearance{Steady, "the healthy end state"},
-		Doc{Since: "2.13.44"})
+		Doc{Since: "2.13.44", Action: "Nothing to do: the data source resolved and every one of its stages succeeded."})
 	ApiPartiallyResolved = on(TypeApiResolved, ReasonApiPartiallyResolved, metav1.ConditionFalse, WriterCDC,
 		"some RESTAction stages did not succeed (message: each stage and snowplow's code); the resolved data IS projected, the only False with data, and status.unrefreshedFields names the fields left stale",
 		Clearance{Indefinite, "until the stages succeed; Forbidden, NotFound, Aborted and NotRun do not heal on a retry, a transient code clears on the next reconcile"},
