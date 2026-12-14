@@ -86,7 +86,7 @@ var (
 	VersionTooOld = Reason{
 		Name: "VersionTooOld", Status: metav1.ConditionFalse, Connection: ConnectionHealthy,
 		Meaning: "The target is reachable and authenticated, but runs a Kubernetes version below 1.36, the floor for a target (the composition-version MutatingAdmissionPolicy is GA from 1.36 and cannot be served below it). status.version carries the version. The connection is Healthy: only the version is wrong.",
-		Action:  "Upgrade the target to Kubernetes 1.36 or later, or point the definition at another target.",
+		Action:  "Upgrade the target to the minimum Kubernetes version the message names, or point the definition at another target.",
 		Since:   "2.13.155",
 	}
 	TargetIsHub = Reason{

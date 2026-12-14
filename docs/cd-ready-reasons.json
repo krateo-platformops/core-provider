@@ -1120,7 +1120,7 @@
         "detail": "the healthy end state"
       },
       "sinceVersion": "2.13.84",
-      "action": "Nothing to do: the controller Deployment has replicas declared.",
+      "action": "Nothing to do: the controller is running; for a pool member, its pool runs and the member holds, or is taking, its ownership Lease.",
       "detailFields": [],
       "cases": [
         {
@@ -1131,7 +1131,7 @@
             "detail": "the healthy end state"
           },
           "sinceVersion": "2.13.84",
-          "action": "Nothing to do: the controller Deployment has replicas declared.",
+          "action": "Nothing to do: the controller is running; for a pool member, its pool runs and the member holds, or is taking, its ownership Lease.",
           "detailFields": []
         }
       ]

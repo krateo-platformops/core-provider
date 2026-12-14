@@ -584,7 +584,7 @@ var (
 	ControllerRunning = on(TypeControllerActive, conditions.ReasonRunning, metav1.ConditionTrue, WriterCoreProvider,
 		"the controller Deployment has replicas declared; the message says whether scale-to-zero applies and when; for a pool member, its pool runs, and its controller holds its ownership Lease, is starting or is taking over (#653)",
 		Clearance{Steady, "the healthy end state"},
-		Doc{Since: "2.13.84", Action: "Nothing to do: the controller Deployment has replicas declared."})
+		Doc{Since: "2.13.84", Action: "Nothing to do: the controller is running; for a pool member, its pool runs and the member holds, or is taking, its ownership Lease."})
 	ControllerScaledToZero = on(TypeControllerActive, conditions.ReasonScaledToZero, metav1.ConditionFalse, WriterCoreProvider,
 		"0 replicas, and the definition opted into scale-to-zero: idle, wakes on the first instance (#393)",
 		Clearance{Steady, "idle until the first instance, which wakes the controller"},
