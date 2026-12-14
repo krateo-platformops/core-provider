@@ -54,6 +54,10 @@ var reservedStatusFields = map[string]struct{}{
 	// `managedChildren` reads as iterable, and a jq path that expects an array and gets a number
 	// does not error. The frontend session's correction, and it matches previousManagedCount above.
 	"healthEvaluatedChildren": {},
+	// #917: how many managed children the rollup classified healthy, for "N of M" against
+	// managedChildrenCount. Written on every rollup, 0 included, so the controller overwrites it and a
+	// blueprint mapping of the same name would be clobbered.
+	"healthyChildrenCount":    {},
 	"managedChildrenCount":    {},
 	"unreadableChildrenCount": {},
 	"unevaluatedChildren":     {},

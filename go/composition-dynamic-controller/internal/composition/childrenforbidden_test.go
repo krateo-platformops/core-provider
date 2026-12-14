@@ -280,7 +280,7 @@ func TestSetStatus_ScalarsAreAbsentWhenTheRollupDidNotRun(t *testing.T) {
 		t.Fatalf("setStatus: %v", err)
 	}
 
-	for _, field := range []string{"managedChildrenCount", "healthEvaluatedChildren", "unreadableChildrenCount"} {
+	for _, field := range []string{"managedChildrenCount", "healthEvaluatedChildren", "healthyChildrenCount", "unreadableChildrenCount"} {
 		if _, found, err := unstructured.NestedInt64(mg.Object, "status", field); err != nil {
 			t.Errorf("reading status.%s: %v", field, err)
 		} else if found {

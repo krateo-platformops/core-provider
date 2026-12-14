@@ -38,6 +38,8 @@ func baselineStatusWrites() map[string]any {
 		"unrefreshedFields": []any{"url"},
 		// The forPaths whose projection mapping failed this pass (unstructured-runtime#188).
 		"failedFields": []any{"url"},
+		// The managed children the rollup classified healthy (#917), written on every rollup.
+		"healthyChildrenCount": int64(4),
 		// The consecutive failed attempts of a first install (#636).
 		"installFailures": map[string]any{"count": int64(3), "lastAt": "2026-11-23T21:00:00Z", "lastError": "failed post-install"},
 		// The durable record of an automatic first-install recovery (#629, #636).

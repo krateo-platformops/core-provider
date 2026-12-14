@@ -37,7 +37,7 @@ func strictStatus(t *testing.T, e *env636, withFirst bool) {
 		"digest":            {Type: "string", Default: &apixv1.JSON{Raw: []byte(`""`)}},
 		"previousDigest":    str, "managedDigest": str, "helmChartUrl": str, "helmChartVersion": str, "releaseName": str,
 		"observedGeneration": num, "previousManagedCount": num, "managedChildrenCount": num,
-		"healthEvaluatedChildren": num, "unreadableChildrenCount": num,
+		"healthEvaluatedChildren": num, "healthyChildrenCount": num, "unreadableChildrenCount": num,
 		"zzprobe": str,
 	}
 	if withFirst {

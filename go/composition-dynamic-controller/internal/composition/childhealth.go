@@ -171,6 +171,13 @@ type healthVerdict struct {
 	converging []string
 	// unevaluated counts children whose health could not be assessed. Reported, never acted on.
 	unevaluated int
+	// healthy counts the children the rollup classified childHealthy (#917): evaluated, and neither
+	// failed, converging nor absent. COUNTED where each child is classified rather than derived by
+	// subtracting the named lists from the evaluated total, because the lists are not carried on
+	// every arm of the verdict (a failing verdict names no converging children), so a subtraction
+	// would count them healthy. Set once, by the deferred assignment in rollupManagedChildrenFrom,
+	// so every return path, the ones before the loop included, publishes it (0 there).
+	healthy int
 	// unevaluatedBy splits unevaluated by cause (status.unevaluatedChildren). Set once, by the
 	// deferred assignment in rollupManagedChildren, so no return path has to remember it.
 	unevaluatedBy map[unevaluatedCause]int
@@ -246,8 +253,10 @@ func (h *handler) rollupManagedChildrenFrom(ctx context.Context, dyn dynamic.Int
 	// path, so both are assigned together.
 	byCause := map[unevaluatedCause]int{}
 	unevaluated := 0
+	healthy := 0
 	defer func() {
 		verdict.unevaluated = unevaluated
+		verdict.healthy = healthy
 		verdict.unevaluatedBy = byCause
 	}()
 	managed, found, _ := unstructured.NestedSlice(mg.Object, "status", "managed")
@@ -306,6 +315,8 @@ func (h *handler) rollupManagedChildrenFrom(ctx context.Context, dyn dynamic.Int
 		ev, obj := h.childEvalObj(ctx, dyn, ref, reads)
 		ev = bound.apply(ctx, ref, obj, ev)
 		switch ev.state {
+		case childHealthy:
+			healthy++
 		case childFailed:
 			id := childID(ref)
 			if ev.detail != "" {
@@ -1742,7 +1753,7 @@ func joinCap(items []string, cap int) string {
 // kubeconfig and a dynamic client; the arithmetic does not, so the arithmetic lives here where a
 // test can address it directly.
 //
-// Returned as a map keyed by field name so the names are in one place: three numbers written at one
+// Returned as a map keyed by field name so the names are in one place: four numbers written at one
 // site, declared reserved in core-provider's statusfields.go, and declared in its
 // statics/status.schema.json. A field missing from the schema is pruned by the apiserver with no
 // error at any layer a consumer can see.
@@ -1750,14 +1761,21 @@ func coverageScalars(v healthVerdict) map[string]int {
 	evaluated := v.total - v.unevaluated - len(v.unreadable)
 	if evaluated < 0 {
 		// Cannot happen: every child lands in exactly one bucket and only these two are
-		// non-evaluating. Clamped rather than trusted because a negative count published to a
+		// non-evaluating. (One pre-existing exception: a status.managed entry that is not an object
+		// is skipped by the rollup, so it is in total and in no bucket, and counts as evaluated here.
+		// It is never counted healthy.) Clamped rather than trusted because a negative count published to a
 		// dashboard is worse than a wrong one — it is unreadable, and it would be the first
 		// evidence that a new childState was added without being accounted for here.
 		evaluated = 0
 	}
+	healthy := v.healthy
+	if healthy < 0 {
+		healthy = 0 // same reasoning as evaluated: never publish a negative count
+	}
 	return map[string]int{
 		"managedChildrenCount":    v.total,
 		"healthEvaluatedChildren": evaluated,
+		"healthyChildrenCount":    healthy,
 		"unreadableChildrenCount": len(v.unreadable),
 	}
 }

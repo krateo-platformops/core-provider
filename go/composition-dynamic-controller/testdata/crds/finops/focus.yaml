@@ -201,6 +201,9 @@ spec:
               healthEvaluatedChildren:
                 type: integer
                 description: How many of the managed children this controller could actually health-evaluate. Less than managedChildrenCount means the Ready condition asserts something about a subset.
+              healthyChildrenCount:
+                type: integer
+                description: "Of the managed children, how many the rollup classified healthy: evaluated and found neither failed nor converging (an absent child counts as converging). Children that could not be health-evaluated or read are not counted, so this is never more than healthEvaluatedChildren. Read it against managedChildrenCount (N of M). Written on every rollup, 0 included, so a composition with no healthy children reads as 0 rather than as an absent field."
               unreadableChildrenCount:
                 type: integer
                 description: How many managed children this controller's ServiceAccount was REFUSED a read of (HTTP 403). Non-zero is a gap in the generated RBAC, not a problem with the children; the child names are in the Ready condition message.
