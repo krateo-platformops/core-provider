@@ -123,6 +123,19 @@ func TestEnvtest_ACreateThatFailsInHelmIsLeftUnclassified(t *testing.T) {
 	if errors.Is(err, controller.ErrCreateNotCommitted) {
 		t.Fatalf("a failure from the helm call was classified as not committed, so the runtime would re-install without confirming the release is absent: %v", err)
 	}
+
+	// #925: the failed first install left the START in the stored status (written with helmOperation, before
+	// helm ran) and no INSTALLED time.
+	stored, gerr := dyn.Resource(gvr).Namespace(ns).Get(ctx, "fw", metav1.GetOptions{})
+	if gerr != nil {
+		t.Fatal(gerr)
+	}
+	if got := isStage(stored, statusFirstInstallStartedTime); got == "" {
+		t.Errorf("a first install that started left no status.firstInstallStartedTime: %v", stored.Object["status"])
+	}
+	if got := isStage(stored, statusFirstInstalledTime); got != "" {
+		t.Errorf("a failed first install set status.firstInstalledTime %q", got)
+	}
 }
 
 // waitServed polls until the apiserver serves gvr: a CRD is accepted before it is served. It fails

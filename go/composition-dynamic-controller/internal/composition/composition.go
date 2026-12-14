@@ -1341,6 +1341,10 @@ func (h *handler) Create(ctx context.Context, mg *unstructured.Unstructured) (er
 	// visible on the composition. Bounded by helmOperationTimeout. installAgain records its own, after
 	// it has waited for the previous attempt's hook Jobs.
 	priorRecord, started := priorHelmOperationRecord(mg), time.Now()
+	// #925: a first install (no release yet) stamps status.firstInstallStartedTime in the same write that
+	// records helmOperation. A release that exists is upgraded below, and a retry (installAgain) is not
+	// the first start: neither stamps it.
+	firstInstallStarted := stampInstallStart(mg, rel != nil, failed.plan == planInstallAgain, started)
 	if failed.plan != planInstallAgain {
 		if mg, err = recordHelmOperation(ctx, mg, "install", started, updateOpts, log); err != nil {
 			return err
@@ -1348,9 +1352,11 @@ func (h *handler) Create(ctx context.Context, mg *unstructured.Unstructured) (er
 	}
 
 	helmMetrics := metrics.NewHelmMetrics(ctx)
+	installedHere := false // an install (not an upgrade) ran in this pass; acted on only once it returned without error
 	if failed.plan == planInstallAgain {
 		log.Debug("The release's first install failed, installing it again.")
 		helmCalled = true
+		installedHere = true
 		mg, rel, err = h.installAgain(ctx, mg, hc, failed, releaseName, pkg.URL, actionConfig, failedGate, updateOpts, log, "Create")
 		if err != nil {
 			return err
@@ -1377,6 +1383,7 @@ func (h *handler) Create(ctx context.Context, mg *unstructured.Unstructured) (er
 		}
 	} else {
 		helmCalled = true
+		installedHere = true
 		rel, err = helmPhase(log, "install", releaseName, func() (*helmconfig.Release, error) {
 			return helmMetrics.TimedInstallWithResult(func() (*helmconfig.Release, error) {
 				op, err := hc.Install(ctx, releaseName, pkg.URL, &helmconfig.InstallConfig{
@@ -1399,6 +1406,7 @@ func (h *handler) Create(ctx context.Context, mg *unstructured.Unstructured) (er
 		}
 		clearInstallFailures(mg)
 	}
+	installedAt := time.Now()
 	// #461, #520: settled right after each call above, on the error returns too. A false record left
 	// there was NOT harmless: a refused upgrade's record named this live pod over the record of the
 	// process actually holding the lock, so orphanedOperation could not clear it.
@@ -1409,6 +1417,12 @@ func (h *handler) Create(ctx context.Context, mg *unstructured.Unstructured) (er
 	if err != nil {
 		return fmt.Errorf("decoding release: %w", err)
 	}
+
+	// #925: the install returned successfully (every error path above returned), so status.firstInstalledTime
+	// goes into the same in-memory status as status.managed, which setStatus fills and updateStatus writes
+	// together below. An upgrade never sets installedHere. The start time is re-stamped (write-once) from this
+	// pass's own value in case a status patch above replaced mg with a stored copy that lacked it.
+	stampInstallReturned(mg, installedHere, firstInstallStarted, installedAt)
 
 	err = h.setStatus(ctx, mg, &statusManagerOpts{
 		force:           true,

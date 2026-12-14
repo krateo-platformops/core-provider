@@ -70,8 +70,12 @@ var reservedStatusFields = map[string]struct{}{
 	"conditions":   {},
 	// When the composition was first Ready, written once by the cdc and never overwritten; what a projected
 	// Degraded is checked against. Reserved so a statusDataTemplate cannot project over it.
-	"firstReadyTime":     {},
-	"observedGeneration": {},
+	"firstReadyTime": {},
+	// #925: when the first helm install started / first succeeded, written once by the cdc and never
+	// overwritten. Reserved so a statusDataTemplate cannot project over them.
+	"firstInstallStartedTime": {},
+	"firstInstalledTime":      {},
+	"observedGeneration":      {},
 	// #843: the judged-annotations stamp; the controller sets and removes it with Ready (plumbing conditions.JudgedAnnotationsDigest).
 	"observedAnnotationsDigest": {},
 	// The resolved helm release name. Reserved as well as declared because a blueprint author
