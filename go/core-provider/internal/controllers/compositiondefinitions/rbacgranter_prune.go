@@ -6,6 +6,7 @@ import (
 	"reflect"
 	"sort"
 
+	compositiondefinitionsv1alpha1 "github.com/krateo-platformops/core-provider/apis/compositiondefinitions/v1alpha1"
 	"github.com/krateo-platformops/core-provider/internal/tools/rbacgrant"
 	rbacv1 "k8s.io/api/rbac/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -62,10 +63,10 @@ func (p *granterPrune) tell(ctx context.Context, result, reason string, n int) {
 	}
 }
 
-// newLiveness proves an owner dead with a live GET of its composition; the group's version comes from
-// discovery (a composition CRD serves one).
+// newLiveness proves an owner dead with a live GET of its composition, at the version that serves its resource
+// (discovery; every composition Kind serves its own version in the one group).
 func newLiveness(dyn dynamic.Interface, cfg *rest.Config) rbacgrant.Liveness {
-	return rbacgrant.NewLiveness(dyn, func(group string) (string, error) {
+	return rbacgrant.NewLiveness(dyn, func(group, resource string) (string, error) {
 		if cfg == nil {
 			return "", fmt.Errorf("no rest config to resolve %q", group)
 		}
@@ -73,16 +74,7 @@ func newLiveness(dyn dynamic.Interface, cfg *rest.Config) rbacgrant.Liveness {
 		if err != nil {
 			return "", err
 		}
-		groups, err := dc.ServerGroups()
-		if err != nil {
-			return "", err
-		}
-		for _, g := range groups.Groups {
-			if g.Name == group {
-				return g.PreferredVersion.Version, nil
-			}
-		}
-		return "", fmt.Errorf("the apiserver serves no group %q", group)
+		return rbacgrant.ResolveServedVersion(dc, group, resource)
 	})
 }
 
@@ -164,6 +156,11 @@ type settleInput struct {
 	own     ownerRef
 	want    rbacgrant.Grant
 	digest  string
+	// inputs are what digest was computed from (the cached generation, definition and chart), and cdNamespace
+	// and cdName name the definition: the stamp gate recomputes the digest from the LIVE composition and
+	// definition (#814), so a spec change since this pass read them holds the prune.
+	inputs              rbacgrant.DigestInputs
+	cdNamespace, cdName string
 }
 
 // settle removes the stale rules of one composition's roles. The caller has already checked the stamp. See
@@ -360,20 +357,40 @@ func (w *grantWriter) releaseOne(ctx context.Context, gvr schema.GroupVersionRes
 	return nil
 }
 
-// deployedStamp reads status.rbacDeployedDigest of the composition with ONE unstructured GET at prune time.
-// It returns "" with a reason when the stamp cannot be trusted: the composition is unreadable, is another
-// object than the one the grant was computed for (UID), or carries no stamp.
-func (r *rbacGranterReconciler) deployedStamp(ctx context.Context, gvr schema.GroupVersionResource, ns, name string, uid types.UID) (stamp, reason string) {
+// deployedStamp reads status.rbacDeployedDigest of the composition with ONE unstructured GET at prune time,
+// and recomputes the grant digest from that LIVE composition (its generation) and the live definition (its
+// UID, generation, chart). It returns the stamp and that live digest, or a reason when the stamp cannot be
+// trusted: the composition is unreadable, is another object than the one the grant was computed for (UID),
+// carries no stamp, or its definition is unreadable.
+//
+// The digest the grant was computed for comes from a cached read. If the user has bumped the composition to
+// generation N+1 since, the cdc may already have unioned N+1's rules while the stamp still names N; settling
+// to N's rules then would remove them mid-upgrade. Requiring stamp == live digest == grant digest closes it.
+func (r *rbacGranterReconciler) deployedStamp(ctx context.Context, gvr schema.GroupVersionResource, ns, name string, uid types.UID, in settleInput) (stamp, liveDigest, reason string) {
 	u, err := r.dyn.Resource(gvr).Namespace(ns).Get(ctx, name, metav1.GetOptions{})
 	if err != nil {
-		return "", "stamp_unreadable"
+		return "", "", "stamp_unreadable"
 	}
 	if u.GetUID() != uid {
-		return "", "stamp_other_object"
+		return "", "", "stamp_other_object"
 	}
 	v, _, _ := unstructured.NestedString(u.Object, "status", "rbacDeployedDigest")
 	if v == "" {
-		return "", "stamp_missing"
+		return "", "", "stamp_missing"
 	}
-	return v, ""
+	inputs := in.inputs
+	inputs.CompositionGeneration = u.GetGeneration()
+	if in.cdName != "" {
+		cdu, err := r.dyn.Resource(cdGVR).Namespace(in.cdNamespace).Get(ctx, in.cdName, metav1.GetOptions{})
+		if err != nil {
+			return "", "", "definition_unreadable"
+		}
+		var cd compositiondefinitionsv1alpha1.CompositionDefinition
+		if err := runtime.DefaultUnstructuredConverter.FromUnstructured(cdu.Object, &cd); err != nil {
+			return "", "", "definition_unreadable"
+		}
+		inputs.DefinitionUID, inputs.DefinitionGeneration = string(cdu.GetUID()), cdu.GetGeneration()
+		inputs.ChartURL, inputs.ChartVersion, inputs.ChartDigest = chartURL(&cd), chartVersion(&cd), chartDigest(&cd)
+	}
+	return v, rbacgrant.Digest(inputs), ""
 }

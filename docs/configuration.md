@@ -273,6 +273,12 @@ removes a rule only when the release that needs the current set is deployed and 
 | `COMPOSITION_CONTROLLER_RBAC_PRUNE` (cdc, set through `cdc.env`) | `off` | `off`: union-only, as before. `report`: compute, log and count (`composition_rbac_prune_total{result="would_remove"}`) what would be removed; write nothing, not even provenance. `on`: write provenance and remove. Any other value stops the controller at startup. |
 | `rbacGranter.prune` (chart value, `CORE_PROVIDER_RBAC_GRANTER_PRUNE`) | `off` | The same three values for the granter (write mode only); counted as `core_provider_rbac_granter_prune_total`. Any other value stops core-provider at startup. |
 
+**Move the two switches together.** Both writers share one claim per owner on the same object, so one writer
+settling (shrinking the claim and removing rules) while the other only unions would flap rules: the unioning
+writer re-adds what the settling one removes. Set `COMPOSITION_CONTROLLER_RBAC_PRUNE` and `rbacGranter.prune`
+to the same value, and change them in the same rollout. (While the granter is off, or not in write mode, only
+the cdc writes, and its switch alone applies.)
+
 The cdc prunes in Observe, after the helm reconcile returned without error, only when ALL of these hold: this
 pass did no helm write; the release is `deployed` at the revision the set was computed for; chart-inspector
 answered this pass; the chart the release runs is the one chart-inspector rendered; the controller is not

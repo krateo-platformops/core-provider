@@ -348,7 +348,12 @@ func (r *rbacGranterReconciler) writeGrant(ctx context.Context, log logging.Logg
 	switch {
 	case err == nil:
 		r.pruneAfterGrant(ctx, log, w, schema.GroupVersionResource{Group: gvk.Group, Version: gvk.Version, Resource: cd.Status.Resource}, comp,
-			settleInput{release: release, own: ownerRef{uid: comp.GetUID(), ref: ref}, want: want, digest: digest})
+			settleInput{release: release, own: ownerRef{uid: comp.GetUID(), ref: ref}, want: want, digest: digest,
+				inputs: rbacgrant.DigestInputs{
+					CompositionUID: string(comp.GetUID()), CompositionGeneration: comp.GetGeneration(), ReleaseName: release,
+					DefinitionUID: string(cd.UID), DefinitionGeneration: cd.Generation,
+					ChartURL: chartURL(cd), ChartVersion: chartVersion(cd), ChartDigest: chartDigest(cd),
+				}, cdNamespace: cd.Namespace, cdName: cd.Name})
 		r.countWrite(ctx, "granted")
 		log.Info("rbac granter write: granted", "result", "granted", "release", release, "digest", digest, "objectsWritten", n,
 			"subject", subject.Namespace+"/"+subject.Name, "clamp", string(verdict))
@@ -764,9 +769,12 @@ func (r *rbacGranterReconciler) pruneAfterGrant(ctx context.Context, log logging
 	if !w.prune.computes() {
 		return
 	}
-	stamp, reason := r.deployedStamp(ctx, gvr, comp.GetNamespace(), comp.GetName(), comp.GetUID())
+	stamp, liveDigest, reason := r.deployedStamp(ctx, gvr, comp.GetNamespace(), comp.GetName(), comp.GetUID(), in)
 	if reason == "" && stamp != in.digest {
 		reason = "stamp_mismatch"
+	}
+	if reason == "" && liveDigest != in.digest {
+		reason = "live_digest_moved" // the composition or its definition changed since this grant was computed
 	}
 	if reason != "" {
 		w.prune.tell(ctx, pruneHeld, reason, 1)

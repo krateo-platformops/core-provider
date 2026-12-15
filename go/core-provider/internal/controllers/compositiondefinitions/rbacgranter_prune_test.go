@@ -290,16 +290,24 @@ func TestGranterSettleErrorPathsHold(t *testing.T) {
 func TestGranterPrunesOnlyAgainstTheDeployedStamp(t *testing.T) {
 	name := rbacgrant.ObjectName(prRel)
 	widgets := schema.GroupVersionResource{Group: "g", Version: "v1", Resource: "widgets"}
-	widget := func(uid types.UID, status map[string]any) *unstructured.Unstructured {
+	inputs := func(gen int64) rbacgrant.DigestInputs {
+		return rbacgrant.DigestInputs{CompositionUID: string(prUIDA), CompositionGeneration: gen, ReleaseName: prRel, ChartURL: "oci://x/y", ChartVersion: "1.0.0"}
+	}
+	d1, d2 := rbacgrant.Digest(inputs(1)), rbacgrant.Digest(inputs(2))
+	widgetGen := func(gen int64, uid types.UID, status map[string]any) *unstructured.Unstructured {
 		u := &unstructured.Unstructured{Object: map[string]any{"apiVersion": "g/v1", "kind": "Widget",
 			"metadata": map[string]any{"name": "a", "namespace": "ns"}}}
 		u.SetUID(uid)
+		u.SetGeneration(gen)
 		if status != nil {
 			u.Object["status"] = status
 		}
 		return u
 	}
-	in := settleInput{release: prRel, own: ownerRef{uid: prUIDA, ref: prRefA}, want: prWant(prWeb), digest: prDigest}
+	widget := func(uid types.UID, status map[string]any) *unstructured.Unstructured {
+		return widgetGen(1, uid, status)
+	}
+	in := settleInput{release: prRel, own: ownerRef{uid: prUIDA, ref: prRefA}, want: prWant(prWeb), digest: d1, inputs: inputs(1)}
 	comp := &metav1.PartialObjectMetadata{}
 	comp.SetNamespace("ns")
 	comp.SetName("a")
@@ -311,13 +319,17 @@ func TestGranterPrunesOnlyAgainstTheDeployedStamp(t *testing.T) {
 		wantReason string
 		wantPruned bool
 	}{
-		"stamp equals the marker digest": {objs: []runtime.Object{widget(prUIDA, map[string]any{"rbacDeployedDigest": prDigest})}, wantPruned: true},
+		"stamp equals the marker digest": {objs: []runtime.Object{widget(prUIDA, map[string]any{"rbacDeployedDigest": d1})}, wantPruned: true},
 		"stamp missing":                  {objs: []runtime.Object{widget(prUIDA, map[string]any{})}, wantReason: "stamp_missing"},
 		"stamp is another digest":        {objs: []runtime.Object{widget(prUIDA, map[string]any{"rbacDeployedDigest": strings.Repeat("a", 64)})}, wantReason: "stamp_mismatch"},
 		"the composition is not found":   {wantReason: "stamp_unreadable"},
 		"the composition read fails":     {failGet: true, wantReason: "stamp_unreadable"},
-		"another object under that name": {objs: []runtime.Object{widget("someone-else", map[string]any{"rbacDeployedDigest": prDigest})}, wantReason: "stamp_other_object"},
+		"another object under that name": {objs: []runtime.Object{widget("someone-else", map[string]any{"rbacDeployedDigest": d1})}, wantReason: "stamp_other_object"},
 		"no status at all":               {objs: []runtime.Object{widget(prUIDA, nil)}, wantReason: "stamp_missing"},
+		// the race: the user bumped the composition to generation 2 after this grant (digest d1) was computed; the
+		// cdc may already have unioned generation 2's rules while the stamp still names generation 1.
+		"stamp N, the live composition is at N+1": {objs: []runtime.Object{widgetGen(2, prUIDA, map[string]any{"rbacDeployedDigest": d1})}, wantReason: "live_digest_moved"},
+		"stamp N+1, the grant was computed for N": {objs: []runtime.Object{widgetGen(2, prUIDA, map[string]any{"rbacDeployedDigest": d2})}, wantReason: "stamp_mismatch"},
 	}
 	for label, c := range cases {
 		t.Run(label, func(t *testing.T) {

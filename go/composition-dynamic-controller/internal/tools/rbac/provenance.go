@@ -14,6 +14,7 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/client-go/discovery"
 	"k8s.io/client-go/dynamic"
 )
 
@@ -195,17 +196,51 @@ func RuleSet(rules []rbacv1.PolicyRule) []string {
 // a proof (NotFound, or another UID at that name); an error is "could not tell" and never a proof of death.
 type Liveness func(ctx context.Context, c, uid string) (alive bool, err error)
 
-// NewLiveness builds a Liveness over a dynamic client. versionOf names the served version of an API group
-// (the composition CRD serves one). c is "<group>/<resource>/<namespace>/<name>".
-func NewLiveness(dyn dynamic.Interface, versionOf func(group string) (string, error)) Liveness {
+// ResolveServedVersion names the version of group that SERVES resource, by discovery. Every composition Kind
+// shares one API group and serves its own version, so the group's preferred version says nothing about a given
+// resource: a GET at another Kind's version answers NotFound for an object that exists. No served version
+// having the resource is an error (never "absent").
+func ResolveServedVersion(d discovery.DiscoveryInterface, group, resource string) (string, error) {
+	groups, err := d.ServerGroups()
+	if err != nil {
+		return "", err
+	}
+	var lastErr error
+	for _, g := range groups.Groups {
+		if g.Name != group {
+			continue
+		}
+		for _, v := range g.Versions {
+			list, err := d.ServerResourcesForGroupVersion(v.GroupVersion)
+			if err != nil {
+				lastErr = err
+				continue
+			}
+			for _, r := range list.APIResources {
+				if r.Name == resource {
+					return v.Version, nil
+				}
+			}
+		}
+	}
+	if lastErr != nil {
+		return "", fmt.Errorf("no version of %q was found serving %q (a version could not be read: %w)", group, resource, lastErr)
+	}
+	return "", fmt.Errorf("no version of %q serves %q", group, resource)
+}
+
+// NewLiveness builds a Liveness over a dynamic client. versionOf names the version that serves the resource
+// (ResolveServedVersion); an error from it is "could not tell". Only an object-level NotFound, on a version
+// that serves the resource, or another UID, proves death. c is "<group>/<resource>/<namespace>/<name>".
+func NewLiveness(dyn dynamic.Interface, versionOf func(group, resource string) (string, error)) Liveness {
 	return func(ctx context.Context, c, uid string) (bool, error) {
 		parts := strings.Split(c, "/")
 		if len(parts) != 4 || parts[1] == "" || parts[3] == "" {
 			return false, fmt.Errorf("composition reference %q is not <group>/<resource>/<namespace>/<name>", c)
 		}
-		v, err := versionOf(parts[0])
+		v, err := versionOf(parts[0], parts[1])
 		if err != nil {
-			return false, fmt.Errorf("resolving the version of %q: %w", parts[0], err)
+			return false, fmt.Errorf("resolving the version serving %s.%s: %w", parts[1], parts[0], err)
 		}
 		gvr := schema.GroupVersionResource{Group: parts[0], Version: v, Resource: parts[1]}
 		var cli dynamic.ResourceInterface = dyn.Resource(gvr)

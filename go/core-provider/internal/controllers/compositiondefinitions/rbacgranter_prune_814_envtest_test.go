@@ -74,11 +74,34 @@ func TestRBACGranter814PruneAgainstARealApiserver(t *testing.T) {
 		m.SetUID(u.GetUID())
 		return m
 	}
+	inputsAt := func(uid types.UID, gen int64) rbacgrant.DigestInputs {
+		return rbacgrant.DigestInputs{CompositionUID: string(uid), CompositionGeneration: gen, ReleaseName: prRel}
+	}
+	// stampValid records the digest of the generation the object has AFTER the stamp write (without a status
+	// subresource the write itself bumps the generation, so it is tried at g+1, then at g).
+	stampValid := func(name string) {
+		t.Helper()
+		for _, bump := range []int64{1, 0} {
+			u, err := dyn.Resource(stzGVR).Namespace(stzNS).Get(ctx, name, metav1.GetOptions{})
+			require.NoError(t, err)
+			want := u.GetGeneration() + bump
+			require.NoError(t, unstructured.SetNestedField(u.Object, rbacgrant.Digest(inputsAt(u.GetUID(), want)), "status", "rbacDeployedDigest"))
+			got, err := dyn.Resource(stzGVR).Namespace(stzNS).Update(ctx, u, metav1.UpdateOptions{})
+			require.NoError(t, err)
+			if got.GetGeneration() == want {
+				return
+			}
+		}
+		t.Fatal("could not record a stamp equal to the digest of the resulting generation")
+	}
 	prune := func(c *unstructured.Unstructured, ref string, rules ...rbacv1.PolicyRule) {
 		t.Helper()
 		r := &rbacGranterReconciler{dyn: dyn}
+		live, err := dyn.Resource(stzGVR).Namespace(stzNS).Get(ctx, c.GetName(), metav1.GetOptions{})
+		require.NoError(t, err)
+		in := inputsAt(live.GetUID(), live.GetGeneration())
 		r.pruneAfterGrant(ctx, logging.NewNopLogger(), w, stzGVR, meta(c), settleInput{
-			release: prRel, own: ownerRef{uid: c.GetUID(), ref: ref}, digest: prDigest,
+			release: prRel, own: ownerRef{uid: c.GetUID(), ref: ref}, digest: rbacgrant.Digest(in), inputs: in,
 			want: rbacgrant.Grant{Namespaced: map[string][]rbacv1.PolicyRule{"ns": rules}},
 		})
 	}
@@ -101,7 +124,7 @@ func TestRBACGranter814PruneAgainstARealApiserver(t *testing.T) {
 	assert.True(t, out.has("held/stamp_mismatch"), "%v", out.got)
 
 	// the stamp equals the marker digest: the old rule goes, on the Role and on the empty ClusterRole alike
-	stamp("a", prDigest)
+	stampValid("a")
 	prune(a, refA, prCM)
 	assert.Equal(t, []rbacv1.PolicyRule{prCM}, rolesOf())
 	assert.False(t, out.has("held/unreadable_object"), "%v", out.got)
@@ -109,7 +132,7 @@ func TestRBACGranter814PruneAgainstARealApiserver(t *testing.T) {
 	// a second owner joins; the shared object keeps what it claims, and it is reaped once its composition is gone
 	grant(string(b.GetUID()), refB, prSec)
 	assert.ElementsMatch(t, []rbacv1.PolicyRule{prCM, prSec}, rolesOf())
-	stamp("a", prDigest)
+	stampValid("a")
 	prune(a, refA, prCM)
 	assert.ElementsMatch(t, []rbacv1.PolicyRule{prCM, prSec}, rolesOf(), "B is alive (a live read of its composition): its rule stays")
 	require.NoError(t, dyn.Resource(stzGVR).Namespace(stzNS).Delete(ctx, "b", metav1.DeleteOptions{}))

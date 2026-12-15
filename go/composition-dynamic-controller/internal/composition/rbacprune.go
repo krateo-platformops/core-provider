@@ -59,8 +59,8 @@ func (h *handler) pruneConfig(ctx context.Context, mg *unstructured.Unstructured
 		Owner:  mg.GetUID(),
 		Ref:    ref,
 		Digest: h.grantDigest(mg, pkg, releaseName),
-		Liveness: rbac.NewLiveness(dyn, func(group string) (string, error) {
-			return preferredVersion(h.kubeconfig, group)
+		Liveness: rbac.NewLiveness(dyn, func(group, resource string) (string, error) {
+			return servedVersion(h.kubeconfig, group, resource)
 		}),
 		Outcome: func(result, reason string, n int) {
 			m.AddRBACPrune(ctx, result, reason, n)
@@ -77,8 +77,9 @@ func (h *handler) pruneConfig(ctx context.Context, mg *unstructured.Unstructured
 	}
 }
 
-// preferredVersion is the version the apiserver serves a group at. The composition CRD serves one.
-func preferredVersion(cfg *rest.Config, group string) (string, error) {
+// servedVersion is the version of group that serves resource (rbac.ResolveServedVersion): every composition Kind
+// shares one group and serves its own version, so the preferred version is not the answer.
+func servedVersion(cfg *rest.Config, group, resource string) (string, error) {
 	if cfg == nil {
 		return "", fmt.Errorf("no kubeconfig to resolve %q", group)
 	}
@@ -86,16 +87,7 @@ func preferredVersion(cfg *rest.Config, group string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	groups, err := dc.ServerGroups()
-	if err != nil {
-		return "", err
-	}
-	for _, g := range groups.Groups {
-		if g.Name == group {
-			return g.PreferredVersion.Version, nil
-		}
-	}
-	return "", fmt.Errorf("the apiserver serves no group %q", group)
+	return rbac.ResolveServedVersion(dc, group, resource)
 }
 
 // pruneInput is what Observe knows at the point it may prune.
