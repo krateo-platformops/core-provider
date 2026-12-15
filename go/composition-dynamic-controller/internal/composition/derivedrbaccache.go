@@ -266,7 +266,13 @@ func (h *handler) derivedRBACKeyFor(ctx context.Context, mg *unstructured.Unstru
 // rbacCacheUse says an applyDerivedRBAC caller wants the cache, and what it knows that the function
 // cannot: the release revision Observe just read. Only Observe passes one. Create, Update-time and
 // the pre-teardown refresh always ask chart-inspector, as before.
-type rbacCacheUse struct{ revision int }
+type rbacCacheUse struct {
+	revision int
+	// computed is filled by applyDerivedRBACWith with the set this pass applied (#814): the rules it asked
+	// chart-inspector for, or the cached answer for an unchanged key. nil when chart-inspector failed or
+	// nothing was applied; the prune reads it as "no successful chart-inspector answer this pass".
+	computed *rbac.RBAC
+}
 
 func (k derivedRBACKey) String() string {
 	return fmt.Sprintf("%s %s/%s release=%s rev=%d chart=%s@%s def=%s/%s gen=%d", k.GVK, k.Namespace, k.Name,

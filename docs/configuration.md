@@ -261,6 +261,28 @@ positive only turns the cache off for that chart. A chart that cannot be read is
 |---|---|---|
 | `COMPOSITION_CONTROLLER_DERIVED_RBAC_CACHE` | `true` | `false` makes every pass ask chart-inspector, as before #697. |
 
+### Stale derived-RBAC rule removal (#814)
+
+A composition's derived roles (`<release>-krateo-rbac`) only ever gained rules: both writers, the
+composition controller (cdc) and core-provider's granter, were union-only. With the switch below each writer
+records, per owner, which rules it claims (annotation `provenance.rbac.krateo.io/<composition uid>`) and
+removes a rule only when the release that needs the current set is deployed and no owner claims it.
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `COMPOSITION_CONTROLLER_RBAC_PRUNE` (cdc, set through `cdc.env`) | `off` | `off`: union-only, as before. `report`: compute, log and count (`composition_rbac_prune_total{result="would_remove"}`) what would be removed; write nothing, not even provenance. `on`: write provenance and remove. Any other value stops the controller at startup. |
+| `rbacGranter.prune` (chart value, `CORE_PROVIDER_RBAC_GRANTER_PRUNE`) | `off` | The same three values for the granter (write mode only); counted as `core_provider_rbac_granter_prune_total`. Any other value stops core-provider at startup. |
+
+The cdc prunes in Observe, after the helm reconcile returned without error, only when ALL of these hold: this
+pass did no helm write; the release is `deployed` at the revision the set was computed for; chart-inspector
+answered this pass; the chart the release runs is the one chart-inspector rendered; the controller is not
+retiring; the management policy allows update. On a single-owner object the rules become exactly the owner's
+set. On a shared object only rules no owner claims go, and only when every owner is resolved (has a readable
+provenance, and is alive or proven dead by a live read of its composition). Any read error holds and removes
+nothing (`..._prune_total{result="held",reason}`). It writes `status.rbacDeployedDigest` (the grant digest of the
+release it left deployed); the granter prunes only when that equals its marker digest. See
+`docs/design/rbac-prune-parity.json` for the golden table both writers are tested against.
+
 Measure it with `composition_rbac_generation_decisions_total{reason}`: `skipped` is a pass that did not call
 chart-inspector; `key_changed`, `lookup` and `unscannable` made a call (`composition_rbac_generation_total`
 counts the calls).
