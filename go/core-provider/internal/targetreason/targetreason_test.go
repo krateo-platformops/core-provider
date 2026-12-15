@@ -123,6 +123,7 @@ func renderJSON(t *testing.T) string {
 		Reason           string `json:"reason"`
 		ConnectionStatus string `json:"connectionStatus"`
 		Meaning          string `json:"meaning"`
+		Action           string `json:"action"`
 		SinceVersion     string `json:"sinceVersion"`
 	}
 	doc := struct {
@@ -140,7 +141,7 @@ func renderJSON(t *testing.T) string {
 			"Key on type, status and reason; the message is free text. The set is CLOSED. Renaming or removing a reason is a breaking change for consumers.",
 	}
 	for _, r := range Table() {
-		doc.Reasons = append(doc.Reasons, row{r.TypeName(), string(r.Status), r.Name, r.Connection, r.Meaning, r.Since})
+		doc.Reasons = append(doc.Reasons, row{r.TypeName(), string(r.Status), r.Name, r.Connection, r.Meaning, r.Action, r.Since})
 	}
 	out, err := json.MarshalIndent(doc, "", "  ")
 	if err != nil {

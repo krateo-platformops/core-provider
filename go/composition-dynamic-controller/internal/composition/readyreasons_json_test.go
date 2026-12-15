@@ -311,6 +311,10 @@ var actorsEnum = map[string]bool{"you": true, "admin": true, "maintainers": true
 // needsActors: an action that is not a wait has someone who must act, and so does a wait whose step
 // is a portal control; a wait otherwise, and a row with no action, has none.
 func needsActors(action, control string) bool {
+	if strings.HasPrefix(action, "Nothing to do") {
+		// A healthy or deliberate state: nobody is asked to act, so it carries no actor.
+		return false
+	}
 	return action != "" && (!strings.HasPrefix(action, "Wait") || control != "")
 }
 
