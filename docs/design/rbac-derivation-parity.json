@@ -1,0 +1,165 @@
+{
+  "_comment": "Golden table for #923 (name-scoped derived RBAC). BOTH writers derive their rules from chart-inspector's resources and BOTH are tested against this one file: the cdc's rbacgen (go/composition-dynamic-controller/internal/rbacgen, TestDerivationMatchesTheParityTable) and core-provider's stage-2 granter (go/core-provider/internal/tools/rbacgrant, TestDerivationMatchesTheParityTable). The modules import neither each other nor a shared package, so this file is what keeps them identical. Change it, and both tests move together or one fails. scoped=true asserts no rule of the case carries a '*'. Rules are in the order the writers emit them: namespace, group, resource, the unscoped rule before the named one.",
+  "cases": [
+    {
+      "name": "named wildcard observation becomes named verbs plus an unscoped create",
+      "scoped": true,
+      "resources": [
+        {"group": "apps", "version": "v1", "resource": "deployments", "namespace": "ns", "name": "web", "verbs": ["*"]}
+      ],
+      "namespaced": {
+        "ns": [
+          {"apiGroups": ["apps"], "resources": ["deployments"], "verbs": ["create"]},
+          {"apiGroups": ["apps"], "resources": ["deployments"], "resourceNames": ["web"], "verbs": ["delete", "get", "list", "patch", "update", "watch"]}
+        ]
+      }
+    },
+    {
+      "name": "collection read stays an unscoped read",
+      "scoped": true,
+      "resources": [
+        {"group": "", "version": "v1", "resource": "services", "namespace": "ns", "verbs": ["get", "list", "watch"]}
+      ],
+      "namespaced": {
+        "ns": [
+          {"apiGroups": [""], "resources": ["services"], "verbs": ["get", "list", "watch"]}
+        ]
+      }
+    },
+    {
+      "name": "mixed names plus a collection read: the named rule carries only what the read does not",
+      "scoped": true,
+      "resources": [
+        {"group": "", "version": "v1", "resource": "configmaps", "namespace": "ns", "verbs": ["get", "list", "watch"]},
+        {"group": "", "version": "v1", "resource": "configmaps", "namespace": "ns", "name": "b", "verbs": ["*"]},
+        {"group": "", "version": "v1", "resource": "configmaps", "namespace": "ns", "name": "a", "verbs": ["*"]}
+      ],
+      "namespaced": {
+        "ns": [
+          {"apiGroups": [""], "resources": ["configmaps"], "verbs": ["create", "get", "list", "watch"]},
+          {"apiGroups": [""], "resources": ["configmaps"], "resourceNames": ["a", "b"], "verbs": ["delete", "patch", "update"]}
+        ]
+      }
+    },
+    {
+      "name": "a collection read that carries a wildcard absorbs the names",
+      "scoped": false,
+      "resources": [
+        {"group": "", "version": "v1", "resource": "secrets", "namespace": "ns", "name": "s", "verbs": ["*"]},
+        {"group": "", "version": "v1", "resource": "secrets", "namespace": "ns", "verbs": ["*"]}
+      ],
+      "namespaced": {
+        "ns": [
+          {"apiGroups": [""], "resources": ["secrets"], "verbs": ["*"]}
+        ]
+      }
+    },
+    {
+      "name": "an older inspector sends no verbs: legacy unscoped wildcard, named or not",
+      "scoped": false,
+      "resources": [
+        {"group": "example.io", "version": "v1", "resource": "widgets", "name": "w"},
+        {"group": "example.io", "version": "v1", "resource": "gadgets"},
+        {"group": "example.io", "version": "v1", "resource": "gadgets", "name": "g", "verbs": ["*"]}
+      ],
+      "cluster": [
+        {"apiGroups": ["example.io"], "resources": ["gadgets"], "verbs": ["*"]},
+        {"apiGroups": ["example.io"], "resources": ["widgets"], "verbs": ["*"]}
+      ]
+    },
+    {
+      "name": "named with explicit verbs gets exactly those verbs, named",
+      "scoped": true,
+      "resources": [
+        {"group": "batch", "version": "v1", "resource": "jobs", "namespace": "ns", "name": "hook", "verbs": ["get", "patch"]}
+      ],
+      "namespaced": {
+        "ns": [
+          {"apiGroups": ["batch"], "resources": ["jobs"], "resourceNames": ["hook"], "verbs": ["get", "patch"]}
+        ]
+      }
+    },
+    {
+      "name": "an explicit create on a name moves to the unscoped rule (create cannot be named)",
+      "scoped": true,
+      "resources": [
+        {"group": "batch", "version": "v1", "resource": "jobs", "namespace": "ns", "name": "hook", "verbs": ["create", "delete"]},
+        {"group": "batch", "version": "v1", "resource": "cronjobs", "namespace": "ns", "name": "cj", "verbs": ["create"]}
+      ],
+      "namespaced": {
+        "ns": [
+          {"apiGroups": ["batch"], "resources": ["cronjobs"], "verbs": ["create"]},
+          {"apiGroups": ["batch"], "resources": ["jobs"], "verbs": ["create"]},
+          {"apiGroups": ["batch"], "resources": ["jobs"], "resourceNames": ["hook"], "verbs": ["delete"]}
+        ]
+      }
+    },
+    {
+      "name": "resourceNames are sorted and unique, whatever the observation order",
+      "scoped": true,
+      "resources": [
+        {"group": "", "version": "v1", "resource": "configmaps", "namespace": "ns", "name": "z", "verbs": ["*"]},
+        {"group": "", "version": "v1", "resource": "configmaps", "namespace": "ns", "name": "m", "verbs": ["*"]},
+        {"group": "", "version": "v1", "resource": "configmaps", "namespace": "ns", "name": "z", "verbs": ["*"]},
+        {"group": "", "version": "v1", "resource": "configmaps", "namespace": "ns", "name": "a", "verbs": ["*"]}
+      ],
+      "namespaced": {
+        "ns": [
+          {"apiGroups": [""], "resources": ["configmaps"], "verbs": ["create"]},
+          {"apiGroups": [""], "resources": ["configmaps"], "resourceNames": ["a", "m", "z"], "verbs": ["delete", "get", "list", "patch", "update", "watch"]}
+        ]
+      }
+    },
+    {
+      "name": "several namespaces get their own rules, sorted",
+      "scoped": true,
+      "resources": [
+        {"group": "", "version": "v1", "resource": "configmaps", "namespace": "b-ns", "name": "x", "verbs": ["*"]},
+        {"group": "", "version": "v1", "resource": "configmaps", "namespace": "a-ns", "name": "x", "verbs": ["*"]},
+        {"group": "", "version": "v1", "resource": "configmaps", "namespace": "a-ns", "name": "y", "verbs": ["*"]}
+      ],
+      "namespaced": {
+        "a-ns": [
+          {"apiGroups": [""], "resources": ["configmaps"], "verbs": ["create"]},
+          {"apiGroups": [""], "resources": ["configmaps"], "resourceNames": ["x", "y"], "verbs": ["delete", "get", "list", "patch", "update", "watch"]}
+        ],
+        "b-ns": [
+          {"apiGroups": [""], "resources": ["configmaps"], "verbs": ["create"]},
+          {"apiGroups": [""], "resources": ["configmaps"], "resourceNames": ["x"], "verbs": ["delete", "get", "list", "patch", "update", "watch"]}
+        ]
+      }
+    },
+    {
+      "name": "a cluster-scoped kind goes to the ClusterRole, named",
+      "scoped": true,
+      "resources": [
+        {"group": "admissionregistration.k8s.io", "version": "v1", "resource": "validatingadmissionpolicybindings", "name": "bind-a", "verbs": ["*"]},
+        {"group": "admissionregistration.k8s.io", "version": "v1", "resource": "validatingadmissionpolicies", "name": "pol-a", "verbs": ["*"]}
+      ],
+      "cluster": [
+        {"apiGroups": ["admissionregistration.k8s.io"], "resources": ["validatingadmissionpolicies"], "verbs": ["create"]},
+        {"apiGroups": ["admissionregistration.k8s.io"], "resources": ["validatingadmissionpolicies"], "resourceNames": ["pol-a"], "verbs": ["delete", "get", "list", "patch", "update", "watch"]},
+        {"apiGroups": ["admissionregistration.k8s.io"], "resources": ["validatingadmissionpolicybindings"], "verbs": ["create"]},
+        {"apiGroups": ["admissionregistration.k8s.io"], "resources": ["validatingadmissionpolicybindings"], "resourceNames": ["bind-a"], "verbs": ["delete", "get", "list", "patch", "update", "watch"]}
+      ]
+    },
+    {
+      "name": "the rbac group gets the same transformation: no wildcard, and never escalate or bind",
+      "scoped": true,
+      "resources": [
+        {"group": "rbac.authorization.k8s.io", "version": "v1", "resource": "roles", "namespace": "ns", "name": "r", "verbs": ["*"]},
+        {"group": "rbac.authorization.k8s.io", "version": "v1", "resource": "clusterroles", "name": "cr", "verbs": ["*"]}
+      ],
+      "cluster": [
+        {"apiGroups": ["rbac.authorization.k8s.io"], "resources": ["clusterroles"], "verbs": ["create"]},
+        {"apiGroups": ["rbac.authorization.k8s.io"], "resources": ["clusterroles"], "resourceNames": ["cr"], "verbs": ["delete", "get", "list", "patch", "update", "watch"]}
+      ],
+      "namespaced": {
+        "ns": [
+          {"apiGroups": ["rbac.authorization.k8s.io"], "resources": ["roles"], "verbs": ["create"]},
+          {"apiGroups": ["rbac.authorization.k8s.io"], "resources": ["roles"], "resourceNames": ["r"], "verbs": ["delete", "get", "list", "patch", "update", "watch"]}
+        ]
+      }
+    }
+  ]
+}

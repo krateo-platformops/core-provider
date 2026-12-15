@@ -89,7 +89,10 @@ func TestCronJobIsCarriedThroughFromTheInspector(t *testing.T) {
 	})
 
 	rules := p.Namespaced["krateo-system"].Role.Rules
-	assert.Len(t, rules, 1)
-	assert.Equal(t, []string{"batch"}, rules[0].APIGroups)
-	assert.Equal(t, []string{"cronjobs"}, rules[0].Resources)
+	assert.Len(t, rules, 2) // unscoped create, and the named rule (#923)
+	for _, r := range rules {
+		assert.Equal(t, []string{"batch"}, r.APIGroups)
+		assert.Equal(t, []string{"cronjobs"}, r.Resources)
+	}
+	assert.Equal(t, []string{"nightly-review"}, rules[1].ResourceNames)
 }
