@@ -3,13 +3,11 @@ package rbacgen
 import (
 	"context"
 	"fmt"
-	"sort"
 
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 
 	"github.com/krateo-platformops/plumbing/ptr"
-	rbacv1 "k8s.io/api/rbac/v1"
 
 	"github.com/krateo-platformops/composition-dynamic-controller/internal/chartinspector"
 	"github.com/krateo-platformops/composition-dynamic-controller/internal/tools/rbac"
@@ -113,15 +111,10 @@ func (r *RBACGen) Generate(ctx context.Context, params Parameters) (*rbac.RBAC, 
 		Namespaces:         []*corev1.Namespace{},
 	}
 
-	// Aggregate observed resources into ONE rule per (group, resource, namespace), unioning verbs.
-	// The tracer stamps read-only verbs (get/list/watch) on collection reads — a Helm `lookup` of a
-	// set, never a create — and ["*"] on named observations (ambiguous create-check vs named lookup
-	// under dry-run). A GVR seen both ways unions to ["*"]. This also collapses the duplicate
-	// PolicyRules the old append-per-resource loop emitted for a GVR observed more than once.
-	type ruleKey struct{ group, resource, namespace string }
-	order := make([]ruleKey, 0, len(resources))
-	verbsByKey := map[ruleKey]map[string]struct{}{}
-
+	// Derive the rules (derive.go, #923): one unscoped rule per (group, resource, namespace) for collection
+	// reads and for create, plus one resourceNames-scoped rule for the named observations. Both writers
+	// (this one and core-provider's stage-2 granter) run the same derivation.
+	obs := make([]observation, 0, len(resources))
 	for _, resource := range resources {
 		// A NAMED namespace object needs its Namespace created; a collection lookup of namespaces
 		// (Name=="") must NOT — it would create a Namespace named "".
@@ -129,51 +122,21 @@ func (r *RBACGen) Generate(ctx context.Context, params Parameters) (*rbac.RBAC, 
 			resource.Resource == "namespaces" && resource.Name != "" {
 			policy.Namespaces = append(policy.Namespaces, rbac.CreateNamespace(resource.Name, r.baseName, params.CompositionNamespace))
 		}
-
-		key := ruleKey{group: resource.Group, resource: resource.Resource, namespace: resource.Namespace}
-		if _, ok := verbsByKey[key]; !ok {
-			verbsByKey[key] = map[string]struct{}{}
-			order = append(order, key)
-		}
-		verbs := resource.Verbs
-		if len(verbs) == 0 {
-			verbs = []string{"*"} // older inspector sends no verbs -> preserve today's behavior
-		}
-		for _, v := range verbs {
-			verbsByKey[key][v] = struct{}{}
-		}
+		obs = append(obs, observation{group: resource.Group, resource: resource.Resource, namespace: resource.Namespace, name: resource.Name, verbs: resource.Verbs})
 	}
 
-	for _, key := range order {
-		rule := rbacv1.PolicyRule{
-			APIGroups: []string{key.group},
-			Resources: []string{key.resource},
-			Verbs:     collapseVerbs(verbsByKey[key]),
-		}
-		if key.namespace == "" {
-			policy.ClusterRole.Rules = append(policy.ClusterRole.Rules, rule)
+	for _, d := range deriveRules(obs) {
+		if d.key.namespace == "" {
+			policy.ClusterRole.Rules = append(policy.ClusterRole.Rules, d.rule)
 			continue
 		}
-		if _, ok := policy.Namespaced[key.namespace]; !ok {
-			policy.Namespaced[key.namespace] = rbac.Namespaced{
-				Role:        rbac.InitRole(r.rbacName(), key.namespace),
-				RoleBinding: rbac.InitRoleBinding(r.rbacName(), r.rbacName(), key.namespace, r.saName, r.saNamespace),
+		if _, ok := policy.Namespaced[d.key.namespace]; !ok {
+			policy.Namespaced[d.key.namespace] = rbac.Namespaced{
+				Role:        rbac.InitRole(r.rbacName(), d.key.namespace),
+				RoleBinding: rbac.InitRoleBinding(r.rbacName(), r.rbacName(), d.key.namespace, r.saName, r.saNamespace),
 			}
 		}
-		policy.Namespaced[key.namespace].Role.Rules = append(policy.Namespaced[key.namespace].Role.Rules, rule)
+		policy.Namespaced[d.key.namespace].Role.Rules = append(policy.Namespaced[d.key.namespace].Role.Rules, d.rule)
 	}
 	return ptr.To(policy), nil
-}
-
-// collapseVerbs returns ["*"] if the set contains the wildcard, else the sorted verbs.
-func collapseVerbs(set map[string]struct{}) []string {
-	if _, ok := set["*"]; ok {
-		return []string{"*"}
-	}
-	out := make([]string, 0, len(set))
-	for v := range set {
-		out = append(out, v)
-	}
-	sort.Strings(out)
-	return out
 }

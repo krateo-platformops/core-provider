@@ -30,21 +30,31 @@ func TestRBACGen_CollectionReadGetsReadVerbs(t *testing.T) {
 	assert.Equal(t, []string{"nodes"}, p.ClusterRole.Rules[0].Resources)
 }
 
-func TestRBACGen_NamedStaysWildcard(t *testing.T) {
+// #923: a named observation is name-scoped, with create unscoped; no wildcard.
+func TestRBACGen_NamedIsNameScoped(t *testing.T) {
 	p := genVerbs(t, []chartinspector.Resource{
 		{Group: "apps", Version: "v1", Resource: "deployments", Namespace: "ns", Name: "d", Verbs: []string{"*"}},
 	})
-	assert.Equal(t, []string{"*"}, p.Namespaced["ns"].Role.Rules[0].Verbs)
+	rules := p.Namespaced["ns"].Role.Rules
+	assert.Len(t, rules, 2)
+	assert.Equal(t, []string{"create"}, rules[0].Verbs)
+	assert.Empty(t, rules[0].ResourceNames)
+	assert.Equal(t, []string{"d"}, rules[1].ResourceNames)
+	assert.Equal(t, []string{"delete", "get", "list", "patch", "update", "watch"}, rules[1].Verbs)
 }
 
-// Same GVR seen as a named observation (["*"]) and a collection read (get/list/watch) unions to ["*"].
-func TestRBACGen_UnionCollapsesToWildcard(t *testing.T) {
+// Same GVR seen as a named observation (["*"]) and a collection read (get/list/watch): the read stays
+// unscoped (plus create), and the named rule carries only what the read does not (#923).
+func TestRBACGen_UnionOfNamedAndCollectionStaysScoped(t *testing.T) {
 	p := genVerbs(t, []chartinspector.Resource{
 		{Version: "v1", Resource: "services", Namespace: "ns", Verbs: []string{"get", "list", "watch"}},
 		{Version: "v1", Resource: "services", Namespace: "ns", Name: "svc", Verbs: []string{"*"}},
 	})
-	assert.Len(t, p.Namespaced["ns"].Role.Rules, 1)
-	assert.Equal(t, []string{"*"}, p.Namespaced["ns"].Role.Rules[0].Verbs)
+	rules := p.Namespaced["ns"].Role.Rules
+	assert.Len(t, rules, 2)
+	assert.Equal(t, []string{"create", "get", "list", "watch"}, rules[0].Verbs)
+	assert.Equal(t, []string{"svc"}, rules[1].ResourceNames)
+	assert.Equal(t, []string{"delete", "patch", "update"}, rules[1].Verbs)
 }
 
 // An older inspector sends no verbs -> default ["*"] (backward-compatible with today's behavior).

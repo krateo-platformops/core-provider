@@ -32,8 +32,8 @@ func TestComputeAggregatesLikeTheController(t *testing.T) {
 		t.Errorf("cluster rules %v, want %v", g.Cluster, wantCluster)
 	}
 	want := []rbacv1.PolicyRule{
-		{APIGroups: []string{"apps"}, Resources: []string{"deployments"}, Verbs: []string{"*"}}, // [get list watch] U "*"
 		{APIGroups: []string{""}, Resources: []string{"configmaps"}, Verbs: []string{"get", "list"}},
+		{APIGroups: []string{"apps"}, Resources: []string{"deployments"}, Verbs: []string{"*"}}, // [get list watch] U legacy "*"; rules are sorted (#923)
 	}
 	if !reflect.DeepEqual(g.Namespaced["ns1"], want) {
 		t.Errorf("ns1 rules %v, want %v", g.Namespaced["ns1"], want)

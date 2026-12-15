@@ -15,58 +15,33 @@ import (
 
 // Grant is the rule set the composition-dynamic-controller writes for one composition today: one
 // ClusterRole's rules and, per namespace, one Role's rules. It is the cdc's rbacgen.Generate
-// aggregation (go/composition-dynamic-controller/internal/rbacgen), without the objects, which shadow
-// mode never creates.
+// derivation (go/composition-dynamic-controller/internal/rbacgen), without the objects, which shadow
+// mode never creates. The derivation is duplicated (derive.go in each module) and pinned by one table.
 type Grant struct {
 	Cluster    []rbacv1.PolicyRule
 	Namespaced map[string][]rbacv1.PolicyRule
 }
 
-// Compute aggregates chart-inspector's resources into ONE rule per (group, resource, namespace),
-// unioning verbs, exactly as the cdc does: a collection read carries [get list watch], a named
-// observation ["*"], a GVR seen both ways unions to ["*"], and an older inspector that sends no verbs is
-// read as ["*"]. Rule order is the order of first appearance, as the cdc's; comparison does not depend
-// on it.
+// Compute derives the rules for chart-inspector's resources exactly as the cdc does, by the same
+// derivation (derive.go, #923): per (group, resource, namespace) one unscoped rule for collection reads
+// and for create, plus one resourceNames-scoped rule for named observations; an older inspector that
+// sends no verbs, or a collection read carrying "*", keeps today's single unscoped ["*"] rule. Rules are
+// sorted; comparison does not depend on order. The parity of the two writers is pinned by
+// TestDerivationMatchesTheParityTable and the cdc's twin of it, over docs/design/rbac-derivation-parity.json.
 func Compute(resources []Resource) Grant {
-	type key struct{ group, resource, namespace string }
-	order := make([]key, 0, len(resources))
-	verbsByKey := map[key]map[string]struct{}{}
+	obs := make([]observation, 0, len(resources))
 	for _, r := range resources {
-		k := key{r.Group, r.Resource, r.Namespace}
-		if _, ok := verbsByKey[k]; !ok {
-			verbsByKey[k] = map[string]struct{}{}
-			order = append(order, k)
-		}
-		verbs := r.Verbs
-		if len(verbs) == 0 {
-			verbs = []string{"*"}
-		}
-		for _, v := range verbs {
-			verbsByKey[k][v] = struct{}{}
-		}
+		obs = append(obs, observation{group: r.Group, resource: r.Resource, namespace: r.Namespace, name: r.Name, verbs: r.Verbs})
 	}
 	g := Grant{Namespaced: map[string][]rbacv1.PolicyRule{}}
-	for _, k := range order {
-		rule := rbacv1.PolicyRule{APIGroups: []string{k.group}, Resources: []string{k.resource}, Verbs: collapseVerbs(verbsByKey[k])}
-		if k.namespace == "" {
-			g.Cluster = append(g.Cluster, rule)
+	for _, d := range deriveRules(obs) {
+		if d.key.namespace == "" {
+			g.Cluster = append(g.Cluster, d.rule)
 			continue
 		}
-		g.Namespaced[k.namespace] = append(g.Namespaced[k.namespace], rule)
+		g.Namespaced[d.key.namespace] = append(g.Namespaced[d.key.namespace], d.rule)
 	}
 	return g
-}
-
-func collapseVerbs(set map[string]struct{}) []string {
-	if _, ok := set["*"]; ok {
-		return []string{"*"}
-	}
-	out := make([]string, 0, len(set))
-	for v := range set {
-		out = append(out, v)
-	}
-	sort.Strings(out)
-	return out
 }
 
 // The two API groups whose wildcard the clamp refuses: the RBAC kinds themselves and the composition
@@ -341,8 +316,11 @@ func diffScope(s Scope, found bool, want, live []rbacv1.PolicyRule) ScopeDiff {
 	return out
 }
 
-// atoms explodes rules into "<apiGroup>/<resource>:<verb>" (and the resourceNames and nonResourceURLs
-// a live rule may carry, which the granter never emits, so they always read as extra).
+// atoms explodes rules into "<apiGroup>/<resource>:<verb>", with the sorted resourceNames appended in
+// braces when the rule has them (#923: the granter now emits resourceNames, so a named atom and an
+// unscoped atom of the same verb are different atoms, and so are two different name sets), and
+// "nonResourceURL:<url>:<verb>" for non-resource rules, which the granter never emits, so they always
+// read as extra.
 func atoms(rules []rbacv1.PolicyRule) map[string]struct{} {
 	out := map[string]struct{}{}
 	for _, r := range rules {
