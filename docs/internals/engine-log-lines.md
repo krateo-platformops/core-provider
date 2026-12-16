@@ -54,7 +54,7 @@ was rejected (`TestRefusalLineOncePerFailingReconcile`).
 | `reconcileID` | the ID controller-runtime generated for this reconcile: the **same** value as `reconcileID` on the `Reconciler error` line of that reconcile |
 | `generation` | the definition's `metadata.generation` (a number) |
 
-The failed-verdict reasons core-provider writes today are `Unavailable`, `ChartUnreadable`, `ScaledToZeroUndeclared`, `ControllerRolloutFailed`, `ControllerNotRunning`, `ServedVersionRefused`, `RemoteChartUnreachable`,
+The failed-verdict reasons core-provider writes today are `Unavailable`, `ChartUnreadable`, `ScaledToZeroUndeclared`, `ControllerRolloutFailed`, `ControllerNotRunning`, `ServedVersionRefused`, `CompositionCRDTooLarge`, `RemoteChartUnreachable`,
 `SchemaDefaultContradiction`, `ValuesSchemaMissing`, `DerivedNameTooLong`,
 `ChartDigestMismatch`, `ChartVersionMismatch`, `ChartDigestNotEnforceable` (set without an error, so it has no refusal line) and `TeardownAwaitingDecision`; the table in
 [cd-ready-reasons.md](../cd-ready-reasons.md) is authoritative, and a new failed-verdict reason that is

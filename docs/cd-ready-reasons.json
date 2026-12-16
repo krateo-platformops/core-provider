@@ -341,6 +341,43 @@
     },
     {
       "condition": "Ready",
+      "reason": "CompositionCRDTooLarge",
+      "status": "False",
+      "verdict": "failed",
+      "writers": [
+        "core-provider"
+      ],
+      "clearance": {
+        "kind": "indefinite",
+        "detail": "until the chart's values.schema.json is smaller, or the definition is deleted"
+      },
+      "sinceVersion": "unreleased",
+      "action": "Shrink the chart's values.schema.json (the generated CRD carries it in full) so the CRD write stays under the 1,400,000-byte budget below the store's 1.5 MiB request limit, publish that chart version and point the blueprint at it, or delete the blueprint.",
+      "actors": [
+        "maintainers",
+        "admin"
+      ],
+      "detailFields": [],
+      "cases": [
+        {
+          "writer": "core-provider",
+          "meaning": "Observe: the write that creates or extends the composition CRD would exceed the budget below the cluster store's request limit, even with every held version released, so it is refused before anything is written and no release can make the add proceed: the CRD for a first create, or the new version alone, is over the budget, or the transitional write (the current version beside the new one) is. The current version is never dropped early. The message gives the projected bytes, the budget and which versions the write would carry; it also covers a write the API server refused as too large (#880)",
+          "clearance": {
+            "kind": "indefinite",
+            "detail": "until the chart's values.schema.json is smaller, or the definition is deleted"
+          },
+          "sinceVersion": "unreleased",
+          "action": "Shrink the chart's values.schema.json (the generated CRD carries it in full) so the CRD write stays under the 1,400,000-byte budget below the store's 1.5 MiB request limit, publish that chart version and point the blueprint at it, or delete the blueprint.",
+          "actors": [
+            "maintainers",
+            "admin"
+          ],
+          "detailFields": []
+        }
+      ]
+    },
+    {
+      "condition": "Ready",
       "reason": "RemoteChartUnreachable",
       "status": "False",
       "verdict": "failed",
