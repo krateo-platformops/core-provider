@@ -618,14 +618,14 @@ var (
 		Doc{Since: "2.12.0", Action: "Nothing to do: the reconcile pass completed."})
 	runtimeSyncedError = on(condition.TypeSynced, condition.ReasonReconcileError, metav1.ConditionFalse, WriterRuntime,
 		"worker: the pass failed (message: the error)", Clearance{NextPass, "retried with backoff; persists while the cause does"},
-		Doc{Since: "2.12.0", Action: "Wait: the pass is retried. If it lasts, fix the error the message names."})
+		Doc{Since: "2.12.0", Action: "Wait: the change is retried automatically. If it keeps failing, fix the error the message names."})
 	runtimeSyncedPaused = on(condition.TypeSynced, condition.ReasonReconcilePaused, metav1.ConditionFalse, WriterRuntime,
 		"worker: krateo.io/paused is set (paired with Ready=True/ReconcilePaused)", Clearance{Steady, "until krateo.io/paused is removed"},
 		Doc{Since: "2.12.0", Action: "To resume, select Resume.", Actors: []Actor{ActorYou}, Control: ControlResume, Annotation: removeAnnotation(urmeta.AnnotationKeyReconciliationPaused)})
 	runtimeSyncedDeferred = on(condition.TypeSynced, condition.ReasonReconcileDeferred, metav1.ConditionFalse, WriterRuntime,
 		"worker: the runtime chose not to call the handler this pass, an endpoint's rate limit or its own concurrency limit; Ready is not touched",
 		Clearance{NextPass, "the message names the next attempt when the server gave one"},
-		Doc{Since: "2.13.65", Action: "Wait: the pass is retried; the message names the next attempt when it is known."})
+		Doc{Since: "2.13.65", Action: "Wait: the change is retried automatically. The message says when the next attempt is, if it's known."})
 	// unstructured-runtime v1.31.0 (#110, #117). krateo.io/management-policy is an annotation, so
 	// nothing validates it at admission: these two are the only detector of a bad value.
 	runtimeSyncedPolicyInvalid = on(condition.TypeSynced, managementpolicy.ReasonInvalid, metav1.ConditionFalse, WriterRuntime,
