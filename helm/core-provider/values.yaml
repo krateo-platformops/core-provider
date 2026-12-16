@@ -236,10 +236,14 @@ compositionTypePolicy:
 # The RBAC granter also GRANTS for this list (#942): for the composition whose release matches, a Role or
 # ClusterRole on the list gives the composition controller `escalate` on exactly that object (resourceNames
 # scoped), so it can write a role whose rules it does not itself hold. The permissions the role contains
-# are never granted, and nothing else widens. A binding entry (RoleBinding, ClusterRoleBinding) gives
-# `bind` on exactly the role its roleRef names (chart-inspector reports the roleRef; an unknown roleRef
-# grants nothing), and covers a plain POST create too. The apiserver reads the name of a write from its URL, so `escalate` covers a write that
-# names the object (server-side apply, update) and not a client-side POST create.
+# are never granted, and nothing else widens. The grant is written to its own objects,
+# <release>-krateo-rbac-exceptions (a ClusterRole and ClusterRoleBinding, and a Role and RoleBinding per
+# namespace), which only the granter writes, exactly and without provenance; it is not written into
+# <release>-krateo-rbac, which both the granter and the controller maintain. A binding entry (RoleBinding,
+# ClusterRoleBinding) gives `bind` on exactly the role its roleRef names, in the same objects (chart-inspector
+# reports the roleRef; an unknown roleRef grants nothing), and covers a plain POST create too. The apiserver
+# reads the name of a write from its URL, so `escalate` covers a write that names the object (server-side
+# apply, update) and not a client-side POST create.
 # The RBAC granter reads this same list, but takes <release> from the composition, not from an annotation:
 # see docs/design/rbac-grant-contract.md, "Exceptions: one list, two readers".
 cdcRBACPolicy:
@@ -254,11 +258,12 @@ cdcRBACPolicy:
 #           composition and counts core_provider_rbac_granter_* metrics. A wildcard on the
 #           rbac.authorization.k8s.io or composition.krateo.io groups is a clamp refusal unless
 #           cdcRBACPolicy.exceptions (below, the same list the admission policy uses) names the object.
-#           In write mode the same list also grants `escalate` on each excepted Role or ClusterRole, and
-#           `bind` on the role each excepted binding names, of the composition's release (#942).
+#           In write mode the same list also grants `escalate` on each excepted Role or ClusterRole of
+#           the composition's release, and `bind` on the role each excepted binding names (#942), in
+#           <release>-krateo-rbac-exceptions objects of their own.
 #   write   shadow, then WRITE what it computed, for local compositions only: the <release>-krateo-rbac
 #           ClusterRole, ClusterRoleBinding, and per namespace Role and RoleBinding, adopted by UNION (an
-#           existing rule, subject or label is never removed; removing stale rules is #814), each labelled
+#           existing rule, subject or label is never removed, unless rbacGranter.prune below is on: #814), each labelled
 #           with the composition's owner key; then the commit marker annotations on the ClusterRole; the
 #           heartbeat Lease core-provider-rbac-granter; and, when a composition is deleted, revocation by
 #           owner label. A chart that renders a wildcard on the rbac or composition groups is REFUSED (the
@@ -267,8 +272,19 @@ cdcRBACPolicy:
 #           both converge. Before enabling it: install, upgrade and uninstall selfservice-krateo C1 on a
 #           disposable cluster (#812 stage 2, PR 3).
 # Remote-target definitions are skipped in every mode: they keep the controller's self-grant.
+#
+# rbacGranter.prune (#814, #923 phase 2b): removal of the rules a composition's derived roles no longer need.
+#   off     (default) the granter is union-only, as before: no provenance written, nothing removed.
+#   report  computes what it WOULD remove, logs it and counts core_provider_rbac_granter_prune_total
+#           {result="would_remove"}; writes nothing (no provenance, no removal). Needs mode write.
+#   on      records each owner's claim on every Role and ClusterRole it writes (annotation
+#           provenance.rbac.krateo.io/<composition uid>) and, once the composition controller has recorded
+#           status.rbacDeployedDigest equal to the grant's digest, removes the rules no owner claims. The
+#           composition controller has its own switch, COMPOSITION_CONTROLLER_RBAC_PRUNE (cdc.env).
+# Any other value is refused at startup.
 rbacGranter:
   mode: "off"
+  prune: "off"
 # apiRefRBAC — auto-generate the RBAC that authorizes a CompositionDefinition's apiRef RESTAction
 # reads. When enabled, core-provider's pod gets a projected authn-audience token and an authn
 # allowlist mapping, and calls snowplow's /rbac (authenticated) to grant the per-composition group

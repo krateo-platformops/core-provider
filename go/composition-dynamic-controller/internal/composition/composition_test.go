@@ -121,6 +121,11 @@ func TestMain(m *testing.M) {
 	restore := e2e.PinKubeconfig("cdc-composition")
 
 	clusterName = "kind"
+	// CDC_E2E_KIND_CLUSTER names the kind cluster, so a run next to other kind clusters (other sessions') never
+	// creates, reuses or destroys one of theirs by sharing the default name.
+	if n := os.Getenv("CDC_E2E_KIND_CLUSTER"); n != "" {
+		clusterName = n
+	}
 	testenv = env.New()
 
 	testenv.Setup(

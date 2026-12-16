@@ -75,7 +75,11 @@ var reservedStatusFields = map[string]struct{}{
 	// overwritten. Reserved so a statusDataTemplate cannot project over them.
 	"firstInstallStartedTime": {},
 	"firstInstalledTime":      {},
-	"observedGeneration":      {},
+	// #814: the grant digest of the release the cdc last left deployed. core-provider's granter prunes a
+	// stale rule only when this equals its marker's digest. The cdc overwrites it, so a blueprint mapping of
+	// the same name would be clobbered.
+	"rbacDeployedDigest": {},
+	"observedGeneration": {},
 	// #843: the judged-annotations stamp; the controller sets and removes it with Ready (plumbing conditions.JudgedAnnotationsDigest).
 	"observedAnnotationsDigest": {},
 	// The resolved helm release name. Reserved as well as declared because a blueprint author

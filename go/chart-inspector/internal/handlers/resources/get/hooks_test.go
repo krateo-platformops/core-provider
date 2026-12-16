@@ -41,7 +41,7 @@ func hooks() []helmconfig.Hook {
 }
 
 func TestHookObjects_GrantsTheHookWithTheManagementVerbSet(t *testing.T) {
-	res, keys, unresolved := hookObjects(hooks(), "default", fakePluralizer{})
+	res, keys, unresolved, _ := hookObjects(hooks(), "default", fakePluralizer{}, defaultScoper{})
 
 	if len(unresolved) != 0 {
 		t.Fatalf("unresolved = %v, want none for a plain batch/v1 Job", unresolved)
@@ -83,7 +83,7 @@ func TestHookObjects_SurviveNarrowingOnlyBecauseTheyAreRecordedAsOwned(t *testin
 	if err != nil {
 		t.Fatalf("renderedObjects: %v", err)
 	}
-	hookRes, hookKeys, _ := hookObjects(hooks(), "default", fakePluralizer{})
+	hookRes, hookKeys, _, _ := hookObjects(hooks(), "default", fakePluralizer{}, defaultScoper{})
 
 	// ARM 1 — the defect: appended but NOT recorded as owned.
 	got, narrowed := narrowLookupVerbs(append([]resources.Resource(nil), hookRes...), rendered)
@@ -118,7 +118,7 @@ func TestHookObjects_PhaseIsIrrelevant(t *testing.T) {
 	} {
 		h := hooks()
 		h[0].Events = events
-		res, _, unresolved := hookObjects(h, "default", fakePluralizer{})
+		res, _, unresolved, _ := hookObjects(h, "default", fakePluralizer{}, defaultScoper{})
 		if len(unresolved) != 0 || len(res) != 1 {
 			t.Errorf("events=%v produced res=%d unresolved=%v; the phase must not change whether a "+
 				"hook object is granted", events, len(res), unresolved)
@@ -136,7 +136,7 @@ func TestHookObjects_UnresolvableKindIsReportedNotSilent(t *testing.T) {
 		Manifest: "apiVersion: example.com/v1\nkind: Widget\nmetadata:\n  name: w1\n",
 		Events:   []string{"post-install"},
 	}}
-	res, keys, unresolved := hookObjects(h, "default", fakePluralizer{unresolvable: map[string]bool{"Widget": true}})
+	res, keys, unresolved, _ := hookObjects(h, "default", fakePluralizer{unresolvable: map[string]bool{"Widget": true}}, defaultScoper{})
 
 	if len(unresolved) != 1 {
 		t.Fatalf("unresolved = %v, want exactly 1 report naming the hook", unresolved)
@@ -154,7 +154,7 @@ func TestHookObjects_UnresolvableKindIsReportedNotSilent(t *testing.T) {
 
 // A chart with no hooks must behave exactly as before — no entries, no reports, no noise.
 func TestHookObjects_NoHooksIsNoChange(t *testing.T) {
-	res, keys, unresolved := hookObjects(nil, "default", fakePluralizer{})
+	res, keys, unresolved, _ := hookObjects(nil, "default", fakePluralizer{}, defaultScoper{})
 	if len(res) != 0 || len(keys) != 0 || len(unresolved) != 0 {
 		t.Errorf("a release with no hooks produced res=%d keys=%d unresolved=%v", len(res), len(keys), unresolved)
 	}

@@ -2,12 +2,14 @@ package resources
 
 import (
 	"bufio"
+	"errors"
 	"fmt"
 	"io"
 	"strings"
 
 	"github.com/krateo-platformops/chart-inspector/internal/handlers/resources"
 	helmconfig "github.com/krateo-platformops/plumbing/helm"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	k8syaml "k8s.io/apimachinery/pkg/util/yaml"
@@ -56,6 +58,12 @@ type renderedKey struct {
 // kindPluralizer maps a GVK to its resource. Satisfied by handlers.HandlerOptions.Plurarizer.
 type kindPluralizer interface {
 	GVKtoGVR(gvk schema.GroupVersionKind) (schema.GroupVersionResource, error)
+}
+
+// kindScoper reports whether a Kind is namespaced, as the API server serves it. The pluralizer
+// cannot say: it returns a GVR and discards the scope (#945).
+type kindScoper interface {
+	Namespaced(gvk schema.GroupVersionKind) (bool, error)
 }
 
 // renderedSet is what a dry-run manifest told us: the objects the chart demonstrably owns, and the
@@ -143,6 +151,11 @@ func renderedObjects(manifest, defaultNamespace string, pl kindPluralizer) (rend
 		gvk := u.GroupVersionKind()
 		gvr, err := pl.GVKtoGVR(gvk)
 		if err != nil {
+			// Any error here, NotFound or a failed request alike, marks the group opaque. That is
+			// safe for a transient error too: opacity only STOPS narrowing, so the worst case is a
+			// WIDER grant for one pass, never a smaller one. hookObjects cannot take this shortcut,
+			// because there an unresolved object is absent from the result and a pruning granter
+			// would remove its rule.
 			// We cannot name the resource, but we know the chart renders something in this group.
 			// Mark the group opaque so nothing in it is narrowed on evidence we do not have.
 			out.opaqueGroups[gvk.Group] = struct{}{}
@@ -247,7 +260,7 @@ func isSuperset(verbs []string) bool {
 // Unresolvable kinds are RETURNED rather than swallowed, so the caller can report at INSTALL time
 // what it could not cover — the loud failure that the alternative design (refusing such charts
 // outright) was reaching for, without rejecting the charts that work today on incidental overlap.
-func hookObjects(hooks []helmconfig.Hook, defaultNamespace string, pl kindPluralizer) ([]resources.Resource, []renderedKey, []string) {
+func hookObjects(hooks []helmconfig.Hook, defaultNamespace string, pl kindPluralizer, sc kindScoper) ([]resources.Resource, []renderedKey, []string, error) {
 	var (
 		out        []resources.Resource
 		keys       []renderedKey
@@ -284,6 +297,14 @@ func hookObjects(hooks []helmconfig.Hook, defaultNamespace string, pl kindPlural
 			}
 			gvk := u.GroupVersionKind()
 			gvr, err := pl.GVKtoGVR(gvk)
+			if err != nil && !apierrors.IsNotFound(err) {
+				// The pluralizer returns plurals.Get's error unchanged: NotFound for a Kind missing
+				// from a served group version or an unserved group version, the raw discovery error
+				// for a failed request. A failed request says nothing about the kind; reporting it
+				// as unresolved would answer 200 with a smaller resource set (see the scope below).
+				return nil, nil, nil, fmt.Errorf("resolving the resource of %s for hook %s (%s): %w",
+					gvk.String(), h.Name, h.Path, err)
+			}
 			if err != nil {
 				// Same reasoning as renderedObjects: we know the chart touches this group but
 				// cannot name the resource. Reported so an operator learns at install time, and the
@@ -292,9 +313,29 @@ func hookObjects(hooks []helmconfig.Hook, defaultNamespace string, pl kindPlural
 					h.Name, h.Path, gvk.String(), err))
 				continue
 			}
-			ns := u.GetNamespace()
-			if ns == "" {
-				ns = defaultNamespace
+			// The scope comes from the API server, never from a list of kinds (#945). A
+			// cluster-scoped object has no namespace: defaulting one would put its rule in a
+			// namespaced Role, which cannot authorize a write to it. A scope we cannot resolve is
+			// reported like an unresolvable kind; guessing either way would grant in the wrong place.
+			namespaced, err := sc.Namespaced(gvk)
+			if err != nil {
+				if !errors.Is(err, errKindNotServed) {
+					// The request failed; the kind may well be served. Reporting it as unresolved
+					// would answer 200 with a smaller resource set, and a pruning granter would
+					// remove the hook's rule. Fail the whole call so the caller retries.
+					return nil, nil, nil, fmt.Errorf("resolving the scope of %s for hook %s (%s): %w",
+						gvk.String(), h.Name, h.Path, err)
+				}
+				unresolved = append(unresolved, fmt.Sprintf("%s (%s): cannot resolve the scope of %s: %v",
+					h.Name, h.Path, gvk.String(), err))
+				continue
+			}
+			ns := ""
+			if namespaced {
+				ns = u.GetNamespace()
+				if ns == "" {
+					ns = defaultNamespace
+				}
 			}
 			r := resources.Resource{
 				Group:     gvk.Group,
@@ -318,7 +359,7 @@ func hookObjects(hooks []helmconfig.Hook, defaultNamespace string, pl kindPlural
 			keys = append(keys, renderedKey{group: gvk.Group, resource: gvr.Resource, namespace: "", name: u.GetName()})
 		}
 	}
-	return out, keys, unresolved
+	return out, keys, unresolved, nil
 }
 
 // hookGroupsOf returns the API groups named by hook documents, so a caller can mark a group opaque

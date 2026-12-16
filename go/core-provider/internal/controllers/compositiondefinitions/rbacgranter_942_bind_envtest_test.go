@@ -75,8 +75,8 @@ func TestRBACGranter942BindListedBindingsArePostCreatableAndOthersAreNot(t *test
 	for _, release := range []string{"rel-listed", "rel-unlisted"} {
 		sa := "cdc-" + release
 		sas[release] = "system:serviceaccount:" + stzNS + ":" + sa
-		want := rbacgrant.Compute(obs).Merge(ex.Grant(release, obs))
-		if _, err := w.grant(ctx, grantInput{release: release, uid: types.UID("uid-" + release), digest: strings.Repeat("a", 64), want: want,
+		want := rbacgrant.Compute(obs)
+		if _, err := w.grant(ctx, grantInput{release: release, uid: types.UID("uid-" + release), digest: strings.Repeat("a", 64), want: want, exceptions: ex.Grant(release, obs),
 			subject: rbacv1.Subject{Kind: "ServiceAccount", Name: sa, Namespace: stzNS}}); err != nil {
 			t.Fatalf("granting %s: %v", release, err)
 		}
