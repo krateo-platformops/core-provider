@@ -242,6 +242,20 @@ func ProjectedWriteBytes(live, newcrd *apiextensionsv1.CustomResourceDefinition,
 	return len(b), nil
 }
 
+// CreateWriteBytes is the JSON size of the object the create path of ApplyOrUpdateCRDDropping sends for
+// newcrd when no CRD exists yet, metadata and all (newcrd, with the version printer column). It is also the
+// size of a write that would carry newcrd's version alone. JSON over-states etcd's protobuf encoding,
+// as ProjectedWriteBytes does (#880).
+func CreateWriteBytes(newcrd *apiextensionsv1.CustomResourceDefinition) (int, error) {
+	nc := newcrd.DeepCopy()
+	generation.AddCompositionVersionColumn(nc)
+	b, err := json.Marshal(nc)
+	if err != nil {
+		return 0, fmt.Errorf("measuring the CRD create write: %w", err)
+	}
+	return len(b), nil
+}
+
 // ApplyOrUpdateCRDDropping is ApplyOrUpdateCRD that also removes the served versions in drop IN THE
 // SAME spec write (#484).
 //

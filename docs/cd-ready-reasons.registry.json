@@ -76,6 +76,13 @@
       "clearsBy": "outside"
     },
     {
+      "reason": "CompositionCRDTooLarge",
+      "type": "Ready",
+      "status": "False",
+      "writer": "core-provider",
+      "clearsBy": "undetermined"
+    },
+    {
       "reason": "RemoteChartUnreachable",
       "type": "Ready",
       "status": "False",
@@ -160,6 +167,13 @@
         "spec"
       ],
       "why": "the cause is one of 401, 403, 404, an invalid chart or an unclassified error, and the writer records it only in the message: registry credentials or registry content (outside), or the chart reference the definition carries (spec)"
+    },
+    "Ready/CompositionCRDTooLarge": {
+      "routes": [
+        "outside",
+        "spec"
+      ],
+      "why": "an unpinned definition reads the chart by version, so republishing a smaller chart under the same version clears it (outside); one that pins spec.chart.digest or moves to a new chart version needs the spec to name it (spec); the writer cannot tell from the reason alone which applies"
     },
     "Ready/DerivedNameTooLong": {
       "routes": [

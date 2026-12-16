@@ -90,6 +90,10 @@ const (
 	// ServedVersionRefused: adding the new API version is refused, because the older versions that
 	// must stay served would make the CRD too large for the cluster's store.
 	ReasonServedVersionRefused = "ServedVersionRefused"
+	// CompositionCRDTooLarge: the generated composition CRD write would exceed the budget below the
+	// store's request limit even with every held version released: the new version alone is too large, or the
+	// transitional write (the current version beside the new one) is. Nothing is written (#880).
+	ReasonCompositionCRDTooLarge = "CompositionCRDTooLarge"
 	// TeardownAwaitingDecision: a remote definition is being deleted and its target cannot be reached
 	// or identified, so the teardown cannot tell what is safe to delete there (#779).
 	ReasonTeardownAwaitingDecision = "TeardownAwaitingDecision"
@@ -483,6 +487,10 @@ var (
 		"Observe: adding the new API version is refused because older versions that must stay served would make the definition too large for the cluster's store. A version is held while something still uses it (a parent composition's release, existing instances, another definition); the message names each held version and what holds it (#494)",
 		Clearance{Indefinite, "until the held versions are released, which nothing clears on its own"},
 		Doc{Since: "2.13.162", Action: "Release the held versions (for example re-render the parent composition), then retry.", Actors: []Actor{ActorAdmin, ActorMaintainers}, DetailFields: []string{"status.servedVersionsHeld"}, ClearsBy: ClearsByOutside})
+	CompositionCRDTooLarge = ready(ReasonCompositionCRDTooLarge, metav1.ConditionFalse, WriterCoreProvider, Failed,
+		"Observe: the write that creates or extends the composition CRD would exceed the budget below the cluster store's request limit, even with every held version released, so it is refused before anything is written and no release can make the add proceed: the CRD for a first create, or the new version alone, is over the budget, or the transitional write (the current version beside the new one) is. The current version is never dropped early. The message gives the projected bytes, the budget and which versions the write would carry; it also covers a write the API server refused as too large (#880)",
+		Clearance{Indefinite, "until the chart's values.schema.json is smaller, or the definition is deleted"},
+		Doc{Since: Unreleased, Action: "Shrink the chart's values.schema.json (the generated CRD carries it in full) so the CRD write stays under the 1,400,000-byte budget below the store's 1.5 MiB request limit, publish that chart version and point the blueprint at it, or delete the blueprint.", Actors: []Actor{ActorMaintainers, ActorAdmin}, ClearsBy: ClearsByUndetermined, Undetermined: &Undetermined{Routes: []ClearsBy{ClearsByOutside, ClearsBySpec}, Why: "an unpinned definition reads the chart by version, so republishing a smaller chart under the same version clears it (outside); one that pins spec.chart.digest or moves to a new chart version needs the spec to name it (spec); the writer cannot tell from the reason alone which applies"}})
 	RemoteChartUnreachable = ready(ReasonRemoteChartUnreachable, metav1.ConditionFalse, WriterCoreProvider, Failed,
 		"remote seed: the chart's URL is cluster-local to the management cluster, so the remote target cannot fetch it",
 		Clearance{Indefinite, "until the chart's URL is one the remote target can fetch"},
@@ -924,7 +932,7 @@ func on(condType rtv1.ConditionType, reason rtv1.ConditionReason, status metav1.
 // a fixed order.
 func Table() []Reason {
 	return append([]Reason{
-		Available, ScaledToZero, Creating, Unavailable, ChartUnreadable, ScaledToZeroUndeclared, ControllerRolloutFailed, ReadyControllerNotRunning, ServedVersionRefused, RemoteChartUnreachable, SchemaDefaultContradiction, ValuesSchemaMissing, DerivedNameTooLong, ChartDigestMismatch, ChartVersionMismatch, ChartDigestNotEnforceable, Deleting, TeardownAwaitingDecision,
+		Available, ScaledToZero, Creating, Unavailable, ChartUnreadable, ScaledToZeroUndeclared, ControllerRolloutFailed, ReadyControllerNotRunning, ServedVersionRefused, CompositionCRDTooLarge, RemoteChartUnreachable, SchemaDefaultContradiction, ValuesSchemaMissing, DerivedNameTooLong, ChartDigestMismatch, ChartVersionMismatch, ChartDigestNotEnforceable, Deleting, TeardownAwaitingDecision,
 		runtimeNotObserved, runtimeCreating, runtimeDeleting, runtimeCreateWithheld, runtimeUpdateWithheld, runtimeReadyPausedPending, runtimeReadyPolicyInvalid, runtimeReadyDeletionPolicyInvalid,
 		runtimeSyncedSuccess, runtimeSyncedError, runtimeSyncedPaused, runtimeSyncedPolicyInvalid, runtimeSyncedDeletionPolicyInvalid,
 	}, nonReady()...)
