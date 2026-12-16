@@ -3,7 +3,7 @@ module github.com/krateo-platformops/core-provider/go/testprovider
 go 1.26.0
 
 require (
-	github.com/krateo-platformops/plumbing v1.134.0
+	github.com/krateo-platformops/plumbing v1.142.0
 	github.com/krateo-platformops/provider-runtime v1.8.2
 	k8s.io/apimachinery v0.37.0
 	sigs.k8s.io/controller-runtime v0.25.2
@@ -37,7 +37,6 @@ require (
 	github.com/google/gnostic-models v0.7.0 // indirect
 	github.com/google/uuid v1.6.0 // indirect
 	github.com/json-iterator/go v1.1.12 // indirect
-	github.com/klauspost/compress v1.20.2 // indirect
 	github.com/modern-go/concurrent v0.0.0-20180306012644-bacd9c7ef1dd // indirect
 	github.com/modern-go/reflect2 v1.0.3-0.20250322232337-35a7c28c31ee // indirect
 	github.com/munnerz/goautoneg v0.0.0-20191010083416-a7dc8b61c822 // indirect
