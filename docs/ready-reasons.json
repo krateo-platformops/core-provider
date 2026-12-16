@@ -1201,7 +1201,7 @@
         "detail": "retried with backoff; persists while the cause does"
       },
       "sinceVersion": "2.12.0",
-      "action": "Wait: the pass is retried. If it lasts, fix the error the message names.",
+      "action": "Wait: the change is retried automatically. If it keeps failing, fix the error the message names.",
       "detailFields": [],
       "cases": [
         {
@@ -1212,7 +1212,7 @@
             "detail": "retried with backoff; persists while the cause does"
           },
           "sinceVersion": "2.12.0",
-          "action": "Wait: the pass is retried. If it lasts, fix the error the message names.",
+          "action": "Wait: the change is retried automatically. If it keeps failing, fix the error the message names.",
           "detailFields": []
         }
       ]

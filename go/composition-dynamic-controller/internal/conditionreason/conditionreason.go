@@ -618,7 +618,7 @@ var (
 		Doc{Since: "2.12.0", Action: "Nothing to do: the reconcile pass completed."})
 	runtimeSyncedError = on(condition.TypeSynced, condition.ReasonReconcileError, metav1.ConditionFalse, WriterRuntime,
 		"worker: the pass failed (message: the error)", Clearance{NextPass, "retried with backoff; persists while the cause does"},
-		Doc{Since: "2.12.0", Action: "Wait: the pass is retried. If it lasts, fix the error the message names."})
+		Doc{Since: "2.12.0", Action: "Wait: the change is retried automatically. If it keeps failing, fix the error the message names."})
 	runtimeSyncedPaused = on(condition.TypeSynced, condition.ReasonReconcilePaused, metav1.ConditionFalse, WriterRuntime,
 		"worker: krateo.io/paused is set (paired with Ready=True/ReconcilePaused)", Clearance{Steady, "until krateo.io/paused is removed"},
 		Doc{Since: "2.12.0", Action: "To resume, select Resume.", Actors: []Actor{ActorYou}, Control: ControlResume, Annotation: removeAnnotation(urmeta.AnnotationKeyReconciliationPaused)})
