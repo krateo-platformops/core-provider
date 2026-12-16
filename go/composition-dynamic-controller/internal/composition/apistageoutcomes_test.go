@@ -69,7 +69,7 @@ func TestApiResolvedFollowsTheStageOutcomes(t *testing.T) {
 	}{
 		{"[]: True", snowplow.StageOutcomes{Present: true}, metav1.ConditionTrue, conditionreason.ReasonApiResolved, []string{"every RESTAction stage succeeded"}, false},
 		{"a failed stage: False/ApiPartiallyResolved naming it", failed, metav1.ConditionFalse, conditionreason.ReasonApiPartiallyResolved,
-			[]string{"1 RESTAction stage did not succeed", "bundle: NotFound", "status.unrefreshedFields", "status.failedFields", "never been projected"}, true},
+			[]string{"1 RESTAction stage did not succeed", "bundle: NotFound", "status.unrefreshedFields", "status.failedFields", "never held a value"}, true},
 		{"truncated: False/ApiPartiallyResolved with the count", snowplow.StageOutcomes{Present: true, Truncated: true, TruncatedFailed: 57},
 			metav1.ConditionFalse, conditionreason.ReasonApiPartiallyResolved, []string{"57 RESTAction stages did not succeed", "truncated"}, true},
 		{"no header: Unknown/StageOutcomesUnknown", snowplow.StageOutcomes{}, metav1.ConditionUnknown, conditionreason.ReasonStageOutcomesUnknown,
