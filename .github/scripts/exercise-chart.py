@@ -111,11 +111,14 @@ def ready_of(o):
 
 
 def install_core_provider(version):
-    """The released charts, as the other exercises install them (sized for a CI runner)."""
+    """The released charts, as the other exercises install them (sized for a CI runner). The CRDs chart goes
+    first: core-provider crash-loops with "required CRDs are not served" without it."""
     for c, extra in (("core-provider-crds", []),
                      ("core-provider", ["--set", "chartInspector.replicaCount=1",
                                         "--set", "chartInspector.resources.requests.cpu=100m",
-                                        "--set", "resources.requests.cpu=100m"])):
+                                        "--set", "resources.requests.cpu=100m",
+                                        # No authn on this cluster: its serviceaccount CRD is absent.
+                                        "--set", "apiRefRBAC.enabled=false"])):
         log(f"installing {c} {version}")
         sh("helm", "upgrade", "--install", c, f"oci://ghcr.io/krateo-platformops/charts/{c}", "--version", version,
            "-n", CP_NS, "--create-namespace", "--wait", "--timeout", "8m", *extra)
@@ -261,6 +264,9 @@ def main_run():
     problems = []
     ctl = comp = cd = rel = gvk = None
     rep.add(f"# exercise-chart\n\ncore-provider `{version}`, chart `{url}` version `{cv}`, spec `{json.dumps(values, sort_keys=True)}`")
+    rep.add("\n| installed | value |\n|---|---|\n"
+            f"| core-provider-crds | `{version}` |\n| core-provider | `{version}` (`apiRefRBAC.enabled=false`, `chartInspector.replicaCount=1`, cpu requests 100m) |\n"
+            f"| composed chart | `{url}` `{cv}` |\n| composition spec | `{json.dumps(values, sort_keys=True)}` |")
     try:
         install_core_provider(version)
         sh("kubectl", "create", "namespace", NS, check=False)
