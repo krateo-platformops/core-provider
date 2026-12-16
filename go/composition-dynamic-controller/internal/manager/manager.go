@@ -28,6 +28,7 @@ import (
 	"github.com/krateo-platformops/composition-dynamic-controller/internal/ownership"
 	"github.com/krateo-platformops/composition-dynamic-controller/internal/tools/archive"
 	"github.com/krateo-platformops/composition-dynamic-controller/internal/tools/dynamic"
+	"github.com/krateo-platformops/composition-dynamic-controller/internal/tools/rbac"
 	"github.com/krateo-platformops/composition-dynamic-controller/internal/writtenby"
 	"github.com/krateo-platformops/composition-dynamic-controller/pkg/meta"
 	"github.com/krateo-platformops/plumbing/kubeutil/event"
@@ -69,6 +70,8 @@ type Process struct {
 	// RBACGrantWait is COMPOSITION_CONTROLLER_RBAC_GRANT=wait (core-provider#812 stage 2): the controllers
 	// apply no RBAC of their own and install only against core-provider's grant. Off by default.
 	RBACGrantWait bool
+	// RBACPrune is COMPOSITION_CONTROLLER_RBAC_PRUNE (#814): off (the zero value), report or on.
+	RBACPrune rbac.PruneMode
 	// AuditLogs is the audit records' own OTLP provider (nil: none), shared by every member's
 	// recorder.
 	AuditLogs otellog.LoggerProvider
@@ -174,6 +177,7 @@ func (p Process) handlerOptions(m Member, audit *auditrec.Recorder, mx *metrics.
 		Metrics:            mx,
 		WrittenBy:          p.WrittenBy,
 		RBACGrantWait:      p.RBACGrantWait,
+		RBACPrune:          p.RBACPrune,
 	}
 }
 

@@ -190,6 +190,12 @@ type statusManagerOpts struct {
 	// Available verdict with UpdateWithheldByPolicy, and is appended to any other verdict's message.
 	updateWithheld string
 
+	// rbacDeployedDigest, when set, is the grant digest of the release this pass leaves DEPLOYED (#814): it
+	// becomes status.rbacDeployedDigest, which core-provider's granter compares with its marker's digest
+	// before it removes a stale rule. Set only where the release is deployed and nothing is withheld; an
+	// empty value writes nothing, so a failed or withheld pass keeps the digest of the last deployment.
+	rbacDeployedDigest string
+
 	// recordManaged says this reconcile DECODED a release and may therefore write
 	// status.managed -- including writing `[]` when the render produced nothing. Observe leaves it
 	// false: it passes resources: nil on the assumption that Create/Update already recorded them,
@@ -300,6 +306,12 @@ func (h *handler) setStatus(ctx context.Context, mg *unstructured.Unstructured, 
 		err = maps.SetNestedField(mg.Object, opts.releaseName, "status", "releaseName")
 		if err != nil {
 			return fmt.Errorf("setting release name in status: %w", err)
+		}
+	}
+
+	if opts.rbacDeployedDigest != "" {
+		if err := maps.SetNestedField(mg.Object, opts.rbacDeployedDigest, "status", "rbacDeployedDigest"); err != nil {
+			return fmt.Errorf("setting the deployed RBAC digest in status: %w", err)
 		}
 	}
 
