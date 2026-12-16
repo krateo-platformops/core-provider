@@ -9,6 +9,7 @@ import (
 
 	"github.com/krateo-platformops/chart-inspector/internal/handlers/resources"
 	helmconfig "github.com/krateo-platformops/plumbing/helm"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	k8syaml "k8s.io/apimachinery/pkg/util/yaml"
@@ -116,6 +117,11 @@ func renderedObjects(manifest, defaultNamespace string, pl kindPluralizer) (rend
 		gvk := u.GroupVersionKind()
 		gvr, err := pl.GVKtoGVR(gvk)
 		if err != nil {
+			// Any error here, NotFound or a failed request alike, marks the group opaque. That is
+			// safe for a transient error too: opacity only STOPS narrowing, so the worst case is a
+			// WIDER grant for one pass, never a smaller one. hookObjects cannot take this shortcut,
+			// because there an unresolved object is absent from the result and a pruning granter
+			// would remove its rule.
 			// We cannot name the resource, but we know the chart renders something in this group.
 			// Mark the group opaque so nothing in it is narrowed on evidence we do not have.
 			out.opaqueGroups[gvk.Group] = struct{}{}
@@ -250,6 +256,14 @@ func hookObjects(hooks []helmconfig.Hook, defaultNamespace string, pl kindPlural
 			}
 			gvk := u.GroupVersionKind()
 			gvr, err := pl.GVKtoGVR(gvk)
+			if err != nil && !apierrors.IsNotFound(err) {
+				// The pluralizer returns plurals.Get's error unchanged: NotFound for a Kind missing
+				// from a served group version or an unserved group version, the raw discovery error
+				// for a failed request. A failed request says nothing about the kind; reporting it
+				// as unresolved would answer 200 with a smaller resource set (see the scope below).
+				return nil, nil, nil, fmt.Errorf("resolving the resource of %s for hook %s (%s): %w",
+					gvk.String(), h.Name, h.Path, err)
+			}
 			if err != nil {
 				// Same reasoning as renderedObjects: we know the chart touches this group but
 				// cannot name the resource. Reported so an operator learns at install time, and the

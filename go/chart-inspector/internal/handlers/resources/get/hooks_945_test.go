@@ -155,3 +155,22 @@ func TestHookObjects_NotFoundGroupVersionIsUnresolved_945(t *testing.T) {
 		t.Errorf("unresolved = %v, want 1", unresolved)
 	}
 }
+
+// The pluralizer's error is told apart the same way: NotFound is definitive (unresolved), anything
+// else is a failed request and fails the call.
+func TestHookObjects_PluralizerErrorsAreToldApart_945(t *testing.T) {
+	h := []helmconfig.Hook{hookDoc("Widget", "example.com/v1", "w")}
+
+	res, keys, unresolved, err := hookObjects(h, "rel-ns", fakePluralizer{unresolvable: map[string]bool{"Widget": true}}, defaultScoper{})
+	if err != nil || len(unresolved) != 1 || len(res) != 0 || len(keys) != 0 {
+		t.Errorf("NotFound: err=%v unresolved=%v res=%d keys=%d, want unresolved only", err, unresolved, len(res), len(keys))
+	}
+
+	_, _, unresolved, err = hookObjects(h, "rel-ns", fakePluralizer{failing: map[string]bool{"Widget": true}}, defaultScoper{})
+	if err == nil {
+		t.Fatalf("a non-NotFound pluralizer error produced no error (unresolved=%v)", unresolved)
+	}
+	if len(unresolved) != 0 {
+		t.Errorf("a transient pluralizer error was put in unresolved: %v", unresolved)
+	}
+}
