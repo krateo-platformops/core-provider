@@ -121,7 +121,9 @@ before the clamp):
 |---|---|
 | `Role/<ns>/<name>/<release>` | `escalate` on `roles` (group `rbac.authorization.k8s.io`) with `resourceNames: [<name>]`, in the controller's Role of `<ns>` |
 | `ClusterRole//<name>/<release>` | `escalate` on `clusterroles` with `resourceNames: [<name>]`, in the controller's ClusterRole |
-| `RoleBinding` / `ClusterRoleBinding` | `bind` on the role its `roleRef` names: **not granted yet**, see below |
+| `ClusterRoleBinding//<name>/<release>` | `bind` on `clusterroles` with `resourceNames: [<roleRef.name>]`, in the controller's ClusterRole |
+| `RoleBinding/<ns>/<name>/<release>`, roleRef Role | `bind` on `roles` with `resourceNames: [<roleRef.name>]`, in the controller's Role of `<ns>` |
+| `RoleBinding/<ns>/<name>/<release>`, roleRef ClusterRole | `bind` on `clusterroles` with `resourceNames: [<roleRef.name>]`, in the controller's Role of `<ns>` |
 
 Nothing else widens. The permissions the excepted role CONTAINS are never granted (they can be far wider
 than the controller needs, and a role whose rules another identity computes holds more than it does). An
@@ -137,11 +139,19 @@ clamp is unaffected.
   A server-side apply (a PATCH) and an update name the object, so a `resourceNames` rule matches; a
   client-side POST create carries no name, so it does not (`TestRBACGranter942PostCreateIsNotCovered`
   pins this). A writer that creates an excepted role by POST is still refused "not currently held".
-- **Bindings, blocked.** `bind` must be scoped to the role the binding's `roleRef` names, and
-  chart-inspector's `/resources` answer carries only `(group, version, resource, name, namespace, verbs)`:
-  no `roleRef`. The granter does not guess it, so a binding entry is read and grants nothing. It needs
-  chart-inspector to report the `roleRef` (kind and name) of each RoleBinding or ClusterRoleBinding it
-  observes.
+- **Bindings (`bind`).** Kubernetes' `BindingAuthorized` (`pkg/registry/rbac/escalation_check.go`) asks for
+  verb `bind`, resource `clusterroles` or `roles` by the roleRef's kind, the roleRef's apiGroup and name, and
+  the namespace of the BINDING (empty for a ClusterRoleBinding, so a RoleBinding to a ClusterRole is
+  checked in the binding's namespace, which is why that rule lives in the Role of `<ns>`). The name comes
+  from the request body, so a name-scoped `bind` covers a plain POST create, unlike `escalate`
+  (`TestRBACGranter942BindListedBindingsArePostCreatableAndOthersAreNot`). The `bind` is on the ROLE, not on
+  the binding: once a role is bindable, any binding to it by that controller is covered, and no other role is.
+- **Where the roleRef comes from.** chart-inspector's `/resources` entry for a RoleBinding or
+  ClusterRoleBinding carries an optional, additive `roleRef: {apiGroup, kind, name}`, read from the rendered
+  manifest (and from hook manifests). It is absent for every other kind. Absent means unknown: an older
+  inspector, a binding the manifest did not name, a roleRef that is not a Role or ClusterRole of the rbac
+  group, or entries that disagree give no `bind`; the granter never guesses. The field is read only by
+  `Exceptions.Grant`; `derive.go` and the parity table do not see it.
 
 ## Where the constants live
 

@@ -76,6 +76,40 @@ type renderedSet struct {
 	// Scoped to the group rather than disabling narrowing outright, because the group is exactly
 	// what the uncertainty covers: we know the chart renders SOMETHING in it that we cannot name.
 	opaqueGroups map[string]struct{}
+	// roleRefs is the roleRef of each rendered RoleBinding or ClusterRoleBinding (#942), under the one
+	// key the trace uses for it: the binding's namespace for a RoleBinding, "" for a ClusterRoleBinding.
+	roleRefs map[renderedKey]*resources.RoleRef
+}
+
+const groupRBAC = "rbac.authorization.k8s.io"
+
+// bindingRoleRef reads the roleRef of a rendered RoleBinding or ClusterRoleBinding, and returns nil for
+// any other object and for a binding whose roleRef is not a complete (kind, name) pair: absent means
+// unknown, never a guess (#942).
+func bindingRoleRef(u *unstructured.Unstructured) *resources.RoleRef {
+	if u.GroupVersionKind().Group != groupRBAC || (u.GetKind() != "RoleBinding" && u.GetKind() != "ClusterRoleBinding") {
+		return nil
+	}
+	m, found, err := unstructured.NestedStringMap(u.Object, "roleRef")
+	if err != nil || !found || m["kind"] == "" || m["name"] == "" {
+		return nil
+	}
+	return &resources.RoleRef{APIGroup: m["apiGroup"], Kind: m["kind"], Name: m["name"]}
+}
+
+// attachRoleRefs sets RoleRef on the observed RoleBinding and ClusterRoleBinding entries whose rendered
+// manifest named one. It only adds the field: no entry is added, removed or re-verbed, so the derived
+// rules are exactly what they were without it.
+func attachRoleRefs(observed []resources.Resource, rendered renderedSet) {
+	for i := range observed {
+		r := &observed[i]
+		if r.Group != groupRBAC || (r.Resource != "rolebindings" && r.Resource != "clusterrolebindings") {
+			continue
+		}
+		if ref, ok := rendered.roleRefs[renderedKey{group: r.Group, resource: r.Resource, namespace: r.Namespace, name: r.Name}]; ok && r.RoleRef == nil {
+			r.RoleRef = ref
+		}
+	}
 }
 
 // renderedObjects parses a dry-run release manifest into the set of objects the chart renders.
@@ -84,7 +118,7 @@ type renderedSet struct {
 // otherwise a namespaced object would never match the trace, which always carries the namespace the
 // request was issued against.
 func renderedObjects(manifest, defaultNamespace string, pl kindPluralizer) (renderedSet, error) {
-	out := renderedSet{owned: map[renderedKey]struct{}{}, opaqueGroups: map[string]struct{}{}}
+	out := renderedSet{owned: map[renderedKey]struct{}{}, opaqueGroups: map[string]struct{}{}, roleRefs: map[renderedKey]*resources.RoleRef{}}
 	reader := k8syaml.NewYAMLReader(bufio.NewReader(strings.NewReader(manifest)))
 	for {
 		doc, err := reader.Read()
@@ -117,6 +151,13 @@ func renderedObjects(manifest, defaultNamespace string, pl kindPluralizer) (rend
 		ns := u.GetNamespace()
 		if ns == "" {
 			ns = defaultNamespace
+		}
+		if ref := bindingRoleRef(&u); ref != nil {
+			rns := ns
+			if u.GetKind() == "ClusterRoleBinding" {
+				rns = ""
+			}
+			out.roleRefs[renderedKey{group: gvk.Group, resource: gvr.Resource, namespace: rns, name: u.GetName()}] = ref
 		}
 		out.owned[renderedKey{group: gvk.Group, resource: gvr.Resource, namespace: ns, name: u.GetName()}] = struct{}{}
 		// Also record it as cluster-scoped: the trace carries no namespace for a cluster-scoped
@@ -262,7 +303,8 @@ func hookObjects(hooks []helmconfig.Hook, defaultNamespace string, pl kindPlural
 				Name:      u.GetName(),
 				Namespace: ns,
 				// The superset. See the comment above: helm creates and DELETES this object.
-				Verbs: []string{"*"},
+				Verbs:   []string{"*"},
+				RoleRef: bindingRoleRef(&u),
 			}
 			k := renderedKey{group: gvk.Group, resource: gvr.Resource, namespace: ns, name: u.GetName()}
 			if _, dup := seen[k]; dup {

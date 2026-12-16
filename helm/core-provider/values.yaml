@@ -236,9 +236,9 @@ compositionTypePolicy:
 # The RBAC granter also GRANTS for this list (#942): for the composition whose release matches, a Role or
 # ClusterRole on the list gives the composition controller `escalate` on exactly that object (resourceNames
 # scoped), so it can write a role whose rules it does not itself hold. The permissions the role contains
-# are never granted, and nothing else widens. A binding entry (RoleBinding, ClusterRoleBinding) will give
-# `bind` on the role its roleRef names; that is not granted yet, because chart-inspector does not report
-# the roleRef. The apiserver reads the name of a write from its URL, so `escalate` covers a write that
+# are never granted, and nothing else widens. A binding entry (RoleBinding, ClusterRoleBinding) gives
+# `bind` on exactly the role its roleRef names (chart-inspector reports the roleRef; an unknown roleRef
+# grants nothing), and covers a plain POST create too. The apiserver reads the name of a write from its URL, so `escalate` covers a write that
 # names the object (server-side apply, update) and not a client-side POST create.
 # The RBAC granter reads this same list, but takes <release> from the composition, not from an annotation:
 # see docs/design/rbac-grant-contract.md, "Exceptions: one list, two readers".
@@ -254,8 +254,8 @@ cdcRBACPolicy:
 #           composition and counts core_provider_rbac_granter_* metrics. A wildcard on the
 #           rbac.authorization.k8s.io or composition.krateo.io groups is a clamp refusal unless
 #           cdcRBACPolicy.exceptions (below, the same list the admission policy uses) names the object.
-#           In write mode the same list also grants `escalate` on each excepted Role or ClusterRole of
-#           the composition's release (#942).
+#           In write mode the same list also grants `escalate` on each excepted Role or ClusterRole, and
+#           `bind` on the role each excepted binding names, of the composition's release (#942).
 #   write   shadow, then WRITE what it computed, for local compositions only: the <release>-krateo-rbac
 #           ClusterRole, ClusterRoleBinding, and per namespace Role and RoleBinding, adopted by UNION (an
 #           existing rule, subject or label is never removed; removing stale rules is #814), each labelled
