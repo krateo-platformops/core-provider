@@ -25,9 +25,10 @@ func baselineStatusWrites() map[string]any {
 		"helmChartUrl":            "oci://ghcr.io/krateo-platformops/charts/demo",
 		"helmChartVersion":        "1.2.3",
 		"observedGeneration":      int64(4),
-		"firstReadyTime":          "2026-12-05T10:00:00Z", // when the composition was first Ready; written once
-		"firstInstallStartedTime": "2026-12-05T09:00:00Z", // #925: when the first helm install started; written once
-		"firstInstalledTime":      "2026-12-05T09:05:00Z", // #925: when the first helm install returned; written once
+		"firstReadyTime":          "2026-12-05T10:00:00Z",                                             // when the composition was first Ready; written once
+		"firstInstallStartedTime": "2026-12-05T09:00:00Z",                                             // #925: when the first helm install started; written once
+		"firstInstalledTime":      "2026-12-05T09:05:00Z",                                             // #925: when the first helm install returned; written once
+		"rbacDeployedDigest":      "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef", // #814: the grant digest of the deployed release
 		// NOT lastReconcileTime: #439 dropped it (liveness comes from the cdc's reconcile spans), and the
 		// cdc no longer writes it. Re-adding it here without the write would only re-declare a dead field.
 		// The resolved release name. Listed here for the writes->schema arm: the cdc writes it in

@@ -181,6 +181,9 @@ type HandlerOptions struct {
 	// the controller applies no RBAC and installs only against core-provider's marker. Off (the zero value):
 	// it derives and applies its own, as before.
 	RBACGrantWait bool
+	// RBACPrune is COMPOSITION_CONTROLLER_RBAC_PRUNE (#814): off (the zero value), report or on. See
+	// rbacprune.go.
+	RBACPrune rbac.PruneMode
 }
 
 // APIResolver resolves the apiRef's RESTAction (via snowplow, under the CDC's authn identity)
@@ -210,6 +213,7 @@ func NewHandler(opts *HandlerOptions) controller.ExternalClient {
 		cachedClients:      newHelmCachedClients(opts.Kubeconfig),
 		derivedRBAC:        newProductionDerivedRBACCache(derivedRBACEnabled),
 		grant:              grantGateFor(opts.RBACGrantWait),
+		rbacPrune:          opts.RBACPrune,
 	}
 }
 
@@ -248,6 +252,8 @@ type handler struct {
 	// grant is the wait-for-grant path (#812 stage 2, grantwait.go). nil: the flag is off and the controller
 	// self-grants exactly as before.
 	grant *grantGate
+	// rbacPrune is the stale-rule removal switch (#814); the zero value is off.
+	rbacPrune rbac.PruneMode
 	// lookupGrace is how long each (composition, kind) has been failing a chart lookup on a kind the
 	// apiserver is adding or pruning (#797). In memory: a restart restarts the grace.
 	lookupGrace lookupGrace
@@ -597,8 +603,9 @@ func (h *handler) Observe(ctx context.Context, mg *unstructured.Unstructured) (o
 	// operation that needed it. ApplyRBAC can always fix this: the static baseline grants
 	// rbac.authorization.k8s.io/{roles,rolebindings,clusterroles,clusterrolebindings}.
 	// With the wait path on, the grant was settled above and this controller applies no RBAC at all.
+	rbacUse := &rbacCacheUse{revision: rel.Revision}
 	if h.grant == nil {
-		written, err := h.applyDerivedRBACWith(ctx, mg, pkg, dyn, releaseName, &rbacCacheUse{revision: rel.Revision})
+		written, err := h.applyDerivedRBACWith(ctx, mg, pkg, dyn, releaseName, rbacUse)
 		if written > 0 {
 			markWrote(ctx, writeDerivedRBAC) // RBAC created or changed, possibly before an error
 		}
@@ -1045,6 +1052,8 @@ func (h *handler) Observe(ctx context.Context, mg *unstructured.Unstructured) (o
 		updateWithheld: withheld,
 		// #636: under a withheld update nothing is written, so a failed first install stays as it is.
 		installHooksNotRun: installHooksNotRunMessage(failed),
+		// #814: the digest of the release this pass leaves deployed; nothing under a withheld update.
+		rbacDeployedDigest: observeDeployedDigest(h, mg, pkg, releaseName, upgradedRel, updateWithheld, withheld),
 
 		releaseStatus:   string(rel.Status),
 		releaseRevision: rel.Revision,
@@ -1059,6 +1068,14 @@ func (h *handler) Observe(ctx context.Context, mg *unstructured.Unstructured) (o
 	if err != nil {
 		return controller.ExternalObservation{}, err
 	}
+
+	// #814: the prune, after the status write so Ready and the deployed stamp are persisted first, and
+	// before the drift returns below so a self-healing pass is counted too (it holds on helmWrote).
+	h.settleDerivedRBAC(ctx, mg, dyn, pruneInput{
+		pkg: pkg, releaseName: releaseName, use: rbacUse, rel: upgradedRel,
+		helmWrote: reconcileRes.Changed || failed.plan == planInstallAgain || recovered.rel != nil,
+		retiring:  retiring, withheld: updateWithheld,
+	})
 
 	// #337. The self-heal drift return, moved to AFTER the status write and no further: a Changed
 	// reconcile previously returned before the checks below and must keep doing so, or this fix
@@ -1436,6 +1453,8 @@ func (h *handler) Create(ctx context.Context, mg *unstructured.Unstructured) (er
 		releaseStatus:   string(rel.Status),
 		releaseRevision: rel.Revision,
 		releaseName:     rel.Name,
+		// #814: the install returned, so the release is deployed at this generation.
+		rbacDeployedDigest: h.deployedDigest(mg, pkg, releaseName, rel),
 		// Creating, not Available: children cannot be healthy the instant Install returns; the first
 		// post-install Observe runs the child-health rollup and promotes to Available (or Unavailable).
 		conditionType: ConditionTypeCreating,
@@ -1740,6 +1759,8 @@ func (h *handler) Update(ctx context.Context, mg *unstructured.Unstructured) err
 		releaseRevision: upgradedRel.Revision,
 		releaseName:     upgradedRel.Name,
 		conditionType:   convergedConditionType(paused),
+		// #814: the upgrade returned, so the release is deployed at this generation.
+		rbacDeployedDigest: h.deployedDigest(mg, pkg, releaseName, upgradedRel),
 	}
 	err = h.setStatus(ctx, mg, statusOpts)
 	if err != nil {
@@ -2109,6 +2130,11 @@ func (h *handler) finishTeardown(ctx context.Context, mg *unstructured.Unstructu
 	// written before owners were recorded; a composition labelled on any apply since is never wedged by
 	// an unreadable chart here.
 	rbInstaller := rbac.NewRBACInstaller(dyn)
+	if h.rbacPrune.Computes() { // #814: a departing owner also drops its provenance and the rules only it claimed
+		if gvr, gerr := h.pluralizer.GVKtoGVR(mg.GroupVersionKind()); gerr == nil {
+			rbInstaller.Prune = h.pruneConfig(ctx, mg, pkg, dyn, "", rbac.CompositionRef(gvr.Group, gvr.Resource, mg.GetNamespace(), mg.GetName()))
+		}
+	}
 	var released int
 	err = helmMetrics.TimedRBAC(func() error {
 		var rerr error
@@ -2208,6 +2234,15 @@ func (h *handler) applyDerivedRBACWith(ctx context.Context, mg *unstructured.Uns
 	}
 
 	rbInstaller := rbac.NewRBACInstaller(dyn)
+	if h.rbacPrune.Computes() {
+		// #814: the apply paths write provenance in mode on (union-only: the claim grows, nothing is removed
+		// here); the prune itself is Observe's, behind its gates.
+		rbInstaller.Prune = h.pruneConfig(ctx, mg, pkg, dyn, releaseName,
+			rbac.CompositionRef(compositionGVR.Group, compositionGVR.Resource, mg.GetNamespace(), mg.GetName()))
+		if use != nil {
+			use.computed = generated.DeepCopy()
+		}
+	}
 	var report rbac.ApplyReport
 	applyErr := metrics.NewHelmMetrics(ctx).TimedRBAC(func() error {
 		var err error

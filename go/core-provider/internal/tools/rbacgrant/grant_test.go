@@ -40,6 +40,31 @@ func TestComputeAggregatesLikeTheController(t *testing.T) {
 	}
 }
 
+// core-provider#945. A named, cluster-scoped hook object arrives from chart-inspector with an empty
+// namespace and the management superset; its rule must land in the ClusterRole, because a namespaced
+// Role cannot authorize a write to a cluster-scoped object.
+func TestComputePutsAnEmptyNamespaceNamedEntryInTheClusterRole(t *testing.T) {
+	g := Compute([]Resource{
+		{Group: GroupRBAC, Resource: "clusterrolebindings", Name: "teardown", Verbs: []string{"*"}},
+		{Group: "", Resource: "namespaces", Name: "scratch", Verbs: []string{"*"}},
+	})
+	// Named entries are scoped by resourceNames (#932), so look for the rule by what it names.
+	named := map[string]bool{}
+	for _, r := range g.Cluster {
+		for _, n := range r.ResourceNames {
+			named[r.Resources[0]+"/"+n] = true
+		}
+	}
+	for _, w := range []string{"clusterrolebindings/teardown", "namespaces/scratch"} {
+		if !named[w] {
+			t.Errorf("no ClusterRole rule names %s; cluster rules: %v", w, g.Cluster)
+		}
+	}
+	if len(g.Namespaced) != 0 {
+		t.Errorf("namespaced rules %v, want none: a cluster-scoped object has no Role to live in", g.Namespaced)
+	}
+}
+
 func rbacRule(verbs ...string) Resource {
 	return Resource{Group: GroupRBAC, Resource: "roles", Namespace: "team", Verbs: verbs}
 }

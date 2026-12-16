@@ -149,6 +149,8 @@ func run() int {
 
 	rbacGranterMode := flag.String("rbac-granter-mode", env.String(fmt.Sprintf("%s_RBAC_GRANTER_MODE", envVarPrefix), "off"),
 		"The RBAC granter (#812 stage 2): off (default), shadow or write. Shadow computes what core-provider would grant each composition and compares it with what its controller self-granted; it writes nothing. Write also writes the grant (union-only), the commit marker and the heartbeat Lease, and revokes by owner label when a composition is deleted.")
+	rbacGranterPrune := flag.String("rbac-granter-prune", env.String(fmt.Sprintf("%s_RBAC_GRANTER_PRUNE", envVarPrefix), "off"),
+		"Stale-rule removal of the RBAC granter (#814): off (default), report or on. Report computes, logs and counts what it would remove from a composition's derived roles and writes nothing; on writes per-owner provenance and removes a rule no owner claims, only once the cdc has recorded status.rbacDeployedDigest equal to the grant's digest. Anything else is refused at startup. Only write mode acts on it.")
 	rbacGranterExceptions := flag.String("rbac-granter-exceptions", env.String(fmt.Sprintf("%s_RBAC_GRANTER_EXCEPTIONS", envVarPrefix), ""),
 		"JSON array of the approved clamp exceptions: the chart value cdcRBACPolicy.exceptions, the same list the ValidatingAdmissionPolicy renders.")
 	flag.Parse()
@@ -399,7 +401,7 @@ func run() int {
 	// #812 stage 2, PR 2. The RBAC granter in SHADOW mode: computes the grant each composition would
 	// get from chart-inspector and compares it with the live roles. Writes nothing. Off registers
 	// nothing (no controller, no watch, no call).
-	if err := compositiondefinitions.SetupRBACGranterFromConfig(mgr, *rbacGranterMode, *rbacGranterExceptions, log); err != nil {
+	if err := compositiondefinitions.SetupRBACGranterFromConfig(mgr, *rbacGranterMode, *rbacGranterPrune, *rbacGranterExceptions, log); err != nil {
 		log.Error(err, "Cannot setup the RBAC granter")
 		return 1
 	}
