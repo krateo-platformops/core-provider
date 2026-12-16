@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 
@@ -324,8 +325,12 @@ type grantInput struct {
 	release string
 	uid     types.UID
 	want    rbacgrant.Grant
-	subject rbacv1.Subject
-	digest  string
+	// exceptions is what the approved exceptions of the release grant (#942, Exceptions.Grant). It is NOT part
+	// of want: it is written to objects of its own (rbacgranter_exceptions.go), exactly, and the marker is
+	// written after them.
+	exceptions rbacgrant.Grant
+	subject    rbacv1.Subject
+	digest     string
 	// ref is the composition's "<group>/<resource>/<namespace>/<name>", recorded in its provenance (#814).
 	ref string
 }
@@ -384,6 +389,18 @@ func (w *grantWriter) grant(ctx context.Context, in grantInput) (written int, er
 			// moot, as for the cdc: nothing to grant in a namespace that is going away
 		default:
 			return written, err
+		}
+	}
+	// The exception grant, in objects of its own, before the marker: the marker is the commit the cdc's wait
+	// path reads, so it must not appear before the grant the cdc waits for is complete (#942).
+	n, excPending, err := w.applyExceptions(ctx, in.release, in.uid, in.exceptions, in.subject)
+	written += n
+	if err != nil {
+		return written, err
+	}
+	for _, ns := range excPending {
+		if !slices.Contains(pending, ns) {
+			pending = append(pending, ns)
 		}
 	}
 	if len(pending) > 0 {
