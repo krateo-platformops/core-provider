@@ -6,17 +6,26 @@ import (
 	"testing"
 
 	"github.com/krateo-platformops/chart-inspector/internal/handlers/resources"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 )
 
 // fakePluralizer lowercases and adds "s", which is right for every Kind used below. Kinds listed
 // in unresolvable return an error, standing for a CR whose CRD the chart itself installs and which
 // therefore cannot be pluralized at dry-run time.
-type fakePluralizer struct{ unresolvable map[string]bool }
+type fakePluralizer struct {
+	unresolvable map[string]bool
+	// failing returns a non-NotFound error, as a failed discovery request does.
+	failing map[string]bool
+}
 
 func (f fakePluralizer) GVKtoGVR(gvk schema.GroupVersionKind) (schema.GroupVersionResource, error) {
 	if f.unresolvable[gvk.Kind] {
-		return schema.GroupVersionResource{}, fmt.Errorf("no mapping for %s", gvk.Kind)
+		// What plurals.Get returns for a Kind the server does not serve.
+		return schema.GroupVersionResource{}, apierrors.NewNotFound(schema.GroupResource{Group: gvk.Group, Resource: gvk.Kind}, gvk.Kind)
+	}
+	if f.failing[gvk.Kind] {
+		return schema.GroupVersionResource{}, fmt.Errorf("discovery: connection refused")
 	}
 	return schema.GroupVersionResource{
 		Group: gvk.Group, Version: gvk.Version, Resource: strings.ToLower(gvk.Kind) + "s",
