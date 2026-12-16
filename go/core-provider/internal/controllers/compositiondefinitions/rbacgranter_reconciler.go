@@ -251,7 +251,8 @@ func (r *rbacGranterReconciler) Reconcile(ctx context.Context, req grantRequest)
 	if err != nil {
 		return r.inspectorFailure(ctx, log, err, comp, release, digest)
 	}
-	want := rbacgrant.Compute(resources)
+	// What the approved exceptions of this release add (#942): escalate on the named roles, nothing else.
+	want := rbacgrant.Compute(resources).Merge(r.exceptions.Grant(release))
 	verdict, refusals := rbacgrant.Clamp(want, release, r.exceptions)
 	r.met.clamp.Add(ctx, 1, metric.WithAttributes(attribute.String("verdict", string(verdict))))
 

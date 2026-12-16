@@ -110,6 +110,39 @@ the cdc still self-grants.
   ServiceAccount is neither shape. So once core-provider writes the derived roles (stage 2 PR 5/6, #812),
   the policy is not evaluated for those writes and the difference goes away. Until then it is real.
 
+### The list also grants (#942)
+
+An object on the list is approved for both readers, and the granter reads it as what to grant for, not
+only as what to let through. For the composition whose release equals the entry's `<release>`
+(`Exceptions.Grant`, `go/core-provider/internal/tools/rbacgrant/compute.go`, merged into the computed grant
+before the clamp):
+
+| Entry | The controller additionally gets, name scoped |
+|---|---|
+| `Role/<ns>/<name>/<release>` | `escalate` on `roles` (group `rbac.authorization.k8s.io`) with `resourceNames: [<name>]`, in the controller's Role of `<ns>` |
+| `ClusterRole//<name>/<release>` | `escalate` on `clusterroles` with `resourceNames: [<name>]`, in the controller's ClusterRole |
+| `RoleBinding` / `ClusterRoleBinding` | `bind` on the role its `roleRef` names: **not granted yet**, see below |
+
+Nothing else widens. The permissions the excepted role CONTAINS are never granted (they can be far wider
+than the controller needs, and a role whose rules another identity computes holds more than it does). An
+entry of another release, or a malformed one, adds nothing, and the added rules are not wildcards, so the
+clamp is unaffected.
+
+- **Where the rule is emitted.** In the granter only (`Exceptions.Grant`), not in `derive.go`. `derive.go` is
+  the derivation both writers share and `rbac-derivation-parity.json` pins; the controller's self-grant
+  holds `*` on the rbac group and needs no `escalate`, so putting it in the shared block would only make the
+  two writers differ. The parity table is unchanged. In shadow mode the comparison reports the escalate atom
+  as missing in live for a role the controller wrote, which is accurate.
+- **What `escalate` covers.** The apiserver reads the object name of the check from the request URL.
+  A server-side apply (a PATCH) and an update name the object, so a `resourceNames` rule matches; a
+  client-side POST create carries no name, so it does not (`TestRBACGranter942PostCreateIsNotCovered`
+  pins this). A writer that creates an excepted role by POST is still refused "not currently held".
+- **Bindings, blocked.** `bind` must be scoped to the role the binding's `roleRef` names, and
+  chart-inspector's `/resources` answer carries only `(group, version, resource, name, namespace, verbs)`:
+  no `roleRef`. The granter does not guess it, so a binding entry is read and grants nothing. It needs
+  chart-inspector to report the `roleRef` (kind and name) of each RoleBinding or ClusterRoleBinding it
+  observes.
+
 ## Where the constants live
 
 `go/composition-dynamic-controller/internal/rbacgrant`. core-provider and the controller are separate Go

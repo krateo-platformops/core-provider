@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"slices"
 	"sort"
 	"strconv"
@@ -82,6 +83,77 @@ func ParseExceptions(raw string) (Exceptions, error) {
 func (e Exceptions) Admits(kind, namespace, name, release string) bool {
 	_, ok := e[kind+"/"+namespace+"/"+name+"/"+release]
 	return ok
+}
+
+// VerbEscalate is the RBAC verb an exception grants (#942).
+const VerbEscalate = "escalate"
+
+// Grant returns what the approved exceptions of release add to the composition controller's grant (#942).
+// An object on the list is approved for BOTH readers: the admission policy lets the object through, and
+// this makes the controller able to write it. The apiserver refuses a write of a Role or ClusterRole
+// whose rules the writer does not itself hold, unless the writer holds `escalate` on that role; so, name
+// scoped to exactly the excepted object and nothing else:
+//
+//   - a Role on the list gives `escalate` on that one Role, in the controller's Role of its namespace;
+//   - a ClusterRole on the list gives `escalate` on that one ClusterRole, in the controller's ClusterRole.
+//
+// The permissions such a role CONTAINS are never granted: that is the point of the rule (the contained
+// rules can be far wider than the controller needs, and a role whose rules another identity computes
+// holds more than the controller does). Entries of another release, of another kind and malformed
+// entries add nothing.
+//
+// A RoleBinding or ClusterRoleBinding entry would need `bind` on the role its roleRef names, and
+// chart-inspector's /resources answer (Resource) carries no roleRef, only (group, resource, name,
+// namespace, verbs). The granter does not guess it: a binding entry adds nothing yet (#942, blocked on
+// that data).
+//
+// Where it lives: here, in the granter only, and not in derive.go. derive.go is the derivation both
+// writers share and the parity table pins; the cdc's self-grant path holds `*` on the rbac group, so it
+// needs no escalate rule and adding one to the shared derivation would only make the two writers differ.
+func (e Exceptions) Grant(release string) Grant {
+	g := Grant{Namespaced: map[string][]rbacv1.PolicyRule{}}
+	clusterRoles := map[string]struct{}{}
+	roles := map[string]map[string]struct{}{} // namespace -> role names
+	for entry := range e {
+		parts := strings.Split(entry, "/")
+		if len(parts) != 4 || parts[3] != release || parts[2] == "" {
+			continue
+		}
+		kind, ns, name := parts[0], parts[1], parts[2]
+		switch {
+		case kind == "ClusterRole" && ns == "":
+			clusterRoles[name] = struct{}{}
+		case kind == "Role" && ns != "":
+			if roles[ns] == nil {
+				roles[ns] = map[string]struct{}{}
+			}
+			roles[ns][name] = struct{}{}
+		}
+	}
+	rule := func(resource string, names map[string]struct{}) rbacv1.PolicyRule {
+		return rbacv1.PolicyRule{APIGroups: []string{GroupRBAC}, Resources: []string{resource},
+			ResourceNames: slices.Sorted(maps.Keys(names)), Verbs: []string{VerbEscalate}}
+	}
+	if len(clusterRoles) > 0 {
+		g.Cluster = []rbacv1.PolicyRule{rule("clusterroles", clusterRoles)}
+	}
+	for ns, names := range roles {
+		g.Namespaced[ns] = []rbacv1.PolicyRule{rule("roles", names)}
+	}
+	return g
+}
+
+// Merge returns g with every rule of extra that g does not already hold appended (deep equality).
+func (g Grant) Merge(extra Grant) Grant {
+	out := Grant{Namespaced: map[string][]rbacv1.PolicyRule{}}
+	out.Cluster, _ = UnionRules(g.Cluster, extra.Cluster)
+	for ns, rules := range g.Namespaced {
+		out.Namespaced[ns] = rules
+	}
+	for ns, rules := range extra.Namespaced {
+		out.Namespaced[ns], _ = UnionRules(out.Namespaced[ns], rules)
+	}
+	return out
 }
 
 // Verdict is the clamp's answer for one composition.
