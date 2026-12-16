@@ -53,6 +53,8 @@ def validate():
         errs.append(f"chart_url {url!r} must be oci://, https:// or http:// followed by [A-Za-z0-9._~:/@%+-]")
     if not CHART_VERSION_RE.match(cv):
         errs.append(f"chart_version {cv!r} does not match {CHART_VERSION_RE.pattern}")
+    if os.environ.get("VALUES_SCHEMA", "") not in ("", "infer"):
+        errs.append("values_schema must be empty or 'infer'")
     values = None
     try:
         values = json.loads(os.environ.get("VALUES") or "{}")
@@ -257,6 +259,13 @@ def diagnostics(rep, ctl):
         rep.save("controller-describe.txt", sh("kubectl", "describe", "deployment", ctl["name"], "-n", ctl["namespace"], check=False))
 
 
+def cd_now():
+    try:
+        return kget("compositiondefinitions.core.krateo.io", CD_NAME)
+    except Exception:
+        return None
+
+
 def main_run():
     values = validate()
     version, url, cv = os.environ["VERSION"], os.environ["CHART_URL"], os.environ["CHART_VERSION"]
@@ -266,13 +275,17 @@ def main_run():
     rep.add(f"# exercise-chart\n\ncore-provider `{version}`, chart `{url}` version `{cv}`, spec `{json.dumps(values, sort_keys=True)}`")
     rep.add("\n| installed | value |\n|---|---|\n"
             f"| core-provider-crds | `{version}` |\n| core-provider | `{version}` (`apiRefRBAC.enabled=false`, `chartInspector.replicaCount=1`, cpu requests 100m) |\n"
-            f"| composed chart | `{url}` `{cv}` |\n| composition spec | `{json.dumps(values, sort_keys=True)}` |")
+            f"| composed chart | `{url}` `{cv}` |\n| composition spec | `{json.dumps(values, sort_keys=True)}` |\n"
+            f"| CD values-schema annotation | `{os.environ.get('VALUES_SCHEMA') or '(none)'}` |")
     try:
         install_core_provider(version)
         sh("kubectl", "create", "namespace", NS, check=False)
         sh("kubectl", "apply", "-f", "-", inp=json.dumps({
             "apiVersion": "core.krateo.io/v1alpha1", "kind": "CompositionDefinition",
-            "metadata": {"name": CD_NAME, "namespace": NS}, "spec": {"chart": {"url": url, "version": cv}}}))
+            "metadata": {"name": CD_NAME, "namespace": NS,
+                         # A chart without values.schema.json is refused unless the definition opts in to inference.
+                         "annotations": ({"krateo.io/values-schema": "infer"} if os.environ.get("VALUES_SCHEMA") == "infer" else {})},
+            "spec": {"chart": {"url": url, "version": cv}}}))
 
         def cd_ready():
             o = kget("compositiondefinitions.core.krateo.io", CD_NAME)
@@ -317,7 +330,7 @@ def main_run():
         problems.append(f"the composition is not Ready=True (Ready: {r})")
 
     rep.section("(e) Conditions")
-    rep.block("CompositionDefinition", json.dumps(conditions(cd and kget("compositiondefinitions.core.krateo.io", CD_NAME)), indent=2), "json")
+    rep.block("CompositionDefinition", json.dumps(conditions(cd_now()), indent=2), "json")
     rep.block("Composition", json.dumps(conditions(live), indent=2), "json")
 
     before = after = None

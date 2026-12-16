@@ -25,6 +25,10 @@ on:
         description: "JSON object: the composition's spec"
         required: false
         default: "{}"
+      values_schema:
+        description: "Set to 'infer' for a chart without values.schema.json (adds the CompositionDefinition annotation krateo.io/values-schema: infer)"
+        required: false
+        default: ""
       node_image:
         description: "kind node image"
         required: false
@@ -60,6 +64,7 @@ jobs:
           INPUT_CHART_URL: ${{ inputs.chart_url }}
           INPUT_CHART_VERSION: ${{ inputs.chart_version }}
           VALUES: ${{ inputs.values || '{}' }}
+          VALUES_SCHEMA: ${{ inputs.values_schema }}
         run: |
           set -euo pipefail
           if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
@@ -99,6 +104,8 @@ jobs:
           CHART_URL: ${{ steps.resolve.outputs.chart_url }}
           CHART_VERSION: ${{ steps.resolve.outputs.chart_version }}
           VALUES: ${{ inputs.values || '{}' }}
+          # The fixture is schemaless on purpose (its README); the dispatch input says so for other charts.
+          VALUES_SCHEMA: ${{ github.event_name == 'pull_request' && 'infer' || inputs.values_schema }}
         run: python3 -I .github/scripts/exercise-chart.py run
       - name: Upload the evidence
         if: ${{ always() }}
