@@ -126,6 +126,18 @@ func (i *RBACInstaller) UninstallOwned(ctx context.Context, uid types.UID) (int,
 			if res.namespaced {
 				cli = i.DynamicClient.Resource(res.gvr).Namespace(u.GetNamespace())
 			}
+			// #814: a Role or ClusterRole this owner leaves also loses its provenance annotation and the rules
+			// only it claimed. Mode on does all of it in one Update (or deletes the object when no owner is
+			// left); mode report only tells what it would remove and then releases as before.
+			if mode := i.pruneMode(); mode.Computes() && (res.gvr.Resource == "roles" || res.gvr.Resource == "clusterroles") &&
+				otherOwners(u.GetLabels(), uid) > 0 && errIfHelmOwned(u, res.gvr.Resource) == nil {
+				if err := i.releaseOne(ctx, res.gvr, u, uid, i.Prune.Ref, nil, mode.Writes(), i.Prune); err != nil {
+					return found, err
+				}
+				if mode.Writes() {
+					continue
+				}
+			}
 			if otherOwners(u.GetLabels(), uid) > 0 {
 				labels := u.GetLabels()
 				delete(labels, key)
@@ -135,7 +147,10 @@ func (i *RBACInstaller) UninstallOwned(ctx context.Context, uid types.UID) (int,
 				}
 				continue
 			}
-			if err := cli.Delete(ctx, u.GetName(), metav1.DeleteOptions{}); err != nil && !errors.IsNotFound(err) {
+			// UID and resourceVersion preconditions (#814): an owner added since the LIST turns this into a
+			// conflict and a retry, never into the loss of the new owner's RBAC.
+			uidStr, rv := u.GetUID(), u.GetResourceVersion()
+			if err := cli.Delete(ctx, u.GetName(), metav1.DeleteOptions{Preconditions: &metav1.Preconditions{UID: &uidStr, ResourceVersion: &rv}}); err != nil && !errors.IsNotFound(err) {
 				return found, fmt.Errorf("deleting %s %s: %w", res.gvr.Resource, describe(u.GetNamespace(), u.GetName()), err)
 			}
 		}

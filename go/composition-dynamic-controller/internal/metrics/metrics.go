@@ -56,6 +56,7 @@ type Metrics struct {
 	rbacGenerationTotal     metric.Int64Counter
 	rbacGenerationErrors    metric.Int64Counter
 	rbacGenerationDecisions metric.Int64Counter
+	rbacPrune               metric.Int64Counter
 
 	// Health rollup reads (#697 step c)
 	healthRollupReads metric.Int64Counter
@@ -218,6 +219,14 @@ func newMetrics(meter metric.Meter, log logging.Logger, deploymentName string) (
 	m.rbacGenerationDecisions, err = meter.Int64Counter(
 		"composition_rbac_generation_decisions_total",
 		metric.WithDescription("Observe passes by what the derived-RBAC cache decided (#697): reason=skipped re-applied the cached rules without asking chart-inspector; lookup (the chart calls lookup), key_changed and unscannable asked it"),
+	)
+	if err != nil {
+		return nil, err
+	}
+
+	m.rbacPrune, err = meter.Int64Counter(
+		"composition_rbac_prune_total",
+		metric.WithDescription("Stale derived-RBAC rules (#814): result=removed (pruned), would_remove (report mode, nothing written), held (reason says why nothing was removed) or released (a departing owner's rules); the value is the number of rules, and 1 per held pass"),
 	)
 	if err != nil {
 		return nil, err
@@ -442,6 +451,14 @@ func (m *Metrics) IncRBACGenerationDecision(ctx context.Context, reason string) 
 		return
 	}
 	m.rbacGenerationDecisions.Add(ctx, 1, metric.WithAttributes(append(m.instanceAttrs(), attribute.String("reason", reason))...))
+}
+
+// AddRBACPrune counts stale-rule pruning outcomes (#814); see composition_rbac_prune_total.
+func (m *Metrics) AddRBACPrune(ctx context.Context, result, reason string, n int) {
+	if m == nil || m.rbacPrune == nil || n <= 0 {
+		return
+	}
+	m.rbacPrune.Add(ctx, int64(n), metric.WithAttributes(append(m.instanceAttrs(), attribute.String("result", result), attribute.String("reason", reason))...))
 }
 
 // AddHealthRollupReads counts n children the health rollup read from source ("reused" or "get").

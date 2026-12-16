@@ -496,11 +496,17 @@ func TestRBACGranter812ModeOffDoesNothing(t *testing.T) {
 		t.Errorf("mode off wrote: %v", w)
 	}
 	// An unknown mode does not start (it is not read as off or as on).
-	if err := SetupRBACGranterFromConfig(nil, "enforce", "", logging.NewNopLogger()); err == nil {
+	if err := SetupRBACGranterFromConfig(nil, "enforce", "", "", logging.NewNopLogger()); err == nil {
 		t.Error("the unaccepted mode `enforce` was accepted")
 	}
-	if err := SetupRBACGranterFromConfig(nil, "shadow", "{not json", logging.NewNopLogger()); err == nil {
+	if err := SetupRBACGranterFromConfig(nil, "shadow", "", "{not json", logging.NewNopLogger()); err == nil {
 		t.Error("malformed exceptions were accepted")
+	}
+	// #814: an unknown prune value does not start either, whatever the mode (it is not read as on or as off).
+	for _, mode := range []string{"off", "write"} {
+		if err := SetupRBACGranterFromConfig(nil, mode, "enabled", "", logging.NewNopLogger()); err == nil {
+			t.Errorf("the unaccepted prune value `enabled` was accepted with mode %s", mode)
+		}
 	}
 }
 

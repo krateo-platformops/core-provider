@@ -26,6 +26,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/dynamic"
+	"k8s.io/client-go/rest"
 	"k8s.io/client-go/util/workqueue"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/cache"
@@ -108,6 +109,7 @@ const (
 	MetricRBACGranterClamp          = "core_provider_rbac_granter_clamp_total"
 	MetricRBACGranterAtoms          = "core_provider_rbac_granter_shadow_atoms_total"
 	MetricRBACGranterRenderDuration = "core_provider_rbac_granter_render_duration_seconds"
+	MetricRBACGranterPrune          = "core_provider_rbac_granter_prune_total"
 )
 
 type granterMetrics struct {
@@ -118,6 +120,7 @@ type granterMetrics struct {
 	clamp   metric.Int64Counter
 	atoms   metric.Int64Counter
 	render  metric.Float64Histogram
+	prune   metric.Int64Counter
 }
 
 func newGranterMetrics(mp metric.MeterProvider) (*granterMetrics, error) {
@@ -157,7 +160,12 @@ func newGranterMetrics(mp metric.MeterProvider) (*granterMetrics, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &granterMetrics{write: write, objects: objects, revoke: revoke, shadow: shadow, clamp: clamp, atoms: atoms, render: render}, nil
+	prune, err := m.Int64Counter(MetricRBACGranterPrune,
+		metric.WithDescription("Stale derived-RBAC rules (#814) by result: removed (written), would_remove (report mode, nothing written), held (the reason says why nothing was removed) or released (a departing owner's object); the value is the number of rules, 1 per hold or release."))
+	if err != nil {
+		return nil, err
+	}
+	return &granterMetrics{write: write, objects: objects, revoke: revoke, shadow: shadow, clamp: clamp, atoms: atoms, render: render, prune: prune}, nil
 }
 
 // rbacGranterSkipNameValidation is nil in production; the envtests, which start several managers in one
@@ -174,6 +182,10 @@ type rbacGranterReconciler struct {
 	exceptions rbacgrant.Exceptions
 	mode       rbacgrant.Mode
 	met        *granterMetrics
+	// prune is #814's stale-rule removal (off, report, on); the zero value is off. Its own switch, beside
+	// the mode, and it only has an effect in write mode.
+	prune    rbacgrant.PruneMode
+	liveness rbacgrant.Liveness
 
 	ctrl controller.TypedController[grantRequest]
 	// subjects remembers the ServiceAccount last seen serving each Kind (write mode only).
@@ -256,7 +268,7 @@ func (r *rbacGranterReconciler) Reconcile(ctx context.Context, req grantRequest)
 	verdict, refusals := rbacgrant.Clamp(want, release, r.exceptions)
 	r.met.clamp.Add(ctx, 1, metric.WithAttributes(attribute.String("verdict", string(verdict))))
 
-	live, err := r.readLive(ctx, release)
+	live, err := r.readLive(ctx, release, comp.GetUID())
 	if err != nil {
 		return reconcile.Result{}, err
 	}
@@ -287,9 +299,17 @@ func (r *rbacGranterReconciler) Reconcile(ctx context.Context, req grantRequest)
 }
 
 func (r *rbacGranterReconciler) writer() *grantWriter {
-	return &grantWriter{dyn: r.dyn, onWrite: func(ctx context.Context, kind, verb string) {
+	w := &grantWriter{dyn: r.dyn, onWrite: func(ctx context.Context, kind, verb string) {
 		r.met.objects.Add(ctx, 1, metric.WithAttributes(attribute.String("kind", kind), attribute.String("verb", verb)))
 	}}
+	if r.prune.Computes() && r.writes() {
+		w.prune = &granterPrune{mode: r.prune, liveness: r.liveness, outcome: func(ctx context.Context, result, reason string, n int) {
+			if n > 0 {
+				r.met.prune.Add(ctx, int64(n), metric.WithAttributes(attribute.String("result", result), attribute.String("reason", reason)))
+			}
+		}}
+	}
+	return w
 }
 
 func (r *rbacGranterReconciler) countWrite(ctx context.Context, result string) {
@@ -322,11 +342,19 @@ func (r *rbacGranterReconciler) writeGrant(ctx context.Context, log logging.Logg
 		r.countWrite(ctx, "error")
 		return reconcile.Result{}, fmt.Errorf("naming the controller's ServiceAccount for release %s: %w", release, err)
 	}
-	n, err := w.grant(ctx, grantInput{release: release, uid: comp.GetUID(), want: want, subject: subject, digest: digest})
+	ref := rbacgrant.CompositionRef(gvk.Group, cd.Status.Resource, comp.GetNamespace(), comp.GetName())
+	n, err := w.grant(ctx, grantInput{release: release, uid: comp.GetUID(), want: want, subject: subject, digest: digest, ref: ref})
 	var np *namespacePending
 	var gr *grantRefusal
 	switch {
 	case err == nil:
+		r.pruneAfterGrant(ctx, log, w, schema.GroupVersionResource{Group: gvk.Group, Version: gvk.Version, Resource: cd.Status.Resource}, comp,
+			settleInput{release: release, own: ownerRef{uid: comp.GetUID(), ref: ref}, want: want, digest: digest,
+				inputs: rbacgrant.DigestInputs{
+					CompositionUID: string(comp.GetUID()), CompositionGeneration: comp.GetGeneration(), ReleaseName: release,
+					DefinitionUID: string(cd.UID), DefinitionGeneration: cd.Generation,
+					ChartURL: chartURL(cd), ChartVersion: chartVersion(cd), ChartDigest: chartDigest(cd),
+				}, cdNamespace: cd.Namespace, cdName: cd.Name})
 		r.countWrite(ctx, "granted")
 		log.Info("rbac granter write: granted", "result", "granted", "release", release, "digest", digest, "objectsWritten", n,
 			"subject", subject.Namespace+"/"+subject.Name, "clamp", string(verdict))
@@ -475,9 +503,9 @@ func (r *rbacGranterReconciler) definitionOf(ctx context.Context, comp *metav1.P
 // readLive reads, with LIVE reads (a cached read of Roles would start a cluster-wide informer), the
 // ClusterRole and every Role named <release>-krateo-rbac. A failed read is an error, never an empty
 // result: an unreadable role must not be reported as "the cdc wrote nothing".
-func (r *rbacGranterReconciler) readLive(ctx context.Context, release string) (rbacgrant.Live, error) {
+func (r *rbacGranterReconciler) readLive(ctx context.Context, release string, uid types.UID) (rbacgrant.Live, error) {
 	name := rbacgrant.ObjectName(release)
-	live := rbacgrant.Live{Roles: map[string][]rbacv1.PolicyRule{}}
+	live := rbacgrant.Live{Roles: map[string][]rbacv1.PolicyRule{}, Self: string(uid), RoleAnnotations: map[string]map[string]string{}}
 
 	cru, err := r.dyn.Resource(clusterRolesGVR).Get(ctx, name, metav1.GetOptions{})
 	switch {
@@ -486,7 +514,7 @@ func (r *rbacGranterReconciler) readLive(ctx context.Context, release string) (r
 		if err := runtime.DefaultUnstructuredConverter.FromUnstructured(cru.Object, &cr); err != nil {
 			return live, fmt.Errorf("reading ClusterRole %s: %w", name, err)
 		}
-		live.ClusterRoleFound, live.ClusterRole = true, cr.Rules
+		live.ClusterRoleFound, live.ClusterRole, live.ClusterRoleAnnotations = true, cr.Rules, cr.Annotations
 	case !apierrors.IsNotFound(err):
 		return live, fmt.Errorf("getting ClusterRole %s: %w", name, err)
 	}
@@ -500,6 +528,7 @@ func (r *rbacGranterReconciler) readLive(ctx context.Context, release string) (r
 			return live, fmt.Errorf("reading Role %s/%s: %w", roles.Items[i].GetNamespace(), name, err)
 		}
 		live.Roles[ro.Namespace] = ro.Rules
+		live.RoleAnnotations[ro.Namespace] = ro.Annotations
 	}
 	return live, nil
 }
@@ -659,8 +688,13 @@ func (r *rbacGranterReconciler) definitionEvent(ctx context.Context, o client.Ob
 
 // RBACGranterOptions are what SetupRBACGranter needs beyond the manager.
 type RBACGranterOptions struct {
-	Mode       rbacgrant.Mode
+	Mode rbacgrant.Mode
+	// Prune is rbacGranter.prune (#814): off (the zero value), report or on. Only a write mode acts on it.
+	Prune      rbacgrant.PruneMode
 	Exceptions rbacgrant.Exceptions
+	// RestConfig resolves a composition group's served version for the liveness proof; nil leaves every
+	// owner unprovable-dead (a shared object is then never pruned past an owner it cannot prove).
+	RestConfig *rest.Config
 	// InspectorURL is the chart-inspector every cdc is given (URL_CHART_INSPECTOR).
 	InspectorURL string
 	// LeaseNamespace is core-provider's namespace, where a write mode renews its heartbeat Lease.
@@ -696,7 +730,10 @@ func setupRBACGranter(mgr ctrl.Manager, dyn dynamic.Interface, o RBACGranterOpti
 	r := &rbacGranterReconciler{
 		kube: mgr.GetClient(), dyn: dyn, cache: mgr.GetCache(),
 		log: log.WithValues("controller", "rbacgranter"), inspector: insp,
-		exceptions: o.Exceptions, mode: o.Mode, met: met,
+		exceptions: o.Exceptions, mode: o.Mode, met: met, prune: o.Prune,
+	}
+	if o.Prune.Computes() {
+		r.liveness = newLiveness(dyn, o.RestConfig)
 	}
 	c, err := controller.NewTyped[grantRequest]("compositiondefinition-rbacgranter", mgr, controller.TypedOptions[grantRequest]{
 		Reconciler:              r,
@@ -721,4 +758,30 @@ func setupRBACGranter(mgr ctrl.Manager, dyn dynamic.Interface, o RBACGranterOpti
 		return mgr.Add(hb)
 	}
 	return nil
+}
+
+// pruneAfterGrant is #814 on the granter: after a grant is committed (the marker is written), and only in
+// a mode that computes, remove the rules the grant no longer needs. It prunes ONLY when the composition's
+// status.rbacDeployedDigest equals the marker digest (one unstructured GET): the release the cdc has
+// deployed is then the one this grant describes. A missing or different stamp, an unreadable composition or
+// any error holds and removes nothing. It never fails the pass: the grant is already written.
+func (r *rbacGranterReconciler) pruneAfterGrant(ctx context.Context, log logging.Logger, w *grantWriter, gvr schema.GroupVersionResource,
+	comp *metav1.PartialObjectMetadata, in settleInput) {
+	if !w.prune.computes() {
+		return
+	}
+	stamp, liveDigest, reason := r.deployedStamp(ctx, gvr, comp.GetNamespace(), comp.GetName(), comp.GetUID(), in)
+	if reason == "" && stamp != in.digest {
+		reason = "stamp_mismatch"
+	}
+	if reason == "" && liveDigest != in.digest {
+		reason = "live_digest_moved" // the composition or its definition changed since this grant was computed
+	}
+	if reason != "" {
+		w.prune.tell(ctx, pruneHeld, reason, 1)
+		return
+	}
+	if err := w.settle(ctx, in); err != nil {
+		log.Info("rbac granter prune did not complete; nothing further removed this pass", "release", in.release, "error", err.Error())
+	}
 }

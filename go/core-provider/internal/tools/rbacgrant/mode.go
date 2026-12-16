@@ -17,7 +17,8 @@ const (
 	ModeShadow Mode = "shadow"
 
 	// ModeWrite (PR 3) writes what shadow computes: the roles, bindings and marker of a composition, the
-	// heartbeat Lease, and the revocation when a composition goes. Union-only: it never removes a rule.
+	// heartbeat Lease, and the revocation when a composition goes. Union-only: it never removes a rule,
+	// unless the separate prune switch (rbacGranter.prune, #814) is on.
 	ModeWrite Mode = "write"
 )
 

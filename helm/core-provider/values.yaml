@@ -258,7 +258,7 @@ cdcRBACPolicy:
 #           the composition's release (#942).
 #   write   shadow, then WRITE what it computed, for local compositions only: the <release>-krateo-rbac
 #           ClusterRole, ClusterRoleBinding, and per namespace Role and RoleBinding, adopted by UNION (an
-#           existing rule, subject or label is never removed; removing stale rules is #814), each labelled
+#           existing rule, subject or label is never removed, unless rbacGranter.prune below is on: #814), each labelled
 #           with the composition's owner key; then the commit marker annotations on the ClusterRole; the
 #           heartbeat Lease core-provider-rbac-granter; and, when a composition is deleted, revocation by
 #           owner label. A chart that renders a wildcard on the rbac or composition groups is REFUSED (the
@@ -267,8 +267,19 @@ cdcRBACPolicy:
 #           both converge. Before enabling it: install, upgrade and uninstall selfservice-krateo C1 on a
 #           disposable cluster (#812 stage 2, PR 3).
 # Remote-target definitions are skipped in every mode: they keep the controller's self-grant.
+#
+# rbacGranter.prune (#814, #923 phase 2b): removal of the rules a composition's derived roles no longer need.
+#   off     (default) the granter is union-only, as before: no provenance written, nothing removed.
+#   report  computes what it WOULD remove, logs it and counts core_provider_rbac_granter_prune_total
+#           {result="would_remove"}; writes nothing (no provenance, no removal). Needs mode write.
+#   on      records each owner's claim on every Role and ClusterRole it writes (annotation
+#           provenance.rbac.krateo.io/<composition uid>) and, once the composition controller has recorded
+#           status.rbacDeployedDigest equal to the grant's digest, removes the rules no owner claims. The
+#           composition controller has its own switch, COMPOSITION_CONTROLLER_RBAC_PRUNE (cdc.env).
+# Any other value is refused at startup.
 rbacGranter:
   mode: "off"
+  prune: "off"
 # apiRefRBAC — auto-generate the RBAC that authorizes a CompositionDefinition's apiRef RESTAction
 # reads. When enabled, core-provider's pod gets a projected authn-audience token and an authn
 # allowlist mapping, and calls snowplow's /rbac (authenticated) to grant the per-composition group

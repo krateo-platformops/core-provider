@@ -112,6 +112,13 @@ func (h *handler) grantInputs(mg *unstructured.Unstructured, pkg *archive.Info, 
 	return in
 }
 
+// grantDigest is the grant digest of this pass's inputs. It lives here, the one file that may name the grant
+// contract, and is what status.rbacDeployedDigest records (rbacprune.go): the same digest the granter writes
+// on its marker, which is what the granter compares before it removes a rule (#814).
+func (h *handler) grantDigest(mg *unstructured.Unstructured, pkg *archive.Info, releaseName string) string {
+	return rbacgrant.Digest(h.grantInputs(mg, pkg, releaseName))
+}
+
 // readMarker is the ONE uncached GET of a pass: the ClusterRole "<release>-krateo-rbac". An error that is
 // not NotFound is returned, never read as "absent": a marker that could not be read is not a missing grant.
 func readMarker(ctx context.Context, dyn dynamic.Interface, releaseName string) (rbacgrant.Marker, error) {
