@@ -1411,6 +1411,24 @@ func (e *external) Observe(ctx context.Context, mg resource.Managed) (obs reconc
 		// it stands). When Create follows, Ready after the pass is Create's outcome: a Create that refuses
 		// (the remote seed, an unreachable chart) never judged the spec, and the runtime would otherwise
 		// record the generation beside a Creating that says nothing about it.
+		if !deleted {
+			// #880: the CRD this create would write, measured before Create is called. Over the budget the
+			// create is refused here, as an assessed error (Create is not called, and the runtime would
+			// replace any Ready Create set with Creating): Ready=False/CompositionCRDTooLarge and no write.
+			generated, gerr := generatedCRDToWrite(cr, specSchema, chartGVK)
+			if gerr != nil {
+				return reconciler.ExternalObservation{}, fmt.Errorf("generating the CRD to measure the create: %w", gerr)
+			}
+			plan, perr := e.planServedVersionAdd(ctx, cr, chartGVK, generated)
+			if perr != nil {
+				return reconciler.ExternalObservation{}, perr
+			}
+			if plan.crdTooLarge != nil {
+				servedVersionAddReady(cr, plan, gvr)
+				e.markSpecJudged()
+				return reconciler.ExternalObservation{}, reconciler.ReadyAssessed(plan.crdTooLarge)
+			}
+		}
 		if !createFollows(cr) {
 			e.markSpecJudged()
 		}
@@ -1430,7 +1448,7 @@ func (e *external) Observe(ctx context.Context, mg resource.Managed) (obs reconc
 		// Update acts on, so the message and the behaviour cannot disagree.
 		// #494 likewise: a held version and no room. The plan measures the write Update would make, so
 		// it needs the generated CRD Update would add.
-		generated, gerr := crdFromChart(specSchema, chartGVK)
+		generated, gerr := generatedCRDToWrite(cr, specSchema, chartGVK)
 		if gerr != nil {
 			return reconciler.ExternalObservation{}, fmt.Errorf("generating the CRD to plan the served-version add: %w", gerr)
 		}
@@ -1450,7 +1468,7 @@ func (e *external) Observe(ctx context.Context, mg resource.Managed) (obs reconc
 			return reconciler.ExternalObservation{}, perr
 		}
 		servedVersionAddReady(cr, plan, gvr)
-		if plan.tooLarge != nil {
+		if plan.tooLarge != nil || plan.crdTooLarge != nil {
 			e.markSpecJudged() // #644: a refused add is about this version; a pending one keeps Ready
 		}
 		return reconciler.ExternalObservation{
@@ -2578,6 +2596,8 @@ func (e *external) Update(ctx context.Context, mg resource.Managed) error {
 	} else {
 		gvr, err = e.deployController(ctx, cr, gvk, crd, specSchemaBytes, log)
 	}
+	// #880: the apiserver refused the CRD write as too large; Ready says so beside the error.
+	markCRDWriteRejected(cr, err)
 	// #484: the add waits out a vacated version's grace. Nothing of the new version was written, so
 	// nothing below may run for it; Observe keeps reporting it not served (with this reason) and the
 	// next poll retries. Returned as success: the wait is the intended outcome, not a failure, and an

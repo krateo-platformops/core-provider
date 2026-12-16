@@ -46,6 +46,22 @@ func crdFromChart(spec chart.SpecSchemaResult, gvk schema.GroupVersionKind) (*ap
 	return g.CRD, nil
 }
 
+// generatedCRDToWrite is the CRD Create and Update write for gvk: crdFromChart with the definition's declared
+// status fields injected. Observe measures the write on it (#494, #880), so the size checked is the size sent.
+func generatedCRDToWrite(cr *v1alpha1.CompositionDefinition, spec chart.SpecSchemaResult, gvk schema.GroupVersionKind) (*apiextensionsv1.CustomResourceDefinition, error) {
+	crd, err := crdFromChart(spec, gvk)
+	if err != nil {
+		return nil, err
+	}
+	if crd == nil {
+		return nil, fmt.Errorf("crd is nil")
+	}
+	if err := crdutils.InjectStatusFields(crd, statusFieldsFromSpec(cr)); err != nil {
+		return nil, fmt.Errorf("error injecting declared status fields: %w", err)
+	}
+	return crd, nil
+}
+
 // schemaDefaultsCondition says whether the chart's values.schema.json defaults agree with its
 // values.yaml, which the generated CRD follows (#686), and returns the same differences as the
 // structured status.schemaDefaults (nil when Aligned). Informational: Ready does not read it. The
