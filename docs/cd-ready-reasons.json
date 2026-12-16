@@ -351,7 +351,7 @@
         "kind": "indefinite",
         "detail": "until the chart's values.schema.json is smaller, or the definition is deleted"
       },
-      "sinceVersion": "unreleased",
+      "sinceVersion": "2.13.178",
       "action": "Shrink the chart's values.schema.json (the generated CRD carries it in full) so the CRD write stays under the 1,400,000-byte budget below the store's 1.5 MiB request limit, publish that chart version and point the blueprint at it, or delete the blueprint.",
       "actors": [
         "maintainers",
@@ -366,7 +366,7 @@
             "kind": "indefinite",
             "detail": "until the chart's values.schema.json is smaller, or the definition is deleted"
           },
-          "sinceVersion": "unreleased",
+          "sinceVersion": "2.13.178",
           "action": "Shrink the chart's values.schema.json (the generated CRD carries it in full) so the CRD write stays under the 1,400,000-byte budget below the store's 1.5 MiB request limit, publish that chart version and point the blueprint at it, or delete the blueprint.",
           "actors": [
             "maintainers",

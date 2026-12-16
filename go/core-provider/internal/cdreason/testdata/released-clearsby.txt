@@ -88,3 +88,4 @@ ControllerProfileResolved/False/Invalid/core-provider	none
 ControllerProfileResolved/False/NotApplicableInPool/core-provider	none
 ControllerProfileResolved/False/NotFound/core-provider	none
 ControllerProfileResolved/True/Resolved/core-provider	none
+Ready/False/CompositionCRDTooLarge/core-provider	undetermined:outside+spec
