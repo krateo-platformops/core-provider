@@ -263,8 +263,11 @@ func (r *rbacGranterReconciler) Reconcile(ctx context.Context, req grantRequest)
 	if err != nil {
 		return r.inspectorFailure(ctx, log, err, comp, release, digest)
 	}
-	// What the approved exceptions of this release add (#942): escalate on the named roles, nothing else.
-	want := rbacgrant.Compute(resources).Merge(r.exceptions.Grant(release))
+	want := rbacgrant.Compute(resources)
+	// What the approved exceptions of this release add (#942): escalate on the named roles, nothing else. It
+	// is kept apart from want: want is what the shared <release>-krateo-rbac objects hold (both writers claim
+	// it, #814), the exception grant is written to objects only the granter writes.
+	exc := r.exceptions.Grant(release)
 	verdict, refusals := rbacgrant.Clamp(want, release, r.exceptions)
 	r.met.clamp.Add(ctx, 1, metric.WithAttributes(attribute.String("verdict", string(verdict))))
 
@@ -290,7 +293,14 @@ func (r *rbacGranterReconciler) Reconcile(ctx context.Context, req grantRequest)
 		"liveAbsent", absentScopes(diff), "refusals", refusalStrings(refusals))
 
 	if r.writes() {
-		return r.writeGrant(ctx, log, cd, req.GVK, comp, release, want, verdict, refusals, digest)
+		return r.writeGrant(ctx, log, cd, req.GVK, comp, release, want, exc, verdict, refusals, digest)
+	}
+	// Shadow: report what the exception objects would hold, and what they hold now. Nothing is written.
+	if state, err := r.shadowExceptions(ctx, release, exc); err != nil {
+		return reconcile.Result{}, err
+	} else {
+		log.Info("rbac granter shadow: the exception grant it would write to "+rbacgrant.ExceptionsObjectName(release),
+			"exceptionsWouldGrantClusterRules", len(exc.Cluster), "exceptionsWouldGrantNamespaces", len(exc.Namespaced), "exceptionsLive", state)
 	}
 	if len(absentScopes(diff)) > 0 {
 		return reconcile.Result{RequeueAfter: rbacGranterLiveAbsentRetry}, nil
@@ -321,7 +331,7 @@ func (r *rbacGranterReconciler) countWrite(ctx context.Context, result string) {
 // successfully (a failed read returned before this point). Anything this function cannot decide is an
 // error and writes nothing further.
 func (r *rbacGranterReconciler) writeGrant(ctx context.Context, log logging.Logger, cd *compositiondefinitionsv1alpha1.CompositionDefinition,
-	gvk schema.GroupVersionKind, comp *metav1.PartialObjectMetadata, release string, want rbacgrant.Grant,
+	gvk schema.GroupVersionKind, comp *metav1.PartialObjectMetadata, release string, want, exc rbacgrant.Grant,
 	verdict rbacgrant.Verdict, refusals []rbacgrant.Refusal, digest string) (reconcile.Result, error) {
 	w := r.writer()
 	if verdict == rbacgrant.VerdictRefused {
@@ -343,7 +353,7 @@ func (r *rbacGranterReconciler) writeGrant(ctx context.Context, log logging.Logg
 		return reconcile.Result{}, fmt.Errorf("naming the controller's ServiceAccount for release %s: %w", release, err)
 	}
 	ref := rbacgrant.CompositionRef(gvk.Group, cd.Status.Resource, comp.GetNamespace(), comp.GetName())
-	n, err := w.grant(ctx, grantInput{release: release, uid: comp.GetUID(), want: want, subject: subject, digest: digest, ref: ref})
+	n, err := w.grant(ctx, grantInput{release: release, uid: comp.GetUID(), want: want, exceptions: exc, subject: subject, digest: digest, ref: ref})
 	var np *namespacePending
 	var gr *grantRefusal
 	switch {
@@ -396,7 +406,16 @@ func (r *rbacGranterReconciler) revokeFor(ctx context.Context, req grantRequest)
 		log.Info("rbac granter write: the composition still exists; nothing revoked")
 		return reconcile.Result{}, nil
 	}
-	res, err := r.writer().revoke(ctx, req.RevokeUID)
+	w := r.writer()
+	res, err := w.revoke(ctx, req.RevokeUID)
+	if err == nil {
+		// The exception grant's own objects (#942) carry their own owner key and are revoked beside the shared ones.
+		var exRes revokeResult
+		exRes, err = w.revokeExceptions(ctx, req.RevokeUID)
+		res.Deleted += exRes.Deleted
+		res.Released += exRes.Released
+		res.SkippedForeign += exRes.SkippedForeign
+	}
 	if res.SkippedForeign > 0 {
 		r.met.revoke.Add(ctx, int64(res.SkippedForeign), metric.WithAttributes(attribute.String("result", "skipped_foreign")))
 	}

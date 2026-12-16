@@ -114,13 +114,12 @@ the cdc still self-grants.
 
 An object on the list is approved for both readers, and the granter reads it as what to grant for, not
 only as what to let through. For the composition whose release equals the entry's `<release>`
-(`Exceptions.Grant`, `go/core-provider/internal/tools/rbacgrant/compute.go`, merged into the computed grant
-before the clamp):
+(`Exceptions.Grant`, `go/core-provider/internal/tools/rbacgrant/compute.go`):
 
 | Entry | The controller additionally gets, name scoped |
 |---|---|
-| `Role/<ns>/<name>/<release>` | `escalate` on `roles` (group `rbac.authorization.k8s.io`) with `resourceNames: [<name>]`, in the controller's Role of `<ns>` |
-| `ClusterRole//<name>/<release>` | `escalate` on `clusterroles` with `resourceNames: [<name>]`, in the controller's ClusterRole |
+| `Role/<ns>/<name>/<release>` | `escalate` on `roles` (group `rbac.authorization.k8s.io`) with `resourceNames: [<name>]`, in a Role of `<ns>` |
+| `ClusterRole//<name>/<release>` | `escalate` on `clusterroles` with `resourceNames: [<name>]`, in a ClusterRole |
 | `RoleBinding` / `ClusterRoleBinding` | `bind` on the role its `roleRef` names: **not granted yet**, see below |
 
 Nothing else widens. The permissions the excepted role CONTAINS are never granted (they can be far wider
@@ -128,11 +127,74 @@ than the controller needs, and a role whose rules another identity computes hold
 entry of another release, or a malformed one, adds nothing, and the added rules are not wildcards, so the
 clamp is unaffected.
 
-- **Where the rule is emitted.** In the granter only (`Exceptions.Grant`), not in `derive.go`. `derive.go` is
-  the derivation both writers share and `rbac-derivation-parity.json` pins; the controller's self-grant
-  holds `*` on the rbac group and needs no `escalate`, so putting it in the shared block would only make the
-  two writers differ. The parity table is unchanged. In shadow mode the comparison reports the escalate atom
-  as missing in live for a role the controller wrote, which is accurate.
+#### The objects: `<release>-krateo-rbac-exceptions`
+
+The exception grant is NOT written into `<release>-krateo-rbac`. It lives in objects of its own, written only
+by the granter:
+
+| Object | Exists when | Holds |
+|---|---|---|
+| ClusterRole `<release>-krateo-rbac-exceptions` | the release has a `ClusterRole` exception | the `escalate` rule on `clusterroles` |
+| ClusterRoleBinding, same name | same | the ClusterRole, to the controller's ServiceAccount |
+| Role `<release>-krateo-rbac-exceptions` in `<ns>` | the release has a `Role` exception in `<ns>` | the `escalate` rule on `roles` |
+| RoleBinding, same name, in `<ns>` | same | the Role, to the controller's ServiceAccount |
+
+The subject is the one the granter binds `<release>-krateo-rbac` to: the dedicated controller's ServiceAccount
+(`<resource>-<version>`), or the pool's (`cdc-pool-<pool>`). For a release with `ClusterRole//a/rel`,
+`Role/team/b/rel` and `Role/team/c/rel` that is: ClusterRole and ClusterRoleBinding `rel-krateo-rbac-exceptions`
+(rule: `escalate` on `clusterroles`, `resourceNames: [a]`); Role and RoleBinding `rel-krateo-rbac-exceptions` in
+`team` (rule: `escalate` on `roles`, `resourceNames: [b, c]`).
+
+**Why separate.** Both writers, the granter and the composition controller (cdc), keep one provenance claim per
+composition on `<release>-krateo-rbac` (`provenance.rbac.krateo.io/<uid>`, #814), and at settle a single-owner
+object's rules become exactly the settling writer's set. The cdc's derivation has no escalate rule, so a rule
+the granter alone adds there is removed by the cdc's settle and added back by the granter's next pass: with the
+granter in `write`, the cdc self-granting and pruning `on`, it would flap on every pass. These objects have one
+writer, which computes them from configuration alone, so there is nothing to settle against.
+
+**Rules of these objects.**
+
+- **Exact, not union.** They hold exactly the current grant. A removed exception removes its rule on the next
+  pass; a namespace no exception reaches loses its Role and RoleBinding; a release with no exception left has all
+  of them deleted. (Subjects are added and not removed, as for the shared binding: a retired controller's
+  ServiceAccount no longer exists and the dangling-binding sweep retires a binding that names only such accounts.)
+- **No provenance, not seen by #814.** They carry no `provenance.rbac.krateo.io/*` annotation and not the shared
+  owner label (`owner.composition.krateo.io/<uid>`); their owner label is `exceptions.rbac.krateo.io/<uid>`. The
+  prune and the shared revoke select by the shared label and by `OwnedName` (`*-krateo-rbac`), so neither sees
+  them.
+- **Revoked with the composition.** The granter's delete handling (`revokeFor`) revokes these objects by their own
+  owner label beside the shared ones: deleted when no other composition of the same release owns them, otherwise
+  the composition's key is removed. A grant that is refused (the clamp, a foreign object, a chart-inspector verdict)
+  writes only the marker and leaves them as they are, as it leaves the shared rules.
+- **Modes.** `write` writes them. `shadow` writes nothing and logs what it would write and whether the live objects
+  match (`exceptionsWouldGrant...`, `exceptionsLive`). `off` does nothing.
+- **Only the granter's.** An existing object of that name that helm owns, or that has no exception owner label, is a
+  refusal (grant state `Refused`), never adopted: unlike the shared objects these are overwritten, not unioned, so
+  adopting a foreign object would erase its rules. It is never deleted either.
+- **Names.** The suffix `-krateo-rbac-exceptions` is not a suffix of any `<release>-krateo-rbac` (the shared
+  objects' name), and the release is recoverable from the name, so two releases never share an exception name
+  and no exception name equals a shared one. The protection is the shared name's and nothing weaker: a chart's
+  `fullname` helper yields `<release>` or `<release>-<chart>`, so a chart would have to be NAMED
+  `krateo-rbac-exceptions` (the shared name needs one named `krateo-rbac`) or hard-code the name; the granter
+  refuses an object of that name that helm owns or that it did not write (the shared objects are only refused when
+  helm owns them); and every delete requires the generated name, the exception owner label and no helm annotation.
+  Neither name is enforced by a policy: a composition controller holds `*` on the rbac group and could delete or
+  empty either (the granter's next pass restores it, exactly). What the admission policy adds, in `Deny`, is that
+  a controller cannot WRITE a role carrying `escalate` unless that object is excepted, so it cannot forge an
+  elevated exception role.
+- **Ready for `bind` (#944).** The writer treats the grant as a list of rules per scope (the ClusterRole, and a Role
+  per namespace) and writes whatever `Exceptions.Grant` returns, exactly; a name scoped `bind` rule joins the same
+  objects, with the same lifecycle.
+
+**The wait path.** The marker's digest (see "The digest") is a function of the composition, its definition and the
+chart, not of the exception list, and the controller computes it for itself, so the exception list cannot be put
+into it. The wait path is covered by ORDER: the granter writes the exception objects BEFORE the marker, and writes
+no marker when any object (shared or exception) could not be written, so a controller that reads `Granted` with its
+digest finds the exception grant in place. A change of the exception list alone changes no digest: the granter
+applies it at its next pass (a core-provider restart, which a chart upgrade causes, re-reads the list and passes
+over every composition; otherwise the resync is 30 minutes), and until then a controller that already passed the
+wait is unaffected, as it is for any rule chart-inspector starts to report without the digest moving.
+
 - **What `escalate` covers.** The apiserver reads the object name of the check from the request URL.
   A server-side apply (a PATCH) and an update name the object, so a `resourceNames` rule matches; a
   client-side POST create carries no name, so it does not (`TestRBACGranter942PostCreateIsNotCovered`

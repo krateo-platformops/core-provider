@@ -107,9 +107,13 @@ const VerbEscalate = "escalate"
 // namespace, verbs). The granter does not guess it: a binding entry adds nothing yet (#942, blocked on
 // that data).
 //
-// Where it lives: here, in the granter only, and not in derive.go. derive.go is the derivation both
-// writers share and the parity table pins; the cdc's self-grant path holds `*` on the rbac group, so it
-// needs no escalate rule and adding one to the shared derivation would only make the two writers differ.
+// Where it is written: NOT into the shared <release>-krateo-rbac objects, and not in derive.go. Both
+// writers keep one provenance claim per composition on those objects (#814), and at settle a single-owner
+// object's rules become exactly the settling writer's set. The cdc's derivation has no escalate rule, so a
+// rule added there by the granter would be removed by the cdc and added back, every pass. The grant is
+// returned as a Grant of its own and written to objects only the granter writes (ExceptionsObjectName,
+// exceptionsobjects.go). Rules in it are written exactly, not unioned: the Grant is a pure function of
+// configuration, so the objects hold exactly what the list says.
 func (e Exceptions) Grant(release string) Grant {
 	g := Grant{Namespaced: map[string][]rbacv1.PolicyRule{}}
 	clusterRoles := map[string]struct{}{}
@@ -143,17 +147,17 @@ func (e Exceptions) Grant(release string) Grant {
 	return g
 }
 
-// Merge returns g with every rule of extra that g does not already hold appended (deep equality).
-func (g Grant) Merge(extra Grant) Grant {
-	out := Grant{Namespaced: map[string][]rbacv1.PolicyRule{}}
-	out.Cluster, _ = UnionRules(g.Cluster, extra.Cluster)
-	for ns, rules := range g.Namespaced {
-		out.Namespaced[ns] = rules
+// Empty reports whether g holds no rule at all, cluster or namespaced.
+func (g Grant) Empty() bool {
+	if len(g.Cluster) > 0 {
+		return false
 	}
-	for ns, rules := range extra.Namespaced {
-		out.Namespaced[ns], _ = UnionRules(out.Namespaced[ns], rules)
+	for _, rules := range g.Namespaced {
+		if len(rules) > 0 {
+			return false
+		}
 	}
-	return out
+	return true
 }
 
 // Verdict is the clamp's answer for one composition.

@@ -289,6 +289,14 @@ nothing (`..._prune_total{result="held",reason}`). It writes `status.rbacDeploye
 release it left deployed); the granter prunes only when that equals its marker digest. See
 `docs/design/rbac-prune-parity.json` for the golden table both writers are tested against.
 
+**Exception grants are outside this (#942).** When a Role or ClusterRole is on `cdcRBACPolicy.exceptions`, the
+granter (write mode) also gives the release's controller `escalate` on exactly that object. That rule is not
+written to `<release>-krateo-rbac`: the cdc's derivation has no such rule, so with both writers claiming one object
+it would be removed and re-added on every pass. It is written to `<release>-krateo-rbac-exceptions` (ClusterRole and
+ClusterRoleBinding, and a Role and RoleBinding per namespace), which only the granter writes, exactly, with no
+provenance annotation. Pruning never reads or writes them; a removed exception removes its rule, and a release
+with none left has them deleted. See `docs/design/rbac-grant-contract.md`, "The list also grants".
+
 Measure it with `composition_rbac_generation_decisions_total{reason}`: `skipped` is a pass that did not call
 chart-inspector; `key_changed`, `lookup` and `unscannable` made a call (`composition_rbac_generation_total`
 counts the calls).

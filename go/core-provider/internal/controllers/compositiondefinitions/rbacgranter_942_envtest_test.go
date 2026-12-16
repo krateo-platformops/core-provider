@@ -75,8 +75,8 @@ func TestRBACGranter942ExceptedRolesAreWritableAndOthersAreNot(t *testing.T) {
 	for i, release := range []string{"rel-listed", "rel-unlisted"} {
 		sa := "cdc-" + release
 		sas[release] = "system:serviceaccount:krateo-system:" + sa
-		want := rbacgrant.Compute(obs("listed-cr", "unlisted-cr", "listed-role", "unlisted-role")).Merge(ex.Grant(release))
-		if _, err := w.grant(ctx, grantInput{release: release, uid: types.UID("uid-" + release), digest: strings.Repeat("a", 64), want: want,
+		want := rbacgrant.Compute(obs("listed-cr", "unlisted-cr", "listed-role", "unlisted-role"))
+		if _, err := w.grant(ctx, grantInput{release: release, uid: types.UID("uid-" + release), digest: strings.Repeat("a", 64), want: want, exceptions: ex.Grant(release),
 			subject: rbacv1.Subject{Kind: "ServiceAccount", Name: sa, Namespace: stzNS}}); err != nil {
 			t.Fatalf("granting %s (%d): %v", release, i, err)
 		}
@@ -157,6 +157,11 @@ func TestRBACGranter942ExceptedRolesAreWritableAndOthersAreNot(t *testing.T) {
 		t.Fatalf("an excepted Role could not be created: %v", err)
 	}
 
+	// 2b. A server-side-apply PATCH of the role that now exists (the same call as 2, on an existing object).
+	if err := retry("patch existing listed ClusterRole", "", func() error { return apply(listed, cr("listed-cr"), "listed-cr", "") }); err != nil {
+		t.Fatalf("an SSA patch of an existing excepted ClusterRole failed: %v", err)
+	}
+
 	// 3. UPDATE a role whose rules ANOTHER identity filled with permissions the controller lacks: the
 	// update must succeed when it is on the list, and fail when it is not (the control arm).
 	mk := func(name string) {
@@ -169,11 +174,11 @@ func TestRBACGranter942ExceptedRolesAreWritableAndOthersAreNot(t *testing.T) {
 	mk("listed-cr-filled")
 	mk("unlisted-cr-filled")
 	// listed-cr-filled is excepted for rel-listed through a second grant that names it.
-	ex2, _ := rbacgrant.ParseExceptions(`["ClusterRole//listed-cr-filled/rel-listed"]`)
+	ex2, _ := rbacgrant.ParseExceptions(`["ClusterRole//listed-cr/rel-listed","Role/team/listed-role/rel-listed","ClusterRole//listed-cr-filled/rel-listed"]`)
 	want := rbacgrant.Compute(append(obs("listed-cr", "unlisted-cr", "listed-role", "unlisted-role"),
 		rbacgrant.Resource{Group: rbacv1.GroupName, Resource: "clusterroles", Name: "listed-cr-filled", Verbs: star},
-		rbacgrant.Resource{Group: rbacv1.GroupName, Resource: "clusterroles", Name: "unlisted-cr-filled", Verbs: star})).Merge(ex.Grant("rel-listed")).Merge(ex2.Grant("rel-listed"))
-	if _, err := w.grant(ctx, grantInput{release: "rel-listed", uid: types.UID("uid-rel-listed"), digest: strings.Repeat("a", 64), want: want,
+		rbacgrant.Resource{Group: rbacv1.GroupName, Resource: "clusterroles", Name: "unlisted-cr-filled", Verbs: star}))
+	if _, err := w.grant(ctx, grantInput{release: "rel-listed", uid: types.UID("uid-rel-listed"), digest: strings.Repeat("a", 64), want: want, exceptions: ex2.Grant("rel-listed"),
 		subject: rbacv1.Subject{Kind: "ServiceAccount", Name: "cdc-rel-listed", Namespace: stzNS}}); err != nil {
 		t.Fatal(err)
 	}
@@ -206,8 +211,8 @@ func TestRBACGranter942PostCreateIsNotCovered(t *testing.T) {
 		t.Fatal(err)
 	}
 	ex, _ := rbacgrant.ParseExceptions(`["ClusterRole//listed-cr/rel"]`)
-	want := rbacgrant.Compute([]rbacgrant.Resource{{Group: rbacv1.GroupName, Resource: "clusterroles", Name: "listed-cr", Verbs: []string{"*"}}}).Merge(ex.Grant("rel"))
-	if _, err := (&grantWriter{dyn: dyn}).grant(ctx, grantInput{release: "rel", uid: "u", digest: strings.Repeat("a", 64), want: want,
+	want := rbacgrant.Compute([]rbacgrant.Resource{{Group: rbacv1.GroupName, Resource: "clusterroles", Name: "listed-cr", Verbs: []string{"*"}}})
+	if _, err := (&grantWriter{dyn: dyn}).grant(ctx, grantInput{release: "rel", uid: "u", digest: strings.Repeat("a", 64), want: want, exceptions: ex.Grant("rel"),
 		subject: rbacv1.Subject{Kind: "ServiceAccount", Name: "cdc-rel", Namespace: stzNS}}); err != nil {
 		t.Fatal(err)
 	}

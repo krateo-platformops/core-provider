@@ -236,10 +236,13 @@ compositionTypePolicy:
 # The RBAC granter also GRANTS for this list (#942): for the composition whose release matches, a Role or
 # ClusterRole on the list gives the composition controller `escalate` on exactly that object (resourceNames
 # scoped), so it can write a role whose rules it does not itself hold. The permissions the role contains
-# are never granted, and nothing else widens. A binding entry (RoleBinding, ClusterRoleBinding) will give
-# `bind` on the role its roleRef names; that is not granted yet, because chart-inspector does not report
-# the roleRef. The apiserver reads the name of a write from its URL, so `escalate` covers a write that
-# names the object (server-side apply, update) and not a client-side POST create.
+# are never granted, and nothing else widens. The grant is written to its own objects,
+# <release>-krateo-rbac-exceptions (a ClusterRole and ClusterRoleBinding, and a Role and RoleBinding per
+# namespace), which only the granter writes, exactly and without provenance; it is not written into
+# <release>-krateo-rbac, which both the granter and the controller maintain. A binding entry (RoleBinding,
+# ClusterRoleBinding) will give `bind` on the role its roleRef names; that is not granted yet, because
+# chart-inspector does not report the roleRef. The apiserver reads the name of a write from its URL, so
+# `escalate` covers a write that names the object (server-side apply, update) and not a client-side POST create.
 # The RBAC granter reads this same list, but takes <release> from the composition, not from an annotation:
 # see docs/design/rbac-grant-contract.md, "Exceptions: one list, two readers".
 cdcRBACPolicy:
@@ -255,7 +258,7 @@ cdcRBACPolicy:
 #           rbac.authorization.k8s.io or composition.krateo.io groups is a clamp refusal unless
 #           cdcRBACPolicy.exceptions (below, the same list the admission policy uses) names the object.
 #           In write mode the same list also grants `escalate` on each excepted Role or ClusterRole of
-#           the composition's release (#942).
+#           the composition's release (#942), in <release>-krateo-rbac-exceptions objects of their own.
 #   write   shadow, then WRITE what it computed, for local compositions only: the <release>-krateo-rbac
 #           ClusterRole, ClusterRoleBinding, and per namespace Role and RoleBinding, adopted by UNION (an
 #           existing rule, subject or label is never removed, unless rbacGranter.prune below is on: #814), each labelled
