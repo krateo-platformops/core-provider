@@ -713,7 +713,7 @@ var (
 		"the apiRef resolved and snowplow confirmed every RESTAction stage succeeded (X-Snowplow-Stage-Outcomes: [])", Clearance{Steady, "the healthy end state"},
 		Doc{Since: "2.13.44", Action: "Nothing to do: the data source resolved and every one of its stages succeeded."})
 	ApiPartiallyResolved = on(TypeApiResolved, ReasonApiPartiallyResolved, metav1.ConditionFalse, WriterCDC,
-		"some RESTAction stages did not succeed (message: each stage and snowplow's code); the resolved data IS projected, the only False with data, status.unrefreshedFields names fields left holding a value from an earlier pass and status.failedFields names mappings that failed; a field that has never been projected appears in neither",
+		"some RESTAction stages did not succeed (message: each stage and snowplow's code); the resolved data IS projected, the only False with data, status.unrefreshedFields names fields left holding a value from an earlier pass and status.failedFields names mappings that failed; a field whose mapping produced no output and that has never held a value appears in neither",
 		Clearance{Indefinite, "until the stages succeed; Forbidden, NotFound, Aborted and NotRun do not heal on a retry, a transient code clears on the next reconcile"},
 		Doc{Since: "2.13.106", Action: "Fix the data source steps the message names; until then those details show their last known value.", Actors: []Actor{ActorMaintainers, ActorAdmin}, DetailFields: []string{"status.unrefreshedFields"}})
 	ApiStageOutcomesUnknown = on(TypeApiResolved, ReasonStageOutcomesUnknown, metav1.ConditionUnknown, WriterCDC,

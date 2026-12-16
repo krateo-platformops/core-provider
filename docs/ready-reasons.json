@@ -1898,7 +1898,7 @@
       "cases": [
         {
           "writer": "composition-dynamic-controller",
-          "meaning": "some RESTAction stages did not succeed (message: each stage and snowplow's code); the resolved data IS projected, the only False with data, status.unrefreshedFields names fields left holding a value from an earlier pass and status.failedFields names mappings that failed; a field that has never been projected appears in neither",
+          "meaning": "some RESTAction stages did not succeed (message: each stage and snowplow's code); the resolved data IS projected, the only False with data, status.unrefreshedFields names fields left holding a value from an earlier pass and status.failedFields names mappings that failed; a field whose mapping produced no output and that has never held a value appears in neither",
           "clearance": {
             "kind": "indefinite",
             "detail": "until the stages succeed; Forbidden, NotFound, Aborted and NotRun do not heal on a retry, a transient code clears on the next reconcile"
