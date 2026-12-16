@@ -85,39 +85,61 @@ func (e Exceptions) Admits(kind, namespace, name, release string) bool {
 	return ok
 }
 
-// VerbEscalate is the RBAC verb an exception grants (#942).
-const VerbEscalate = "escalate"
+// The RBAC verbs an exception grants (#942).
+const (
+	VerbEscalate = "escalate"
+	VerbBind     = "bind"
+)
 
 // Grant returns what the approved exceptions of release add to the composition controller's grant (#942).
 // An object on the list is approved for BOTH readers: the admission policy lets the object through, and
-// this makes the controller able to write it. The apiserver refuses a write of a Role or ClusterRole
-// whose rules the writer does not itself hold, unless the writer holds `escalate` on that role; so, name
-// scoped to exactly the excepted object and nothing else:
+// this makes the controller able to write it. Name scoped to exactly the excepted object and nothing else:
 //
 //   - a Role on the list gives `escalate` on that one Role, in the controller's Role of its namespace;
-//   - a ClusterRole on the list gives `escalate` on that one ClusterRole, in the controller's ClusterRole.
+//   - a ClusterRole on the list gives `escalate` on that one ClusterRole, in the controller's ClusterRole;
+//   - a RoleBinding or ClusterRoleBinding on the list gives `bind` on the role its roleRef names (below).
 //
-// The permissions such a role CONTAINS are never granted: that is the point of the rule (the contained
+// The permissions a role CONTAINS are never granted: that is the point of the rule (the contained
 // rules can be far wider than the controller needs, and a role whose rules another identity computes
 // holds more than the controller does). Entries of another release, of another kind and malformed
 // entries add nothing.
 //
-// A RoleBinding or ClusterRoleBinding entry would need `bind` on the role its roleRef names, and
-// chart-inspector's /resources answer (Resource) carries no roleRef, only (group, resource, name,
-// namespace, verbs). The granter does not guess it: a binding entry adds nothing yet (#942, blocked on
-// that data).
+// BINDINGS. The apiserver refuses to create or update a binding to a role whose rules the writer does
+// not hold, unless the writer holds `bind` on that role. Kubernetes' BindingAuthorized
+// (pkg/registry/rbac/escalation_check.go) asks for verb bind, group = roleRef.apiGroup, resource
+// clusterroles (roleRef ClusterRole) or roles (roleRef Role), name = roleRef.name, and the namespace of
+// the BINDING, empty for a ClusterRoleBinding. So the rule is placed in the scope that namespace selects:
+//
+//   - ClusterRoleBinding to a ClusterRole: `bind` on clusterroles in the controller's ClusterRole;
+//   - RoleBinding to a Role: `bind` on roles in the controller's Role of the binding's namespace;
+//   - RoleBinding to a ClusterRole: `bind` on clusterroles in the controller's Role of the binding's
+//     namespace (the check carries the binding's namespace, not the role's, which has none).
+//
+// The roleRef is data the granter cannot see by itself: it comes from chart-inspector's answer
+// (Resource.RoleRef), from the entry of that exact binding. A binding with no roleRef there (an older
+// inspector), one whose roleRef is not a Role or ClusterRole of the rbac group, and one whose entries
+// disagree about the roleRef get nothing: the granter does not guess.
 //
 // Where it is written: NOT into the shared <release>-krateo-rbac objects, and not in derive.go. Both
 // writers keep one provenance claim per composition on those objects (#814), and at settle a single-owner
-// object's rules become exactly the settling writer's set. The cdc's derivation has no escalate rule, so a
-// rule added there by the granter would be removed by the cdc and added back, every pass. The grant is
-// returned as a Grant of its own and written to objects only the granter writes (ExceptionsObjectName,
-// exceptionsobjects.go). Rules in it are written exactly, not unioned: the Grant is a pure function of
-// configuration, so the objects hold exactly what the list says.
-func (e Exceptions) Grant(release string) Grant {
-	g := Grant{Namespaced: map[string][]rbacv1.PolicyRule{}}
-	clusterRoles := map[string]struct{}{}
-	roles := map[string]map[string]struct{}{} // namespace -> role names
+// object's rules become exactly the settling writer's set. The cdc's derivation has no escalate or bind
+// rule, so a rule added there by the granter would be removed by the cdc and added back, every pass. The
+// grant is returned as a Grant of its own and written to objects only the granter writes
+// (ExceptionsObjectName, exceptionsobjects.go), exactly, one rule list per scope. Escalate rules come before
+// bind rules within a scope, so the order is deterministic.
+func (e Exceptions) Grant(release string, resources []Resource) Grant {
+	// scope key: "" is the controller's ClusterRole, a namespace is its Role there. resource -> names.
+	type scopeRules map[string]map[string]map[string]struct{}
+	add := func(m scopeRules, scope, resource, name string) {
+		if m[scope] == nil {
+			m[scope] = map[string]map[string]struct{}{}
+		}
+		if m[scope][resource] == nil {
+			m[scope][resource] = map[string]struct{}{}
+		}
+		m[scope][resource][name] = struct{}{}
+	}
+	escalate, bind := scopeRules{}, scopeRules{}
 	for entry := range e {
 		parts := strings.Split(entry, "/")
 		if len(parts) != 4 || parts[3] != release || parts[2] == "" {
@@ -126,25 +148,61 @@ func (e Exceptions) Grant(release string) Grant {
 		kind, ns, name := parts[0], parts[1], parts[2]
 		switch {
 		case kind == "ClusterRole" && ns == "":
-			clusterRoles[name] = struct{}{}
+			add(escalate, "", "clusterroles", name)
 		case kind == "Role" && ns != "":
-			if roles[ns] == nil {
-				roles[ns] = map[string]struct{}{}
+			add(escalate, ns, "roles", name)
+		case kind == "ClusterRoleBinding" && ns == "":
+			if ref := roleRefOf(resources, "clusterrolebindings", "", name); ref != nil && ref.Kind == "ClusterRole" {
+				add(bind, "", "clusterroles", ref.Name)
 			}
-			roles[ns][name] = struct{}{}
+		case kind == "RoleBinding" && ns != "":
+			if ref := roleRefOf(resources, "rolebindings", ns, name); ref != nil {
+				add(bind, ns, map[string]string{"ClusterRole": "clusterroles", "Role": "roles"}[ref.Kind], ref.Name)
+			}
 		}
 	}
-	rule := func(resource string, names map[string]struct{}) rbacv1.PolicyRule {
-		return rbacv1.PolicyRule{APIGroups: []string{GroupRBAC}, Resources: []string{resource},
-			ResourceNames: slices.Sorted(maps.Keys(names)), Verbs: []string{VerbEscalate}}
+	g := Grant{Namespaced: map[string][]rbacv1.PolicyRule{}}
+	build := func(m scopeRules, verb string) {
+		for scope, byResource := range m {
+			for _, resource := range slices.Sorted(maps.Keys(byResource)) {
+				r := rbacv1.PolicyRule{APIGroups: []string{GroupRBAC}, Resources: []string{resource},
+					ResourceNames: slices.Sorted(maps.Keys(byResource[resource])), Verbs: []string{verb}}
+				if scope == "" {
+					g.Cluster = append(g.Cluster, r)
+				} else {
+					g.Namespaced[scope] = append(g.Namespaced[scope], r)
+				}
+			}
+		}
 	}
-	if len(clusterRoles) > 0 {
-		g.Cluster = []rbacv1.PolicyRule{rule("clusterroles", clusterRoles)}
-	}
-	for ns, names := range roles {
-		g.Namespaced[ns] = []rbacv1.PolicyRule{rule("roles", names)}
-	}
+	build(escalate, VerbEscalate)
+	build(bind, VerbBind)
+	// Deterministic order: escalate before bind, then by resource (built in sorted order per scope).
 	return g
+}
+
+// roleRefOf returns the roleRef the inspector reported for the one binding (group rbac, resource,
+// namespace, name), or nil when no entry carries one, the entries disagree, or it is not a Role or
+// ClusterRole of the rbac group.
+func roleRefOf(resources []Resource, resource, namespace, name string) *RoleRef {
+	var found *RoleRef
+	for _, r := range resources {
+		if r.Group != GroupRBAC || r.Resource != resource || r.Namespace != namespace || r.Name != name || r.RoleRef == nil {
+			continue
+		}
+		if found != nil && *found != *r.RoleRef {
+			return nil
+		}
+		ref := *r.RoleRef
+		found = &ref
+	}
+	if found == nil || found.Name == "" || (found.APIGroup != "" && found.APIGroup != GroupRBAC) {
+		return nil
+	}
+	if found.Kind != "Role" && found.Kind != "ClusterRole" {
+		return nil
+	}
+	return found
 }
 
 // Empty reports whether g holds no rule at all, cluster or namespaced.

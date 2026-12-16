@@ -267,7 +267,7 @@ func (r *rbacGranterReconciler) Reconcile(ctx context.Context, req grantRequest)
 	// What the approved exceptions of this release add (#942): escalate on the named roles, nothing else. It
 	// is kept apart from want: want is what the shared <release>-krateo-rbac objects hold (both writers claim
 	// it, #814), the exception grant is written to objects only the granter writes.
-	exc := r.exceptions.Grant(release)
+	exc := r.exceptions.Grant(release, resources)
 	verdict, refusals := rbacgrant.Clamp(want, release, r.exceptions)
 	r.met.clamp.Add(ctx, 1, metric.WithAttributes(attribute.String("verdict", string(verdict))))
 

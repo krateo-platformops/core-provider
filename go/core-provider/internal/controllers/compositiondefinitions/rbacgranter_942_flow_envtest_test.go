@@ -199,7 +199,7 @@ func TestRBACGranter942EffectFollowsTheList(t *testing.T) {
 	})
 	// listed
 	exc, _ := rbacgrant.ParseExceptions(`["ClusterRole//filled/eff"]`)
-	if _, err := w.grant(ctx, grantInput{release: "eff", uid: "u", digest: strings.Repeat("a", 64), want: base, exceptions: exc.Grant("eff"), subject: sa}); err != nil {
+	if _, err := w.grant(ctx, grantInput{release: "eff", uid: "u", digest: strings.Repeat("a", 64), want: base, exceptions: exc.Grant("eff", nil), subject: sa}); err != nil {
 		t.Fatal(err)
 	}
 	until("update with the exception", func(err error) bool { return err == nil })

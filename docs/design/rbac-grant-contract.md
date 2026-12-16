@@ -120,7 +120,9 @@ only as what to let through. For the composition whose release equals the entry'
 |---|---|
 | `Role/<ns>/<name>/<release>` | `escalate` on `roles` (group `rbac.authorization.k8s.io`) with `resourceNames: [<name>]`, in a Role of `<ns>` |
 | `ClusterRole//<name>/<release>` | `escalate` on `clusterroles` with `resourceNames: [<name>]`, in a ClusterRole |
-| `RoleBinding` / `ClusterRoleBinding` | `bind` on the role its `roleRef` names: **not granted yet**, see below |
+| `ClusterRoleBinding//<name>/<release>` | `bind` on `clusterroles` with `resourceNames: [<roleRef.name>]`, in a ClusterRole |
+| `RoleBinding/<ns>/<name>/<release>`, roleRef Role | `bind` on `roles` with `resourceNames: [<roleRef.name>]`, in a Role of `<ns>` |
+| `RoleBinding/<ns>/<name>/<release>`, roleRef ClusterRole | `bind` on `clusterroles` with `resourceNames: [<roleRef.name>]`, in a Role of `<ns>` |
 
 Nothing else widens. The permissions the excepted role CONTAINS are never granted (they can be far wider
 than the controller needs, and a role whose rules another identity computes holds more than it does). An
@@ -182,9 +184,10 @@ writer, which computes them from configuration alone, so there is nothing to set
   empty either (the granter's next pass restores it, exactly). What the admission policy adds, in `Deny`, is that
   a controller cannot WRITE a role carrying `escalate` unless that object is excepted, so it cannot forge an
   elevated exception role.
-- **Ready for `bind` (#944).** The writer treats the grant as a list of rules per scope (the ClusterRole, and a Role
-  per namespace) and writes whatever `Exceptions.Grant` returns, exactly; a name scoped `bind` rule joins the same
-  objects, with the same lifecycle.
+- **`bind` rides the same objects.** The writer treats the grant as a list of rules per scope (the ClusterRole, and a
+  Role per namespace) and writes whatever `Exceptions.Grant` returns, exactly, so a name scoped `bind` rule is in
+  `<release>-krateo-rbac-exceptions` with the escalate rules, has the same lifecycle (removed with its exception,
+  revoked with the composition, shadow and off write nothing) and is never in `<release>-krateo-rbac`.
 
 **The wait path.** The marker's digest (see "The digest") is a function of the composition, its definition and the
 chart, not of the exception list, and the controller computes it for itself, so the exception list cannot be put
@@ -199,11 +202,21 @@ wait is unaffected, as it is for any rule chart-inspector starts to report witho
   A server-side apply (a PATCH) and an update name the object, so a `resourceNames` rule matches; a
   client-side POST create carries no name, so it does not (`TestRBACGranter942PostCreateIsNotCovered`
   pins this). A writer that creates an excepted role by POST is still refused "not currently held".
-- **Bindings, blocked.** `bind` must be scoped to the role the binding's `roleRef` names, and
-  chart-inspector's `/resources` answer carries only `(group, version, resource, name, namespace, verbs)`:
-  no `roleRef`. The granter does not guess it, so a binding entry is read and grants nothing. It needs
-  chart-inspector to report the `roleRef` (kind and name) of each RoleBinding or ClusterRoleBinding it
-  observes.
+- **Bindings (`bind`).** Kubernetes' `BindingAuthorized` (`pkg/registry/rbac/escalation_check.go`) asks for
+  verb `bind`, resource `clusterroles` or `roles` by the roleRef's kind, the roleRef's apiGroup and name, and
+  the namespace of the BINDING (empty for a ClusterRoleBinding, so a RoleBinding to a ClusterRole is
+  checked in the binding's namespace, which is why that rule lives in the Role of `<ns>`). The name comes
+  from the request body, so a name-scoped `bind` covers a plain POST create, unlike `escalate`
+  (`TestRBACGranter942BindListedBindingsArePostCreatableAndOthersAreNot`). The `bind` is on the ROLE, not on
+  the binding: once a role is bindable, any binding to it by that controller is covered, and no other role is.
+- **Where the roleRef comes from.** chart-inspector's `/resources` entry for a RoleBinding or
+  ClusterRoleBinding carries an optional, additive `roleRef: {apiGroup, kind, name}`, read from the rendered
+  manifest and from hook manifests. It is read by the key (resource, namespace, name): a ClusterRoleBinding has
+  NO namespace (a cluster-scoped hook object is reported without one since #946), a RoleBinding has its own or
+  the release namespace. Absent means unknown: an older inspector, a binding the manifest did not name, a
+  roleRef that is not a Role or ClusterRole of the rbac group, a ClusterRoleBinding to a Role, or entries that
+  disagree give no `bind`; the granter never guesses. The field is read only by `Exceptions.Grant`; `derive.go`
+  and the parity table do not see it.
 
 ## Where the constants live
 

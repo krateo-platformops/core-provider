@@ -28,6 +28,17 @@ type Resource struct {
 	Name      string   `json:"name"`
 	Namespace string   `json:"namespace"`
 	Verbs     []string `json:"verbs,omitempty"`
+	// RoleRef is the role a RoleBinding or ClusterRoleBinding names (#942), set by chart-inspector from the
+	// rendered manifest for those two kinds only. Nil means unknown (an older inspector, or not a
+	// binding): the granter then grants nothing for the binding and does not guess.
+	RoleRef *RoleRef `json:"roleRef,omitempty"`
+}
+
+// RoleRef is a binding's roleRef as chart-inspector reports it.
+type RoleRef struct {
+	APIGroup string `json:"apiGroup,omitempty"`
+	Kind     string `json:"kind"`
+	Name     string `json:"name"`
 }
 
 // Parameters is the /resources query. Every field but the three Definition GVR parts and

@@ -392,6 +392,7 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 			var narrowed int
 			resLi, narrowed = narrowLookupVerbs(resLi, rendered)
+			attachRoleRefs(resLi, rendered)
 			if narrowed > 0 {
 				log.InfoContext(ctx, "narrowed read-only named lookups to get/list/watch",
 					slog.Int("narrowed", narrowed), slog.Int("observed", len(resLi)),

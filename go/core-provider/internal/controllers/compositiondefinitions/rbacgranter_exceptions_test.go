@@ -112,16 +112,18 @@ func TestExceptionGrantSurvivesTheCDCSettle(t *testing.T) {
 	dyn := prFake()
 	w := prWriter(dyn, rbacgrant.PruneOn, nil, &prOutcomes{})
 	base := prWant(prCM)
-	exc := excList(t, `["ClusterRole//xcr/rel","Role/ns/xrole/rel"]`).Grant(prRel)
+	exc := excList(t, `["ClusterRole//xcr/rel","Role/ns/xrole/rel",`+bindList+`]`).Grant(prRel, bindRes)
 
 	excGrant(t, w, prUIDA, base, exc, excSubject)
 	assert.True(t, holds(t, dyn, excSubject, "clusterroles", "escalate", "xcr"))
 	assert.True(t, holds(t, dyn, excSubject, "roles", "escalate", "xrole"))
+	assertBindsHeld(t, dyn, excSubject)
 
 	// the cdc settles the shared objects with its own set: the derived rules, no escalate
 	require.NoError(t, prSettle(w, prUIDA, prRefA, prCM))
 	assert.True(t, holds(t, dyn, excSubject, "clusterroles", "escalate", "xcr"), "the cdc's settle removed the escalate grant")
 	assert.True(t, holds(t, dyn, excSubject, "roles", "escalate", "xrole"), "the cdc's settle removed the escalate grant")
+	assertBindsHeld(t, dyn, excSubject) // the same for the bind rules (#942, bindings)
 
 	// and the granter's next pass has nothing to rewrite in the exception objects, and re-adds nothing to the
 	// shared ones: no flap. (The shared objects' "settled" annotation does move between a grant and a settle,
@@ -147,6 +149,7 @@ func TestExceptionGrantSurvivesTheCDCSettle(t *testing.T) {
 	rulesAfter, _ := prGet(t, w, clusterRolesGVR, "", rbacgrant.ObjectName(prRel))
 	assert.Equal(t, rulesBefore, rulesAfter, "the shared ClusterRole's rules moved between passes")
 	assert.True(t, holds(t, dyn, excSubject, "clusterroles", "escalate", "xcr"))
+	assertBindsHeld(t, dyn, excSubject)
 }
 
 // The shared objects carry only the derived grant; the exception objects carry exactly the exception grant,
@@ -155,7 +158,7 @@ func TestExceptionObjectsAreExactSeparateAndProvenanceFree(t *testing.T) {
 	dyn := prFake()
 	w := prWriter(dyn, rbacgrant.PruneOn, nil, &prOutcomes{})
 	base := prWant(prCM)
-	exc := excList(t, `["ClusterRole//cr1/rel","Role/ns/r1/rel","Role/ns2/r2/rel"]`).Grant(prRel)
+	exc := excList(t, `["ClusterRole//cr1/rel","Role/ns/r1/rel","Role/ns2/r2/rel"]`).Grant(prRel, nil)
 	excGrant(t, w, prUIDA, base, exc, excSubject)
 
 	en := rbacgrant.ExceptionsObjectName(prRel)
@@ -198,7 +201,7 @@ func TestExceptionGrantIsExactAndShrinksToNothing(t *testing.T) {
 	w := prWriter(dyn, rbacgrant.PruneOn, nil, &prOutcomes{})
 	base := prWant(prCM)
 	en := rbacgrant.ExceptionsObjectName(prRel)
-	step := func(raw string) { excGrant(t, w, prUIDA, base, excList(t, raw).Grant(prRel), excSubject) }
+	step := func(raw string) { excGrant(t, w, prUIDA, base, excList(t, raw).Grant(prRel, nil), excSubject) }
 
 	step(`["ClusterRole//cr1/rel","Role/ns/r1/rel","Role/ns2/r2/rel"]`)
 	// the exception list changes: r1 becomes r1b, ns2 goes
@@ -233,7 +236,7 @@ func TestExceptionGrantIsExactAndShrinksToNothing(t *testing.T) {
 // owns, not one with no exception owner key.
 func TestExceptionObjectsRefuseAForeignObjectOfTheirName(t *testing.T) {
 	en := rbacgrant.ExceptionsObjectName(prRel)
-	exc := excList(t, `["ClusterRole//cr1/rel"]`).Grant(prRel)
+	exc := excList(t, `["ClusterRole//cr1/rel"]`).Grant(prRel, nil)
 	for name, ann := range map[string]map[string]string{"unlabelled": nil, "helm-owned": {rbacgrant.HelmReleaseAnnotation: "somechart"}} {
 		t.Run(name, func(t *testing.T) {
 			foreign := prObj("ClusterRole", "", en, nil, ann, prSec)
@@ -259,7 +262,7 @@ func TestExceptionObjectsRefuseAForeignObjectOfTheirName(t *testing.T) {
 // whose exception objects could not be written has no marker.
 func TestMarkerIsWrittenAfterTheExceptionGrant(t *testing.T) {
 	en := rbacgrant.ExceptionsObjectName(prRel)
-	exc := excList(t, `["Role/ns/r1/rel"]`).Grant(prRel)
+	exc := excList(t, `["Role/ns/r1/rel"]`).Grant(prRel, nil)
 	dyn := prFake()
 	dyn.PrependReactor("create", "roles", func(a clienttesting.Action) (bool, runtime.Object, error) {
 		if o := a.(clienttesting.CreateAction).GetObject().(*unstructured.Unstructured); o.GetName() == en {
@@ -288,7 +291,7 @@ func TestExceptionBindingNamesThePoolServiceAccount(t *testing.T) {
 	w := prWriter(dyn, rbacgrant.PruneOn, nil, &prOutcomes{})
 	sa := deploy.PoolServiceAccount("p1", "krateo-system")
 	pool := rbacv1.Subject{Kind: rbacv1.ServiceAccountKind, Name: sa.Name, Namespace: sa.Namespace}
-	exc := excList(t, `["ClusterRole//cr1/rel","Role/ns/r1/rel"]`).Grant(prRel)
+	exc := excList(t, `["ClusterRole//cr1/rel","Role/ns/r1/rel"]`).Grant(prRel, nil)
 	excGrant(t, w, prUIDA, prWant(prCM), exc, pool)
 	en := rbacgrant.ExceptionsObjectName(prRel)
 	for _, c := range []struct {
@@ -311,7 +314,7 @@ func TestExceptionObjectsCarryAnyRuleOfTheGrant(t *testing.T) {
 	dyn := prFake()
 	w := prWriter(dyn, rbacgrant.PruneOn, nil, &prOutcomes{})
 	bindC, bindN := excRule("clusterroles", "bind", "some-cr"), excRule("roles", "bind", "some-role")
-	exc := excList(t, `["ClusterRole//cr1/rel","Role/ns/r1/rel"]`).Grant(prRel)
+	exc := excList(t, `["ClusterRole//cr1/rel","Role/ns/r1/rel"]`).Grant(prRel, nil)
 	exc.Cluster = append(exc.Cluster, bindC)
 	exc.Namespaced["ns"] = append(exc.Namespaced["ns"], bindN)
 	excGrant(t, w, prUIDA, prWant(prCM), exc, excSubject)
@@ -332,7 +335,7 @@ func TestExceptionObjectsCarryAnyRuleOfTheGrant(t *testing.T) {
 func TestExceptionObjectsAreRevokedWithTheComposition(t *testing.T) {
 	dyn := prFake()
 	w := prWriter(dyn, rbacgrant.PruneOn, nil, &prOutcomes{})
-	exc := excList(t, `["ClusterRole//cr1/rel","Role/ns/r1/rel"]`).Grant(prRel)
+	exc := excList(t, `["ClusterRole//cr1/rel","Role/ns/r1/rel"]`).Grant(prRel, nil)
 	en := rbacgrant.ExceptionsObjectName(prRel)
 	excGrant(t, w, prUIDA, prWant(prCM), exc, excSubject)
 	excGrant(t, w, prUIDB, prWant(prCM), exc, excSubject)
@@ -369,7 +372,7 @@ func TestExceptionObjectsAreRevokedWithTheComposition(t *testing.T) {
 func TestRevokeForAlsoRevokesTheExceptionObjects(t *testing.T) {
 	dyn := prFake()
 	w := prWriter(dyn, rbacgrant.PruneOn, nil, &prOutcomes{})
-	exc := excList(t, `["ClusterRole//cr1/rel","Role/ns/r1/rel"]`).Grant(prRel)
+	exc := excList(t, `["ClusterRole//cr1/rel","Role/ns/r1/rel"]`).Grant(prRel, nil)
 	en := rbacgrant.ExceptionsObjectName(prRel)
 	excGrant(t, w, prUIDA, prWant(prCM), exc, excSubject)
 	met, err := newGranterMetrics(sdkmetric.NewMeterProvider())
@@ -385,7 +388,7 @@ func TestRevokeForAlsoRevokesTheExceptionObjects(t *testing.T) {
 
 // SHADOW writes nothing and reports what it would write.
 func TestShadowReportsTheExceptionGrantAndWritesNothing(t *testing.T) {
-	exc := excList(t, `["ClusterRole//cr1/rel"]`).Grant(prRel)
+	exc := excList(t, `["ClusterRole//cr1/rel"]`).Grant(prRel, nil)
 	en := rbacgrant.ExceptionsObjectName(prRel)
 	dyn := prFake()
 	rec := prRecord(dyn)
