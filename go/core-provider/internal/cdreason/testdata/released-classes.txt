@@ -87,3 +87,4 @@ ControllerProfileResolved/False/Invalid/core-provider	—
 ControllerProfileResolved/False/NotApplicableInPool/core-provider	—
 ControllerProfileResolved/False/NotFound/core-provider	—
 ControllerProfileResolved/True/Resolved/core-provider	—
+Ready/False/CompositionCRDTooLarge/core-provider	failed
