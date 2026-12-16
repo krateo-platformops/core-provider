@@ -40,6 +40,7 @@ SUMMARY = os.environ.get("GITHUB_STEP_SUMMARY")
 
 VERSION_RE = re.compile(r"^[0-9]+\.[0-9]+\.[0-9]+(?:[-+][0-9A-Za-z.-]+)?$")
 URL_RE = re.compile(r"^(?:oci|https?)://[A-Za-z0-9][A-Za-z0-9._~:/@%+-]*$")
+NODE_IMAGE_RE = re.compile(r"^kindest/node:v[0-9]+\.[0-9]+\.[0-9]+(?:@sha256:[0-9a-f]{64})?$")
 CHART_VERSION_RE = re.compile(r"^[0-9A-Za-z][0-9A-Za-z._+-]*$")
 
 
@@ -53,6 +54,8 @@ def validate():
         errs.append(f"chart_url {url!r} must be oci://, https:// or http:// followed by [A-Za-z0-9._~:/@%+-]")
     if not CHART_VERSION_RE.match(cv):
         errs.append(f"chart_version {cv!r} does not match {CHART_VERSION_RE.pattern}")
+    if not NODE_IMAGE_RE.match(os.environ.get("NODE_IMAGE", "")):
+        errs.append(f"node_image {os.environ.get('NODE_IMAGE')!r} does not match {NODE_IMAGE_RE.pattern}")
     if os.environ.get("VALUES_SCHEMA", "") not in ("", "infer"):
         errs.append("values_schema must be empty or 'infer'")
     values = None
