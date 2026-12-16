@@ -51,6 +51,20 @@ func (e *external) migrateAndCheck(ctx context.Context, cr *compositiondefinitio
 	gvr schema.GroupVersionResource, gvk schema.GroupVersionKind, log logging.Logger) error {
 	owner := getters.DefinitionRef{Name: cr.Name, Namespace: cr.Namespace}
 	migrateOpts := e.migrationLossOptions(ctx, gvr, log)
+	// #955: the grant the version's apiRef needs exists in each instance's namespace BEFORE the
+	// instance carries the version's label. Local placements only: a remote one has no per-namespace
+	// Roles (usesPerNamespaceRBAC).
+	if usesPerNamespaceRBAC(cr, e.remote) && e.planner != nil {
+		var from []string
+		for _, vi := range cr.Status.Managed.VersionInfo {
+			if vi.Version != gvk.Version {
+				from = append(from, vi.Version)
+			}
+		}
+		if err := e.planner.grantApiRefRolesBeforeMove(ctx, e.dynamic, cr, gvr, from, owner); err != nil {
+			return fmt.Errorf("granting the apiRef Roles before migrating to version %s: %w", gvk.Version, err)
+		}
+	}
 	moved := 0
 	for _, vi := range cr.Status.Managed.VersionInfo {
 		if vi.Version == gvk.Version {

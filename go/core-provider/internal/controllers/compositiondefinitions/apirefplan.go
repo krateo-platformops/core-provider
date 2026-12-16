@@ -18,6 +18,7 @@ import (
 	"github.com/krateo-platformops/plumbing/apiref"
 	"github.com/krateo-platformops/provider-runtime/pkg/logging"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/dynamic"
@@ -157,28 +158,37 @@ func (p *apiRefPlanner) plan(ctx context.Context, cd *compositiondefinitionsv1al
 	if p.inspect == nil || SnowplowURL == "" {
 		return nil, restactionrbac.NotConfigured()
 	}
-	static, err := decodeStaticExtras(cd)
-	if err != nil {
-		return nil, err
-	}
 	comps, err := getters.GetCompositions(ctx, p.dyn, gvr)
 	if err != nil {
 		return nil, &notDetermined{err: err}
+	}
+	return p.planOver(ctx, cd, comps.Items)
+}
+
+// planOver is plan for an explicit set of compositions: the ones on a version, or those and the ones
+// about to be moved onto it (grantBeforeMigration, #955).
+func (p *apiRefPlanner) planOver(ctx context.Context, cd *compositiondefinitionsv1alpha1.CompositionDefinition, items []unstructured.Unstructured) (*apiRefPlan, error) {
+	if p.inspect == nil || SnowplowURL == "" {
+		return nil, restactionrbac.NotConfigured()
+	}
+	static, err := decodeStaticExtras(cd)
+	if err != nil {
+		return nil, err
 	}
 	def := client.ObjectKeyFromObject(cd)
 	ref := types.NamespacedName{Namespace: apiRefNamespace(cd), Name: apiRefName(cd)}
 	gen := p.restActionGeneration(ctx, ref.Namespace, ref.Name)
 	cli := p.inspect()
 
-	n := len(comps.Items)
+	n := len(items)
 	sets := make([][]restactionrbac.Resource, n)
 	errs := make([]error, n)
 	partials := make([]*restactionrbac.Partial, n)
 	used := make([]planKey, n)
 	sem := make(chan struct{}, maxParallelRBACCalls)
 	var wg sync.WaitGroup
-	for i := range comps.Items {
-		c := &comps.Items[i]
+	for i := range items {
+		c := &items[i]
 		extras := apiref.CompositionExtras(static, c.GetName(), c.GetNamespace(), string(c.GetUID()))
 		raw, merr := json.Marshal(extras) // sorted keys: a stable digest
 		if merr != nil {
