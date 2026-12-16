@@ -11,14 +11,16 @@ import (
 
 	crdclient "github.com/krateo-platformops/core-provider/internal/tools/crd"
 	crdutils "github.com/krateo-platformops/core-provider/internal/tools/crd/generation"
+	corev1 "k8s.io/api/core/v1"
 	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
 // #880 through provider-runtime's own reconciler on a real apiserver: a composition CRD write that is
-// over budget with no held version involved is refused BEFORE any write, as Ready=False/CompositionCRDTooLarge.
+// over budget even with every held version released is refused BEFORE any write, as Ready=False/CompositionCRDTooLarge.
 
 // compositionCRDsOf is the composition CRDs whose name contains part.
 func compositionCRDsOf(t *testing.T, cl client.Client, part string) []apiextensionsv1.CustomResourceDefinition {
@@ -172,5 +174,86 @@ func TestEnvtest_880_ApiserverTooLargeIsMapped(t *testing.T) {
 	r, ok := crdWriteRejectedAsTooLarge(fmt.Errorf("error applying or updating CRD: %w", err), gvr, []string{"v1-0-0", "v2-0-0", "v3-0-0"})
 	if !ok || r.kind != crdTooLargeRejected {
 		t.Fatalf("not mapped: %v", err)
+	}
+}
+
+// The new version ALONE over the budget is decided before any holder or grace (#880): no release makes it fit.
+// A held v2-0-0 would otherwise answer ServedVersionRefused ("the add proceeds once they are released", which is
+// false), and a vacated one a grace wait that only delays the refusal.
+func TestEnvtest_880_AloneOverBudgetBeatsHeldAndGrace(t *testing.T) {
+	cl, dyn := startAddEnv(t)
+	ctx := context.Background()
+	oversized := func(field string) []byte {
+		if field == "baz" { // the v3-0-0 the add brings
+			return bigSchema(1_600_000)
+		}
+		return specSchema(field)
+	}
+	e, cr, crdV3, crdName, release := heldAddFixture(t, ctx, cl, dyn, oversized)
+	gvkV3 := schema.GroupVersionKind{Group: compositionGroup, Version: "v3-0-0", Kind: cr.Status.Kind}
+	_, gen0 := servedOf(t, cl, crdName)
+
+	wantAlone := func(when string, err error) {
+		t.Helper()
+		if _, held := asServedVersionAddTooLarge(err); held {
+			t.Fatalf("%s: answered ServedVersionRefused for a version no release can make fit: %v", when, err)
+		}
+		if _, waits := asServedVersionAddWaits(err); waits {
+			t.Fatalf("%s: waited for a grace instead of refusing the oversized version: %v", when, err)
+		}
+		r, ok := asCompositionCRDTooLarge(err)
+		if !ok || r.kind != crdTooLargeAlone {
+			t.Fatalf("%s: returned %v, want the alone refusal", when, err)
+		}
+		if served, gen := servedOf(t, cl, crdName); fmt.Sprint(served) != "[v1-0-0 v2-0-0]" || gen != gen0 {
+			t.Fatalf("%s: a refused add wrote the CRD: served=%v generation %d -> %d", when, served, gen0, gen)
+		}
+	}
+
+	// v2-0-0 is held by the deployed release.
+	_, err := e.applyCompositionCRD(ctx, cr, gvkV3, crdV3.DeepCopy())
+	wantAlone("held version", err)
+
+	// The holder lets go: v2-0-0 is vacated and would start a grace.
+	sec := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Namespace: "default", Name: fmt.Sprintf("sh.helm.release.v1.%s.v3", release)}}
+	if err := cl.Delete(ctx, sec); err != nil {
+		t.Fatal(err)
+	}
+	_, err = e.applyCompositionCRD(ctx, cr, gvkV3, crdV3.DeepCopy())
+	wantAlone("version in grace", err)
+	if len(cr.Status.ServedVersionsPendingPrune) != 0 {
+		t.Errorf("a refusal that precedes the grace must not start its clock: %+v", cr.Status.ServedVersionsPendingPrune)
+	}
+}
+
+// A held version, and own + new over the budget even once it is released (the new version alone fits): the
+// answer is CompositionCRDTooLarge (transitional), NOT ServedVersionRefused, whose promise ("the add proceeds
+// once they are released") would be false. The held version is only measured out, never dropped.
+func TestEnvtest_880_HeldPresentButOwnPlusNewOverBudgetIsTransitional(t *testing.T) {
+	cl, dyn := startAddEnv(t)
+	ctx := context.Background()
+	sized := func(field string) []byte {
+		switch field {
+		case "foo", "baz": // own v1-0-0 and the new v3-0-0
+			return bigSchema(750_000)
+		}
+		return specSchema(field) // the held v2-0-0
+	}
+	e, cr, crdV3, crdName, _ := heldAddFixture(t, ctx, cl, dyn, sized)
+	gvkV3 := schema.GroupVersionKind{Group: compositionGroup, Version: "v3-0-0", Kind: cr.Status.Kind}
+	_, gen0 := servedOf(t, cl, crdName)
+	_, err := e.applyCompositionCRD(ctx, cr, gvkV3, crdV3.DeepCopy())
+	if _, held := asServedVersionAddTooLarge(err); held {
+		t.Fatalf("answered ServedVersionRefused though releasing the holder cannot make the add fit: %v", err)
+	}
+	r, ok := asCompositionCRDTooLarge(err)
+	if !ok || r.kind != crdTooLargeTransitional {
+		t.Fatalf("returned %v, want the transitional refusal", err)
+	}
+	if fmt.Sprint(r.released) != "[v2-0-0]" || !strings.Contains(r.Error(), "v2-0-0") {
+		t.Errorf("released = %v, message %q: want the held v2-0-0 named as not helping", r.released, r.Error())
+	}
+	if served, gen := servedOf(t, cl, crdName); fmt.Sprint(served) != "[v1-0-0 v2-0-0]" || gen != gen0 {
+		t.Errorf("the held version was dropped or the CRD written: served=%v generation %d -> %d", served, gen0, gen)
 	}
 }

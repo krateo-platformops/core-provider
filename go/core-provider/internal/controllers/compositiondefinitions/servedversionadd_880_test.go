@@ -105,7 +105,7 @@ func TestCRDSizeRefusal(t *testing.T) {
 					t.Errorf("transitional message %q (alone %d) must name the transitional write and the current version, and the new version alone must fit", msg, r.aloneB)
 				}
 			}
-			if tc.want == "alone" && strings.Contains(msg, "held") && !strings.Contains(msg, "No held version") {
+			if tc.want == "alone" && strings.Contains(msg, "held by") {
 				t.Errorf("an alone refusal must not point at a holder: %q", msg)
 			}
 		})

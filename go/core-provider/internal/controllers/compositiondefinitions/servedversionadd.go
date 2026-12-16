@@ -133,6 +133,9 @@ const (
 	// crdTooLargeAlone: the write that carries only the new version (a first create, or the CRD of the
 	// new version by itself) is over the budget. No holder, grace or prune changes that.
 	crdTooLargeAlone crdTooLargeKind = iota
+	// (Which versions the transitional write carries is read off the projected write, not assumed to be "current
+	// plus new": it also carries the vacuum storage version, and a kept version that is not served, which
+	// heldBeside does not count.)
 	// crdTooLargeTransitional: the new version alone would fit, but the write that adds it beside the
 	// definition's current version does not. The current version stays served until the add lands, so it
 	// is never dropped early (#454).
@@ -154,23 +157,28 @@ type compositionCRDTooLarge struct {
 	aloneB   int      // the new version's own size, for crdTooLargeTransitional
 	versions []string // the versions the write carries
 	cause    error    // the apiserver's refusal, for crdTooLargeRejected
+	released []string // held versions the measure left out: the write is over budget even with them released
 }
 
 func (e *compositionCRDTooLarge) Error() string {
+	rel := ""
+	if len(e.released) > 0 {
+		rel = fmt.Sprintf(" Releasing the held version(s) %q does not help: the write is over budget without them.", e.released)
+	}
 	const fix = "Shrink the chart's values.schema.json (the generated CRD carries it in full), or delete the definition"
 	switch e.kind {
 	case crdTooLargeTransitional:
-		return fmt.Sprintf("crd for %q does not serve this version yet: the transitional write (the current version beside the new one) "+
-			"would be %d bytes, over the %d-byte budget below etcd's request limit, carrying versions %q; the new version alone (%d bytes) "+
-			"would fit, but the current version is not dropped before the add lands. %s",
-			e.gvr.String(), e.bytes, e.budget, e.versions, e.aloneB, fix)
+		return fmt.Sprintf("crd for %q does not serve this version yet: the transitional write, which carries versions %q "+
+			"(the current version stays served until the add lands, so it is not dropped early), would be %d bytes, over the %d-byte "+
+			"budget below etcd's request limit; the new version alone (%d bytes) would fit.%s %s",
+			e.gvr.String(), e.versions, e.bytes, e.budget, e.aloneB, rel, fix)
 	case crdTooLargeRejected:
 		return fmt.Sprintf("crd for %q was refused by the apiserver as too large, although the write measured under the %d-byte budget below "+
 			"etcd's request limit; the write carries versions %q: %v. %s", e.gvr.String(), e.budget, e.versions, e.cause, fix)
 	default:
 		return fmt.Sprintf("crd for %q cannot be written: the CRD generated from the chart's values.schema.json is %d bytes by itself, "+
-			"over the %d-byte budget below etcd's request limit (the write would carry versions %q). No held version is involved and "+
-			"releasing one cannot help. %s", e.gvr.String(), e.bytes, e.budget, e.versions, fix)
+			"over the %d-byte budget below etcd's request limit (the write would carry versions %q). Releasing a held version cannot help: the write is over budget without any. "+
+			"%s", e.gvr.String(), e.bytes, e.budget, e.versions, fix)
 	}
 }
 
@@ -264,7 +272,7 @@ type servedVersionAddPlan struct {
 	drop     map[string]bool
 	wait     *servedVersionAddWaits
 	tooLarge *servedVersionAddTooLarge
-	// crdTooLarge: the write is over the budget with no held version involved (#880).
+	// crdTooLarge: the write is over the budget even with every held version released (#880).
 	crdTooLarge *compositionCRDTooLarge
 }
 
@@ -300,6 +308,14 @@ func (e *external) planServedVersionAdd(ctx context.Context, cr *compositiondefi
 	}
 	if generation.GVKExists(live, gvk) {
 		return servedVersionAddPlan{}, nil // no version to add
+	}
+	// #880: the new version ALONE over the budget comes first, before any grace wait or held check: no release,
+	// grace or prune makes an oversized version fit, so waiting would only delay the refusal, and a held-version
+	// refusal would promise "the add proceeds once they are released", which is false.
+	if r, err := crdSizeRefusal(nil, crd, nil); err != nil {
+		return servedVersionAddPlan{}, err
+	} else if r != nil {
+		return servedVersionAddPlan{crdTooLarge: r}, nil
 	}
 
 	own := ""
@@ -345,7 +361,33 @@ func (e *external) planServedVersionAdd(ctx context.Context, cr *compositiondefi
 	// budget, refuse it and name the holders instead of sending a write etcd would reject. A small CRD
 	// (a parent/child bump) is unaffected: there three versions are harmless and the holder lets go
 	// once the parent re-renders.
-	if held := heldBeside(live, own, gvk.Version, dueSet, heldVersions(kept)); len(held) > 0 {
+	// Three size checks, in this order, so that each refusal's promise is true when it is emitted:
+	//  1. the new version alone (above, before any wait): no release, grace or prune fits it;
+	//  2. the write with every held version RELEASED (own + new, minus what is due): over budget means releasing
+	//     cannot make the add proceed, so it is CompositionCRDTooLarge even when holders exist. A measurement
+	//     only: nothing held is ever dropped;
+	//  3. only then the real write, held versions kept: over budget means releasing provably brings it under,
+	//     which is what ServedVersionRefused's message says (#494).
+	held := heldBeside(live, own, gvk.Version, dueSet, heldVersions(kept))
+	if len(held) > 0 {
+		released := map[string]bool{}
+		var names []string
+		for d := range dueSet {
+			released[d] = true
+		}
+		for _, h := range held {
+			released[h.Version] = true
+			names = append(names, h.Version)
+		}
+		sort.Strings(names)
+		r, err := crdSizeRefusal(live, crd, released)
+		if err != nil {
+			return servedVersionAddPlan{}, err
+		}
+		if r != nil {
+			r.released = names
+			return servedVersionAddPlan{crdTooLarge: r}, nil
+		}
 		size, err := crdclient.ProjectedWriteBytes(live, crd, dueSet)
 		if err != nil {
 			return servedVersionAddPlan{}, fmt.Errorf("measuring the write that adds %s: %w", gvk.Version, err)

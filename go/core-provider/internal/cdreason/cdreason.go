@@ -91,7 +91,7 @@ const (
 	// must stay served would make the CRD too large for the cluster's store.
 	ReasonServedVersionRefused = "ServedVersionRefused"
 	// CompositionCRDTooLarge: the generated composition CRD write would exceed the budget below the
-	// store's request limit and no held version is involved: the new version alone is too large, or the
+	// store's request limit even with every held version released: the new version alone is too large, or the
 	// transitional write (the current version beside the new one) is. Nothing is written (#880).
 	ReasonCompositionCRDTooLarge = "CompositionCRDTooLarge"
 	// TeardownAwaitingDecision: a remote definition is being deleted and its target cannot be reached
@@ -488,7 +488,7 @@ var (
 		Clearance{Indefinite, "until the held versions are released, which nothing clears on its own"},
 		Doc{Since: "2.13.162", Action: "Release the held versions (for example re-render the parent composition), then retry.", Actors: []Actor{ActorAdmin, ActorMaintainers}, DetailFields: []string{"status.servedVersionsHeld"}, ClearsBy: ClearsByOutside})
 	CompositionCRDTooLarge = ready(ReasonCompositionCRDTooLarge, metav1.ConditionFalse, WriterCoreProvider, Failed,
-		"Observe: the write that creates or extends the composition CRD would exceed the budget below the cluster store's request limit, and no held version is involved, so it is refused before anything is written: the CRD for a first create, or the new version alone, is over the budget, or the transitional write (the current version beside the new one) is. The current version is never dropped early. The message gives the projected bytes, the budget and which versions the write would carry; it also covers a write the API server refused as too large (#880)",
+		"Observe: the write that creates or extends the composition CRD would exceed the budget below the cluster store's request limit, even with every held version released, so it is refused before anything is written and no release can make the add proceed: the CRD for a first create, or the new version alone, is over the budget, or the transitional write (the current version beside the new one) is. The current version is never dropped early. The message gives the projected bytes, the budget and which versions the write would carry; it also covers a write the API server refused as too large (#880)",
 		Clearance{Indefinite, "until the chart's values.schema.json is smaller, or the definition is deleted"},
 		Doc{Since: Unreleased, Action: "Shrink the chart's values.schema.json (the generated CRD carries it in full) so the CRD write stays under the 1,400,000-byte budget below the store's 1.5 MiB request limit, publish that chart version and point the blueprint at it, or delete the blueprint.", Actors: []Actor{ActorMaintainers, ActorAdmin}, ClearsBy: ClearsByUndetermined, Undetermined: &Undetermined{Routes: []ClearsBy{ClearsByOutside, ClearsBySpec}, Why: "an unpinned definition reads the chart by version, so republishing a smaller chart under the same version clears it (outside); one that pins spec.chart.digest or moves to a new chart version needs the spec to name it (spec); the writer cannot tell from the reason alone which applies"}})
 	RemoteChartUnreachable = ready(ReasonRemoteChartUnreachable, metav1.ConditionFalse, WriterCoreProvider, Failed,
