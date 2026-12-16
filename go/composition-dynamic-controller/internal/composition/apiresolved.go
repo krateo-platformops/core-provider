@@ -120,7 +120,8 @@ func apiResolvedFromOutcomes(o snowplow.StageOutcomes) metav1.Condition {
 		}
 		return conditionreason.ApiPartiallyResolved.WithMessage(fmt.Sprintf(
 			"apiRef resolved partially: %d RESTAction %s did not succeed: %s. The .api source is projected without "+
-				"them; status.unrefreshedFields names the status fields this pass could not refresh", n, stages, o.Summary()))
+				"them: status.unrefreshedFields names fields left holding a value from an earlier pass, status.failedFields "+
+				"names mappings that failed; a field that has never been projected appears in neither", n, stages, o.Summary()))
 	}
 }
 
