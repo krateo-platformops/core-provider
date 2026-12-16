@@ -250,6 +250,18 @@ func crdSizeRefusal(live, crd *apiextensionsv1.CustomResourceDefinition, drop ma
 	if live == nil {
 		return nil, nil // a create of one version: its own size, which fits
 	}
+	// Nothing but the vacuum storage version would stay beside the new one (every served version is in drop):
+	// the write carries the new version alone, which fits (measured above). ProjectWrite cannot project onto a
+	// CRD with no served version left to compare the status schema against, and need not.
+	stays := false
+	for _, v := range live.Spec.Versions {
+		if v.Name != "vacuum" && !drop[v.Name] {
+			stays = true
+		}
+	}
+	if !stays {
+		return nil, nil
+	}
 	size, err := crdclient.ProjectedWriteBytes(live, crd, drop)
 	if err != nil {
 		return nil, fmt.Errorf("measuring the write that adds %s: %w", gvr.Version, err)

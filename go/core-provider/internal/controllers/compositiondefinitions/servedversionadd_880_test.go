@@ -186,3 +186,14 @@ func TestCRDWriteRejectedAsTooLarge(t *testing.T) {
 		t.Errorf("Ready changed on an unrelated error: %s", c.Reason)
 	}
 }
+
+// A held version that is the ONLY served one (a Kind another definition is still on, no vacuum yet): measuring
+// the write with it released leaves nothing to project onto. That is the new version alone, already measured,
+// so the measure answers "fits" and does not fail (TestEnvtest_652_DeleteOneVersionOfAKind).
+func TestCRDSizeRefusalWithEveryServedVersionReleased(t *testing.T) {
+	live := liveWith880(t, map[string]int{"v1-0-0": 5_000}, "v1-0-0")
+	r, err := crdSizeRefusal(live, genCRD880(t, "v2-0-0", 5_000), map[string]bool{"v1-0-0": true})
+	if err != nil || r != nil {
+		t.Errorf("releasing the only served version: refusal %v, error %v; want neither", r, err)
+	}
+}
