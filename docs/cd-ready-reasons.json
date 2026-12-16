@@ -962,7 +962,7 @@
         "detail": "retried with backoff; persists while the cause does"
       },
       "sinceVersion": "2.0.0",
-      "action": "Wait: the pass is retried. If it lasts, an admin fixes the error the message names.",
+      "action": "Wait: the change is retried automatically. If it keeps failing, an administrator fixes the error the message names.",
       "detailFields": [],
       "cases": [
         {
@@ -973,7 +973,7 @@
             "detail": "retried with backoff; persists while the cause does"
           },
           "sinceVersion": "2.0.0",
-          "action": "Wait: the pass is retried. If it lasts, an admin fixes the error the message names.",
+          "action": "Wait: the change is retried automatically. If it keeps failing, an administrator fixes the error the message names.",
           "detailFields": []
         }
       ]

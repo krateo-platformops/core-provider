@@ -625,7 +625,7 @@ var (
 	runtimeSyncedDeferred = on(condition.TypeSynced, condition.ReasonReconcileDeferred, metav1.ConditionFalse, WriterRuntime,
 		"worker: the runtime chose not to call the handler this pass, an endpoint's rate limit or its own concurrency limit; Ready is not touched",
 		Clearance{NextPass, "the message names the next attempt when the server gave one"},
-		Doc{Since: "2.13.65", Action: "Wait: the pass is retried; the message names the next attempt when it is known."})
+		Doc{Since: "2.13.65", Action: "Wait: the change is retried automatically. The message says when the next attempt is, if it's known."})
 	// unstructured-runtime v1.31.0 (#110, #117). krateo.io/management-policy is an annotation, so
 	// nothing validates it at admission: these two are the only detector of a bad value.
 	runtimeSyncedPolicyInvalid = on(condition.TypeSynced, managementpolicy.ReasonInvalid, metav1.ConditionFalse, WriterRuntime,

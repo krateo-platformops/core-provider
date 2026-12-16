@@ -866,7 +866,7 @@ var (
 	runtimeSyncedError = on(rtv1.TypeSynced, rtv1.ReasonReconcileError, metav1.ConditionFalse, WriterRuntime,
 		"the pass failed (message: the error); with Ready=False/SchemaDefaultContradiction it reads \"observe failed: \" followed by Ready's message",
 		Clearance{NextPass, "retried with backoff; persists while the cause does"},
-		Doc{Since: "2.0.0", Action: "Wait: the pass is retried. If it lasts, an admin fixes the error the message names."})
+		Doc{Since: "2.0.0", Action: "Wait: the change is retried automatically. If it keeps failing, an administrator fixes the error the message names."})
 	runtimeSyncedPaused = on(rtv1.TypeSynced, rtv1.ReasonReconcilePaused, metav1.ConditionFalse, WriterRuntime,
 		"krateo.io/paused is set; Ready is left as it was",
 		Clearance{Steady, "until krateo.io/paused is removed"},

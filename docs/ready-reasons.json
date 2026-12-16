@@ -1275,7 +1275,7 @@
         "detail": "the message names the next attempt when the server gave one"
       },
       "sinceVersion": "2.13.65",
-      "action": "Wait: the pass is retried; the message names the next attempt when it is known.",
+      "action": "Wait: the change is retried automatically. The message says when the next attempt is, if it's known.",
       "detailFields": [],
       "cases": [
         {
@@ -1286,7 +1286,7 @@
             "detail": "the message names the next attempt when the server gave one"
           },
           "sinceVersion": "2.13.65",
-          "action": "Wait: the pass is retried; the message names the next attempt when it is known.",
+          "action": "Wait: the change is retried automatically. The message says when the next attempt is, if it's known.",
           "detailFields": []
         }
       ]
