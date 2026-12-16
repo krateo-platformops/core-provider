@@ -30,9 +30,9 @@ const HelmReleaseAnnotation = "meta.helm.sh/release-name"
 
 // UnionRules returns existing with every rule of want that existing does not already hold appended, and
 // whether anything was appended. It NEVER removes or edits an existing rule: removing a stale rule is a
-// separate stage (#814) that needs per-owner provenance, because an object shared by two compositions
-// holds a union across owners. "Holds" is deep equality of the whole rule, as the cdc's applier decides,
-// so the two writers converge on the same shape.
+// separate stage (#814, provenance.go: Plan with Settle) that needs per-owner provenance, because an object
+// shared by two compositions holds a union across owners. "Holds" is deep equality of the whole rule, as the
+// cdc's applier decides, so the two writers converge on the same shape.
 func UnionRules(existing, want []rbacv1.PolicyRule) ([]rbacv1.PolicyRule, bool) {
 	out := append([]rbacv1.PolicyRule(nil), existing...)
 	changed := false

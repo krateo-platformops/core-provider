@@ -29,7 +29,8 @@ import (
 //
 //   - ADOPTS by union-only Update. The cdc wrote <release>-krateo-rbac first, with the same names, so the
 //     granter finds the object and ADDS what is missing: rules, subjects, owner label. It never removes a
-//     rule, a subject or a label (removing stale rules is #814). A rule only the cdc holds survives.
+//     rule, a subject or a label (removing stale rules is #814, behind rbacGranter.prune and the deployed
+//     stamp: rbacgranter_prune.go). A rule only the cdc holds survives.
 //   - LABELS everything it writes with the owner key of the composition (#402), the cdc's own label.
 //   - WRITES THE MARKER LAST, on the ClusterRole, after every Role and binding exists: the commit the
 //     cdc's wait path (#821) reads. A refused grant writes only the marker (state Refused), never a rule.
@@ -65,6 +66,8 @@ type grantWriter struct {
 	dyn dynamic.Interface
 	// onWrite is told of every object persisted, by kind and verb (a metric); may be nil.
 	onWrite func(ctx context.Context, kind, verb string)
+	// prune is #814's provenance and stale-rule removal; nil, or mode off, is the union-only writer as before.
+	prune *granterPrune
 }
 
 func (w *grantWriter) resource(gvr schema.GroupVersionResource, ns string) dynamic.ResourceInterface {
@@ -98,7 +101,7 @@ func describeObject(ns, name string) string {
 // applyRole creates the Role or ClusterRole, or unions into the one that exists. changed reports a
 // persisted write. A failed GET other than NotFound is returned and NOTHING is created: an unreadable
 // object is not an absent one.
-func (w *grantWriter) applyRole(ctx context.Context, clusterScoped bool, ns, name string, lbls map[string]string, rules []rbacv1.PolicyRule) (changed bool, err error) {
+func (w *grantWriter) applyRole(ctx context.Context, clusterScoped bool, ns, name string, lbls map[string]string, rules []rbacv1.PolicyRule, own *ownerRef) (changed bool, err error) {
 	gvr, kind := rolesGVR, "Role"
 	if clusterScoped {
 		gvr, kind, ns = clusterRolesGVR, "ClusterRole", ""
@@ -108,6 +111,7 @@ func (w *grantWriter) applyRole(ctx context.Context, clusterScoped bool, ns, nam
 	if apierrors.IsNotFound(err) {
 		var obj any
 		meta := metav1.ObjectMeta{Name: name, Namespace: ns, Labels: lbls}
+		w.withProvenance(&meta, own, rules) // #814
 		if clusterScoped {
 			obj = &rbacv1.ClusterRole{TypeMeta: metav1.TypeMeta{APIVersion: "rbac.authorization.k8s.io/v1", Kind: kind}, ObjectMeta: meta, Rules: rules}
 		} else {
@@ -146,10 +150,29 @@ func (w *grantWriter) applyRole(ctx context.Context, clusterScoped bool, ns, nam
 	}
 	merged, ruleChanged := rbacgrant.UnionRules(curRules, rules)
 	mergedLabels, labelChanged := rbacgrant.UnionLabels(cur.GetLabels(), lbls)
-	if !ruleChanged && !labelChanged {
+	var newAnn map[string]string
+	annChanged := false
+	if w.prune.provenanceOn() && own != nil {
+		// #814, monotone: existing rules plus computed, the owner's claim as previous union new.
+		plan := rbacgrant.Plan(ctx, rbacgrant.PlanInput{
+			Self: string(own.uid), Ref: own.ref, Labels: cur.GetLabels(), Annotations: cur.GetAnnotations(),
+			Rules: curRules, Computed: rules,
+		})
+		if plan.Held != "" {
+			w.prune.tell(ctx, pruneHeld, plan.Held, 1)
+		}
+		merged, ruleChanged = plan.Rules, !sameRuleList(plan.Rules, curRules)
+		mergedLabels, labelChanged = rbacgrant.UnionLabels(plan.Labels, lbls)
+		labelChanged = labelChanged || !sameMap(mergedLabels, cur.GetLabels())
+		newAnn, annChanged = plan.Annotations, !sameMap(plan.Annotations, cur.GetAnnotations())
+	}
+	if !ruleChanged && !labelChanged && !annChanged {
 		return false, nil
 	}
 	upd := cur.DeepCopy()
+	if annChanged {
+		upd.SetAnnotations(newAnn)
+	}
 	if ruleChanged {
 		list := make([]any, 0, len(merged))
 		for _, r := range merged {
@@ -303,7 +326,11 @@ type grantInput struct {
 	want    rbacgrant.Grant
 	subject rbacv1.Subject
 	digest  string
+	// ref is the composition's "<group>/<resource>/<namespace>/<name>", recorded in its provenance (#814).
+	ref string
 }
+
+func (in grantInput) owner() *ownerRef { return &ownerRef{uid: in.uid, ref: in.ref} }
 
 func (in grantInput) ownerLabels() map[string]string {
 	return map[string]string{rbacgrant.OwnerLabelKey(in.uid): "true"}
@@ -321,7 +348,7 @@ func (w *grantWriter) grant(ctx context.Context, in grantInput) (written int, er
 		}
 	}
 
-	ch, err := w.applyRole(ctx, true, "", name, lbl, in.want.Cluster)
+	ch, err := w.applyRole(ctx, true, "", name, lbl, in.want.Cluster, in.owner())
 	count(ch)
 	if err != nil {
 		return written, err
@@ -340,7 +367,7 @@ func (w *grantWriter) grant(ctx context.Context, in grantInput) (written int, er
 	}
 	sort.Strings(nss)
 	for _, ns := range nss {
-		ch, err = w.applyRole(ctx, false, ns, name, lbl, in.want.Namespaced[ns])
+		ch, err = w.applyRole(ctx, false, ns, name, lbl, in.want.Namespaced[ns], in.owner())
 		count(ch)
 		if err == nil {
 			ch, err = w.applyBinding(ctx, false, ns, name, lbl,
@@ -372,7 +399,7 @@ func (w *grantWriter) grant(ctx context.Context, in grantInput) (written int, er
 // no binding, no Role.
 func (w *grantWriter) refuse(ctx context.Context, release string, uid types.UID, digest, message string) (written int, err error) {
 	name := rbacgrant.ObjectName(release)
-	ch, err := w.applyRole(ctx, true, "", name, map[string]string{rbacgrant.OwnerLabelKey(uid): "true"}, nil)
+	ch, err := w.applyRole(ctx, true, "", name, map[string]string{rbacgrant.OwnerLabelKey(uid): "true"}, nil, nil)
 	if ch {
 		written++
 	}
@@ -484,6 +511,19 @@ func (w *grantWriter) revoke(ctx context.Context, uid types.UID) (revokeResult, 
 				continue
 			}
 			cli := w.resource(k.gvr, u.GetNamespace())
+			// #814: a Role or ClusterRole this owner leaves also loses its provenance annotation and the rules
+			// only it claimed. Mode on does all of it in one Update; mode report only tells and then releases
+			// as before.
+			if (k.kind == "Role" || k.kind == "ClusterRole") && rbacgrant.OtherOwners(u.GetLabels(), uid) > 0 &&
+				w.prune.computes() && helmOwned(u) == nil {
+				if err := w.releaseOne(ctx, k.gvr, k.kind, u, ownerRef{uid: uid}, nil, w.prune.writes()); err != nil {
+					return res, err
+				}
+				if w.prune.writes() {
+					res.Released++
+					continue
+				}
+			}
 			if rbacgrant.OtherOwners(u.GetLabels(), uid) > 0 {
 				lbls := u.GetLabels()
 				delete(lbls, key)

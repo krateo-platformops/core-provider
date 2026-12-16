@@ -33,6 +33,7 @@ import (
 	"github.com/krateo-platformops/composition-dynamic-controller/internal/snowplow"
 	"github.com/krateo-platformops/composition-dynamic-controller/internal/tools/archive"
 	"github.com/krateo-platformops/composition-dynamic-controller/internal/tools/dynamic"
+	"github.com/krateo-platformops/composition-dynamic-controller/internal/tools/rbac"
 	"github.com/krateo-platformops/composition-dynamic-controller/internal/writtenby"
 	"github.com/krateo-platformops/plumbing/env"
 	"github.com/krateo-platformops/plumbing/kubeutil/event"
@@ -220,6 +221,14 @@ func main() {
 	}
 
 	flag.Parse()
+
+	// #814: the stale-rule removal switch. Anything but off, report or on is refused here, before any
+	// controller starts, so a typo can never be read as "on" (or silently as "off").
+	rbacPrune, err := rbac.ParsePruneMode(env.String(composition.RBACPruneEnvvar, "off"))
+	if err != nil {
+		log.Printf("invalid %s: %v", composition.RBACPruneEnvvar, err)
+		os.Exit(1)
+	}
 
 	go func() {
 		log.Println(http.ListenAndServe("localhost:6060", nil))
@@ -471,6 +480,7 @@ func main() {
 		SANamespace:             *saNamespace,
 		SafeReleaseName:         *safeReleaseName,
 		RBACGrantWait:           rbacgrant.ParseMode(*rbacGrant) == rbacgrant.ModeWait,
+		RBACPrune:               rbacPrune,
 		AuditLogs:               auditLogs,
 		TelemetryMetrics:        telemetryMetrics,
 		Governor:                gov,

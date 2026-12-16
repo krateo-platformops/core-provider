@@ -23,6 +23,9 @@ import (
 
 type RBACInstaller struct {
 	DynamicClient dynamic.Interface
+	// Prune, when non-nil, is #814's per-owner provenance and stale-rule removal. nil (or Mode off) leaves
+	// every apply path exactly as it was: union-only, no annotation written.
+	Prune *PruneConfig
 }
 
 func NewRBACInstaller(cli dynamic.Interface) *RBACInstaller {
@@ -341,6 +344,7 @@ func (i *RBACInstaller) applyRole(ctx context.Context, role *rbacv1.Role, change
 
 	existingU, err := cli.Get(ctx, role.Name, metav1.GetOptions{})
 	if errors.IsNotFound(err) {
+		i.withCreateProvenance(u, role.Rules) // #814
 		res, err := cli.Create(ctx, u, metav1.CreateOptions{})
 		if err != nil {
 			return nil, fmt.Errorf("failed to Create Role: %w", err)
@@ -369,10 +373,24 @@ func (i *RBACInstaller) applyRole(ctx context.Context, role *rbacv1.Role, change
 	}
 
 	modified := false
-	for _, rule := range role.Rules {
-		if !ruleExists(existingRole.Rules, rule) {
-			existingRole.Rules = append(existingRole.Rules, rule)
-			modified = true
+	if i.provenanceOn() {
+		// #814, monotone: existing rules plus computed, the owner's claim as previous union new.
+		plan := i.planApply(ctx, existingRole.Labels, existingRole.Annotations, existingRole.Rules, role.Rules)
+		if !sameRules(plan.Rules, existingRole.Rules) {
+			existingRole.Rules, modified = plan.Rules, true
+		}
+		if !sameStrings(plan.Labels, existingRole.Labels) {
+			existingRole.Labels, modified = plan.Labels, true
+		}
+		if !sameStrings(plan.Annotations, existingRole.Annotations) {
+			existingRole.Annotations, modified = plan.Annotations, true
+		}
+	} else {
+		for _, rule := range role.Rules {
+			if !ruleExists(existingRole.Rules, rule) {
+				existingRole.Rules = append(existingRole.Rules, rule)
+				modified = true
+			}
 		}
 	}
 	// #402: record the owner on an object that predates it, keeping every other owner's key.
@@ -492,6 +510,7 @@ func (i *RBACInstaller) applyClusterRole(ctx context.Context, clusterRole *rbacv
 
 	existingU, err := cli.Get(ctx, clusterRole.Name, metav1.GetOptions{})
 	if errors.IsNotFound(err) {
+		i.withCreateProvenance(u, clusterRole.Rules) // #814
 		res, err := cli.Create(ctx, u, metav1.CreateOptions{})
 		if err != nil {
 			return nil, fmt.Errorf("failed to Create ClusterRole: %w", err)
@@ -520,10 +539,24 @@ func (i *RBACInstaller) applyClusterRole(ctx context.Context, clusterRole *rbacv
 	}
 
 	modified := false
-	for _, rule := range clusterRole.Rules {
-		if !ruleExists(existingClusterRole.Rules, rule) {
-			existingClusterRole.Rules = append(existingClusterRole.Rules, rule)
-			modified = true
+	if i.provenanceOn() {
+		// #814, monotone: existing rules plus computed, the owner's claim as previous union new.
+		plan := i.planApply(ctx, existingClusterRole.Labels, existingClusterRole.Annotations, existingClusterRole.Rules, clusterRole.Rules)
+		if !sameRules(plan.Rules, existingClusterRole.Rules) {
+			existingClusterRole.Rules, modified = plan.Rules, true
+		}
+		if !sameStrings(plan.Labels, existingClusterRole.Labels) {
+			existingClusterRole.Labels, modified = plan.Labels, true
+		}
+		if !sameStrings(plan.Annotations, existingClusterRole.Annotations) {
+			existingClusterRole.Annotations, modified = plan.Annotations, true
+		}
+	} else {
+		for _, rule := range clusterRole.Rules {
+			if !ruleExists(existingClusterRole.Rules, rule) {
+				existingClusterRole.Rules = append(existingClusterRole.Rules, rule)
+				modified = true
+			}
 		}
 	}
 	// #402: record the owner on an object that predates it, keeping every other owner's key.

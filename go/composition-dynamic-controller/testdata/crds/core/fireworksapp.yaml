@@ -329,6 +329,9 @@ spec:
                 type: string
                 format: date-time
                 description: 'When the first helm install returned; written once.'
+              rbacDeployedDigest:
+                type: string
+                description: 'The grant digest of the release last left deployed (#814).'
               writtenBy:
                 type: object
                 description: 'The binary that made the last status write (#669).'
