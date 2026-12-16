@@ -2,6 +2,7 @@ package resources
 
 import (
 	"bufio"
+	"errors"
 	"fmt"
 	"io"
 	"strings"
@@ -212,7 +213,7 @@ func isSuperset(verbs []string) bool {
 // Unresolvable kinds are RETURNED rather than swallowed, so the caller can report at INSTALL time
 // what it could not cover — the loud failure that the alternative design (refusing such charts
 // outright) was reaching for, without rejecting the charts that work today on incidental overlap.
-func hookObjects(hooks []helmconfig.Hook, defaultNamespace string, pl kindPluralizer, sc kindScoper) ([]resources.Resource, []renderedKey, []string) {
+func hookObjects(hooks []helmconfig.Hook, defaultNamespace string, pl kindPluralizer, sc kindScoper) ([]resources.Resource, []renderedKey, []string, error) {
 	var (
 		out        []resources.Resource
 		keys       []renderedKey
@@ -263,6 +264,13 @@ func hookObjects(hooks []helmconfig.Hook, defaultNamespace string, pl kindPlural
 			// reported like an unresolvable kind; guessing either way would grant in the wrong place.
 			namespaced, err := sc.Namespaced(gvk)
 			if err != nil {
+				if !errors.Is(err, errKindNotServed) {
+					// The request failed; the kind may well be served. Reporting it as unresolved
+					// would answer 200 with a smaller resource set, and a pruning granter would
+					// remove the hook's rule. Fail the whole call so the caller retries.
+					return nil, nil, nil, fmt.Errorf("resolving the scope of %s for hook %s (%s): %w",
+						gvk.String(), h.Name, h.Path, err)
+				}
 				unresolved = append(unresolved, fmt.Sprintf("%s (%s): cannot resolve the scope of %s: %v",
 					h.Name, h.Path, gvk.String(), err))
 				continue
@@ -295,7 +303,7 @@ func hookObjects(hooks []helmconfig.Hook, defaultNamespace string, pl kindPlural
 			keys = append(keys, renderedKey{group: gvk.Group, resource: gvr.Resource, namespace: "", name: u.GetName()})
 		}
 	}
-	return out, keys, unresolved
+	return out, keys, unresolved, nil
 }
 
 // hookGroupsOf returns the API groups named by hook documents, so a caller can mark a group opaque

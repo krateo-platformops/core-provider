@@ -361,7 +361,13 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				response.InternalError(w, serr)
 				return
 			}
-			hookRes, hookKeys, hookUnresolved := hookObjects(rel.GetHooks(), composition.GetNamespace(), h.Plurarizer, scoper)
+			hookRes, hookKeys, hookUnresolved, herr := hookObjects(rel.GetHooks(), composition.GetNamespace(), h.Plurarizer, scoper)
+			if herr != nil {
+				log.ErrorContext(ctx, "unable to resolve the scope of a lifecycle hook object; failing the request so the caller retries",
+					slog.Any("err", herr))
+				response.InternalError(w, herr)
+				return
+			}
 			for _, k := range hookKeys {
 				rendered.owned[k] = struct{}{}
 			}
