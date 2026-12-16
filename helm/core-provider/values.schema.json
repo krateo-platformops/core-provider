@@ -1078,6 +1078,12 @@
           "title": "off (default): nothing runs. shadow: compute what would be granted and compare it with what each controller wrote; writes nothing. write: also write the roles, bindings and marker, renew the heartbeat Lease and revoke on composition delete (union-only; the controller still self-grants).",
           "enum": ["off", "shadow", "write"],
           "default": "off"
+        },
+        "prune": {
+          "type": "string",
+          "title": "Removal of rules the derived roles no longer need (#814). off (default): union-only, as before. report: compute, log and count what would be removed; write nothing. on: write per-owner provenance and remove rules no owner claims, once the composition's status.rbacDeployedDigest equals the grant digest. Only write mode acts on it.",
+          "enum": ["off", "report", "on"],
+          "default": "off"
         }
       }
     },

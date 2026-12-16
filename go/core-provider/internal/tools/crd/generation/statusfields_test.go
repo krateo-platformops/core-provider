@@ -106,6 +106,8 @@ func TestValidateStatusFields(t *testing.T) {
 		{"reserved firstReadyTime", []StatusField{{ForPath: "firstReadyTime", Expression: `${ "2020-01-01T00:00:00Z" }`}}, "reserved baseline status field \"firstReadyTime\""},
 		{"reserved firstInstallStartedTime", []StatusField{{ForPath: "firstInstallStartedTime", Expression: `${ "2020-01-01T00:00:00Z" }`}}, "reserved baseline status field \"firstInstallStartedTime\""},
 		{"reserved firstInstalledTime", []StatusField{{ForPath: "firstInstalledTime", Expression: `${ "2020-01-01T00:00:00Z" }`}}, "reserved baseline status field \"firstInstalledTime\""},
+		{"reserved rbacDeployedDigest", []StatusField{{ForPath: "rbacDeployedDigest", Expression: `${ "x" }`}}, "reserved baseline status field \"rbacDeployedDigest\""},
+		{"reserved rbacDeployedDigest nested", []StatusField{{ForPath: "rbacDeployedDigest.x", Expression: `${ . }`}}, "reserved baseline"},
 		{"reserved firstReadyTime nested", []StatusField{{ForPath: "firstReadyTime.x", Expression: `${ . }`}}, "reserved baseline"},
 		{"reserved failedFields", []StatusField{{ForPath: "failedFields", Expression: `${ . }`}}, "reserved baseline status field \"failedFields\""},
 		{"reserved failedFields nested", []StatusField{{ForPath: "failedFields.x", Expression: `${ . }`}}, "reserved baseline"},

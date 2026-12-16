@@ -273,6 +273,13 @@ type Live struct {
 	ClusterRoleFound bool
 	ClusterRole      []rbacv1.PolicyRule
 	Roles            map[string][]rbacv1.PolicyRule
+
+	// Self is the owner UID the comparison is made for, and the annotations are the objects' (#814): a live
+	// rule that ANOTHER owner's provenance claims and this owner's does not is that owner's, not an extra of
+	// this grant, so it is left out of ExtraInLive. Empty Self (or no provenance) changes nothing.
+	Self                   string
+	ClusterRoleAnnotations map[string]string
+	RoleAnnotations        map[string]map[string]string
 }
 
 // Compare compares the computed grant with the live objects, rules as SETS of atoms: the order of
@@ -282,31 +289,34 @@ type Live struct {
 // two writers disagree about the verbs). It reads nothing and writes nothing.
 func Compare(want Grant, live Live) Diff {
 	var d Diff
-	d.Scopes = append(d.Scopes, diffScope(Scope{Kind: "ClusterRole"}, live.ClusterRoleFound, want.Cluster, live.ClusterRole))
+	d.Scopes = append(d.Scopes, diffScope(Scope{Kind: "ClusterRole"}, live.ClusterRoleFound, want.Cluster, live.ClusterRole, live.Self, live.ClusterRoleAnnotations))
 	seen := map[string]bool{}
 	for _, ns := range sortedKeys(want.Namespaced) {
 		seen[ns] = true
 		liveRules, found := live.Roles[ns]
-		d.Scopes = append(d.Scopes, diffScope(Scope{Kind: "Role", Namespace: ns}, found, want.Namespaced[ns], liveRules))
+		d.Scopes = append(d.Scopes, diffScope(Scope{Kind: "Role", Namespace: ns}, found, want.Namespaced[ns], liveRules, live.Self, live.RoleAnnotations[ns]))
 	}
 	// A live Role in a namespace the granter would not grant anything in: all of it is extra.
 	for _, ns := range sortedKeys(live.Roles) {
 		if !seen[ns] {
-			d.Scopes = append(d.Scopes, diffScope(Scope{Kind: "Role", Namespace: ns}, true, nil, live.Roles[ns]))
+			d.Scopes = append(d.Scopes, diffScope(Scope{Kind: "Role", Namespace: ns}, true, nil, live.Roles[ns], live.Self, live.RoleAnnotations[ns]))
 		}
 	}
 	return d
 }
 
-func diffScope(s Scope, found bool, want, live []rbacv1.PolicyRule) ScopeDiff {
+func diffScope(s Scope, found bool, want, live []rbacv1.PolicyRule, self string, annotations map[string]string) ScopeDiff {
 	w, l := atoms(want), atoms(live)
+	// Extras are read over the live rules that are not another owner's alone (#814); what is MISSING is read
+	// over all of them, because a rule another owner claimed still satisfies this grant's need.
+	lx := atoms(unclaimedByOthers(live, self, annotations))
 	out := ScopeDiff{Scope: s, Found: found}
 	for a := range w {
 		if _, ok := l[a]; !ok {
 			out.MissingInLive = append(out.MissingInLive, a)
 		}
 	}
-	for a := range l {
+	for a := range lx {
 		if _, ok := w[a]; !ok {
 			out.ExtraInLive = append(out.ExtraInLive, a)
 		}
@@ -338,6 +348,46 @@ func atoms(rules []rbacv1.PolicyRule) map[string]struct{} {
 				out["nonResourceURL:"+u+":"+v] = struct{}{}
 			}
 		}
+	}
+	return out
+}
+
+// unclaimedByOthers returns the rules of live that no OTHER owner's provenance claims, or that self's own
+// provenance claims too. A rule claimed only by another owner is that owner's: this grant neither wants nor
+// owns it, so it is not an extra of this grant (#814). An unreadable annotation claims nothing (it only
+// ever makes MORE rules read as extra, the conservative direction for a comparison).
+func unclaimedByOthers(live []rbacv1.PolicyRule, self string, annotations map[string]string) []rbacv1.PolicyRule {
+	if self == "" || len(annotations) == 0 {
+		return live
+	}
+	others := map[string]struct{}{}
+	mine := map[string]struct{}{}
+	for k, v := range annotations {
+		uid, ok := strings.CutPrefix(k, ProvenanceAnnotationPrefix)
+		if !ok {
+			continue
+		}
+		p, err := ParseProvenance(v)
+		if err != nil || p == nil {
+			continue
+		}
+		target := others
+		if uid == self {
+			target = mine
+		}
+		for _, h := range p.Rules {
+			target[h] = struct{}{}
+		}
+	}
+	out := make([]rbacv1.PolicyRule, 0, len(live))
+	for _, r := range live {
+		h := RuleHash(r)
+		_, byOther := others[h]
+		_, byMe := mine[h]
+		if byOther && !byMe {
+			continue
+		}
+		out = append(out, r)
 	}
 	return out
 }

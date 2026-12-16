@@ -17,8 +17,14 @@ import (
 //
 // It reaches chart-inspector at the URL every cdc is given (URL_CHART_INSPECTOR in the cdc ConfigMap
 // template), so the granter asks the same service the cdc asks today.
-func SetupRBACGranterFromConfig(mgr ctrl.Manager, modeStr, exceptionsJSON string, log logging.Logger) error {
+func SetupRBACGranterFromConfig(mgr ctrl.Manager, modeStr, pruneStr, exceptionsJSON string, log logging.Logger) error {
 	mode, err := rbacgrant.ParseMode(modeStr)
+	if err != nil {
+		return err
+	}
+	// The prune switch is validated whatever the mode: a typo in rbacGranter.prune is refused at startup
+	// even while the granter itself is off, so it cannot sit there waiting to be read as "on".
+	prune, err := rbacgrant.ParsePruneMode(pruneStr)
 	if err != nil {
 		return err
 	}
@@ -33,9 +39,9 @@ func SetupRBACGranterFromConfig(mgr ctrl.Manager, modeStr, exceptionsJSON string
 	if err != nil {
 		return fmt.Errorf("the rbac granter cannot find chart-inspector: %w", err)
 	}
-	log.Info("RBAC granter enabled", "mode", string(mode), "exceptions", len(exceptions), "chartInspector", url)
+	log.Info("RBAC granter enabled", "mode", string(mode), "prune", string(prune), "exceptions", len(exceptions), "chartInspector", url)
 	return SetupRBACGranter(mgr, dynamic.NewForConfigOrDie(mgr.GetConfig()), RBACGranterOptions{
-		Mode: mode, Exceptions: exceptions, InspectorURL: url,
+		Mode: mode, Prune: prune, RestConfig: mgr.GetConfig(), Exceptions: exceptions, InspectorURL: url,
 		LeaseNamespace: ManagementNamespace, MeterProvider: otel.GetMeterProvider(),
 	}, log)
 }

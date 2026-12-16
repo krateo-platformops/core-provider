@@ -1,0 +1,141 @@
+{
+  "_comment": "Golden table for #814 (stale derived-RBAC rule removal, per-owner provenance). BOTH writers carry the same provenance.go and BOTH are tested against this one file: the cdc (go/composition-dynamic-controller/internal/tools/rbac, TestPruneMatchesTheParityTable) and core-provider's granter (go/core-provider/internal/tools/rbacgrant, TestPruneMatchesTheParityTable). The modules import neither each other nor a shared package, so this file is what keeps them identical. ruleVectors pin the hash: sha256 of the canonical rule JSON (fields apiGroups, resources, resourceNames, verbs, nonResourceURLs in that order, each list sorted, an absent list as []), first 8 bytes as 16 lowercase hex characters. cases pin Plan: 'rules' names rules from the 'rules' dictionary, 'labels' are the owner UIDs carrying an owner label, 'provenance' maps an owner UID to its annotation (a string is stored verbatim, an object is encoded), settle=false is the monotone path (union only), settle=true the prune path, departing releases 'self'. 'want' is exact: a provenance owner not listed under want.provenance must be absent from the result.",
+  "ruleVectors": [
+    {"rule": {"apiGroups": [""], "resources": ["configmaps"], "verbs": ["get"]}, "canonical": "{\"apiGroups\":[\"\"],\"resources\":[\"configmaps\"],\"resourceNames\":[],\"verbs\":[\"get\"],\"nonResourceURLs\":[]}", "hash": "2d1ac64488b2e605"},
+    {"rule": {"apiGroups": ["apps"], "resources": ["deployments"], "resourceNames": ["web"], "verbs": ["patch", "get"]}, "canonical": "{\"apiGroups\":[\"apps\"],\"resources\":[\"deployments\"],\"resourceNames\":[\"web\"],\"verbs\":[\"get\",\"patch\"],\"nonResourceURLs\":[]}", "hash": "bcaf8d7e874c512e"},
+    {"rule": {"apiGroups": ["b", "a"], "resources": ["y", "x"], "resourceNames": ["n2", "n1"], "verbs": ["update", "delete"]}, "canonical": "{\"apiGroups\":[\"a\",\"b\"],\"resources\":[\"x\",\"y\"],\"resourceNames\":[\"n1\",\"n2\"],\"verbs\":[\"delete\",\"update\"],\"nonResourceURLs\":[]}", "hash": "098391b40c1849c7"},
+    {"rule": {"nonResourceURLs": ["/healthz", "/api"], "verbs": ["get"]}, "canonical": "{\"apiGroups\":[],\"resources\":[],\"resourceNames\":[],\"verbs\":[\"get\"],\"nonResourceURLs\":[\"/api\",\"/healthz\"]}", "hash": "33d1d3a90c62d2e8"},
+    {"rule": {"apiGroups": ["*"], "resources": ["*"], "verbs": ["*"]}, "canonical": "{\"apiGroups\":[\"*\"],\"resources\":[\"*\"],\"resourceNames\":[],\"verbs\":[\"*\"],\"nonResourceURLs\":[]}", "hash": "ab8862878a9a281f"},
+    {"rule": {}, "canonical": "{\"apiGroups\":[],\"resources\":[],\"resourceNames\":[],\"verbs\":[],\"nonResourceURLs\":[]}", "hash": "41edb61584c93cfa"}
+  ],
+  "rules": {
+    "A": {"apiGroups": ["admissionregistration.k8s.io"], "resources": ["validatingadmissionpolicies"], "verbs": ["*"]},
+    "B": {"apiGroups": ["apps"], "resources": ["deployments"], "resourceNames": ["web"], "verbs": ["get", "patch"]},
+    "C": {"apiGroups": [""], "resources": ["configmaps"], "verbs": ["get", "list", "watch"]},
+    "D": {"apiGroups": [""], "resources": ["secrets"], "resourceNames": ["s"], "verbs": ["get"]}
+  },
+  "cases": [
+    {
+      "name": "single owner: the old wildcard is replaced by exactly the computed set, claim exact and settled",
+      "self": "u1", "ref": "g/r/ns/one", "labels": ["u1"], "provenance": {},
+      "rules": ["A", "B"], "computed": ["B", "C"], "settle": true, "digest": "d1",
+      "want": {"rules": ["B", "C"], "removed": 1, "labels": ["u1"], "provenance": {"u1": {"c": "g/r/ns/one", "rules": ["B", "C"], "settled": "d1"}}}
+    },
+    {
+      "name": "shared, every owner resolved: only the rules nobody claims go",
+      "self": "u1", "ref": "g/r/ns/one", "labels": ["u1", "u2"],
+      "provenance": {"u1": {"c": "g/r/ns/one", "rules": ["A", "B"], "settled": ""}, "u2": {"c": "g/r/ns/two", "rules": ["B", "D"], "settled": "d9"}},
+      "rules": ["A", "B", "C", "D"], "computed": ["C"], "settle": true, "digest": "d1", "liveness": {"u2": "alive"},
+      "want": {"rules": ["B", "C", "D"], "removed": 1, "labels": ["u1", "u2"], "provenance": {"u1": {"c": "g/r/ns/one", "rules": ["C"], "settled": "d1"}, "u2": {"c": "g/r/ns/two", "rules": ["B", "D"], "settled": "d9"}}}
+    },
+    {
+      "name": "shared, one owner without a provenance: nothing is removed, this owner's claim is still made exact",
+      "self": "u1", "ref": "g/r/ns/one", "labels": ["u1", "u2"],
+      "provenance": {"u1": {"c": "g/r/ns/one", "rules": ["A"], "settled": ""}},
+      "rules": ["A", "B"], "computed": ["C"], "settle": true, "digest": "d1",
+      "want": {"rules": ["A", "B", "C"], "removed": 0, "held": "unresolved_owner", "labels": ["u1", "u2"], "provenance": {"u1": {"c": "g/r/ns/one", "rules": ["C"], "settled": "d1"}}}
+    },
+    {
+      "name": "shared, an owner proven dead is reaped with its label and claim, and its exclusive rules go",
+      "self": "u1", "ref": "g/r/ns/one", "labels": ["u1", "u2"],
+      "provenance": {"u1": {"c": "g/r/ns/one", "rules": ["C"], "settled": ""}, "u2": {"c": "g/r/ns/two", "rules": ["A"], "settled": ""}},
+      "rules": ["A", "C"], "computed": ["C"], "settle": true, "digest": "d1", "liveness": {"u2": "dead"},
+      "want": {"rules": ["C"], "removed": 1, "reaped": ["u2"], "labels": ["u1"], "provenance": {"u1": {"c": "g/r/ns/one", "rules": ["C"], "settled": "d1"}}}
+    },
+    {
+      "name": "shared, a liveness error is not a death: held, nothing removed",
+      "self": "u1", "ref": "g/r/ns/one", "labels": ["u1", "u2"],
+      "provenance": {"u1": {"c": "g/r/ns/one", "rules": ["C"], "settled": ""}, "u2": {"c": "g/r/ns/two", "rules": ["A"], "settled": ""}},
+      "rules": ["A", "C"], "computed": ["C"], "settle": true, "digest": "d1", "liveness": {"u2": "error"},
+      "want": {"rules": ["A", "C"], "removed": 0, "held": "liveness_error", "labels": ["u1", "u2"], "provenance": {"u1": {"c": "g/r/ns/one", "rules": ["C"], "settled": "d1"}, "u2": {"c": "g/r/ns/two", "rules": ["A"], "settled": ""}}}
+    },
+    {
+      "name": "shared, two owners claim the same rule: it stays when one of them drops it",
+      "self": "u1", "ref": "g/r/ns/one", "labels": ["u1", "u2"],
+      "provenance": {"u1": {"c": "g/r/ns/one", "rules": ["A", "C"], "settled": ""}, "u2": {"c": "g/r/ns/two", "rules": ["A"], "settled": ""}},
+      "rules": ["A", "C"], "computed": ["C"], "settle": true, "digest": "d1", "liveness": {"u2": "alive"},
+      "want": {"rules": ["A", "C"], "removed": 0, "labels": ["u1", "u2"], "provenance": {"u1": {"c": "g/r/ns/one", "rules": ["C"], "settled": "d1"}, "u2": {"c": "g/r/ns/two", "rules": ["A"], "settled": ""}}}
+    },
+    {
+      "name": "an object with no owner label is never pruned",
+      "self": "u1", "ref": "g/r/ns/one", "labels": [], "provenance": {},
+      "rules": ["A", "B"], "computed": ["B"], "settle": true, "digest": "d1",
+      "want": {"rules": ["A", "B"], "removed": 0, "held": "zero_owners", "labels": ["u1"], "provenance": {}}
+    },
+    {
+      "name": "the annotation size guard holds and never truncates",
+      "self": "u1", "ref": "g/r/ns/one", "labels": ["u1"], "provenance": {}, "fillerBytes": 210000,
+      "rules": ["A", "B"], "computed": ["B"], "settle": true, "digest": "d1",
+      "want": {"rules": ["A", "B"], "removed": 0, "held": "annotation_size", "labels": ["u1"], "provenance": {}}
+    },
+    {
+      "name": "an unreadable annotation of this owner holds",
+      "self": "u1", "ref": "g/r/ns/one", "labels": ["u1"], "provenance": {"u1": "not json"},
+      "rules": ["A", "B"], "computed": ["B"], "settle": true, "digest": "d1",
+      "want": {"rules": ["A", "B"], "removed": 0, "held": "unreadable_annotation", "labels": ["u1"], "provenance": {"u1": "not json"}}
+    },
+    {
+      "name": "an unreadable annotation of another owner holds",
+      "self": "u1", "ref": "g/r/ns/one", "labels": ["u1", "u2"],
+      "provenance": {"u1": {"c": "g/r/ns/one", "rules": ["B"], "settled": ""}, "u2": "{\"v\":2}"},
+      "rules": ["A", "B"], "computed": ["B"], "settle": true, "digest": "d1",
+      "want": {"rules": ["A", "B"], "removed": 0, "held": "unreadable_annotation", "labels": ["u1", "u2"], "provenance": {"u1": {"c": "g/r/ns/one", "rules": ["B"], "settled": "d1"}, "u2": "{\"v\":2}"}}
+    },
+    {
+      "name": "before settle the claim only grows (union), and the rules are existing plus computed",
+      "self": "u1", "ref": "g/r/ns/one", "labels": ["u1"],
+      "provenance": {"u1": {"c": "g/r/ns/one", "rules": ["A"], "settled": "d0"}},
+      "rules": ["A"], "computed": ["B"], "settle": false, "digest": "d1",
+      "want": {"rules": ["A", "B"], "removed": 0, "labels": ["u1"], "provenance": {"u1": {"c": "g/r/ns/one", "rules": ["A", "B"], "settled": ""}}}
+    },
+    {
+      "name": "before settle with nothing new the settled digest is kept",
+      "self": "u1", "ref": "g/r/ns/one", "labels": ["u1"],
+      "provenance": {"u1": {"c": "g/r/ns/one", "rules": ["B"], "settled": "d0"}},
+      "rules": ["B"], "computed": ["B"], "settle": false, "digest": "d1",
+      "want": {"rules": ["B"], "removed": 0, "labels": ["u1"], "provenance": {"u1": {"c": "g/r/ns/one", "rules": ["B"], "settled": "d0"}}}
+    },
+    {
+      "name": "the same input after settle is exact: the old claim is gone",
+      "self": "u1", "ref": "g/r/ns/one", "labels": ["u1"],
+      "provenance": {"u1": {"c": "g/r/ns/one", "rules": ["A"], "settled": "d0"}},
+      "rules": ["A"], "computed": ["B"], "settle": true, "digest": "d1",
+      "want": {"rules": ["B"], "removed": 1, "labels": ["u1"], "provenance": {"u1": {"c": "g/r/ns/one", "rules": ["B"], "settled": "d1"}}}
+    },
+    {
+      "name": "writing a claim keeps every other owner's annotation and the foreign ones",
+      "self": "u1", "ref": "g/r/ns/one", "labels": ["u1", "u2"], "foreignAnnotations": {"meta.example/x": "y"},
+      "provenance": {"u2": {"c": "g/r/ns/two", "rules": ["C"], "settled": "d9"}},
+      "rules": ["C"], "computed": ["B"], "settle": false, "digest": "d1",
+      "want": {"rules": ["C", "B"], "removed": 0, "labels": ["u1", "u2"], "foreign": ["meta.example/x"], "provenance": {"u1": {"c": "g/r/ns/one", "rules": ["B"], "settled": ""}, "u2": {"c": "g/r/ns/two", "rules": ["C"], "settled": "d9"}}}
+    },
+    {
+      "name": "a departing owner of a shared object drops its label, its claim and the rules only it claimed",
+      "self": "u1", "ref": "g/r/ns/one", "labels": ["u1", "u2"], "departing": true,
+      "provenance": {"u1": {"c": "g/r/ns/one", "rules": ["A", "B"], "settled": "d1"}, "u2": {"c": "g/r/ns/two", "rules": ["B"], "settled": "d9"}},
+      "rules": ["A", "B"], "settle": true, "digest": "",
+      "want": {"rules": ["B"], "removed": 1, "labels": ["u2"], "provenance": {"u2": {"c": "g/r/ns/two", "rules": ["B"], "settled": "d9"}}}
+    },
+    {
+      "name": "a departing owner with another owner that has no provenance releases the label and keeps every rule",
+      "self": "u1", "ref": "g/r/ns/one", "labels": ["u1", "u2"], "departing": true,
+      "provenance": {"u1": {"c": "g/r/ns/one", "rules": ["A", "B"], "settled": "d1"}},
+      "rules": ["A", "B"], "settle": true, "digest": "",
+      "want": {"rules": ["A", "B"], "removed": 0, "held": "unresolved_owner", "labels": ["u2"], "provenance": {}}
+    },
+    {
+      "name": "a departing owner with no provenance of its own releases the label and keeps every rule",
+      "self": "u1", "ref": "g/r/ns/one", "labels": ["u1", "u2"], "departing": true,
+      "provenance": {"u2": {"c": "g/r/ns/two", "rules": ["B"], "settled": "d9"}},
+      "rules": ["A", "B"], "settle": true, "digest": "",
+      "want": {"rules": ["A", "B"], "removed": 0, "held": "no_provenance", "labels": ["u2"], "provenance": {"u2": {"c": "g/r/ns/two", "rules": ["B"], "settled": "d9"}}}
+    },
+    {
+      "name": "the last departing owner leaves nothing: the object is to be deleted",
+      "self": "u1", "ref": "g/r/ns/one", "labels": ["u1"], "departing": true,
+      "provenance": {"u1": {"c": "g/r/ns/one", "rules": ["A"], "settled": "d1"}},
+      "rules": ["A"], "settle": true, "digest": "",
+      "want": {"rules": ["A"], "removed": 0, "noOwnerLeft": true, "labels": [], "provenance": {}}
+    }
+  ]
+}
