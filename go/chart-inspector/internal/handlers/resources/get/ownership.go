@@ -58,6 +58,12 @@ type kindPluralizer interface {
 	GVKtoGVR(gvk schema.GroupVersionKind) (schema.GroupVersionResource, error)
 }
 
+// kindScoper reports whether a Kind is namespaced, as the API server serves it. The pluralizer
+// cannot say: it returns a GVR and discards the scope (#945).
+type kindScoper interface {
+	Namespaced(gvk schema.GroupVersionKind) (bool, error)
+}
+
 // renderedSet is what a dry-run manifest told us: the objects the chart demonstrably owns, and the
 // API groups where it told us something we could not read.
 type renderedSet struct {
@@ -206,7 +212,7 @@ func isSuperset(verbs []string) bool {
 // Unresolvable kinds are RETURNED rather than swallowed, so the caller can report at INSTALL time
 // what it could not cover — the loud failure that the alternative design (refusing such charts
 // outright) was reaching for, without rejecting the charts that work today on incidental overlap.
-func hookObjects(hooks []helmconfig.Hook, defaultNamespace string, pl kindPluralizer) ([]resources.Resource, []renderedKey, []string) {
+func hookObjects(hooks []helmconfig.Hook, defaultNamespace string, pl kindPluralizer, sc kindScoper) ([]resources.Resource, []renderedKey, []string) {
 	var (
 		out        []resources.Resource
 		keys       []renderedKey
@@ -251,9 +257,22 @@ func hookObjects(hooks []helmconfig.Hook, defaultNamespace string, pl kindPlural
 					h.Name, h.Path, gvk.String(), err))
 				continue
 			}
-			ns := u.GetNamespace()
-			if ns == "" {
-				ns = defaultNamespace
+			// The scope comes from the API server, never from a list of kinds (#945). A
+			// cluster-scoped object has no namespace: defaulting one would put its rule in a
+			// namespaced Role, which cannot authorize a write to it. A scope we cannot resolve is
+			// reported like an unresolvable kind; guessing either way would grant in the wrong place.
+			namespaced, err := sc.Namespaced(gvk)
+			if err != nil {
+				unresolved = append(unresolved, fmt.Sprintf("%s (%s): cannot resolve the scope of %s: %v",
+					h.Name, h.Path, gvk.String(), err))
+				continue
+			}
+			ns := ""
+			if namespaced {
+				ns = u.GetNamespace()
+				if ns == "" {
+					ns = defaultNamespace
+				}
 			}
 			r := resources.Resource{
 				Group:     gvk.Group,

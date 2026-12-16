@@ -353,7 +353,15 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			// set, and a hook is absent from Manifest by definition. Appending the entries without
 			// the keys would see them immediately demoted to get/list/watch — reintroducing the
 			// exact bug with extra steps.
-			hookRes, hookKeys, hookUnresolved := hookObjects(rel.GetHooks(), composition.GetNamespace(), h.Plurarizer)
+			// reqCfg, not the traced config: discovery for the scope must not be recorded as a call
+			// the chart made.
+			scoper, serr := newDiscoveryScoper(reqCfg)
+			if serr != nil {
+				log.ErrorContext(ctx, "unable to build the scope resolver", slog.Any("err", serr))
+				response.InternalError(w, serr)
+				return
+			}
+			hookRes, hookKeys, hookUnresolved := hookObjects(rel.GetHooks(), composition.GetNamespace(), h.Plurarizer, scoper)
 			for _, k := range hookKeys {
 				rendered.owned[k] = struct{}{}
 			}
