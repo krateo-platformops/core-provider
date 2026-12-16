@@ -257,3 +257,38 @@ func TestEnvtest_880_HeldPresentButOwnPlusNewOverBudgetIsTransitional(t *testing
 		t.Errorf("the held version was dropped or the CRD written: served=%v generation %d -> %d", served, gen0, gen)
 	}
 }
+
+// A version waiting out its grace AND own + new over the budget: the wait could never lead to the add, so the
+// answer is the transitional refusal at once, with no wait and no grace clock started.
+func TestEnvtest_880_GraceWaitingButOwnPlusNewOverBudgetIsTransitional(t *testing.T) {
+	cl, dyn := startAddEnv(t)
+	ctx := context.Background()
+	sized := func(field string) []byte {
+		switch field {
+		case "foo", "baz": // own v1-0-0 and the new v3-0-0
+			return bigSchema(750_000)
+		}
+		return specSchema(field) // v2-0-0, vacated once the holder lets go
+	}
+	e, cr, crdV3, crdName, release := heldAddFixture(t, ctx, cl, dyn, sized)
+	gvkV3 := schema.GroupVersionKind{Group: compositionGroup, Version: "v3-0-0", Kind: cr.Status.Kind}
+	_, gen0 := servedOf(t, cl, crdName)
+	sec := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Namespace: "default", Name: fmt.Sprintf("sh.helm.release.v1.%s.v3", release)}}
+	if err := cl.Delete(ctx, sec); err != nil {
+		t.Fatal(err)
+	}
+	_, err := e.applyCompositionCRD(ctx, cr, gvkV3, crdV3.DeepCopy())
+	if _, waits := asServedVersionAddWaits(err); waits {
+		t.Fatalf("waited for a grace that cannot lead to the add: %v", err)
+	}
+	r, ok := asCompositionCRDTooLarge(err)
+	if !ok || r.kind != crdTooLargeTransitional {
+		t.Fatalf("returned %v, want the transitional refusal", err)
+	}
+	if len(cr.Status.ServedVersionsPendingPrune) != 0 {
+		t.Errorf("a refusal that precedes the grace must not start its clock: %+v", cr.Status.ServedVersionsPendingPrune)
+	}
+	if served, gen := servedOf(t, cl, crdName); fmt.Sprint(served) != "[v1-0-0 v2-0-0]" || gen != gen0 {
+		t.Errorf("the CRD was written: served=%v generation %d -> %d", served, gen0, gen)
+	}
+}

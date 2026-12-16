@@ -163,7 +163,7 @@ type compositionCRDTooLarge struct {
 func (e *compositionCRDTooLarge) Error() string {
 	rel := ""
 	if len(e.released) > 0 {
-		rel = fmt.Sprintf(" Releasing the held version(s) %q does not help: the write is over budget without them.", e.released)
+		rel = fmt.Sprintf(" Releasing the other served version(s) %q does not help: the current and the new version alone are over budget.", e.released)
 	}
 	const fix = "Shrink the chart's values.schema.json (the generated CRD carries it in full), or delete the definition"
 	switch e.kind {
@@ -334,6 +334,25 @@ func (e *external) planServedVersionAdd(ctx context.Context, cr *compositiondefi
 	if cur := cr.Status.CurrentGVK(); cur.Group == gvk.Group && cur.Kind == gvk.Kind {
 		own = cur.Version
 	}
+	// #880, step 2: the MINIMAL write, the definition's own current version beside the new one, with every other
+	// served version released. A measurement only: nothing is dropped, and the current version never is. Over the
+	// budget means that no grace, prune or release makes the add proceed, so neither a wait nor a held-version
+	// refusal may be answered: both would promise what cannot happen. When own is empty or not served nothing
+	// stays but the new version, which step 1 measured (crdSizeRefusal answers "fits").
+	var released []string
+	releasedSet := map[string]bool{}
+	for _, v := range live.Spec.Versions {
+		if v.Served && v.Name != "vacuum" && v.Name != own {
+			released = append(released, v.Name)
+			releasedSet[v.Name] = true
+		}
+	}
+	if r, err := crdSizeRefusal(live, crd, releasedSet); err != nil {
+		return servedVersionAddPlan{}, err
+	} else if r != nil {
+		r.released = released
+		return servedVersionAddPlan{crdTooLarge: r}, nil
+	}
 	// prunableServedVersions lists instances through the gvr it is given, and the new version is not
 	// served yet: list through a version the CRD serves, the definition's own when it is served.
 	listVersion := servedListVersion(live, own)
@@ -373,33 +392,14 @@ func (e *external) planServedVersionAdd(ctx context.Context, cr *compositiondefi
 	// budget, refuse it and name the holders instead of sending a write etcd would reject. A small CRD
 	// (a parent/child bump) is unaffected: there three versions are harmless and the holder lets go
 	// once the parent re-renders.
-	// Three size checks, in this order, so that each refusal's promise is true when it is emitted:
-	//  1. the new version alone (above, before any wait): no release, grace or prune fits it;
-	//  2. the write with every held version RELEASED (own + new, minus what is due): over budget means releasing
-	//     cannot make the add proceed, so it is CompositionCRDTooLarge even when holders exist. A measurement
-	//     only: nothing held is ever dropped;
-	//  3. only then the real write, held versions kept: over budget means releasing provably brings it under,
-	//     which is what ServedVersionRefused's message says (#494).
+	// Order of the size checks, so that each refusal's promise is true when it is emitted:
+	//  1. the new version alone: no release, grace or prune fits it;
+	//  2. the minimal write (own + new): over budget, nothing else can make the add proceed;
+	//  3. (after the wait) the real write with held versions kept: over budget means releasing them provably
+	//     brings it under, which is what ServedVersionRefused's message says (#494);
+	//  4. the final write, the due versions dropped (below).
 	held := heldBeside(live, own, gvk.Version, dueSet, heldVersions(kept))
 	if len(held) > 0 {
-		released := map[string]bool{}
-		var names []string
-		for d := range dueSet {
-			released[d] = true
-		}
-		for _, h := range held {
-			released[h.Version] = true
-			names = append(names, h.Version)
-		}
-		sort.Strings(names)
-		r, err := crdSizeRefusal(live, crd, released)
-		if err != nil {
-			return servedVersionAddPlan{}, err
-		}
-		if r != nil {
-			r.released = names
-			return servedVersionAddPlan{crdTooLarge: r}, nil
-		}
 		size, err := crdclient.ProjectedWriteBytes(live, crd, dueSet)
 		if err != nil {
 			return servedVersionAddPlan{}, fmt.Errorf("measuring the write that adds %s: %w", gvk.Version, err)
