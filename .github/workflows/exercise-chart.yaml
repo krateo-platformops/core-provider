@@ -1,0 +1,109 @@
+name: exercise-chart
+
+# Does the RBAC that core-provider derives for a chart suffice to install it? The composition controller's rules
+# come from chart-inspector's observations (composition-dynamic-controller internal/rbacgen), so this runs a
+# released core-provider on a disposable kind cluster, composes ONE instance of the chart, and reports the derived
+# ClusterRole/Roles, the `forbidden` lines in the controller's logs (with a positive control for that search), the
+# release's objects and the conditions, before and after one forced further reconcile. See
+# .github/scripts/exercise-chart.py. General-purpose: everything chart-specific is an input.
+#
+# On a pull request it exercises this repository's own fixture chart (publish-fixture-chart.yaml) with the latest
+# released core-provider that is pullable.
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Released core-provider version to install, e.g. 2.13.177"
+        required: true
+      chart_url:
+        description: "Chart URL, e.g. oci://ghcr.io/<org>/<path>/<chart>"
+        required: true
+      chart_version:
+        description: "Chart version"
+        required: true
+      values:
+        description: "JSON object: the composition's spec"
+        required: false
+        default: "{}"
+      node_image:
+        description: "kind node image"
+        required: false
+        default: "kindest/node:v1.36.4"
+  pull_request:
+    paths:
+      - ".github/workflows/exercise-chart.yaml"
+      - ".github/scripts/exercise-chart.py"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: exercise-chart-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+env:
+  # The pull request run's subject: the repository's own fixture chart (publish-fixture-chart.yaml).
+  FIXTURE_URL: oci://ghcr.io/krateo-platformops/test-charts/core-provider-fixture-schemaless
+  FIXTURE_VERSION: 0.1.0
+
+jobs:
+  exercise:
+    name: exercise-chart (kind)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      - name: Resolve and validate the inputs
+        id: resolve
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+          INPUT_CHART_URL: ${{ inputs.chart_url }}
+          INPUT_CHART_VERSION: ${{ inputs.chart_version }}
+          VALUES: ${{ inputs.values || '{}' }}
+        run: |
+          set -euo pipefail
+          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
+            version="$INPUT_VERSION"; url="$INPUT_CHART_URL"; cv="$INPUT_CHART_VERSION"
+          else
+            url="$FIXTURE_URL"; cv="$FIXTURE_VERSION"
+            # The newest release tag whose chart can actually be pulled: a tag is an input, the chart is the effect.
+            version=""
+            for t in $(git ls-remote --tags --refs "https://github.com/$GITHUB_REPOSITORY" | sed 's|.*refs/tags/||' \
+                       | grep -E '^[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -5 | sort -rV); do
+              if helm show chart oci://ghcr.io/krateo-platformops/charts/core-provider --version "$t" >/dev/null 2>&1; then version="$t"; break; fi
+            done
+            [ -n "$version" ] || { echo "::error::no pullable released core-provider chart among the newest tags"; exit 1; }
+          fi
+          # Validate first: only strings that matched the strict patterns reach the step outputs.
+          VERSION="$version" CHART_URL="$url" CHART_VERSION="$cv" python3 -I .github/scripts/exercise-chart.py validate
+          {
+            echo "version=$version"
+            echo "chart_url=$url"
+            echo "chart_version=$cv"
+          } >> "$GITHUB_OUTPUT"
+      - name: Install Helm
+        uses: azure/setup-helm@1a275c3b69536ee54be43f2070a358922e12c8d4 # v4.3.1
+        with:
+          version: v3.19.0
+      - name: Create the kind cluster
+        uses: helm/kind-action@ef37e7f390d99f746eb8b610417061a60e82a6cc # v1.14.0
+        with:
+          # The CLI and the node image go together (integration.yaml says why). The charts need >= 1.36.
+          version: v0.33.0
+          node_image: ${{ inputs.node_image || 'kindest/node:v1.36.4' }}
+          cluster_name: exercise
+      - name: Exercise
+        env:
+          OUT_DIR: ${{ runner.temp }}/exercise-chart
+          VERSION: ${{ steps.resolve.outputs.version }}
+          CHART_URL: ${{ steps.resolve.outputs.chart_url }}
+          CHART_VERSION: ${{ steps.resolve.outputs.chart_version }}
+          VALUES: ${{ inputs.values || '{}' }}
+        run: python3 -I .github/scripts/exercise-chart.py run
+      - name: Upload the evidence
+        if: ${{ always() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: exercise-chart-${{ github.run_id }}
+          path: ${{ runner.temp }}/exercise-chart
+          if-no-files-found: warn
