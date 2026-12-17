@@ -188,6 +188,7 @@ func TestCreateFailedOnDerivedRBAC_AgainstObserve(t *testing.T) {
 			// package's own time.Now, no `now` is passed in), and "Ready is kept ... until" is that
 			// stamp + the grace. Two fail() calls can straddle a second boundary, so give the Observe
 			// composition the instants of the Create one: both passes then see ONE instant.
+			shiftStamps(t, observed, time.Second) // the straddle, forced: Observe's reads fell a second after Create's
 			sameInstant(t, mg, observed)
 			dyn := frFakeDyn(ndPortal(""))
 			oerr := failObserveOnDerivedRBAC(ctx, observed, ocause, now, srOpts(dyn))
@@ -408,13 +409,58 @@ func sameInstant(t *testing.T, from, to *unstructured.Unstructured) {
 	for _, c := range unstructuredtools.GetConditions(from) {
 		at[c.Type] = c.LastTransitionTime
 	}
-	conds := unstructuredtools.GetConditions(to)
-	for i := range conds {
-		if ts, ok := at[conds[i].Type]; ok {
-			conds[i].LastTransitionTime = ts
+	// Written straight into the stored list: unstructuredtools.SetConditions goes through
+	// condition.Upsert, which KEEPS the stored stamp when the status did not change (#36), so using it
+	// here left `to` on its own stamps and aligned nothing (#959).
+	items, _, _ := unstructured.NestedSlice(to.Object, "status", "conditions")
+	for _, it := range items {
+		m, ok := it.(map[string]any)
+		if !ok {
+			continue
+		}
+		typ, _ := m["type"].(string)
+		if ts, ok := at[typ]; ok {
+			m["lastTransitionTime"] = ts.UTC().Format(time.RFC3339)
 		}
 	}
-	if err := unstructuredtools.SetConditions(to, conds...); err != nil {
+	if err := unstructured.SetNestedSlice(to.Object, items, "status", "conditions"); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// shiftStamps moves every stored condition stamp on mg by d: the straddle, forced. Upsert keeps a stamp
+// whose status did not change, so it is rewritten in the stored list, as sameInstant does.
+func shiftStamps(t *testing.T, mg *unstructured.Unstructured, d time.Duration) {
+	t.Helper()
+	items, _, _ := unstructured.NestedSlice(mg.Object, "status", "conditions")
+	for _, c := range unstructuredtools.GetConditions(mg) {
+		for _, it := range items {
+			if m, ok := it.(map[string]any); ok && m["type"] == c.Type {
+				m["lastTransitionTime"] = c.LastTransitionTime.Add(d).UTC().Format(time.RFC3339)
+			}
+		}
+	}
+	if err := unstructured.SetNestedSlice(mg.Object, items, "status", "conditions"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// sameInstant must overwrite a stamp whose status is unchanged (#959): the stamps are one second apart,
+// as two real-clock reads straddling a boundary leave them, and are equal after.
+func TestSameInstant_OverwritesAnUnchangedStatus(t *testing.T) {
+	from, to := ndPortal(""), ndPortal("")
+	c := metav1.Condition{Type: "ChartRenderable", Status: metav1.ConditionFalse, Reason: "InspectorUnavailable", LastTransitionTime: metav1.NewTime(time.Date(2026, 12, 17, 1, 21, 0, 0, time.UTC))}
+	for _, mg := range []*unstructured.Unstructured{from, to} {
+		if err := unstructuredtools.SetConditions(mg, c); err != nil {
+			t.Fatal(err)
+		}
+	}
+	shiftStamps(t, to, time.Second)
+	if a, b := unstructuredtools.GetConditions(from)[0].LastTransitionTime, unstructuredtools.GetConditions(to)[0].LastTransitionTime; a.Equal(&b) {
+		t.Fatalf("the straddle was not forced: %v == %v", a, b)
+	}
+	sameInstant(t, from, to)
+	if a, b := unstructuredtools.GetConditions(from)[0].LastTransitionTime, unstructuredtools.GetConditions(to)[0].LastTransitionTime; !a.Equal(&b) {
+		t.Errorf("stamps still differ: %v vs %v", a, b)
 	}
 }
