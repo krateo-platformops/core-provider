@@ -17,7 +17,7 @@ func TestGeneratedManifestHasNoTopLevelStatus(t *testing.T) {
 	gvk := schema.GroupVersionKind{Group: "composition.krateo.io", Version: "v9-9-9", Kind: "NoStatusProbe"}
 	spec := []byte(`{"type":"object","properties":{"a":{"type":"string"}}}`)
 
-	res, fresh, err := generateCRD(spec, gvk, false)
+	res, fresh, err := generateCRD(spec, nil, gvk, false)
 	if err != nil {
 		t.Fatal(err)
 	}

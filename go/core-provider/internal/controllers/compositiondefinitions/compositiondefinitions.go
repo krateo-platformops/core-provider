@@ -1346,7 +1346,7 @@ func (e *external) Observe(ctx context.Context, mg resource.Managed) (obs reconc
 	// below hands it to Create, whose failure the runtime reports as Ready=False/Creating, converging
 	// for ever. Not on a definition being deleted: its teardown must not depend on its chart.
 	if !deleted {
-		if obs, err, stop := schemaContradiction(cr, specSchemaBytes, chartGVK); stop {
+		if obs, err, stop := schemaContradiction(cr, specSchema, chartGVK); stop {
 			e.markSpecJudged() // #644: SchemaDefaultContradiction is about this spec's chart
 			return obs, err
 		}

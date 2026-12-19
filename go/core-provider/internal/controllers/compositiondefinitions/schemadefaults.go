@@ -24,13 +24,17 @@ const maxDefaultDifferencesInMessage = 10
 // definition goes through here, so the served CRD, the one Create applies and the one Update applies
 // cannot disagree about defaults.
 //
+// The chart's values.yaml also goes to crdgen as ValuesDefaults (#962), so the generated rules are
+// evaluated against the CR merged with it, as helm does. It is the one input every generation shares:
+// schemaContradiction passes the same, so all callers read one cache entry and cannot disagree.
+//
 // A values.yaml that exists and cannot be read is an error, not "no values": reading it as empty
 // would strip every default from the CRD.
 func generatedFromChart(spec chart.SpecSchemaResult, gvk schema.GroupVersionKind) (crdutils.Generated, []crdutils.DefaultDifference, error) {
 	if spec.ValuesErr != nil {
 		return crdutils.Generated{}, nil, spec.ValuesErr
 	}
-	g, err := crdutils.GenerateCRDWithWarnings(spec.Bytes, gvk)
+	g, err := crdutils.GenerateCRDWithValues(spec.Bytes, spec.Values, gvk)
 	if err != nil {
 		return crdutils.Generated{}, nil, err
 	}
