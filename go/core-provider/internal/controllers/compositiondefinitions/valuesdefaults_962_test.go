@@ -10,8 +10,8 @@ import (
 	"encoding/json"
 	"errors"
 	"reflect"
-	"testing/fstest"
 	"testing"
+	"testing/fstest"
 
 	"github.com/krateo-platformops/core-provider/apis/compositiondefinitions/v1alpha1"
 	chartpkg "github.com/krateo-platformops/core-provider/internal/tools/chart"
@@ -130,7 +130,7 @@ func TestValuesDefaults_962_NilValuesIsTheOldOutput(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !reflect.DeepEqual(new0.CRD.Spec, old.Spec) {
-		t.Fatalf("nil values changed the generated CRD:\n%s\nvs\n%s", mustJSON(t, new0.CRD.Spec), mustJSON(t, old.Spec))
+		t.Fatalf("nil values changed the generated CRD:\n%s\nvs\n%s", mustJSON962(t, new0.CRD.Spec), mustJSON962(t, old.Spec))
 	}
 	// The same generation WITH values differs, and it is generated AFTER the nil one in this process,
 	// so a cache keyed without the values would hand back the nil CRD here.
@@ -172,7 +172,7 @@ func TestValuesDefaults_962_ObserveAndUpdateGenerateTheSameCRD(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !reflect.DeepEqual(observe.CRD.Spec, update.Spec) {
-		t.Fatalf("Observe and Update generate different CRDs:\n%s\nvs\n%s", mustJSON(t, observe.CRD.Spec), mustJSON(t, update.Spec))
+		t.Fatalf("Observe and Update generate different CRDs:\n%s\nvs\n%s", mustJSON962(t, observe.CRD.Spec), mustJSON962(t, update.Spec))
 	}
 	if !reflect.DeepEqual(observe.CRD.Spec.Versions[0].Schema.OpenAPIV3Schema.Properties["spec"], write.Spec.Versions[0].Schema.OpenAPIV3Schema.Properties["spec"]) {
 		t.Fatal("Observe and the CRD Create/Update write differ at spec")
@@ -213,7 +213,7 @@ func TestValuesDefaults_962_InferredSchemaIsUnchanged(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if a, b := mustJSON(t, with.CRD.Spec), mustJSON(t, without.CRD.Spec); a != b {
+	if a, b := mustJSON962(t, with.CRD.Spec), mustJSON962(t, without.CRD.Spec); a != b {
 		t.Fatalf("values changed the CRD generated from an inferred schema:\n%s\nvs\n%s", a, b)
 	}
 }
@@ -225,7 +225,7 @@ func inferredFS962() fstest.MapFS {
 	}
 }
 
-func mustJSON(t *testing.T, v any) string {
+func mustJSON962(t *testing.T, v any) string {
 	t.Helper()
 	b, err := json.Marshal(v)
 	if err != nil {
