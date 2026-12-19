@@ -68,6 +68,15 @@
       "format": "date-time",
       "description": "When the first helm install of this composition returned successfully (#925). Written once, in the same status write that first records status.managed after the install (including a later successful install after earlier failures, at that time), and never rewritten, cleared or set by an upgrade. Absent means the first install predates tracking, or has not succeeded yet; read it with firstInstallStartedTime."
     },
+    "lastReconcileRequest": {
+      "type": "string",
+      "description": "The value of the krateo.io/reconcile-requested-at annotation that the last reconcile pass READ, echoed by that pass in its own status write (#964). It means 'a pass ran with this request', not 'the pass succeeded': the outcome is in Ready and Synced. An opaque token, compared by equality with the annotation: a UI that patched a new token knows its request was handled when this equals the token it sent. Written only when the token differs from the stored echo, so a steady state causes no write. Removed, with lastReconcileRequestTime, by the first pass that finds the annotation absent. A paused or deleting composition runs no such pass and echoes nothing. NO DEFAULT: absent means no request has been handled since the annotation was last absent."
+    },
+    "lastReconcileRequestTime": {
+      "type": "string",
+      "format": "date-time",
+      "description": "When the pass that echoed lastReconcileRequest wrote its status (#964). Set and removed together with lastReconcileRequest, never alone."
+    },
     "rbacDeployedDigest": {
       "type": "string",
       "description": "The grant digest (lowercase hex SHA-256 of the composition's generation, definition and chart, docs/design/rbac-grant-contract.md) of the helm release this controller last left DEPLOYED (#814). core-provider's RBAC granter removes a stale rule from the composition's derived roles only when this equals the digest of its own grant marker, i.e. only once the release that needs the current rules is the one running. Written by the cdc in the status write that follows a successful install or upgrade, or an up-to-date observation of a deployed release; never cleared, and not written while the management policy withholds updates. Absent means no deployment has been recorded since this field existed."

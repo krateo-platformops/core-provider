@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/krateo-platformops/composition-dynamic-controller/internal/writtenby"
 	"github.com/krateo-platformops/unstructured-runtime/pkg/tools"
@@ -45,6 +46,8 @@ func updateStatus(ctx context.Context, mg *unstructured.Unstructured, opts tools
 	}
 	// #843: the stamp is set or removed here, and only where this write sets Ready.
 	commitDigest := applyObservedAnnotationsDigest(ctx, mg)
+	// #964: the on-demand reconcile token this pass read, when it differs from the stored echo.
+	applyReconcileRequestEcho(ctx, mg, time.Now())
 	if err := writtenby.FromContext(ctx).Set(mg); err != nil {
 		return nil, fmt.Errorf("setting status.writtenBy: %w", err)
 	}

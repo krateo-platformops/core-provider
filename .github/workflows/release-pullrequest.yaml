@@ -520,6 +520,33 @@ jobs:
           # Denominator: the #583 test must have RUN, or a renamed/excluded file passes vacuously.
           grep -q -- "--- PASS: TestEnvtest_TemplateRefused" /tmp/envtest.log || { echo "::error::TestEnvtest_TemplateRefused did not run"; exit 1; }
 
+  envtest-core-provider-k8s137:
+    # Every other envtest job pins 1.36.0, so the 1.37 apiserver was never exercised. 1.37.0 refuses a
+    # MutatingAdmissionPolicy JSONPatch whose value carries a TYPED object ("type conversion error from
+    # struct type v1.NodeSelector to *structpb.Value"). This job runs ONLY the test that proves our
+    # composition-version policy is unaffected, with its positive control that must be refused there.
+    # (The 4 shards above run the same test on 1.36.0, which asserts the admitted half.)
+    name: envtest 1.37.0 (composition-version MAP + typed-value control)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        with:
+          go-version: 'stable'
+      # The same pinned tool as the other envtest jobs.
+      - name: Install setup-envtest
+        run: go install sigs.k8s.io/controller-runtime/tools/setup-envtest@v0.0.0-20260125163108-a19ec76a3c5d
+      - name: "envtest 1.37.0: composition-version MAP + typed-value control"
+        working-directory: go/core-provider
+        run: |
+          set -euo pipefail
+          export KUBEBUILDER_ASSETS="$(setup-envtest use 1.37.0 -p path)"
+          echo "KUBEBUILDER_ASSETS=$KUBEBUILDER_ASSETS"
+          go test -tags envtest -count=1 -timeout 15m -v -run 'TestCompositionVersionPolicyOnK8s136And137Envtest$' ./internal/tools/policy/ 2>&1 | tee /tmp/envtest.log
+          # The test logs the apiserver version it ran against; it must be 1.37, and it must have run.
+          grep -q -- "apiserver v1.37.0 (>=1.37: true)" /tmp/envtest.log || { echo "::error::the test did not run against a 1.37.0 apiserver"; exit 1; }
+          grep -q -- "--- PASS: TestCompositionVersionPolicyOnK8s136And137Envtest" /tmp/envtest.log || { echo "::error::the test did not pass"; exit 1; }
+
   lint-docs:
     # THE canonical documentation-conformance check (the Krateo Documentation Standard):
     # invariant core file set, OKF frontmatter, resolvable links, dead-org ban.
