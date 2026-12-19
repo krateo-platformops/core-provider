@@ -1068,7 +1068,13 @@ func (h *handler) Observe(ctx context.Context, mg *unstructured.Unstructured) (o
 		return controller.ExternalObservation{}, err
 	}
 
-	_, err = updateStatus(ctx, mg, updateOpts)
+	// #964: whether the runtime dispatches an Update after this Observe is known HERE, before the write, from
+	// what this pass has already computed; the write that ENDS the pass carries the request echo
+	// (observeStatusWrite). staleInventory is computed before the write for that reason; its error is returned
+	// where it always was, after the write.
+	staleInventory, staleErr := inventoryStaleReason(mg, digest, upgradedRel)
+	err = observeStatusWrite(ctx, mg, updateOpts, observeDrifted(selfHealed, updateWithheld && reconcileRes.WouldChange,
+		staleErr == nil && staleInventory != "", len(absentChildren) > 0), updateWithheld)
 	if err != nil {
 		return controller.ExternalObservation{}, err
 	}
@@ -1119,9 +1125,8 @@ func (h *handler) Observe(ctx context.Context, mg *unstructured.Unstructured) (o
 	// fixture this repository does not have, so a literal here is unguarded by construction.
 	// Passing the object Observe already holds means a wrong value has to be written as `nil`,
 	// which reads as a lie rather than as a plausible flag.
-	staleInventory, err := inventoryStaleReason(mg, digest, upgradedRel)
-	if err != nil {
-		return controller.ExternalObservation{}, fmt.Errorf("checking whether the recorded set matches the release: %w", err)
+	if staleErr != nil {
+		return controller.ExternalObservation{}, fmt.Errorf("checking whether the recorded set matches the release: %w", staleErr)
 	}
 
 	if staleInventory != "" {

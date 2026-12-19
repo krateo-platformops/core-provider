@@ -15,9 +15,11 @@ import (
 
 	compositionMeta "github.com/krateo-platformops/composition-dynamic-controller/pkg/meta"
 	"github.com/krateo-platformops/plumbing/kubeutil/event"
+	"github.com/krateo-platformops/unstructured-runtime/pkg/logging"
 	"github.com/krateo-platformops/unstructured-runtime/pkg/tools"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/events"
@@ -269,4 +271,100 @@ func tools964(srv *httptest.Server) tools.UpdateOptions {
 		panic(err)
 	}
 	return tools.UpdateOptions{Pluralizer: statusRetryPluralizer{}, DynamicClient: dyn}
+}
+
+// storedStatus964 reads back the status the fake server holds.
+func storedStatus964(t *testing.T, dyn interface {
+	Resource(schema.GroupVersionResource) dynamic.NamespaceableResourceInterface
+}) (*unstructured.Unstructured, map[string]any) {
+	t.Helper()
+	got, err := dyn.Resource(srGVR).Namespace("krateo-system").Get(context.Background(), "portal", metav1.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	st, _, _ := unstructured.NestedMap(got.Object, "status")
+	return got, st
+}
+
+// THE ECHO IS THE WRITE THAT ENDS THE PASS. Observe reports drift and the runtime queues an Update: Observe's
+// write carries no echo, and the Update's write, made on the object it fetches afterwards, echoes with its own
+// time. An echo in Observe's write would be read as stored by the Update and skipped, so the request would read
+// as handled before the repair ran.
+func TestReconcileRequest964_ObserveHandingOverToUpdateDoesNotEcho(t *testing.T) {
+	dyn := srFakeDyn(requested964("T1"))
+	observeCtx := withReconcileRequest(context.Background(), requested964("T1"))
+	if err := observeStatusWrite(observeCtx, requested964("T1"), srOpts(dyn), true, false); err != nil {
+		t.Fatal(err)
+	}
+	fetched, st := storedStatus964(t, dyn)
+	if _, ok := st[echoKey964]; ok {
+		t.Fatalf("Observe echoed %v while handing over to Update", st[echoKey964])
+	}
+	// The Update pass: a new dispatch, the object fetched again, its own capture.
+	time.Sleep(1100 * time.Millisecond) // RFC3339 has second resolution: a later write must read as later
+	updateStart := time.Now().UTC().Truncate(time.Second)
+	if _, err := updateStatus(withReconcileRequest(context.Background(), fetched), fetched.DeepCopy(), srOpts(dyn)); err != nil {
+		t.Fatal(err)
+	}
+	_, st = storedStatus964(t, dyn)
+	if st[echoKey964] != "T1" {
+		t.Fatalf("the Update's write echoed %v, want T1", st[echoKey964])
+	}
+	at, err := time.Parse(time.RFC3339, st[timeKey964].(string))
+	if err != nil || at.Before(updateStart) {
+		t.Errorf("echo time %v (%v) is not the Update's own write time (>= %v)", st[timeKey964], err, updateStart)
+	}
+}
+
+// A policy that withholds update ends the pass in Observe even when it reports drift: the runtime dispatches
+// no Update, so Observe's write is the one that ends the pass and must echo, or an observe-only composition
+// would never echo.
+func TestReconcileRequest964_ObserveUnderWithheldUpdateEchoes(t *testing.T) {
+	dyn := srFakeDyn(requested964("T1"))
+	ctx := withReconcileRequest(context.Background(), requested964("T1"))
+	if err := observeStatusWrite(ctx, requested964("T1"), srOpts(dyn), true, true); err != nil {
+		t.Fatal(err)
+	}
+	if _, st := storedStatus964(t, dyn); st[echoKey964] != "T1" {
+		t.Errorf("Observe under a withheld update (drift reported) echoed %v, want T1", st[echoKey964])
+	}
+}
+
+// Up to date ends the pass in Observe: it echoes.
+func TestReconcileRequest964_ObserveUpToDateEchoes(t *testing.T) {
+	dyn := srFakeDyn(requested964("T1"))
+	ctx := withReconcileRequest(context.Background(), requested964("T1"))
+	if err := observeStatusWrite(ctx, requested964("T1"), srOpts(dyn), false, false); err != nil {
+		t.Fatal(err)
+	}
+	if _, st := storedStatus964(t, dyn); st[echoKey964] != "T1" {
+		t.Errorf("an up-to-date Observe echoed %v, want T1", st[echoKey964])
+	}
+}
+
+// What Observe reports as drift: any one of the four conditions of its ResourceUpToDate:false returns.
+func TestReconcileRequest964_ObserveDriftedIsAnyOfTheFourReturns(t *testing.T) {
+	if observeDrifted(false, false, false, false) {
+		t.Error("nothing drifted, reported as drifted")
+	}
+	for i := 0; i < 4; i++ {
+		f := [4]bool{}
+		f[i] = true
+		if !observeDrifted(f[0], f[1], f[2], f[3]) {
+			t.Errorf("condition %d did not count as drift", i)
+		}
+	}
+}
+
+// A write made before the operation runs (the helm-operation start record) is never the write that ends the
+// pass, in any entry point: it does not echo, so the echo is not written before the work it describes.
+func TestReconcileRequest964_PreOperationRecordDoesNotEcho(t *testing.T) {
+	dyn := srFakeDyn(requested964("T1"))
+	ctx := withReconcileRequest(context.Background(), requested964("T1"))
+	if _, err := recordHelmOperation(ctx, requested964("T1"), "reconcile", time.Now(), srOpts(dyn), logging.NewNopLogger()); err != nil {
+		t.Fatal(err)
+	}
+	if _, st := storedStatus964(t, dyn); st[echoKey964] != nil {
+		t.Errorf("the helm-operation start record echoed %v", st[echoKey964])
+	}
 }
