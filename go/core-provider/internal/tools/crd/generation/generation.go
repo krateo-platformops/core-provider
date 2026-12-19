@@ -42,13 +42,20 @@ var (
 	crdGenRuns atomic.Int64
 )
 
-func crdGenKey(specSchema, statusSchema []byte, gvk schema.GroupVersionKind) string {
+func crdGenKey(specSchema, statusSchema []byte, values map[string]any, gvk schema.GroupVersionKind) (string, error) {
 	h := sha256.New()
 	h.Write(specSchema)
 	h.Write([]byte{0})
 	h.Write(statusSchema)
 	fmt.Fprintf(h, "\x00%s", gvk.String())
-	return hex.EncodeToString(h.Sum(nil))
+	if values != nil { // nil and an empty map differ for crdgen, and so for the key
+		vb, err := encjson.Marshal(values) // map keys are sorted: the same values hash the same
+		if err != nil {
+			return "", fmt.Errorf("hashing the chart's values for the generation cache: %w", err)
+		}
+		fmt.Fprintf(h, "\x00values\x00%s", vb)
+	}
+	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
 //go:embed statics/status.schema.json
@@ -300,8 +307,20 @@ type Generated struct {
 }
 
 // GenerateCRDWithWarnings is GenerateCRD plus crdgen's warnings and whether generation ran.
+//
+// It generates from the schema alone: no values.yaml, so the generated rules read the raw CR. A caller
+// that has a chart uses GenerateCRDWithValues, which is what every definition path does (#962).
 func GenerateCRDWithWarnings(specSchema []byte, gvk schema.GroupVersionKind) (Generated, error) {
-	res, fresh, err := generateCRD(specSchema, gvk, false)
+	return GenerateCRDWithValues(specSchema, nil, gvk)
+}
+
+// GenerateCRDWithValues is GenerateCRDWithWarnings for a chart: values is the chart's decoded root
+// values.yaml (chart.SpecSchemaResult.Values), handed to crdgen as Options.ValuesDefaults so the generated
+// rules are evaluated against the CR merged with values.yaml, as helm does, and the CRD is never stricter
+// than a `helm install` of the same chart (#962). nil is exactly GenerateCRDWithWarnings. The cache is
+// keyed on the values too, so a chart whose values.yaml changed is regenerated.
+func GenerateCRDWithValues(specSchema []byte, values map[string]any, gvk schema.GroupVersionKind) (Generated, error) {
+	res, fresh, err := generateCRD(specSchema, values, gvk, false)
 	if err != nil {
 		return Generated{}, fmt.Errorf("error generating CRD: %w", err)
 	}
@@ -413,7 +432,7 @@ func GVKExists(crd *apiextensionsv1.CustomResourceDefinition, gvk schema.GroupVe
 }
 
 func GetGVRFromGeneratedCRD(specSchema []byte, gvk schema.GroupVersionKind) (schema.GroupVersionResource, error) {
-	res, _, err := generateCRD(specSchema, gvk, true)
+	res, _, err := generateCRD(specSchema, nil, gvk, true)
 	if err != nil {
 		return schema.GroupVersionResource{}, fmt.Errorf("error generating CRD for GVR fallback: %w", err)
 	}
@@ -429,11 +448,12 @@ func GetGVRFromGeneratedCRD(specSchema []byte, gvk schema.GroupVersionKind) (sch
 	return gvr, nil
 }
 
-func generateCRD(specSchema []byte, gvk schema.GroupVersionKind, onlyMetadata bool) (crdGenResult, bool, error) {
+func generateCRD(specSchema []byte, values map[string]any, gvk schema.GroupVersionKind, onlyMetadata bool) (crdGenResult, bool, error) {
 	// Read static status schema
 	statusSchema := statusJsonSchema
 
 	if onlyMetadata {
+		values = nil // no spec schema, so nothing for values to be evaluated against
 		specSchema = []byte(emptyJsonSchema)
 		statusSchema = []byte(emptyJsonSchema)
 	}
@@ -450,7 +470,10 @@ func generateCRD(specSchema []byte, gvk schema.GroupVersionKind, onlyMetadata bo
 
 	// Cache/serialize the transpile (see the crdGenCache comment above). Key on the
 	// EFFECTIVE schemas (post onlyMetadata substitution) so metadata-only calls collapse to one entry.
-	key := crdGenKey(specSchema, statusSchema, gvk)
+	key, err := crdGenKey(specSchema, statusSchema, values, gvk)
+	if err != nil {
+		return crdGenResult{}, false, err
+	}
 	if v, ok := crdGenCache.Load(key); ok {
 		return v.(crdGenResult).clone(), false, nil
 	}
@@ -471,6 +494,8 @@ func generateCRD(specSchema []byte, gvk schema.GroupVersionKind, onlyMetadata bo
 		Categories:   []string{"compositions", "comps"},
 		SpecSchema:   specSchema,
 		StatusSchema: statusSchema,
+		// #962: the chart's values.yaml; nil leaves crdgen's output byte-identical.
+		ValuesDefaults: values,
 	})
 	if err != nil {
 		return crdGenResult{}, false, fmt.Errorf("generating crd: %w", err)
