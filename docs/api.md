@@ -677,6 +677,17 @@ either name is rejected.
 - A controller that dies after helm returned but before the status write leaves `firstInstalledTime`
   unset: the next pass finds the release already installed, which is not an install, so it stays absent.
 
+### A composition's `status.lastReconcileRequest`: the on-demand reconcile echo
+
+| Field | Type | Meaning |
+|---|---|---|
+| `status.lastReconcileRequest` | string | The value of the `krateo.io/reconcile-requested-at` annotation that the last reconcile pass **read**, from the object that pass fetched. Written in that pass's own status write, only when it differs from the stored value. Removed, with `lastReconcileRequestTime`, by the first pass that finds the annotation absent. |
+| `status.lastReconcileRequestTime` | RFC3339 date-time string | When that pass wrote it. Set and removed with `lastReconcileRequest`. |
+
+The echo means "a pass ran with this request", not "it succeeded": the outcome is in `Ready` and `Synced`. A
+paused or deleting composition echoes nothing. Both are reserved baseline keys. How to ask, and the
+protocol: [usage](usage.md#reconciling-now-krateoioreconcile-requested-at).
+
 ### A composition's `status.rbacDeployedDigest`: the grant digest of the deployed release
 
 | Field | Type | Meaning |

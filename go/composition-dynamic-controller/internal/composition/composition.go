@@ -452,6 +452,10 @@ func (h *handler) Observe(ctx context.Context, mg *unstructured.Unstructured) (o
 			ObservedAnnotationsDigest: passDigest(ctx), // #843: the Ready above is a verdict on these annotations
 		}, nil
 	}
+	// #964: the request token this pass reads, echoed in its status write. Taken HERE, after the deleting and
+	// gracefully-paused returns above, so a pass that reconciles nothing echoes nothing: the pending-change write
+	// behind a graceful pause (recordPausePending) goes out through updateStatus and would otherwise echo.
+	ctx = withReconcileRequest(ctx, mg)
 	// RESOLVED, not minted. On a CR whose UID is new — which is what a recreation produces — a name
 	// minted from that UID matches no release, so GetRelease below returns nil, Observe reports
 	// ResourceExists=false, and the runtime installs a SECOND release beside the first (#303).
@@ -1166,8 +1170,9 @@ func (h *handler) Create(ctx context.Context, mg *unstructured.Unstructured) (er
 		}
 	}()
 	ctx = h.withPassContext(ctx)
-	ctx = withPassGeneration(ctx, mg) // #831
-	ctx = withPassDigest(ctx, mg)     // #843: the annotations this pass judges
+	ctx = withPassGeneration(ctx, mg)   // #831
+	ctx = withPassDigest(ctx, mg)       // #843: the annotations this pass judges
+	ctx = withReconcileRequest(ctx, mg) // #964: the request token this pass reads, echoed in its status write
 	mg = mg.DeepCopy()
 	markOperation(ctx, operationCreate)
 
@@ -1483,8 +1488,9 @@ func (h *handler) Create(ctx context.Context, mg *unstructured.Unstructured) (er
 
 func (h *handler) Update(ctx context.Context, mg *unstructured.Unstructured) error {
 	ctx = h.withPassContext(ctx)
-	ctx = withPassGeneration(ctx, mg) // #831
-	ctx = withPassDigest(ctx, mg)     // #843: the annotations this pass judges
+	ctx = withPassGeneration(ctx, mg)   // #831
+	ctx = withPassDigest(ctx, mg)       // #843: the annotations this pass judges
+	ctx = withReconcileRequest(ctx, mg) // #964: the request token this pass reads, echoed in its status write
 	mg = mg.DeepCopy()
 	markOperation(ctx, operationUpdate)
 
