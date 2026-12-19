@@ -191,38 +191,34 @@ func TestSelfHealDriftReturnStillPrecedesTheLaterDriftChecks(t *testing.T) {
 	}
 
 	// `if selfHealed { ... }` — the moved return — and the two later checks it must precede.
+	// #964 computes inventoryStaleReason and len(absentChildren) BEFORE the status write, so the landmarks
+	// are the `if` statements that RETURN on them, which is the order the test is about.
 	selfHealReturnAt, staleAt, absentAt := 0, 0, 0
-	ast.Inspect(observe.Body, func(n ast.Node) bool {
-		switch node := n.(type) {
-		case *ast.IfStmt:
-			if id, ok := node.Cond.(*ast.Ident); ok && id.Name == "selfHealed" {
-				if pos := fset.Position(node.Pos()).Line; selfHealReturnAt == 0 || pos < selfHealReturnAt {
-					selfHealReturnAt = pos
-				}
-			}
-		case *ast.CallExpr:
-			if id, ok := node.Fun.(*ast.Ident); ok && id.Name == "inventoryStaleReason" {
-				if pos := fset.Position(node.Pos()).Line; staleAt == 0 || pos < staleAt {
-					staleAt = pos
-				}
-			}
+	earliest := func(cur *int, n ast.Node) {
+		if pos := fset.Position(n.Pos()).Line; *cur == 0 || pos < *cur {
+			*cur = pos
 		}
-		return true
-	})
-	// absentChildren is read through len(), so it is matched as a call on the identifier rather
-	// than by name of a helper.
+	}
 	ast.Inspect(observe.Body, func(n ast.Node) bool {
-		call, ok := n.(*ast.CallExpr)
+		ifs, ok := n.(*ast.IfStmt)
 		if !ok {
 			return true
 		}
-		id, ok := call.Fun.(*ast.Ident)
-		if !ok || id.Name != "len" || len(call.Args) != 1 {
-			return true
-		}
-		if arg, ok := call.Args[0].(*ast.Ident); ok && arg.Name == "absentChildren" {
-			if pos := fset.Position(call.Pos()).Line; absentAt == 0 || pos < absentAt {
-				absentAt = pos
+		switch cond := ifs.Cond.(type) {
+		case *ast.Ident:
+			if cond.Name == "selfHealed" {
+				earliest(&selfHealReturnAt, ifs)
+			}
+		case *ast.BinaryExpr:
+			if id, ok := cond.X.(*ast.Ident); ok && id.Name == "staleInventory" {
+				earliest(&staleAt, ifs)
+			}
+			if call, ok := cond.X.(*ast.CallExpr); ok && len(call.Args) == 1 {
+				if fn, ok := call.Fun.(*ast.Ident); ok && fn.Name == "len" {
+					if arg, ok := call.Args[0].(*ast.Ident); ok && arg.Name == "absentChildren" {
+						earliest(&absentAt, ifs)
+					}
+				}
 			}
 		}
 		return true
@@ -230,9 +226,9 @@ func TestSelfHealDriftReturnStillPrecedesTheLaterDriftChecks(t *testing.T) {
 
 	// THE DENOMINATOR: all three landmarks, or the comparisons below are vacuous.
 	for name, line := range map[string]int{
-		"if selfHealed":        selfHealReturnAt,
-		"inventoryStaleReason": staleAt,
-		"len(absentChildren)":  absentAt,
+		"if selfHealed":       selfHealReturnAt,
+		"if staleInventory":   staleAt,
+		"len(absentChildren)": absentAt,
 	} {
 		if line == 0 {
 			t.Fatalf("landmark %q not found in Observe, so this test proves nothing about the "+
