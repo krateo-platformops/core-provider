@@ -452,6 +452,10 @@ func (h *handler) Observe(ctx context.Context, mg *unstructured.Unstructured) (o
 			ObservedAnnotationsDigest: passDigest(ctx), // #843: the Ready above is a verdict on these annotations
 		}, nil
 	}
+	// #964: the request token this pass reads, echoed in its status write. Taken HERE, after the deleting and
+	// gracefully-paused returns above, so a pass that reconciles nothing echoes nothing: the pending-change write
+	// behind a graceful pause (recordPausePending) goes out through updateStatus and would otherwise echo.
+	ctx = withReconcileRequest(ctx, mg)
 	// RESOLVED, not minted. On a CR whose UID is new — which is what a recreation produces — a name
 	// minted from that UID matches no release, so GetRelease below returns nil, Observe reports
 	// ResourceExists=false, and the runtime installs a SECOND release beside the first (#303).
@@ -1064,7 +1068,13 @@ func (h *handler) Observe(ctx context.Context, mg *unstructured.Unstructured) (o
 		return controller.ExternalObservation{}, err
 	}
 
-	_, err = updateStatus(ctx, mg, updateOpts)
+	// #964: whether the runtime dispatches an Update after this Observe is known HERE, before the write, from
+	// what this pass has already computed; the write that ENDS the pass carries the request echo
+	// (observeStatusWrite). staleInventory is computed before the write for that reason; its error is returned
+	// where it always was, after the write.
+	staleInventory, staleErr := inventoryStaleReason(mg, digest, upgradedRel)
+	err = observeStatusWrite(ctx, mg, updateOpts, observeDrifted(selfHealed, updateWithheld && reconcileRes.WouldChange,
+		staleErr == nil && staleInventory != "", len(absentChildren) > 0), updateWithheld)
 	if err != nil {
 		return controller.ExternalObservation{}, err
 	}
@@ -1115,9 +1125,8 @@ func (h *handler) Observe(ctx context.Context, mg *unstructured.Unstructured) (o
 	// fixture this repository does not have, so a literal here is unguarded by construction.
 	// Passing the object Observe already holds means a wrong value has to be written as `nil`,
 	// which reads as a lie rather than as a plausible flag.
-	staleInventory, err := inventoryStaleReason(mg, digest, upgradedRel)
-	if err != nil {
-		return controller.ExternalObservation{}, fmt.Errorf("checking whether the recorded set matches the release: %w", err)
+	if staleErr != nil {
+		return controller.ExternalObservation{}, fmt.Errorf("checking whether the recorded set matches the release: %w", staleErr)
 	}
 
 	if staleInventory != "" {
@@ -1166,8 +1175,9 @@ func (h *handler) Create(ctx context.Context, mg *unstructured.Unstructured) (er
 		}
 	}()
 	ctx = h.withPassContext(ctx)
-	ctx = withPassGeneration(ctx, mg) // #831
-	ctx = withPassDigest(ctx, mg)     // #843: the annotations this pass judges
+	ctx = withPassGeneration(ctx, mg)   // #831
+	ctx = withPassDigest(ctx, mg)       // #843: the annotations this pass judges
+	ctx = withReconcileRequest(ctx, mg) // #964: the request token this pass reads, echoed in its status write
 	mg = mg.DeepCopy()
 	markOperation(ctx, operationCreate)
 
@@ -1483,8 +1493,9 @@ func (h *handler) Create(ctx context.Context, mg *unstructured.Unstructured) (er
 
 func (h *handler) Update(ctx context.Context, mg *unstructured.Unstructured) error {
 	ctx = h.withPassContext(ctx)
-	ctx = withPassGeneration(ctx, mg) // #831
-	ctx = withPassDigest(ctx, mg)     // #843: the annotations this pass judges
+	ctx = withPassGeneration(ctx, mg)   // #831
+	ctx = withPassDigest(ctx, mg)       // #843: the annotations this pass judges
+	ctx = withReconcileRequest(ctx, mg) // #964: the request token this pass reads, echoed in its status write
 	mg = mg.DeepCopy()
 	markOperation(ctx, operationUpdate)
 

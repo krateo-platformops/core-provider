@@ -35,6 +35,16 @@ const (
 	// This is used to track how long the resource has been paused.
 	AnnotationKeyReconciliationGracefullyPausedTime = "krateo.io/gracefully-paused-time"
 
+	// AnnotationKeyReconcileRequestedAt on a composition asks its controller to reconcile now (#964). Set it
+	// to a NEW value: an opaque token, an RFC3339 timestamp recommended; an unchanged value requests nothing.
+	// The pass that handles it echoes the token it READ, from the object that pass fetched and never a
+	// re-read, in status.lastReconcileRequest, and that pass's write time in status.lastReconcileRequestTime,
+	// both inside the pass's own status write (so the request adds no write). The echo says "a pass ran with
+	// this request", not "the pass succeeded": the outcome is in Ready and Synced. A paused or deleting
+	// composition runs no such pass and echoes nothing. The edit is watched (manager.watchedAnnotations), so
+	// it reaches the reconciler at once rather than at the next resync.
+	AnnotationKeyReconcileRequestedAt = "krateo.io/reconcile-requested-at"
+
 	// AnnotationKeyOriginVersion records the served version this composition was FIRST
 	// reconciled at, in the CR's own version form ("v1-8-70").
 	//

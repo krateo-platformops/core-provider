@@ -19,6 +19,7 @@ func TestWatchedAnnotations_NamesTheUnwatchedCompositionAnnotations(t *testing.T
 		"krateo.io/gracefully-paused":            {EventType: ctrlevent.Observe, Annotation: meta.AnnotationKeyReconciliationGracefullyPaused, OnAction: ctrlevent.OnAny},
 		"krateo.io/hooks-unverified":             {EventType: ctrlevent.Observe, Annotation: meta.AnnotationKeyHooksUnverified, OnAction: ctrlevent.OnAny},
 		"krateo.io/interrupted-install-recovery": {EventType: ctrlevent.Observe, Annotation: meta.AnnotationKeyInterruptedInstallRecovery, OnAction: ctrlevent.OnAny},
+		"krateo.io/reconcile-requested-at":       {EventType: ctrlevent.Observe, Annotation: meta.AnnotationKeyReconcileRequestedAt, OnAction: ctrlevent.OnAny},
 	}
 	got := watchedAnnotations()
 	if len(got) != len(want) {
