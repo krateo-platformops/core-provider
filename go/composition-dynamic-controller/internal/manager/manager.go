@@ -196,13 +196,15 @@ func (p Process) handlerOptions(m Member, audit *auditrec.Recorder, mx *metrics.
 // not judged keys and stay unwatched, and the RBAC grant marker's annotations are read by grantwait.go from the
 // ClusterRole <release>-krateo-rbac, not from the composition, so watching them here would do nothing.
 //
-// builder.WithWatchAnnotations adds with overwrite per annotation key, so naming these two leaves the
+// builder.WithWatchAnnotations adds with overwrite per annotation key, so naming these leaves the
 // runtime's four in place.
 func watchedAnnotations() []ctrlevent.AnnotationEvent {
 	return []ctrlevent.AnnotationEvent{
 		{EventType: ctrlevent.Observe, Annotation: meta.AnnotationKeyReconciliationGracefullyPaused, OnAction: ctrlevent.OnAny},
 		{EventType: ctrlevent.Observe, Annotation: meta.AnnotationKeyHooksUnverified, OnAction: ctrlevent.OnAny},
 		{EventType: ctrlevent.Observe, Annotation: meta.AnnotationKeyInterruptedInstallRecovery, OnAction: ctrlevent.OnAny},
+		// #964: a person's on-demand reconcile request. A new token must start a pass now, not at the next resync.
+		{EventType: ctrlevent.Observe, Annotation: meta.AnnotationKeyReconcileRequestedAt, OnAction: ctrlevent.OnAny},
 	}
 }
 

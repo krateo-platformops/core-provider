@@ -53,7 +53,8 @@ func recordHelmOperation(ctx context.Context, mg *unstructured.Unstructured, pha
 	}
 	unstructuredtools.SetConditions(mg, cond)
 	setHelmOperationRecord(mg, phase, started) // #461: who started it, in the same write
-	updated, err := updateStatus(ctx, mg, opts)
+	// #964: written BEFORE the operation runs, so it is never the write that ends the pass: no echo.
+	updated, err := updateStatus(withoutReconcileRequestEcho(ctx), mg, opts)
 	if err != nil {
 		if werr := pendingConditionWriteOutcome(err); werr != nil {
 			return mg, werr

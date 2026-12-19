@@ -169,6 +169,7 @@ func TestEnvtest_AnnotationOnlyEditsReachTheReconciler(t *testing.T) {
 		{cdcmeta.AnnotationKeyReconciliationGracefullyPaused, "2026-12-05T00:00:00Z"},
 		{cdcmeta.AnnotationKeyHooksUnverified, "2026-12-05T00:00:00Z"},
 		{cdcmeta.AnnotationKeyInterruptedInstallRecovery, cdcmeta.InterruptedInstallRecoveryManual},
+		{cdcmeta.AnnotationKeyReconcileRequestedAt, "2026-12-19T00:00:00Z"}, // #964
 		{urmeta.AnnotationKeyManagementPolicy, urmeta.ManagementPolicyObserve},
 		{urmeta.AnnotationKeyDeletionPolicy, string(urmeta.DeletionPolicyDelete)},
 	} {

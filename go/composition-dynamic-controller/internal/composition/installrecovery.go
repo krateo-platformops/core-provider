@@ -101,7 +101,8 @@ func recordInstallRecovery(ctx context.Context, mg *unstructured.Unstructured, r
 			return mg, fmt.Errorf("setting Ready: %w", err)
 		}
 	}
-	updated, err := updateStatus(ctx, mg, opts)
+	// #964: recorded before the install runs again, so never the write that ends the pass: no echo.
+	updated, err := updateStatus(withoutReconcileRequestEcho(ctx), mg, opts)
 	if err != nil {
 		return mg, fmt.Errorf("recording the install recovery in status.installRecovery: %w", err)
 	}

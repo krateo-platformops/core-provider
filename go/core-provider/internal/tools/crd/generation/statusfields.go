@@ -79,7 +79,11 @@ var reservedStatusFields = map[string]struct{}{
 	// stale rule only when this equals its marker's digest. The cdc overwrites it, so a blueprint mapping of
 	// the same name would be clobbered.
 	"rbacDeployedDigest": {},
-	"observedGeneration": {},
+	// #964: the krateo.io/reconcile-requested-at token the last pass read, and when that pass wrote it. The cdc
+	// sets and removes both in a pass's own status write; a blueprint mapping of the same name would be overwritten.
+	"lastReconcileRequest":     {},
+	"lastReconcileRequestTime": {},
+	"observedGeneration":       {},
 	// #843: the judged-annotations stamp; the controller sets and removes it with Ready (plumbing conditions.JudgedAnnotationsDigest).
 	"observedAnnotationsDigest": {},
 	// The resolved helm release name. Reserved as well as declared because a blueprint author

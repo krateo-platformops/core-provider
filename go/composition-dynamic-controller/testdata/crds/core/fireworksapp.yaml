@@ -329,6 +329,13 @@ spec:
                 type: string
                 format: date-time
                 description: 'When the first helm install returned; written once.'
+              lastReconcileRequest:
+                type: string
+                description: 'The krateo.io/reconcile-requested-at token the last pass read (#964).'
+              lastReconcileRequestTime:
+                type: string
+                format: date-time
+                description: 'When the pass that echoed lastReconcileRequest wrote it (#964).'
               rbacDeployedDigest:
                 type: string
                 description: 'The grant digest of the release last left deployed (#814).'

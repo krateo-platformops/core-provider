@@ -240,6 +240,28 @@ value that does not parse acts as `observe` only. Measured on envtest (`TestEnvt
   releases): the hub-side teardown is released without deleting anything and without contacting the
   spoke (#803).
 
+## Reconciling now: `krateo.io/reconcile-requested-at`
+
+To ask a composition's controller for a reconcile now, set the annotation `krateo.io/reconcile-requested-at`
+on the composition to a **new value**: an opaque token, an RFC3339 timestamp recommended. It needs only
+`patch` on the composition, so a UI can send it as the user. An unchanged value requests nothing. The edit
+is watched, so the controller starts a pass at once instead of at the next resync; a pass is a full sync
+(render, compare, repair drift), as every pass is. It does **not** force a helm upgrade when nothing drifted.
+
+| Field | Type | Meaning |
+|---|---|---|
+| `status.lastReconcileRequest` | string | The annotation's value as read by the pass that handled it, written in that pass's own status write (the request adds no write). Removed, with the time, by the first pass that finds the annotation absent. |
+| `status.lastReconcileRequestTime` | RFC3339 date-time | When that pass wrote it. |
+
+Protocol: write a new value `V`, wait until `status.lastReconcileRequest == V`, then read `Ready` and `Synced`
+for the outcome. The echo means **a pass ran with this request**, not that it succeeded. Nothing is rewritten
+while the token is unchanged. A request written while a pass is in flight is handled by the next pass, and
+only the last value written before that pass is echoed.
+
+A **paused** composition (`krateo.io/paused`, or `krateo.io/gracefully-paused` in effect) and a **deleting**
+one run no reconcile, so they echo nothing: `Ready` already says paused. Both fields are reserved baseline
+status keys: a `statusDataTemplate` `forPath` of either name is rejected.
+
 ## A first install that was interrupted or failed
 
 A **first install** can end without ever deploying:
