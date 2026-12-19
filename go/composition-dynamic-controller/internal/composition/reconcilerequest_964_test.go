@@ -368,3 +368,15 @@ func TestReconcileRequest964_PreOperationRecordDoesNotEcho(t *testing.T) {
 		t.Errorf("the helm-operation start record echoed %v", st[echoKey964])
 	}
 }
+
+// The install-recovery record is written before the install runs again: not the write that ends the pass.
+func TestReconcileRequest964_InstallRecoveryRecordDoesNotEcho(t *testing.T) {
+	dyn := srFakeDyn(requested964("T1"))
+	ctx := withReconcileRequest(context.Background(), requested964("T1"))
+	if _, err := recordInstallRecovery(ctx, requested964("T1"), 1, installRecoveryFailed, "m", time.Now(), srOpts(dyn), logging.NewNopLogger()); err != nil {
+		t.Fatal(err)
+	}
+	if _, st := storedStatus964(t, dyn); st[echoKey964] != nil {
+		t.Errorf("the install-recovery record echoed %v", st[echoKey964])
+	}
+}
