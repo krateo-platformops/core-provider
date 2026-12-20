@@ -216,9 +216,42 @@ prints one object on stdout: `crd`, `gvk` (`group`, `version`, `kind`), `warning
 | 1 | generation or validation failed; the error is printed verbatim |
 | 2 | usage or input error: chart unreadable, no `values.schema.json`, fetch failure |
 
-crdcheck has no CompositionDefinition, so it does not inject a definition's `statusDataTemplate` fields: for a
-definition that sets `statusDataTemplate`, the CRD the controller writes has extra `status` properties that
-crdcheck does not see.
+### `--definition`: the definition's `statusDataTemplate`
+
+Without `--definition`, the CRD has no `statusDataTemplate` fields: crdcheck judges the chart alone, and a
+definition that sets `statusDataTemplate` gets extra `status` properties on the cluster that crdcheck does not
+see. A `statusDataTemplate` `schema` can carry `x-kubernetes-validations`, and those count toward the CRD's CEL
+cost. With `--definition <file>` (a local CompositionDefinition YAML) crdcheck injects the definition's
+`statusDataTemplate` with the same function the controller uses, then validates the final CRD, status fields
+included, with the apiserver's own CRD validation, so an over-budget rule there is exit 1.
+
+The definition must be the one for this chart: `spec.chart.version` must equal the chart's `Chart.yaml`
+version and the chart name derived from `spec.chart` (`repo`, an `oci://` url, or a `<name>-<version>.tgz`
+url) must equal its `Chart.yaml` name. A mismatch, a definition with no `spec.chart.version` (the controller
+resolves it from the registry), a name that cannot be derived, a file that is not a
+`core.krateo.io/v1alpha1` CompositionDefinition, or one that does not parse is exit 2.
+
+### Output contract (`--output json`)
+
+One object on stdout, nothing else (usage and errors of the command line go to stderr):
+
+| Field | Meaning |
+|---|---|
+| `coreProviderVersion` | the build version of the running binary (`dev` for an unstamped build) |
+| `crd` | the generated CRD's name (empty on failure) |
+| `gvk` | `{group, version, kind}` derived from the chart |
+| `definition` | `{applied, statusFields}`: always present; `{false, 0}` without `--definition`, otherwise whether it was applied and how many `statusDataTemplate` entries were injected |
+| `warnings` | crdgen warnings, `[{path, kind, message}]` |
+| `rules` | every `x-kubernetes-validations` rule of the CRD, `[{path, rule, message}]` |
+| `error` | the error, absent on success |
+
+The image runs as UID 65532: a mounted chart, `.tgz` or definition file must be readable by that UID
+(world-readable, for example `chmod a+r`).
+
+```sh
+docker run --rm -v "$PWD:/w" ghcr.io/krateo-platformops/core-provider:<pinned> \
+  crdcheck --chart /w/<chart>.tgz --definition /w/<definition>.yaml --output json
+```
 
 Run it with the core-provider version your installer pins: the generator and its validation change between
 releases, so only the pinned version answers whether the CRD will be accepted on that installation.

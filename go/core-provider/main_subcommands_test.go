@@ -108,3 +108,28 @@ func TestMainChecksSubcommandsBeforeRun(t *testing.T) {
 		t.Fatalf("main must call runSubcommand (%v) before run (%v)", sub, run)
 	}
 }
+
+// The honest check of coreProviderVersion: build the binary with the release's -ldflags and read it back.
+func TestCrdcheckReportsBuildVersion(t *testing.T) {
+	bin := filepath.Join(t.TempDir(), "manager")
+	build := exec.Command("go", "build", "-ldflags", "-X main.buildVersion=9.9.9-test", "-o", bin, ".")
+	if out, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("go build: %v\n%s", err, out)
+	}
+	chart := filepath.Join("internal", "tools", "crdcheck", "testdata", "valid")
+	out, err := exec.Command(bin, "crdcheck", "--chart", chart, "--output", "json").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(out), `"coreProviderVersion": "9.9.9-test"`) {
+		t.Errorf("json lacks the build version:\n%s", out)
+	}
+	out, _ = exec.Command(bin, "crdcheck", "--chart", chart).Output()
+	if !strings.Contains(string(out), "core-provider: 9.9.9-test") {
+		t.Errorf("text lacks the build version:\n%s", out)
+	}
+	// An unstamped build says "dev".
+	if _, so, _ := runMain(t, "crdcheck", "--chart", chart, "--output", "json"); !strings.Contains(so, `"coreProviderVersion": "dev"`) {
+		t.Errorf("an unstamped build must say dev:\n%s", so)
+	}
+}

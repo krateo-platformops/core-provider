@@ -23,6 +23,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/krateo-platformops/core-provider/apis/compositiondefinitions/v1alpha1"
 	"github.com/krateo-platformops/core-provider/internal/tools/chart"
 	"github.com/krateo-platformops/core-provider/internal/tools/chart/chartfs"
 	crdutils "github.com/krateo-platformops/core-provider/internal/tools/crd/generation"
@@ -58,6 +59,21 @@ type Rule struct {
 	Message string `json:"message,omitempty"`
 }
 
+// DefinitionResult says whether a --definition was applied and how many statusDataTemplate entries were
+// injected into the CRD. Always present: {"applied": false, "statusFields": 0} without --definition.
+type DefinitionResult struct {
+	Applied      bool `json:"applied"`
+	StatusFields int  `json:"statusFields"`
+}
+
+// Options are the inputs of a check.
+type Options struct {
+	Chart               string // directory, .tgz, oci:// or https:// reference
+	Version             string // chart version for a remote reference
+	Definition          string // optional CompositionDefinition YAML file (local)
+	CoreProviderVersion string // the running binary's build version
+}
+
 // GVK is the group, version and kind derived from the chart.
 type GVK struct {
 	Group   string `json:"group"`
@@ -67,23 +83,26 @@ type GVK struct {
 
 // Result is what a run reports; --output json prints it as the one object on stdout.
 type Result struct {
-	CRD      string    `json:"crd"`
-	GVK      GVK       `json:"gvk"`
-	Warnings []Warning `json:"warnings"`
-	Rules    []Rule    `json:"rules"`
-	Error    string    `json:"error,omitempty"`
-	ExitCode int       `json:"-"`
+	CoreProviderVersion string           `json:"coreProviderVersion"`
+	CRD                 string           `json:"crd"`
+	GVK                 GVK              `json:"gvk"`
+	Definition          DefinitionResult `json:"definition"`
+	Warnings            []Warning        `json:"warnings"`
+	Rules               []Rule           `json:"rules"`
+	Error               string           `json:"error,omitempty"`
+	ExitCode            int              `json:"-"`
 }
 
 // Main runs the subcommand with args (everything after "crdcheck") and returns the process exit code.
-func Main(args []string, stdout, stderr io.Writer) int {
+func Main(args []string, stdout, stderr io.Writer, coreProviderVersion string) int {
 	fl := flag.NewFlagSet("manager "+Name, flag.ContinueOnError)
 	fl.SetOutput(stderr)
 	chartRef := fl.String("chart", "", "the chart: a directory, a .tgz file, or an oci:// or https:// reference (required)")
 	version := fl.String("version", "", "the chart version, for an oci:// or https:// reference that needs one")
+	definition := fl.String("definition", "", "a CompositionDefinition YAML file (local): its spec.statusDataTemplate is injected into the CRD as the controller does, and the final CRD is validated")
 	output := fl.String("output", "text", "output format: text or json")
 	fl.Usage = func() {
-		fmt.Fprintf(stderr, `Usage: manager %s --chart <dir | .tgz | oci://... | https://...> [--version <v>] [--output text|json]
+		fmt.Fprintf(stderr, `Usage: manager %s --chart <dir | .tgz | oci://... | https://...> [--version <v>] [--output text|json] [--definition <file>]
 
 Generates the chart's composition CRD and validates it exactly as the CompositionDefinition controller
 does (the same code path, including the apiserver's own CRD validation and its CEL cost estimate), with
@@ -92,6 +111,9 @@ no cluster and no kubeconfig. Run it with the core-provider version your install
 Exit codes: 0 generated and valid; 1 generation or validation failed; 2 usage or input error.
 
 Remote charts are fetched anonymously: credentials are not supported. The chart is only read, never run.
+Without --definition the CRD has no statusDataTemplate fields; with it they are injected and cost-checked. The
+definition must name this chart (name and version), or the run is a usage error. In a container the files
+must be readable by UID 65532.
 
 `, Name)
 		fl.PrintDefaults()
@@ -114,7 +136,7 @@ Remote charts are fetched anonymously: credentials are not supported. The chart 
 		return ExitUsage
 	}
 
-	res := Check(context.Background(), *chartRef, *version)
+	res, _ := CheckCRDWith(context.Background(), Options{Chart: *chartRef, Version: *version, Definition: *definition, CoreProviderVersion: coreProviderVersion})
 	if *output == "json" {
 		enc := json.NewEncoder(stdout)
 		enc.SetIndent("", "  ")
@@ -133,13 +155,27 @@ func Check(ctx context.Context, chartRef, version string) Result {
 
 // CheckCRD is Check that also returns the generated CRD (nil when the check failed).
 func CheckCRD(ctx context.Context, chartRef, version string) (Result, *apiextensionsv1.CustomResourceDefinition) {
-	res := Result{Warnings: []Warning{}, Rules: []Rule{}}
+	return CheckCRDWith(ctx, Options{Chart: chartRef, Version: version})
+}
+
+// CheckCRDWith is CheckCRD with every option.
+func CheckCRDWith(ctx context.Context, o Options) (Result, *apiextensionsv1.CustomResourceDefinition) {
+	res := Result{CoreProviderVersion: o.CoreProviderVersion, Warnings: []Warning{}, Rules: []Rule{}}
 	fail := func(code int, err error) (Result, *apiextensionsv1.CustomResourceDefinition) {
 		res.ExitCode, res.Error = code, err.Error()
 		return res, nil
 	}
 
-	pkg, err := Open(ctx, chartRef, version)
+	// The definition is read first: an unreadable or wrong-kind file is an input error whatever the chart.
+	var cd *v1alpha1.CompositionDefinition
+	if o.Definition != "" {
+		var err error
+		if cd, err = ReadDefinition(o.Definition); err != nil {
+			return fail(ExitUsage, err)
+		}
+	}
+
+	pkg, err := Open(ctx, o.Chart, o.Version)
 	if err != nil {
 		return fail(ExitUsage, fmt.Errorf("reading chart: %w", err))
 	}
@@ -148,6 +184,11 @@ func CheckCRD(ctx context.Context, chartRef, version string) (Result, *apiextens
 		return fail(ExitUsage, fmt.Errorf("deriving GVK from chart: %w", err))
 	}
 	res.GVK = GVK{Group: gvk.Group, Version: gvk.Version, Kind: gvk.Kind}
+	if cd != nil {
+		if err := VerifyDefinitionMatchesChart(cd, pkg); err != nil {
+			return fail(ExitUsage, err)
+		}
+	}
 
 	// The controller's own read of the spec schema. Never inferred here: a chart with no authored
 	// values.schema.json is refused by the controller (ValuesSchemaMissing), so it is an input error.
@@ -163,10 +204,29 @@ func CheckCRD(ctx context.Context, chartRef, version string) (Result, *apiextens
 	for _, w := range g.Warnings {
 		res.Warnings = append(res.Warnings, Warning{Path: w.Path, Kind: string(w.Kind), Message: w.Message})
 	}
+	if cd != nil {
+		// The controller's own step (crdutils.ApplyDeclaredStatusFields), then the apiserver's validation
+		// of the FINAL CRD: a CEL rule in a statusDataTemplate schema counts toward the CRD's cost, and
+		// crdgen validated the CRD before these fields existed.
+		fields := InjectedStatusFields(cd)
+		if err := ApplyStatus(g.CRD, fields); err != nil {
+			return fail(ExitInvalid, err)
+		}
+		res.Definition = DefinitionResult{Applied: true, StatusFields: len(fields)}
+		if err := ValidateFinal(g.CRD); err != nil {
+			return fail(ExitInvalid, err)
+		}
+	}
 	res.Rules = rules(g.CRD)
 	res.CRD = g.CRD.Name
 	return res, g.CRD
 }
+
+// InjectedStatusFields is the controller's reading of a definition's statusDataTemplate.
+var InjectedStatusFields = crdutils.StatusFieldsFromSpec
+
+// ApplyStatus is the controller's step that adds the declared status fields to a generated CRD.
+var ApplyStatus = crdutils.ApplyDeclaredStatusFields
 
 // Generate is the controller's chart-to-CRD function (crdutils.GeneratedFromChart). Named here so a
 // test can pin that crdcheck goes through it.
@@ -242,6 +302,8 @@ func orRoot(p string) string {
 }
 
 func writeText(w io.Writer, r Result) {
+	fmt.Fprintf(w, "core-provider: %s\n", r.CoreProviderVersion)
+	fmt.Fprintf(w, "definition: applied=%t statusFields=%d\n", r.Definition.Applied, r.Definition.StatusFields)
 	if r.GVK.Kind != "" {
 		fmt.Fprintf(w, "GVK: %s\n", schema.GroupVersionKind{Group: r.GVK.Group, Version: r.GVK.Version, Kind: r.GVK.Kind})
 	}

@@ -1,0 +1,21 @@
+apiVersion: core.krateo.io/v1alpha1
+kind: CompositionDefinition
+metadata:
+  name: expensive
+  namespace: demo
+spec:
+  chart:
+    url: oci://registry.example/charts/boundedchart
+    version: "0.1.0"
+  statusDataTemplate:
+    - forPath: network.hosts
+      expression: ${ .status.hosts }
+      schema:
+        type: array
+        items:
+          type: array
+          items:
+            type: string
+        x-kubernetes-validations:
+          - rule: "self.all(a, self.all(b, a == b || a.size() != b.size()))"
+            message: "pairs differ"

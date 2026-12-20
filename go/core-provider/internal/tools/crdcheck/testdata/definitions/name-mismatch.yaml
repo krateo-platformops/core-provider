@@ -1,0 +1,9 @@
+apiVersion: core.krateo.io/v1alpha1
+kind: CompositionDefinition
+metadata:
+  name: nmismatch
+  namespace: demo
+spec:
+  chart:
+    url: oci://registry.example/charts/otherchart
+    version: "0.1.0"

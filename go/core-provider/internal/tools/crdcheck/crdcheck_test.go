@@ -27,7 +27,7 @@ type (
 func run(t *testing.T, args ...string) (int, string, string) {
 	t.Helper()
 	var out, errb bytes.Buffer
-	code := Main(args, &out, &errb)
+	code := Main(args, &out, &errb, "test-version")
 	return code, out.String(), errb.String()
 }
 
@@ -175,6 +175,11 @@ func TestCrdcheck_JSON(t *testing.T) {
 		t.Fatalf("exit = %d: %s %s", code, out, errOut)
 	}
 	var got struct {
+		CoreProviderVersion string
+		Definition          struct {
+			Applied      bool
+			StatusFields int
+		}
 		CRD      string `json:"crd"`
 		GVK      struct{ Group, Version, Kind string }
 		Warnings []struct{ Path, Kind, Message string }
@@ -223,5 +228,82 @@ func TestCrdcheck_UsesTheControllersFunction(t *testing.T) {
 	}
 	if code, _, _ := run(t, "--chart", chartDir("valid")); code != ExitOK || called != 1 {
 		t.Errorf("exit %d, generator calls %d", code, called)
+	}
+}
+
+func defn(name string) string { return filepath.Join("testdata", "definitions", name+".yaml") }
+
+// --definition: the statusDataTemplate entries are injected and counted; always reported.
+func TestCrdcheck_DefinitionApplied(t *testing.T) {
+	code, out, _ := run(t, "--chart", chartDir("bounded"), "--definition", defn("ok"), "--output", "json")
+	var got struct {
+		CoreProviderVersion string
+		Definition          struct {
+			Applied      bool
+			StatusFields int
+		}
+	}
+	if err := json.Unmarshal([]byte(out), &got); err != nil || code != ExitOK {
+		t.Fatalf("exit %d, %v:\n%s", code, err, out)
+	}
+	if !got.Definition.Applied || got.Definition.StatusFields != 2 || got.CoreProviderVersion != "test-version" {
+		t.Errorf("got %+v, want applied=true statusFields=2", got)
+	}
+	// Without --definition: present, false and 0.
+	_, out, _ = run(t, "--chart", chartDir("bounded"), "--output", "json")
+	if !strings.Contains(out, `"definition": {`) || !strings.Contains(out, `"applied": false`) || !strings.Contains(out, `"statusFields": 0`) {
+		t.Errorf("definition field missing without --definition:\n%s", out)
+	}
+	_, out, _ = run(t, "--chart", chartDir("bounded"), "--definition", defn("ok"))
+	if !strings.Contains(out, "definition: applied=true statusFields=2") || !strings.Contains(out, "core-provider: test-version") {
+		t.Errorf("text header:\n%s", out)
+	}
+}
+
+// A CEL rule in a statusDataTemplate schema counts toward the CRD's cost: unbounded fails, bounded passes.
+func TestCrdcheck_StatusRuleCost(t *testing.T) {
+	code, out, _ := run(t, "--chart", chartDir("bounded"), "--definition", defn("expensive"))
+	if code != ExitInvalid || !strings.Contains(out, "estimated rule cost exceeds budget") || !strings.Contains(out, "properties[status]") {
+		t.Errorf("unbounded: exit %d:\n%s", code, out)
+	}
+	if code, out, _ := run(t, "--chart", chartDir("bounded"), "--definition", defn("boundedrule")); code != ExitOK {
+		t.Errorf("bounded: exit %d:\n%s", code, out)
+	}
+	// The same chart without the definition has no status fields to cost.
+	if code, _, _ := run(t, "--chart", chartDir("bounded")); code != ExitOK {
+		t.Errorf("no definition: exit %d", code)
+	}
+}
+
+// The definition must name the chart it is checked with; nothing passes silently.
+func TestCrdcheck_DefinitionMustMatchChart(t *testing.T) {
+	for name, tc := range map[string]struct {
+		file string
+		code int
+		msg  string
+	}{
+		"match":            {"ok", ExitOK, ""},
+		"match by repo":    {"repo-name", ExitOK, ""},
+		"match by tgz url": {"tgz", ExitOK, ""},
+		"version mismatch": {"version-mismatch", ExitUsage, `"9.9.9"`},
+		"name mismatch":    {"name-mismatch", ExitUsage, `"otherchart"`},
+		"no version":       {"no-version", ExitUsage, "cannot verify"},
+		"wrong kind":       {"wrong-kind", ExitUsage, "not a CompositionDefinition"},
+		"unparsable":       {"unparsable", ExitUsage, "does not parse"},
+		"missing file":     {"absent", ExitUsage, "--definition"},
+	} {
+		code, out, _ := run(t, "--chart", chartDir("bounded"), "--definition", defn(tc.file))
+		if code != tc.code || !strings.Contains(out, tc.msg) {
+			t.Errorf("%s: exit %d, want %d, want %q in:\n%s", name, code, tc.code, tc.msg, out)
+		}
+	}
+	// Both sides are named.
+	_, out, _ := run(t, "--chart", chartDir("bounded"), "--definition", defn("version-mismatch"))
+	if !strings.Contains(out, `"0.1.0"`) {
+		t.Errorf("the chart's version is not named:\n%s", out)
+	}
+	_, out, _ = run(t, "--chart", chartDir("bounded"), "--definition", defn("name-mismatch"))
+	if !strings.Contains(out, `"boundedchart"`) {
+		t.Errorf("the chart's name is not named:\n%s", out)
 	}
 }

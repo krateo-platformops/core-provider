@@ -114,7 +114,7 @@ func memProfileRateFor(godebug string) (rate int, ok bool) {
 // It lives in main.go because the Dockerfile builds `main.go` alone.
 func runSubcommand(args []string, stdout, stderr io.Writer) (code int, handled bool) {
 	if len(args) > 0 && args[0] == crdcheck.Name {
-		return crdcheck.Main(args[1:], stdout, stderr), true
+		return crdcheck.Main(args[1:], stdout, stderr, buildVersion), true
 	}
 	return 0, false
 }

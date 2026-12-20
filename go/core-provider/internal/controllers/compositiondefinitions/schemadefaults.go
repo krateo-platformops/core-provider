@@ -54,8 +54,8 @@ func generatedCRDToWrite(cr *v1alpha1.CompositionDefinition, spec chart.SpecSche
 	if crd == nil {
 		return nil, fmt.Errorf("crd is nil")
 	}
-	if err := crdutils.InjectStatusFields(crd, statusFieldsFromSpec(cr)); err != nil {
-		return nil, fmt.Errorf("error injecting declared status fields: %w", err)
+	if err := crdutils.ApplyDeclaredStatusFields(crd, statusFieldsFromSpec(cr)); err != nil {
+		return nil, err
 	}
 	return crd, nil
 }

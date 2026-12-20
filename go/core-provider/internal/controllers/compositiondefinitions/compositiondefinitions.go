@@ -1042,18 +1042,7 @@ func apiRefNamespace(cr *compositiondefinitionsv1alpha1.CompositionDefinition) s
 // the generation package's decoupled StatusField list (used to validate and to inject the
 // declared properties into the generated CRD's status schema).
 func statusFieldsFromSpec(cr *compositiondefinitionsv1alpha1.CompositionDefinition) []crdutils.StatusField {
-	fields := make([]crdutils.StatusField, 0, len(cr.Spec.StatusDataTemplate))
-	for i := range cr.Spec.StatusDataTemplate {
-		m := &cr.Spec.StatusDataTemplate[i]
-		fields = append(fields, crdutils.StatusField{
-			ForPath:               m.ForPath,
-			Expression:            m.Expression,
-			Type:                  m.Type,
-			Schema:                m.Schema,
-			PreserveUnknownFields: m.PreserveUnknownFields,
-		})
-	}
-	return fields
+	return crdutils.StatusFieldsFromSpec(cr)
 }
 
 // seedReadyIfAbsent gives a CompositionDefinition a Ready condition before any work that can fail.
@@ -1574,12 +1563,8 @@ func (e *external) Observe(ctx context.Context, mg resource.Managed) (obs reconc
 	// re-validate them, so the condition clears once they are fixed or gone.
 	e.recheckMigratedValues(ctx, cr, gvr, log)
 
-	statusFields := statusFieldsFromSpec(cr)
-	if err := crdutils.ValidateStatusFields(statusFields); err != nil {
-		return reconciler.ExternalObservation{}, fmt.Errorf("invalid statusDataTemplate: %w", err)
-	}
-	if err := crdutils.InjectStatusFields(genCRD, statusFields); err != nil {
-		return reconciler.ExternalObservation{}, fmt.Errorf("error injecting declared status fields: %w", err)
+	if err := crdutils.ApplyDeclaredStatusFields(genCRD, statusFieldsFromSpec(cr)); err != nil {
+		return reconciler.ExternalObservation{}, err
 	}
 
 	statusChanged, err := crdutils.StatusEqual(crd, genCRD)
@@ -2148,8 +2133,8 @@ func (e *external) Create(ctx context.Context, mg resource.Managed) error {
 	if crd == nil {
 		return fmt.Errorf("error generating CRD: crd is nil")
 	}
-	if err := crdutils.InjectStatusFields(crd, statusFieldsFromSpec(cr)); err != nil {
-		return fmt.Errorf("error injecting declared status fields: %w", err)
+	if err := crdutils.ApplyDeclaredStatusFields(crd, statusFieldsFromSpec(cr)); err != nil {
+		return err
 	}
 
 	// #484: the target and hub CRD writes, with the prune-due versions dropped in the same write; a
@@ -2568,8 +2553,8 @@ func (e *external) Update(ctx context.Context, mg resource.Managed) error {
 	if crd == nil {
 		return fmt.Errorf("error generating CRD: crd is nil")
 	}
-	if err := crdutils.InjectStatusFields(crd, statusFieldsFromSpec(cr)); err != nil {
-		return fmt.Errorf("error injecting declared status fields: %w", err)
+	if err := crdutils.ApplyDeclaredStatusFields(crd, statusFieldsFromSpec(cr)); err != nil {
+		return err
 	}
 
 	// A follower leaves this Kind+version's CRD and controller to the definition that owns them

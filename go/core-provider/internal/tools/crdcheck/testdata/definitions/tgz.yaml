@@ -1,0 +1,9 @@
+apiVersion: core.krateo.io/v1alpha1
+kind: CompositionDefinition
+metadata:
+  name: tgz-ok
+  namespace: demo
+spec:
+  chart:
+    url: https://charts.example.com/boundedchart-0.1.0.tgz
+    version: "0.1.0"
