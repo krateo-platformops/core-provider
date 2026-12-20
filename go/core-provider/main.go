@@ -105,9 +105,6 @@ func memProfileRateFor(godebug string) (rate int, ok bool) {
 	return 0, true
 }
 
-// main exits with run's code. run returns rather than calling os.Exit, so its deferred telemetry
-// and log shutdowns always run and flush buffered spans, metrics and log records; os.Exit inside it
-// skipped every defer (provider-runtime's review of #434, L3).
 // runSubcommand runs an offline subcommand when args (os.Args[1:]) names one, and reports whether it
 // did. main calls it BEFORE any flag is defined or parsed and before the manager is set up: a
 // subcommand never reads a kubeconfig, never contacts a cluster and never starts the controller manager.
@@ -119,6 +116,9 @@ func runSubcommand(args []string, stdout, stderr io.Writer) (code int, handled b
 	return 0, false
 }
 
+// main exits with run's code. run returns rather than calling os.Exit, so its deferred telemetry
+// and log shutdowns always run and flush buffered spans, metrics and log records; os.Exit inside it
+// skipped every defer (provider-runtime's review of #434, L3).
 func main() {
 	// Offline subcommands (`crdcheck`) are detected before flag.Parse and before any manager setup, so
 	// the controller path below is unchanged for every other invocation.

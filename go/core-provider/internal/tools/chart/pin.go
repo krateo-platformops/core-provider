@@ -106,13 +106,13 @@ func chartYAMLVersion(pkg fs.FS, rootDir string) (string, error) {
 	return chartmeta.StringField(res, "version", rootDir+"/Chart.yaml")
 }
 
-// sameChartVersion: spec.chart.version is an OCI tag, where helm writes a "+" of the chart's own version
-// as "_", so the two spellings name one version.
 // SameChartVersion is sameChartVersion for callers outside the package.
 func SameChartVersion(specVersion, chartVersion string) bool {
 	return sameChartVersion(specVersion, chartVersion)
 }
 
+// sameChartVersion: spec.chart.version is an OCI tag, where helm writes a "+" of the chart's own version
+// as "_", so the two spellings name one version.
 func sameChartVersion(specVersion, chartVersion string) bool {
 	return specVersion == chartVersion || strings.ReplaceAll(chartVersion, "+", "_") == specVersion
 }
