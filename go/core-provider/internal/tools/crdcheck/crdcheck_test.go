@@ -79,6 +79,19 @@ func TestCrdcheck_MissingSchemaIsUsageError(t *testing.T) {
 	}
 }
 
+// The shape that failed on a cluster (backup-copy, 1.9x): an array with no maxItems whose items hold
+// nested objects with an if/then, strings without maxLength.
+func TestCrdcheck_BackupCopyShape(t *testing.T) {
+	code, out, _ := run(t, "--chart", chartDir("backupcopy-unbounded"))
+	if code != ExitInvalid || !strings.Contains(out, "estimated rule cost exceeds budget") {
+		t.Errorf("unbounded: exit %d, want %d with the cost refusal:\n%s", code, ExitInvalid, out)
+	}
+	code, out, _ = run(t, "--chart", chartDir("backupcopy-bounded"))
+	if code != ExitOK {
+		t.Errorf("bounded: exit %d, want 0:\n%s", code, out)
+	}
+}
+
 func TestCrdcheck_UsageErrors(t *testing.T) {
 	for name, args := range map[string][]string{
 		"no chart":       {},

@@ -216,6 +216,10 @@ prints one object on stdout: `crd`, `gvk` (`group`, `version`, `kind`), `warning
 | 1 | generation or validation failed; the error is printed verbatim |
 | 2 | usage or input error: chart unreadable, no `values.schema.json`, fetch failure |
 
+crdcheck has no CompositionDefinition, so it does not inject a definition's `statusDataTemplate` fields: for a
+definition that sets `statusDataTemplate`, the CRD the controller writes has extra `status` properties that
+crdcheck does not see.
+
 Run it with the core-provider version your installer pins: the generator and its validation change between
 releases, so only the pinned version answers whether the CRD will be accepted on that installation.
 
