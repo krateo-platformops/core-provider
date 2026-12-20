@@ -25,8 +25,8 @@ import (
 //
 // The CRD is generated through the same cache Observe and Update read, so this costs one cache read
 // on every pass after the first.
-func schemaContradiction(cr *compositiondefinitionsv1alpha1.CompositionDefinition, specSchema []byte, gvk schema.GroupVersionKind) (obs reconciler.ExternalObservation, err error, stop bool) {
-	_, gerr := crdutils.GenerateCRDWithWarnings(specSchema, gvk)
+func schemaContradiction(cr *compositiondefinitionsv1alpha1.CompositionDefinition, spec chartpkg.SpecSchemaResult, gvk schema.GroupVersionKind) (obs reconciler.ExternalObservation, err error, stop bool) {
+	_, gerr := crdutils.GenerateCRDWithValues(spec.Bytes, spec.Values, gvk)
 	var dc *crdgen.DefaultContradictionError
 	if !errors.As(gerr, &dc) {
 		return reconciler.ExternalObservation{}, nil, false

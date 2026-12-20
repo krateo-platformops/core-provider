@@ -7,6 +7,7 @@ import (
 
 	compositiondefinitionsv1alpha1 "github.com/krateo-platformops/core-provider/apis/compositiondefinitions/v1alpha1"
 	"github.com/krateo-platformops/core-provider/internal/cdreason"
+	chartpkg "github.com/krateo-platformops/core-provider/internal/tools/chart"
 	rtv1 "github.com/krateo-platformops/provider-runtime/apis/common/v1"
 	"github.com/krateo-platformops/provider-runtime/pkg/reconciler"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -73,7 +74,7 @@ func TestSchemaContradiction(t *testing.T) {
 		cr.SetConditions(cdreason.Available.Condition())
 		before := cr.Status.DeepCopy()
 
-		_, err, stop := schemaContradiction(cr, []byte(contradictingSchema), gvk)
+		_, err, stop := schemaContradiction(cr, chartpkg.SpecSchemaResult{Bytes: []byte(contradictingSchema)}, gvk)
 		if !stop {
 			t.Fatalf("not stopped (err %v): a schema no CRD can be generated from went on to the rest of Observe", err)
 		}
@@ -104,7 +105,7 @@ func TestSchemaContradiction(t *testing.T) {
 		if clean == contradictingSchema {
 			t.Fatal("the control did not remove the contradiction")
 		}
-		if _, err, stop := schemaContradiction(cr, []byte(clean), gvk); stop {
+		if _, err, stop := schemaContradiction(cr, chartpkg.SpecSchemaResult{Bytes: []byte(clean)}, gvk); stop {
 			t.Fatalf("stopped on a schema that generates (err %v)", err)
 		}
 		if got := cr.GetCondition(rtv1.TypeReady); !cdreason.Available.Is(got) {
