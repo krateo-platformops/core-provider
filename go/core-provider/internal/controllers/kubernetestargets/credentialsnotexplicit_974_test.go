@@ -20,7 +20,7 @@ import (
 // A target kubeconfig whose user delegates its credential to a plugin is refused with
 // CredentialsNotExplicit, and the plugin is never started: the script would leave a marker file.
 func TestReconcile_CredentialsNotExplicit(t *testing.T) {
-	for _, userBody := range []string{"exec", "auth-provider"} {
+	for _, userBody := range []string{"exec", "auth-provider", "tokenFile"} {
 		t.Run(userBody, func(t *testing.T) {
 			dir := t.TempDir()
 			marker := filepath.Join(dir, "ran")
@@ -31,6 +31,9 @@ func TestReconcile_CredentialsNotExplicit(t *testing.T) {
 			user := fmt.Sprintf("    exec:\n      apiVersion: client.authentication.k8s.io/v1\n      command: %s\n      interactiveMode: Never\n", script)
 			if userBody == "auth-provider" {
 				user = fmt.Sprintf("    auth-provider:\n      name: gcp\n      config:\n        cmd-path: %s\n", script)
+			}
+			if userBody == "tokenFile" {
+				user = "    tokenFile: " + script + "\n"
 			}
 			kc := "apiVersion: v1\nkind: Config\nclusters:\n- name: s\n  cluster:\n    server: https://127.0.0.1:1\n    insecure-skip-tls-verify: true\n" +
 				"contexts:\n- name: s\n  context:\n    cluster: s\n    user: u\ncurrent-context: s\nusers:\n- name: u\n  user:\n" + user

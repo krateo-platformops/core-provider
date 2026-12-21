@@ -73,8 +73,8 @@ var (
 	}
 	CredentialsNotExplicit = Reason{
 		Name: "CredentialsNotExplicit", Status: metav1.ConditionFalse, Connection: ConnectionDown,
-		Meaning: "core-provider refused the target's kubeconfig before building any client, so it never called the target: the user of its current-context obtains its credential from an `exec` plugin or an `auth-provider` instead of an explicit one. The platform holds no ambient credentials: nothing relies on a cloud metadata server or node identity. The message names the field.",
-		Action:  "Provide an explicit credential: a kubeconfig whose user has a static token or client certificate, or a Secret with token+server(+ca.crt) minted and rotated outside core-provider (form b, for example by External Secrets Operator), and remove the `exec` or `auth-provider` field the message names.",
+		Meaning: "core-provider refused the target's kubeconfig before building any client, so it never called the target: the user of its current-context does not carry its credential in the Secret. It obtains it from an `exec` plugin or an `auth-provider`, or points at a file (`tokenFile`, `client-certificate`, `client-key`) instead of holding the value inline. Credentials must be explicit, carried in the Secret: nothing relies on a cloud metadata server, node identity or a file on the pod. The message names the field.",
+		Action:  "Carry the credential in the Secret: an inline `token`, inline `client-certificate-data` + `client-key-data`, or token+server(+ca.crt) minted and rotated outside core-provider (form b, for example by External Secrets Operator); remove the field the message names.",
 		Since:   Unreleased,
 	}
 	AuthFailed = Reason{
