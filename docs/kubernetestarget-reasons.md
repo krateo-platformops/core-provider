@@ -66,6 +66,12 @@ a target's `Ready` carries exactly one of these.
   resource, for example a ClusterRole rule `apiGroups: [''], resources: [namespaces], verbs: [get]`.
   On the hub, core-provider reads its own `kube-system` Namespace with the `get` on `namespaces` that its ClusterRole
   already carries (helm/core-provider/templates/clusterrole.yaml).
+- **Accepted target credentials (`CredentialsNotExplicit`).** The Secret must hold the credential itself, in one of
+  these forms: a kubeconfig whose user has an inline `token`; a kubeconfig whose user has inline
+  `client-certificate-data` and `client-key-data`; or the keys `token` and `server`, with an optional `ca.crt`, for
+  example minted and rotated by External Secrets Operator. `exec`, `auth-provider`, `tokenFile`,
+  `client-certificate` and `client-key` are refused, even beside an inline value. See
+  [remote target credentials](how-to/remote-target-credentials.md).
 
 | type | status | reason | connectionStatus | meaning |
 |---|---|---|---|---|
