@@ -28,10 +28,13 @@ The result is in [RESULTS-2026-11-28.md](RESULTS-2026-11-28.md); raw per-run dat
 
 ## Design
 
-One disposable GKE cluster in project `integration-test-431120`, named `sat-bench-<random>`, created and deleted by `run.sh`
-(zonal, 3 x e2-standard-4, GKE 1.36.4). The delete is in a `trap` on EXIT, INT and TERM. `KUBECONFIG` is exported to a file under
-`.bench/` before anything runs, so `~/.kube/config` and the active context are never read or written; the script records the
-sha256 of `~/.kube/config` before and after and says whether it changed.
+One disposable cluster, supplied by the caller as a kubeconfig (`BENCH_KUBECONFIG`, optionally `BENCH_CONTEXT`); any Kubernetes
+distribution works as long as the kubelet exports cpu pressure (PSI), which `run.sh` checks before the first run. The published
+results were measured on a zonal 3 x e2-standard-4 GKE cluster running Kubernetes 1.36.4; that shape qualifies the numbers, it is not
+required. `run.sh` never creates or deletes a cluster: it installs into the one it is given and leaves everything in place, and it
+refuses a cluster that already has a `krateo-system`, `otel`, `chartrepo` or `bench` namespace. `KUBECONFIG` is exported to a private
+copy of the selected context under `.bench/` before anything runs, so `~/.kube/config` and the active context are never touched
+by the run; the script records the sha256 of `~/.kube/config` before and after and says whether it changed.
 
 core-provider 2.13.135 is installed from `oci://ghcr.io/krateo-platformops/charts/core-provider-crds` and `.../core-provider`, the
 same version in both arms. Only `cdc.env.COMPOSITION_CONTROLLER_SATURATION_ENABLED` differs. Both arms: 16 workers, CPU limit
@@ -68,18 +71,17 @@ result says so rather than reporting no difference. The off arm's gate metrics a
 
 ## Run it
 
-    ./run.sh                      # about 2.5 hours, see Cost
-    N=300 LIMIT=200m ./run.sh     # more load or a smaller limit if no arm shows pressure
-    ./run.sh teardown sat-bench-xxxxxx   # only if a run was killed hard enough to skip the trap
+    BENCH_KUBECONFIG=/path/to/kubeconfig ./run.sh      # about 2.5 hours, see Cost
+    BENCH_KUBECONFIG=... N=300 LIMIT=200m ./run.sh     # more load or a smaller limit if no arm shows pressure
 
-Needs gcloud (authenticated, access to the project), kubectl, helm, jq, python3. `python3 -I analyze.py results/<stamp>`
-rebuilds `runs.csv` and the tables from the raw files. Dev knobs (`REUSE_CLUSTER`, `SKIP_INSTALL`) are described at the top of `run.sh`.
+Needs kubectl, helm, jq, python3, and a kubeconfig for a disposable cluster with enough room for the load (the published run used
+3 x 4 vCPU nodes). Delete the cluster yourself afterwards. `python3 -I analyze.py results/<stamp>` rebuilds `runs.csv` and the tables
+from the raw files. Dev knobs (`SKIP_INSTALL`, `ASSUME_ARM`) are described at the top of `run.sh`.
 
 ## Cost
 
-An estimate, not read from billing: 3 x e2-standard-4 in us-central1 is roughly USD 0.40 per hour plus disks, and one zonal cluster's
-management fee is covered by the free tier. The full run took 2h23m (cluster up to deleted), so a few US dollars at most. The cluster
-exists only for the duration of `run.sh`.
+Whatever the supplied cluster costs for the duration of the run. For the published run: an estimate, not read from billing, of roughly
+USD 0.40 per hour for 3 x e2-standard-4 plus disks; the full run took 2h23m (cluster up to deleted), so a few US dollars at most.
 
 ## Limits
 

@@ -5,7 +5,7 @@
 //
 //	MGMT_KUBECONFIG   - path to the management cluster kubeconfig (e.g. a local kind)
 //	TARGET_KUBECONFIG - path to a self-contained (bearer-token) kubeconfig for the remote
-//	                    target cluster (e.g. a GKE ServiceAccount-token kubeconfig)
+//	                    target cluster (any cluster; the script defaults to a second local kind)
 //
 // It validates the cross-cluster targeting that unit tests cannot: that clusterkube
 // builds working clients for a remote cluster from a kubeconfig Secret living in the

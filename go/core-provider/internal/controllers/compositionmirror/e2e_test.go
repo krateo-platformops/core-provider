@@ -5,7 +5,7 @@
 //
 //	MGMT_KUBECONFIG   - path to the management/hub cluster kubeconfig (e.g. a local kind)
 //	TARGET_KUBECONFIG - path to a self-contained (bearer-token) kubeconfig for the remote
-//	                    spoke cluster (e.g. a disposable GKE ServiceAccount-token kubeconfig)
+//	                    spoke cluster (any cluster; the script defaults to a second local kind)
 //
 // It validates what the unit tests cannot: that the reflector's reflection engine, run against
 // two REAL apiservers, mirrors a hub Composition onto the spoke, reads spoke status back onto the

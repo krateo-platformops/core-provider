@@ -83,7 +83,9 @@ timestamp: 2026-08-07T00:00:00Z
 > **real `crd.ApplyOrUpdateCRD` remote path** (v1alpha1 create + v1alpha2 AppendVersion →
 > `NoneConverter`) against the GKE apiserver, plus `clusterkube.Remote` connectivity and
 > target/management isolation. Reproduce with `scripts/e2e-remote-targeting.sh`
-> (build-tagged e2e in `internal/tools/clusterkube`).
+> (build-tagged e2e in `internal/tools/clusterkube`); the script takes any spoke through
+> `SPOKE_KUBECONFIG` and defaults to a second local kind cluster, so the GKE target above is
+> the 2026-06-13 run, not a requirement.
 >
 > This e2e **caught a real remote bug**: `crd.Get` returned a CRD without `TypeMeta`
 > (typed reads via the direct remote client don't populate it), so `kube.Apply` failed

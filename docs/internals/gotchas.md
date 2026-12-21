@@ -226,7 +226,7 @@ mislead". Neither marker *can* be present on a composition's own release, for an
 observing that they are missing tells you nothing about ownership and cannot be weighed as weak
 evidence either. Treating the absence of a value that can never appear as though it meant something
 is unsound rather than unlucky. Reading it that way, and then patching such a release directly,
-briefly flapped the frontend on krateo-demo (2026-10-29) before being reverted.
+briefly flapped the frontend on the demo cluster (2026-10-29) before being reverted.
 
 To ask the real question — *is this release CDC-managed?* — go the other way and look for the
 composition, not for markers on the release. Every composition CR carries its release name in the
