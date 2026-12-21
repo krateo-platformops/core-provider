@@ -10,6 +10,7 @@ package clusterkube
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -23,6 +24,7 @@ import (
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/clientcmd"
+	clientcmdapi "k8s.io/client-go/tools/clientcmd/api"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
@@ -82,14 +84,68 @@ func Remote(ctx context.Context, mgmt client.Client, namespace string, target *c
 	return clients, nil
 }
 
+// ErrCredentialsNotExplicit is returned (wrapped) when a target kubeconfig's user obtains its credential
+// from an `exec` plugin or an `auth-provider` instead of an explicit static one. Callers test it with
+// errors.Is; no client is built for such a kubeconfig.
+var ErrCredentialsNotExplicit = errors.New("target credentials are not explicit")
+
+// refuseDelegatedCredential parses a kubeconfig and refuses it when the user of its current-context
+// (the one client-go would use) sets `exec` or `auth-provider`. A kubeconfig that does not parse, or has
+// no resolvable current-context user, is left to the normal parse path to report.
+func refuseDelegatedCredential(kc []byte) error {
+	cfg, err := clientcmd.Load(kc)
+	if err != nil {
+		return nil // reported by RESTConfigFromKubeConfig with its own message
+	}
+	var users []string
+	if c, ok := cfg.Contexts[cfg.CurrentContext]; ok && c != nil {
+		users = append(users, c.AuthInfo)
+	}
+	for _, name := range users {
+		ai := cfg.AuthInfos[name]
+		if ai == nil {
+			continue
+		}
+		if field := delegatedField(ai); field != "" {
+			return fmt.Errorf("%w: user %q of the current-context sets %s; provide a kubeconfig with a static token or client certificate, or a Secret with token+server(+ca.crt) minted and rotated outside core-provider (for example by External Secrets Operator)",
+				ErrCredentialsNotExplicit, name, field)
+		}
+	}
+	return nil
+}
+
+// assertExplicit refuses a rest.Config that would let client-go obtain its credential from a plugin.
+func assertExplicit(rc *rest.Config) error {
+	if rc.ExecProvider != nil || rc.AuthProvider != nil {
+		return fmt.Errorf("%w: the resulting client configuration delegates its credential", ErrCredentialsNotExplicit)
+	}
+	return nil
+}
+
+// delegatedField names the AuthInfo field that delegates the credential, or "" when it is explicit.
+func delegatedField(ai *clientcmdapi.AuthInfo) string {
+	switch {
+	case ai.Exec != nil:
+		return "exec"
+	case ai.AuthProvider != nil:
+		return "auth-provider"
+	}
+	return ""
+}
+
 // restConfigFromSecret builds a *rest.Config for a target from one of the two accepted Secret shapes,
 // so core-provider stays a pure Secret consumer (no TokenRequest/rotation loop of its own — those are
 // delegated to ESO):
 //
-//	(a) a full kubeconfig blob under the referenced key (static kubeconfig, or one carrying an
-//	    exec-plugin credential for cloud identity — GKE/EKS/AKS — which client-go resolves), or
-//	(b) token + server (+ optional ca.crt) keys — the shape ESO emits when it mints and rotates a
+//	(a) a full kubeconfig blob under the referenced key, whose user carries an explicit static credential
+//	    (a token, a client certificate, or basic auth). A user that delegates to an `exec` credential plugin or
+//	    a legacy `auth-provider` is refused with ErrCredentialsNotExplicit, before any client is built: the
+//	    platform holds no ambient credentials, so a managed cluster is reached keylessly through form (b), or
+//	//	(b) token + server (+ optional ca.crt) keys — the shape ESO emits when it mints and rotates a
 //	    target ServiceAccount token via the TokenRequest API.
+//
+// Only the user of the kubeconfig's current-context is judged (the one client-go would use); another user
+// in the file that is never selected is not consulted and does not cause a refusal.
 //
 // Sane QPS/Burst are set so remote reconciles are not throttled by client-go defaults.
 func restConfigFromSecret(secret *corev1.Secret, key string) (*rest.Config, error) {
@@ -97,6 +153,9 @@ func restConfigFromSecret(secret *corev1.Secret, key string) (*rest.Config, erro
 
 	if kc := secret.Data[key]; len(kc) > 0 {
 		// Form (a): a full kubeconfig under the referenced key.
+		if err := refuseDelegatedCredential(kc); err != nil {
+			return nil, err
+		}
 		parsed, err := clientcmd.RESTConfigFromKubeConfig(kc)
 		if err != nil {
 			return nil, fmt.Errorf("parsing kubeconfig under key %q: %w", key, err)
@@ -113,6 +172,11 @@ func restConfigFromSecret(secret *corev1.Secret, key string) (*rest.Config, erro
 		}
 	} else {
 		return nil, fmt.Errorf("secret carries neither a kubeconfig under key %q nor token+server keys", key)
+	}
+
+	// Defence in depth: whatever the shape, the config handed to client-go never delegates its credential.
+	if err := assertExplicit(rc); err != nil {
+		return nil, err
 	}
 
 	if rc.QPS == 0 {

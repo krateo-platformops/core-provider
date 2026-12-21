@@ -242,10 +242,13 @@ mirroring a hub-local registry to the spoke is out of scope by design.
 core-provider is a pure consumer of native Secrets — it never mints or rotates credentials (that is
 delegated to ESO). The `kubeconfigRef` Secret is read on every reconcile and may take either shape:
 
-1. **kubeconfig blob** — a full kubeconfig under `kubeconfigRef.key`. This also covers **cloud
-   identity** (GKE/EKS/AKS): a kubeconfig whose user carries an `exec` credential plugin
-   (`gke-gcloud-auth-plugin`, `aws eks get-token`, `kubelogin`, …) is resolved by client-go, provided
-   the plugin binary + cloud credentials are available to the core-provider pod.
+1. **kubeconfig blob** — a full kubeconfig under `kubeconfigRef.key`, whose user carries an
+   explicit static credential (a token or a client certificate). A kubeconfig whose user sets
+   `exec` or `auth-provider` is **refused** before any client is built: the KubernetesTarget is
+   `Ready=False` with reason `CredentialsNotExplicit`, because the platform holds no ambient
+   credentials (nothing relies on a cloud metadata server or node identity). Only the user of the
+   kubeconfig's `current-context` is judged. Managed clusters (GKE/EKS/AKS) are reached keylessly
+   through shape (2): a token minted and rotated outside core-provider.
 
 2. **token + server (+ ca.crt)** — the shape ESO emits when it mints and rotates a target
    ServiceAccount token via the TokenRequest API. No kubeconfig assembly needed; keys:

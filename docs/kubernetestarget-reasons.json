@@ -25,6 +25,15 @@
     {
       "type": "Ready",
       "status": "False",
+      "reason": "CredentialsNotExplicit",
+      "connectionStatus": "Down",
+      "meaning": "core-provider refused the target's kubeconfig before building any client, so it never called the target: the user of its current-context obtains its credential from an `exec` plugin or an `auth-provider` instead of an explicit one. The platform holds no ambient credentials: nothing relies on a cloud metadata server or node identity. The message names the field.",
+      "action": "Provide an explicit credential: a kubeconfig whose user has a static token or client certificate, or a Secret with token+server(+ca.crt) minted and rotated outside core-provider (form b, for example by External Secrets Operator), and remove the `exec` or `auth-provider` field the message names.",
+      "sinceVersion": "unreleased"
+    },
+    {
+      "type": "Ready",
+      "status": "False",
       "reason": "AuthFailed",
       "connectionStatus": "Down",
       "meaning": "The target's API answered 401 or 403: the credential was read and sent, and the target refused it (an expired or revoked token, or an identity that may not read /version).",

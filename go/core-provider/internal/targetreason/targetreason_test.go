@@ -172,7 +172,7 @@ func TestKubernetesTargetReasonTableIsCurrent(t *testing.T) {
 }
 
 func TestTableIsWellFormed(t *testing.T) {
-	want := []string{"Available", "CredentialsUnreadable", "AuthFailed", "Unreachable", "VersionTooOld", "TargetIsHub",
+	want := []string{"Available", "CredentialsUnreadable", "CredentialsNotExplicit", "AuthFailed", "Unreachable", "VersionTooOld", "TargetIsHub",
 		"NoProjectedCredentials", "ProjectedCredentialsLive", "ProjectedCredentialsUnknown", "ProjectedCredentialsAbandoned",
 		"SeedObjectsOwned", "SeedObjectsNotOwned", "SeedOwnershipUnknown"}
 	seen := map[string]bool{}
@@ -211,7 +211,7 @@ func TestTableIsWellFormed(t *testing.T) {
 	if TargetIsHub.Connection != ConnectionHealthy || TargetIsHub.Status != "False" {
 		t.Errorf("TargetIsHub = %s/%s, want Healthy and False", TargetIsHub.Connection, TargetIsHub.Status)
 	}
-	for _, r := range []Reason{CredentialsUnreadable, AuthFailed, Unreachable} {
+	for _, r := range []Reason{CredentialsUnreadable, CredentialsNotExplicit, AuthFailed, Unreachable} {
 		if r.Connection != ConnectionDown {
 			t.Errorf("%s must be Down", r.Name)
 		}
