@@ -165,3 +165,16 @@ the upstream roadmap and set the direction for everything below.
 ## Generated composition CRDs carry krateo.io/reports-readiness (2026-12-05)
 
 - **Every composition CRD core-provider generates is labelled `krateo.io/reports-readiness: "true"`** (plumbing v1.124.0, `conditions.LabelReportsReadiness`), on the CRD and never on objects. It declares that the cdc eventually writes `status.observedGeneration` or a `Ready` condition on every composition, including a rejected one, so the Helm 4 waiter reads an object with neither as "not yet reconciled" rather than by the kstatus default. Checked by envtest through the real controller before stamping, on the production path (chart-inspector renders first and refuses with a marked 400): values violating the schema leave `Ready=False/Unavailable` with `ChartRenderable=False/ValuesSchemaViolation`; a template fail leaves `Ready=False/Unavailable`, `ChartRenderable=False/TemplateRefused`; chart-inspector unreachable leaves `Ready=False/Creating`, `ChartRenderable=False/InspectorUnavailable`; a chart repository refusing the package leaves `Ready=Unknown/ObserveFailed`; a paused composition leaves `Ready=True/ReconcileGracefullyPaused`. The defence-in-depth path (chart-inspector accepts, then helm's own render fails) reads `Ready=False/Creating`, `ChartRenderable=True/Renderable`. None of them writes `observedGeneration`, so `Ready` is what keeps the promise. (The first version of the test measured `Creating` for the schema and template cases because its chart-inspector stand-in accepted every chart; production's refuses first.) An existing CRD without the label gets it on the next reconcile (a labels-only write); the spoke and hub CRDs of a remote definition get it through the same path. Metadata only: no spec or status schema changes.
+
+## A leftover controller is retired once its version leaves the CRD (#977, 2026-12-21)
+
+- **The leaked-controller reclaim (#327) now reads the CRD live, and Observe drives it to completion.** After
+  `upgradePolicy: Manual` -> `Automatic`, the old version's controller can only be retired by the reclaim, which ran once, right
+  after the served-version prune, against the manager's cache. A cached CRD that still listed the pruned version gave
+  `version-still-on-crd`, the controller was kept, and nothing re-ran it. A local definition's reclaim now reads the CRD from the
+  apiserver (a failed read retires nothing, as before), and Observe reports `ResourceUpToDate=false` when, and only when, the
+  predicate Update runs would retire something. It asks the cache first (a controller Deployment for a version the CRD does not
+  carry), so a definition with nothing left over makes no extra API call. `Ready` and its reason are not touched by a leftover
+  controller. Not driven from Observe: a remote definition (its Deployment list is a call to the target) and a leftover that
+  only a pool member has (its list is live); both wait for the next Update, as before. A pass that pruned a version now logs the
+  reclaim's outcome, `kept` and any check error included, at Info.
