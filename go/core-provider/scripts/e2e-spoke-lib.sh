@@ -45,10 +45,9 @@ e2e_kind_delete() {
 }
 
 # e2e_require_inline_credential KUBECONFIG_FILE [CONTEXT]
-# The controller reads a target kubeconfig out of a Secret and refuses credentials that
-# have to be resolved on the controller's own filesystem or by running a program (#974):
-# `exec`, `auth-provider`, and file-path credentials. The selected user must carry a
-# `token` or `client-certificate-data` + `client-key-data` inline. Stops with a message
+# The controller reads a target kubeconfig out of a Secret and accepts only a credential
+# carried in it (#974): `exec`, `auth-provider` and file-path credentials are refused.
+# The selected user must carry a `token` or `client-certificate-data` + `client-key-data` inline. Stops with a message
 # otherwise. Works offline (kubectl config view does not contact the cluster).
 e2e_require_inline_credential() {
   local file="$1" ctx="${2:-}"
@@ -69,7 +68,7 @@ if not users or not clusters:
 u = users[0].get("user") or {}
 c = clusters[0].get("cluster") or {}
 bad = []
-for k, why in (("exec", "runs a credential plugin"),
+for k, why in (("exec", "uses a credential plugin"),
                ("auth-provider", "uses an auth-provider plugin"),
                ("tokenFile", "reads the token from a file path"),
                ("client-certificate", "reads the client certificate from a file path"),

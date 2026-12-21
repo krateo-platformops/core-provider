@@ -4,7 +4,7 @@
 // clusters via env vars:
 //
 //	MGMT_KUBECONFIG   - path to the management cluster kubeconfig (e.g. a local kind)
-//	TARGET_KUBECONFIG - path to a self-contained (bearer-token) kubeconfig for the remote
+//	TARGET_KUBECONFIG - path to a self-contained (inline-credential) kubeconfig for the remote
 //	                    target cluster (any cluster; the script defaults to a second local kind)
 //
 // It validates the cross-cluster targeting that unit tests cannot: that clusterkube
