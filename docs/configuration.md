@@ -113,19 +113,23 @@ exception is scoped to the chart release that renders the object and is not a ge
 `ClusterRoleBinding//cluster-admin-binding-krateo-system/portal`. Set them with
 `cdcRBACPolicy.exceptions`.
 
-**ClusterRoles with an aggregationRule** (read-only measurement, 2026-12-03). On krateo-057, 8 ClusterRoles
-carry one: 3 built-ins (`admin`, `edit`, `view`) and 5 rendered by compositions, `kyverno:admission-controller`,
-`kyverno:background-controller`, `kyverno:cleanup-controller`, `kyverno:reports-controller` (release `kyverno`)
-and `oasgen-provider-krateo-system-backfill` (release `oasgen-provider`). On demo, 14: the same 8 plus six
-`krateo-role-*` roles of release `krateo-capability-roles`, which carry no composition labels (installed
-outside a cdc). So a composition of kyverno or oasgen-provider that writes these roles is refused under
-`Deny` until an exception is decided: `ClusterRole//<name>/<release>` per role.
+**ClusterRoles with an aggregationRule.** Charts deployed as compositions may render them: `kyverno` does
+(`kyverno:admission-controller`, `kyverno:background-controller`, `kyverno:cleanup-controller` and
+`kyverno:reports-controller`), and so does `oasgen-provider` (its `-backfill` role). A composition that
+writes one is refused under `Deny` unless it has an exception, `ClusterRole//<name>/<release>` per role.
+Before you set `Deny`, list the ClusterRoles on your cluster that have one:
 
-**portal on krateo-057 is denied by default.** Its chart binds the Group `admins` to the ClusterRole
-`cluster-admin` when `enableAdminUser` is true (057 today; demo keeps it false), and that roleRef is
-refused. portal 1.8.273/1.8.274 moves to scoped read and write roles. Whether to allow it in the meantime
-is a decision, and an exception, if wanted, names that one release and binding, never `cluster-admin`
-generally.
+```sh
+kubectl get clusterroles -o json | jq -r '.items[] | select(.aggregationRule) | .metadata.name'
+```
+
+The built-in `admin`, `edit` and `view`, and roles installed outside a composition, are in that list too.
+The policy does not affect them.
+
+**Charts that bind `cluster-admin`.** A composition whose chart binds a group or user to `cluster-admin`
+is refused under `Deny`. For example, the portal chart binds the Group `admins` that way when
+`enableAdminUser` is `true`. Prefer a chart version or setting with scoped roles. If you do need an
+exception, name that one release and binding, never `cluster-admin` generally.
 
 **Remote targets.** The policy lives on the cluster that runs the controllers. It is not in the
 target chart, so a remote target's controllers are not yet covered.
@@ -227,15 +231,11 @@ rule off. It holds pressure less tightly than the old rule did: peak avg10 PSI w
 50-58) and ~2% of the quota went unused (old rule: 7-10%). That is n=3 per arm, on one node, one load
 shape and one limit.
 
-**The chart default stays off.** Diego decided on 2026-11-16, with these numbers in front of him, to
-enable the rule for every composition controller on the Krateo platform. That is set in the
-installer chart's **core-provider subchart values** (the top-level `core-provider:` block, installer
-#997), at threshold 50. It is not a change to this chart's default, and not an Installer CR
-`componentValues` entry: core-provider is a subchart there, not a pinned component, and a key set
-under `componentValues.core-provider` would be pruned silently. On
-krateo-057 no controller ran more than one reconcile at a time over 24h (`in_flight_max <= 1`,
-docs/design/cdc-pooling.md §5b), and the rule's floor is 1, so the enablement is expected to change
-nothing measurable there today. It is measured before and after the roll all the same.
+**The chart default is off.** The Krateo installer turns the rule on for every composition controller, at
+threshold 50, in its **core-provider subchart values** (the top-level `core-provider:` block). Set it
+there, not in an Installer CR `componentValues` entry: core-provider is a subchart of the installer, not a
+pinned component, and a key set under `componentValues.core-provider` is pruned silently. The rule's floor
+is 1, so it changes nothing for a controller that never runs more than one reconcile at a time.
 
 With `otel.enabled=true`, `unstructured_runtime.ratelimit.local.capacity` and `.saturation.input`
 show what the rule is doing. See the
