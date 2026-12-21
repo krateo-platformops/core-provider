@@ -32,6 +32,7 @@ func TestRBACGen_CollectionReadGetsReadVerbs(t *testing.T) {
 
 // #923: a named observation is name-scoped, with create unscoped; no wildcard.
 func TestRBACGen_NamedIsNameScoped(t *testing.T) {
+	t.Attr("okf-feature", "derived-rbac")
 	p := genVerbs(t, []chartinspector.Resource{
 		{Group: "apps", Version: "v1", Resource: "deployments", Namespace: "ns", Name: "d", Verbs: []string{"*"}},
 	})

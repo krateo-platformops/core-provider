@@ -17,6 +17,7 @@ var nosGVR = schema.GroupVersionResource{Group: "composition.krateo.io", Version
 // #776: a number|string field whose name CEL cannot address is untyped and not policed. That is said
 // in the condition's message, naming the path; it is not silent.
 func TestNumberOrStringPolicyCondition_NamesTheFieldsItCannotPolice(t *testing.T) {
+	t.Attr("okf-feature", "number-or-string-policy")
 	const both = `{"type":"object","properties":{
 	  "ok":{"anyOf":[{"type":"number"},{"type":"string"}]},
 	  "9bad-name":{"anyOf":[{"type":"number"},{"type":"string"}]},

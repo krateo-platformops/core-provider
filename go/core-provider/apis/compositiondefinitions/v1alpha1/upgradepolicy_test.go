@@ -7,6 +7,7 @@ import (
 )
 
 func TestMigrationApproved(t *testing.T) {
+	t.Attr("okf-feature", "upgrade-policy")
 	cd := func(policy UpgradePolicy, ann map[string]string) *CompositionDefinition {
 		c := &CompositionDefinition{Spec: CompositionDefinitionSpec{UpgradePolicy: policy}}
 		c.ObjectMeta = metav1.ObjectMeta{Annotations: ann}

@@ -53,6 +53,7 @@ const maintainedChartYAML671 = "apiVersion: v2\nname: contents\nversion: 2.3.4\n
 // #671: status.chart is the chart's own Chart.yaml: the version READ from the chart (2.3.4), not
 // spec.chart.version (1.0.0), and the maintainers as declared.
 func TestObserve_RecordsChartMaintainersAndTheVersionRead(t *testing.T) {
+	t.Attr("okf-feature", "definition-contents")
 	cd := observeContents(t, chartYAMLTGZ(t, maintainedChartYAML671), "1.0.0", nil, false)
 	c := cd.Status.Chart
 	if c == nil {

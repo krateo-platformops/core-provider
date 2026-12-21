@@ -116,6 +116,7 @@ func child(name, ns string, c helmconfig.ObjectChange, verb string) helmconfig.O
 // One operation with every shape: each recorded verdict is one conformant record whose cause_ref is
 // the composition; every other child is counted by reason, so records + counts account for all.
 func TestRecordAccountsForEveryChild(t *testing.T) {
+	t.Attr("okf-feature", "audit-records")
 	h := newHarness(t)
 	op := Operation{
 		Action: ActionUpgrade,
@@ -210,6 +211,7 @@ func TestRecordAccountsForEveryChild(t *testing.T) {
 
 // An unchanged reconcile writes no record and counts every child as unchanged.
 func TestUnchangedReconcileIsCountedNotRecorded(t *testing.T) {
+	t.Attr("okf-feature", "audit-records")
 	h := newHarness(t)
 	h.r.Record(context.Background(), FromReconcile(ActionReconcile, &helmconfig.ReconcileResult{ObjectsComplete: true}, 1), composition())
 	if n := len(h.rec.Records()); n != 0 {

@@ -38,6 +38,7 @@ count: 3
 // them reached helm without them, while the integer `count` defaulted (the control, which must hold on
 // both versions). On kp/main at plumbing v1.104.0 this test fails at the stored-CRD assertion.
 func TestEnvtest_613_InferredDecimalDefaultsAreAppliedByTheApiserver(t *testing.T) {
+	t.Attr("okf-feature", "values-schema-inference")
 	ctx := context.Background()
 	cl, dyn := startAddEnv(t)
 

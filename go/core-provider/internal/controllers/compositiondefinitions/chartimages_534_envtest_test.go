@@ -72,6 +72,7 @@ func storedChartImages(t *testing.T, d *cd644) (map[string]any, bool) {
 }
 
 func TestEnvtest_534_ChartImagesFromTheChart(t *testing.T) {
+	t.Attr("okf-feature", "definition-contents")
 	e := start644(t)
 	e.charts.addChartTemplates(t, "imgs", "1.0.0", map[string]string{"deploy.yaml": deploy534, "cron.yaml": cron534})
 	d := e.define(t, "imgs", "imgs", nil)

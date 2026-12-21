@@ -27,6 +27,7 @@ const typeArrayShape = `{
 }`
 
 func TestTypeArray784_UntypedAndNotNarrowed(t *testing.T) {
+	t.Attr("okf-feature", "number-or-string-policy")
 	spec, _ := genWith(t, typeArrayShape, `{}`)
 	for _, name := range []string{"cpu", "maybe"} {
 		n := spec.Properties[name]

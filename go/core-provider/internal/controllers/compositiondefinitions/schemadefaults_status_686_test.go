@@ -19,6 +19,7 @@ func rawOf(j interface{ MarshalJSON() ([]byte, error) }) string {
 
 // nova-like chart: status.schemaDefaults.differ is exactly one valueDiffers entry.
 func TestSchemaDefaultsStatus_NovaLikeChart(t *testing.T) {
+	t.Attr("okf-feature", "schema-defaults-from-values")
 	spec := chartWith(t, novaLikeSchema, "restdefinitions:\n  quota:\n    enabled: true\n")
 	_, invalid, err := generatedFromChart(spec, novaGVK)
 	if err != nil {

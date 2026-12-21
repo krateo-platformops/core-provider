@@ -293,6 +293,8 @@ func lastReady826(r *writes826) write826 {
 // runs none), so its status stays that of the previous generation, as it does in the instant after the
 // patch on a real cluster.
 func TestEnvtest_826_ValuesChangeDoesNotStampReadyBeforeTheChildObservesIt(t *testing.T) {
+	t.Attr("okf-feature", "composition-helm-release")
+	t.Attr("okf-feature", "composition-ready")
 	e := start636(t)
 	tl := &tl826{}
 	a, ctx := e.arm826(t, "wg826a", tl)

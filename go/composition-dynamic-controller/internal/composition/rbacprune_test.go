@@ -29,6 +29,7 @@ func gateInput(h *handler) pruneInput {
 // Every gate of the prune, one at a time: each one alone holds, and with none of them failing the gate is
 // open. A gate that cannot fail would let a prune run while an upgrade is in flight.
 func TestPruneGateHoldsOnEachCondition(t *testing.T) {
+	t.Attr("okf-feature", "derived-rbac-prune")
 	h := &handler{rbacPrune: rbac.PruneOn}
 	require.Equal(t, "", h.pruneGate(gateInput(h)), "all gates satisfied: open")
 

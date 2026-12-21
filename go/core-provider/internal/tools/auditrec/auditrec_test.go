@@ -104,6 +104,7 @@ var forbidden = apierrors.NewForbidden(schema.GroupResource{Group: "rbac.authori
 // Every row of the mapping: what is recorded, with which verb, method, outcome and status, and what
 // is counted instead. Every record is conformant to the controller writer's schema.
 func TestApplyMapping(t *testing.T) {
+	t.Attr("okf-feature", "audit-records")
 	for _, tc := range []struct {
 		name                        string
 		res                         objectclient.ApplyResult
@@ -360,6 +361,7 @@ func TestRecordDeleteSent(t *testing.T) {
 // not, refused) and a dry-run uninstall each record nothing, by their op alone: there is no caller
 // flag any more.
 func TestDryRunRecordsNothing(t *testing.T) {
+	t.Attr("okf-feature", "audit-records")
 	h := newHarness(t)
 	ctx := WithScope(context.Background(), h.r, cause)
 	for _, res := range []objectclient.ApplyResult{

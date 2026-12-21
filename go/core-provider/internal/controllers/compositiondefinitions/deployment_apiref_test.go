@@ -27,6 +27,7 @@ func renderCDCDeployment(t *testing.T, apiRefName string) appsv1.Deployment {
 // When an apiRef is declared, the CDC Deployment must project an authn-audience
 // ServiceAccount token at the path the token client reads.
 func TestDeploymentProjectsTokenWhenApiRef(t *testing.T) {
+	t.Attr("okf-feature", "apiref-status-source")
 	dep := renderCDCDeployment(t, "status-sources")
 
 	var vol *struct {

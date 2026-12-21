@@ -31,6 +31,7 @@ func testScheme(t *testing.T) *runtime.Scheme {
 // A target whose kubeconfig Secret is missing must be recorded Down (not error out), so the fleet
 // view surfaces the unreachable spoke, and re-probed on the shorter retry cadence.
 func TestReconcile_MissingKubeconfigMarksDown(t *testing.T) {
+	t.Attr("okf-feature", "target-probe")
 	kt := &compositiondefinitionsv1alpha1.KubernetesTarget{
 		ObjectMeta: metav1.ObjectMeta{Name: "spoke", Namespace: "krateo-system"},
 		Spec: compositiondefinitionsv1alpha1.KubernetesTargetSpec{

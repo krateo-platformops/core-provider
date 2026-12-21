@@ -55,6 +55,7 @@ func (r *cycleRig) activeCond() (string, string) {
 }
 
 func TestFollowerDigest_States(t *testing.T) {
+	t.Attr("okf-feature", "chart-digest-pin")
 	const refused = "False/ChartDigestNotEnforceable"
 	for _, c := range []struct {
 		name           string

@@ -31,6 +31,7 @@ func chartWith(t *testing.T, schemaJSON, valuesYAML string) chart.SpecSchemaResu
 var novaGVK = schema.GroupVersionKind{Group: "test.krateo.io", Version: "v1", Kind: "Nova"}
 
 func TestSchemaDefaultsCondition_AlignedChart(t *testing.T) {
+	t.Attr("okf-feature", "schema-defaults-from-values")
 	spec := chartWith(t, novaLikeSchema, "restdefinitions:\n  quota:\n    enabled: false\n")
 	_, invalid, err := generatedFromChart(spec, novaGVK)
 	if err != nil {
@@ -43,6 +44,7 @@ func TestSchemaDefaultsCondition_AlignedChart(t *testing.T) {
 }
 
 func TestSchemaDefaultsCondition_NovaLikeChartDiffers(t *testing.T) {
+	t.Attr("okf-feature", "schema-defaults-from-values")
 	spec := chartWith(t, novaLikeSchema, "restdefinitions:\n  quota:\n    enabled: true\n")
 	g, invalid, err := generatedFromChart(spec, novaGVK)
 	if err != nil {

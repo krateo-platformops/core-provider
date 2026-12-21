@@ -109,6 +109,8 @@ func TestRemote_InvalidKubeconfig(t *testing.T) {
 }
 
 func TestRemote_ValidKubeconfig(t *testing.T) {
+	t.Attr("okf-feature", "remote-targets")
+	t.Attr("okf-feature", "target-credentials")
 	const kubeconfig = `apiVersion: v1
 kind: Config
 clusters:

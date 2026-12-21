@@ -41,6 +41,7 @@ func compositionCRD(gvr schema.GroupVersionResource, kind string) *apixv1.Custom
 }
 
 func TestEnvtest_TwoMembersInOneProcess(t *testing.T) {
+	t.Attr("okf-feature", "controller-pools")
 	if os.Getenv("KUBEBUILDER_ASSETS") == "" {
 		t.Skip("KUBEBUILDER_ASSETS unset")
 	}

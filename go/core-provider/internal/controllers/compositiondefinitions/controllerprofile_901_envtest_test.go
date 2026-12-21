@@ -114,6 +114,7 @@ func (d *cd644) wantProfile901(when string, want cdreason.Reason) {
 // strict field validation (what kubectl sends), a Kubernetes quantity or both or neither of from and size, a
 // maxHistory below 2, and a bad name on the definition's reference.
 func TestEnvtest_901_AdmissionOfProfilesAndTheReference(t *testing.T) {
+	t.Attr("okf-feature", "controller-profile")
 	e := start644(t)
 	ctx := context.Background()
 	e.profile901(t, "ok", spec901("30m", 2, fromLimit901(), "10m"))
@@ -189,6 +190,7 @@ func TestEnvtest_901_AdmissionOfProfilesAndTheReference(t *testing.T) {
 // an edit of the profile re-renders the controller; a deletion reports NotFound and leaves the controller
 // exactly as it was, also across an update of the definition.
 func TestEnvtest_901_ProfileRendersEditsAndDeletion(t *testing.T) {
+	t.Attr("okf-feature", "controller-profile")
 	e := start644(t)
 	e.charts.add(t, "profiled", "1.0.0", `{"type":"object"}`)
 	e.profile901(t, "large", spec901("30m", 4, fromLimit901(), "10m"))

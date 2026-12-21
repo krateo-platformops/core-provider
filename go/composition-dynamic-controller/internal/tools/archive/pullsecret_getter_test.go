@@ -102,6 +102,7 @@ func b64s(s string) string { return base64.StdEncoding.EncodeToString([]byte(s))
 // Requirement 1 (spoke/local pull): Get resolves pullSecretRef into Info.Auth, which every pull in the
 // cdc (composition.go, derivedrbacinputs.go) already reads. FAILS if the cdc ignores the field.
 func TestGet_ResolvesPullSecretRef(t *testing.T) {
+	t.Attr("okf-feature", "chart-credentials")
 	sec := dockerSecret("demo-system", "pull", nil, map[string]map[string]any{"registry.example": {"auth": b64s("svc:" + plantedToken)}})
 	g, comp := pullGetter(t, "oci://registry.example/charts/fireworks-app", map[string]string{"name": "pull", "namespace": "demo-system"}, false, logging.NewNopLogger(), sec)
 	info, err := g.Get(comp)

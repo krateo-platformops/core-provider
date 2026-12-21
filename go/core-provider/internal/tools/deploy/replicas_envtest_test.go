@@ -32,6 +32,7 @@ import (
 )
 
 func TestKeepLiveReplicasEnvtest(t *testing.T) {
+	t.Attr("okf-feature", "scale-to-zero")
 	if os.Getenv("KUBEBUILDER_ASSETS") == "" {
 		t.Fatal("KUBEBUILDER_ASSETS is not set: this test exists to run against a real apiserver, and a skip would read as a pass")
 	}

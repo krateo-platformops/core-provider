@@ -55,6 +55,7 @@ func TestInfo(t *testing.T) {
 
 // The fixture's email address must be absent from the marshalled status, not merely from a field.
 func TestInfoNeverCarriesEmail(t *testing.T) {
+	t.Attr("okf-feature", "definition-contents")
 	const addr = "ada@example.com"
 	got, err := Info(chartYAML("version: 1.2.3\nmaintainers:\n  - name: Ada\n    email: "+addr+"\n    url: https://example.com/ada\n"), "demo")
 	if err != nil {

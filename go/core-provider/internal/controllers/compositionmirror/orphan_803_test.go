@@ -203,6 +203,7 @@ func (h *orphanHarness) assertOrphanRecorded(t *testing.T) {
 
 // 1. orphan: released, nothing deleted anywhere, no spoke contacted, recorded.
 func TestReconcileDelete_Orphan_ReleasesAndDeletesNothing_803(t *testing.T) {
+	t.Attr("okf-feature", "remote-orphan-delete")
 	h := newOrphanHarness(t, map[string]string{managementpolicy.DeletionAnnotationKey: "orphan"}, false)
 	h.reconcile(t)
 	if h.finalizerHeld(t) {
@@ -292,6 +293,7 @@ func TestReconcileDelete_DeleteOrUnsetPolicyStillTearsDown_803(t *testing.T) {
 
 // 4. orphan with every spoke unreachable: released at once, not held, and not even tried.
 func TestReconcileDelete_OrphanWithUnreachableSpokeIsReleasedAtOnce_803(t *testing.T) {
+	t.Attr("okf-feature", "remote-orphan-delete")
 	h := newOrphanHarness(t, map[string]string{managementpolicy.DeletionAnnotationKey: "orphan"}, true)
 	h.reconcile(t)
 	if h.finalizerHeld(t) {

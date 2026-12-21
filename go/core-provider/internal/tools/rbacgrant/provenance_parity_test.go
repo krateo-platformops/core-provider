@@ -93,6 +93,7 @@ func (f pruneParity) annotationFor(t *testing.T, raw json.RawMessage) string {
 }
 
 func TestPruneMatchesTheParityTable(t *testing.T) {
+	t.Attr("okf-feature", "derived-rbac-prune")
 	f := loadPruneParity(t)
 
 	t.Run("rule hash vectors", func(t *testing.T) {

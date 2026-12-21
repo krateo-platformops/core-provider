@@ -97,6 +97,7 @@ func (w *readyWrites) RoundTrip(r *http.Request) (*http.Response, error) {
 }
 
 func TestEnvtest_Degraded_SurvivesAValuesChangeThroughObserveAndUpdate(t *testing.T) {
+	t.Attr("okf-feature", "projected-health")
 	e := start636(t)
 	a := e.arm(t, "nsdegraded2", getter636{url: valuesChart(t), version: "1.0.0"})
 	rec := &readyWrites{}

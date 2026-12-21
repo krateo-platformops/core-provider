@@ -52,6 +52,7 @@ func (d *cd644) gone719() bool {
 }
 
 func TestEnvtest_719_UnreadableChartDeleteWithASiblingReleasesTheFinalizer(t *testing.T) {
+	t.Attr("okf-feature", "definition-delete")
 	e := start644(t)
 	a, b, unserveB := sharedPair719(t, e)
 

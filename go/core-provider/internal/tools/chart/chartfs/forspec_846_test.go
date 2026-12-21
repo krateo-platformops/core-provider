@@ -87,6 +87,7 @@ func TestForSpec_UnpinnedCarriesNoDigest(t *testing.T) {
 }
 
 func TestForSpec_PinnedMismatchIsRefusedWithoutFallback(t *testing.T) {
+	t.Attr("okf-feature", "chart-digest-pin")
 	calls := stub(t, func(o getter.GetOptions) (*getter.Result, error) {
 		if o.Digest == "" {
 			t.Error("fell back to a fetch with no digest")

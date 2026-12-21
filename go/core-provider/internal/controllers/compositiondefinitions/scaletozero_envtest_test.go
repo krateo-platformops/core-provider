@@ -182,6 +182,7 @@ func (e *stzEnv) reconcile(t *testing.T, cd *compositiondefinitionsv1alpha1.Comp
 // Each case runs in its own apiserver: the controller Deployment name is derived from the GVR, so
 // cases sharing one would see each other's Deployment.
 func TestScaleToZeroEnvtest(t *testing.T) {
+	t.Attr("okf-feature", "scale-to-zero")
 	yes, no := true, false
 	ago := func(d time.Duration) *time.Time { x := time.Now().Add(-d); return &x }
 
@@ -307,6 +308,7 @@ func TestScaleToZeroEnvtest(t *testing.T) {
 // a controller held at 0 for an idle Kind, and one instance created. The helper watches nothing, so
 // without the watch nothing would ever wake it.
 func TestScaleToZeroEnvtestWakeWatch(t *testing.T) {
+	t.Attr("okf-feature", "scale-to-zero")
 	yes := true
 	e := startStzEnv(t)
 	key := e.controllerDeployment(t, 0)

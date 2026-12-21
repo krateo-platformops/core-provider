@@ -47,6 +47,7 @@ func recordedEcho(t *testing.T, kt *compositiondefinitionsv1alpha1.KubernetesTar
 }
 
 func TestRecordEchoesTheProbeRequest(t *testing.T) {
+	t.Attr("okf-feature", "target-probe")
 	// The second token is not a timestamp: the echo is the annotation's value verbatim, never parsed.
 	for _, token := range []string{"2026-12-14T10:00:00Z", "click-7f3a/needs verbatim"} {
 		// Available and two failure reasons: one Healthy outcome, two Down.
@@ -73,6 +74,7 @@ func TestRecordClearsTheEchoWhenTheAnnotationIsAbsent(t *testing.T) {
 // Through Reconcile, against a reachable target and against a missing kubeconfig, the echo is the
 // annotation of the object that reconcile fetched.
 func TestReconcileEchoesTheProbeRequest(t *testing.T) {
+	t.Attr("okf-feature", "target-probe")
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		if r.URL.Path == "/api/v1/namespaces/kube-system" {

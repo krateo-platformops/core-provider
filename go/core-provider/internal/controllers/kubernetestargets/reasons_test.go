@@ -71,6 +71,7 @@ func statusHandler(code int) http.HandlerFunc {
 }
 
 func TestReconcile_ReasonTable(t *testing.T) {
+	t.Attr("okf-feature", "target-probe")
 	down := func(c probeCase, reason string) probeCase {
 		c.wantReason, c.wantStatus, c.wantConn, c.wantRequeue = reason, metav1.ConditionFalse, connDown, downRetryInterval
 		return c

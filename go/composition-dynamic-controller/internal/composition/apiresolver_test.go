@@ -42,6 +42,7 @@ func fireworksMg(gen int64) *unstructured.Unstructured {
 // setStatus must feed the resolved apiRef map into the projection root under ".api" so
 // declared mappings can read it.
 func TestSetStatus_ProjectsAPISource(t *testing.T) {
+	t.Attr("okf-feature", "apiref-status-source")
 	fr := &fakeResolver{api: map[string]any{
 		"health": map[string]any{"status": "UP"},
 		"svc":    map[string]any{"ip": "1.2.3.4"},
@@ -78,6 +79,7 @@ func TestSetStatus_ProjectsAPISource(t *testing.T) {
 // A resolver error is degrade-only: api-dependent fields skip, helm/built-in fields still
 // project, and observedGeneration is still stamped.
 func TestSetStatus_APIResolveError_Degrades(t *testing.T) {
+	t.Attr("okf-feature", "apiref-status-source")
 	fr := &fakeResolver{err: errors.New("snowplow unreachable")}
 	// A real recorder, because the failure path now emits a Warning event (#251) and production
 	// always has one. A nil recorder here would be a test that does not represent the handler.
@@ -168,6 +170,7 @@ func TestSetStatus_APIResolver_NotCalledWhenPaused(t *testing.T) {
 }
 
 func TestMergedExtras_PerInstanceWins(t *testing.T) {
+	t.Attr("okf-feature", "apiref-status-source")
 	r := NewSnowplowAPIResolver(nil, snowplow.ApiRef{Name: "x", Namespace: "y"}, map[string]any{
 		"region":          "eu",
 		"compositionName": "STATIC-SHOULD-LOSE",

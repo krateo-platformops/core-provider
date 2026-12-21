@@ -92,6 +92,7 @@ func trimAll(in []string) []string {
 // audit records would have been dropped. otel.logs now governs both, and an explicit env key wins
 // for its process with exactly ONE key rendered.
 func TestOtelLogsGovernsBothProcesses(t *testing.T) {
+	t.Attr("okf-feature", "otel-telemetry")
 	want := func(t *testing.T, what string, got []string, line string) {
 		t.Helper()
 		if line == "" {
@@ -135,6 +136,8 @@ func TestOtelLogsGovernsBothProcesses(t *testing.T) {
 // OTEL_AUDIT_LOGS_ENABLED, independently of otel.logs, and an explicit env / cdc.env key wins for its
 // process with exactly ONE key rendered, the same override path as OTEL_LOGS_ENABLED (#469).
 func TestOtelAuditLogsGovernsBothProcesses(t *testing.T) {
+	t.Attr("okf-feature", "otel-telemetry")
+	t.Attr("okf-feature", "audit-records")
 	const k = "OTEL_AUDIT_LOGS_ENABLED"
 	want := func(t *testing.T, what string, got []string, line string) {
 		t.Helper()

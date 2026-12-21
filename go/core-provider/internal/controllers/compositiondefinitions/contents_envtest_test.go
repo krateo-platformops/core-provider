@@ -54,6 +54,7 @@ func shippedChartFS(t *testing.T) fstest.MapFS {
 // #599 end to end through the REAL generated CRD: status.contents is neither pruned nor refused, its
 // validation holds (maxItems, the values enum), and the value read back is the value written.
 func TestEnvtest_ChartContentsRoundTripsTheCRD(t *testing.T) {
+	t.Attr("okf-feature", "definition-contents")
 	env := &envtest.Environment{CRDDirectoryPaths: []string{filepath.Join("..", "..", "..", "crds")}, ErrorIfCRDPathMissing: true}
 	cfg, err := envtestreap.Start(env)
 	if err != nil {

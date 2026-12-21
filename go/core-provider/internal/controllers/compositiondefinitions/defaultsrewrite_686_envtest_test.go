@@ -63,6 +63,7 @@ func helmValues(t *testing.T, valuesYAML string, spec map[string]any) []byte {
 // says so without a chart-version change; stored values stay as stored; and the values handed to
 // helm for every composition are byte-identical before and after.
 func TestEnvtest_686_DefaultsOnlyRewriteChangesNoCompositionsHelmValues(t *testing.T) {
+	t.Attr("okf-feature", "schema-defaults-from-values")
 	ctx := context.Background()
 	cl, dyn := startAddEnv(t)
 

@@ -52,6 +52,7 @@ func ownerName(cd *compositiondefinitionsv1alpha1.CompositionDefinition) string 
 // created in its own namespace. The old one keeps the controller until its deletion starts; from
 // that moment the new one owns it.
 func TestElectControllerOwner_RehomeHandsOverOnDeletion(t *testing.T) {
+	t.Attr("okf-feature", "one-controller-per-kind")
 	old := ownerCD("krateo-system", "selfservice-krateo", 0)
 	moved := ownerCD("krateo-bp-selfservice-krateo", "selfservice-krateo", 1)
 
@@ -74,6 +75,7 @@ func TestElectControllerOwner_RehomeHandsOverOnDeletion(t *testing.T) {
 // Every definition must elect the same owner, including when creation timestamps tie (they have
 // one-second resolution, so definitions applied together routinely do).
 func TestElectControllerOwner_TieBreakIsTotal(t *testing.T) {
+	t.Attr("okf-feature", "one-controller-per-kind")
 	a := ownerCD("alpha", "x", 0)
 	b := ownerCD("beta", "x", 0)
 	c := ownerCD("alpha", "y", 0)
@@ -155,6 +157,7 @@ func TestSiblingHandoverPredicate(t *testing.T) {
 // siblings: each owns its own version's controller and applies its own CRD version, so neither
 // version can be lost to the other's CRD apply (#192's invariant).
 func TestControllerOwner_IsPerVersion(t *testing.T) {
+	t.Attr("okf-feature", "one-controller-per-kind")
 	sc := runtime.NewScheme()
 	if err := apis.AddToScheme(sc); err != nil {
 		t.Fatal(err)

@@ -57,6 +57,7 @@ func degraded(reason string) map[string]any {
 }
 
 func TestDegraded_NeverReadyIsCreating(t *testing.T) {
+	t.Attr("okf-feature", "projected-health")
 	for name, mg := range map[string]*unstructured.Unstructured{
 		"no Ready at all":            storedReady("", ""),
 		"Ready=False/Creating":       storedReady(metav1.ConditionFalse, "Creating"),
@@ -73,6 +74,7 @@ func TestDegraded_NeverReadyIsCreating(t *testing.T) {
 }
 
 func TestDegraded_StoredReadyTrueIsDegraded(t *testing.T) {
+	t.Attr("okf-feature", "projected-health")
 	st, reason, msg := degradedPass(t, storedReady(metav1.ConditionTrue, "Available"), degraded("Degraded"))
 	if st != "False" || reason != "Degraded" || msg != "1/2 parts ready" {
 		t.Errorf("got %s/%s %q, want False/Degraded with the chart's message", st, reason, msg)
@@ -89,6 +91,7 @@ func TestDegraded_StaysDegradedAcrossPasses(t *testing.T) {
 }
 
 func TestDegraded_FromReadyThenStaysThenRecovers(t *testing.T) {
+	t.Attr("okf-feature", "projected-health")
 	mg := storedReady(metav1.ConditionTrue, "Available")
 	for i := 0; i < 2; i++ {
 		if _, reason, _ := degradedPass(t, mg, degraded("Degraded")); reason != "Degraded" {
@@ -101,6 +104,7 @@ func TestDegraded_FromReadyThenStaysThenRecovers(t *testing.T) {
 }
 
 func TestDegraded_WithdrawnFallsBackToTheRollup(t *testing.T) {
+	t.Attr("okf-feature", "projected-health")
 	for name, health := range map[string]map[string]any{"{}": {}, "ready true": {"ready": true}, "projection removed": nil} {
 		t.Run(name, func(t *testing.T) {
 			st, reason, _ := degradedPass(t, storedReady(metav1.ConditionFalse, "Degraded"), health)

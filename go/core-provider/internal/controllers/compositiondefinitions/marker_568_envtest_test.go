@@ -94,6 +94,7 @@ const markerForgedSchema = `{
 // With KRATEO_MARKER_SAMPLES_DIR set, each case writes its status.conditions and the ConfigMap's
 // values.schema.json there, for frontend's banner work.
 func TestEnvtest_568_MarkerPresentIffInferred(t *testing.T) {
+	t.Attr("okf-feature", "values-schema-inference")
 	for _, tc := range []struct {
 		name         string
 		schema       string

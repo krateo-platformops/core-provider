@@ -25,6 +25,7 @@ func depWithReplicas(r any) *unstructured.Unstructured {
 }
 
 func TestKeepLiveReplicas(t *testing.T) {
+	t.Attr("okf-feature", "scale-to-zero")
 	t.Run("the live value replaces the rendered one", func(t *testing.T) {
 		desired := depWithReplicas(int64(1))
 		if err := keepLiveReplicas(depWithReplicas(int64(0)), desired); err != nil {

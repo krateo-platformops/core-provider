@@ -65,6 +65,7 @@ func chartTGZ(t *testing.T, name, version string) *ChartFS {
 }
 
 func TestGroupVersionKind_Characterization(t *testing.T) {
+	t.Attr("okf-feature", "chart-to-crd")
 	// Names are real published charts, plus edge shapes. Values are OBSERVED output, recorded on
 	// 2026-10-05, not predicted -- a predicted table would encode the author's model of the
 	// derivation rather than the derivation.

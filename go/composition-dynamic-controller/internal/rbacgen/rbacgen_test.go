@@ -47,6 +47,7 @@ func TestRBACGen_WithBaseName(t *testing.T) {
 }
 
 func TestRBACGen_Generate(t *testing.T) {
+	t.Attr("okf-feature", "derived-rbac")
 	t.Run("successfully generates RBAC policies with mixed resources", func(t *testing.T) {
 		mockInspector := new(MockChartInspector)
 		rbacGen := NewRBACGen("test-sa", "test-namespace", mockInspector).WithBaseName("test-base")

@@ -723,6 +723,7 @@ func TestEnvtest_652_FifteenBumpTogether(t *testing.T) {
 
 // A definition created in a pool joins it in its Create; the only one does not delete it.
 func TestEnvtest_652_CreateJoins(t *testing.T) {
+	t.Attr("okf-feature", "controller-pools")
 	e := start652(t)
 	a := e.member("alpha", "web")
 	if _, err := a.pass(); err != nil { // the Create

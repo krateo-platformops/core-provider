@@ -29,6 +29,7 @@ func childComposition(name, status, reason string) *unstructured.Unstructured {
 // names the reason beside the child; UpdateWithheldByPolicy is HEALTHY. CONTROLS: Creating stays
 // converging, and NoCreateVerbDeclared stays failed with no reason named, so the new arm is distinct.
 func TestRollup_WithheldByPolicyChildren(t *testing.T) {
+	t.Attr("okf-feature", "management-policy")
 	ref := func(name string) map[string]any {
 		return map[string]any{"apiVersion": "composition.krateo.io/v0-1-0", "resource": "portals", "name": name, "namespace": "ns"}
 	}
@@ -84,6 +85,7 @@ func TestWithUpdateWithheld(t *testing.T) {
 }
 
 func TestUpdateWithheldMessage(t *testing.T) {
+	t.Attr("okf-feature", "management-policy")
 	mg := &unstructured.Unstructured{Object: map[string]any{}}
 	mg.SetAnnotations(map[string]string{"krateo.io/management-policy": "observe"})
 	d := managementpolicy.For(mg.GetAnnotations(), nil)
@@ -128,6 +130,7 @@ func TestUpdateWithheldMessage(t *testing.T) {
 // RecoveryWithheldByPolicy's message names the helm status, the age, the cause (the grace, or a gone
 // controller) and the remedy.
 func TestRecoveryWithheldMessage(t *testing.T) {
+	t.Attr("okf-feature", "management-policy")
 	mg := &unstructured.Unstructured{Object: map[string]any{}}
 	mg.SetAnnotations(map[string]string{"krateo.io/management-policy": "observe"})
 	d := managementpolicy.For(mg.GetAnnotations(), nil)

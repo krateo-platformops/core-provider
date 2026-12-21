@@ -14,6 +14,7 @@ import (
 )
 
 func TestScaleToZeroOptedIn(t *testing.T) {
+	t.Attr("okf-feature", "scale-to-zero")
 	yes, no := true, false
 	remote := &compositiondefinitionsv1alpha1.DeploymentTarget{TargetRef: &compositiondefinitionsv1alpha1.TargetReference{Name: "spoke"}}
 	cd := func(stz *bool, deploy *compositiondefinitionsv1alpha1.DeploymentTarget) *compositiondefinitionsv1alpha1.CompositionDefinition {

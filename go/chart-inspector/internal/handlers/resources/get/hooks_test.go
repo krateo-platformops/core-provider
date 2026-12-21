@@ -41,6 +41,7 @@ func hooks() []helmconfig.Hook {
 }
 
 func TestHookObjects_GrantsTheHookWithTheManagementVerbSet(t *testing.T) {
+	t.Attr("okf-feature", "chart-inspector-render")
 	res, keys, unresolved, _ := hookObjects(hooks(), "default", fakePluralizer{}, defaultScoper{})
 
 	if len(unresolved) != 0 {

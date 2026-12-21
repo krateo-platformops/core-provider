@@ -134,6 +134,7 @@ func waitServed568(t *testing.T, cl client.Client, name, version string) {
 }
 
 func TestEnvtest_568_InferredSchemaAcrossChartVersions(t *testing.T) {
+	t.Attr("okf-feature", "pruned-fields-record")
 	env := &envtest.Environment{}
 	cfg, err := envtestreap.Start(env)
 	if err != nil {

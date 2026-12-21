@@ -41,6 +41,7 @@ func dynWith(objs ...runtime.Object) *fake.FakeDynamicClient {
 // still exists — even one WITHOUT the version label — Undeploy must refuse with
 // ErrCompositionStillExist before tearing anything down, rather than cascade-deleting it.
 func TestUndeploy_RefusesWhenUnlabeledInstanceExists(t *testing.T) {
+	t.Attr("okf-feature", "definition-delete")
 	dyn := dynWith(newInstance("orphan", "default")) // no krateo.io/composition-version label
 
 	err := Undeploy(context.Background(), nil, UndeployOptions{
@@ -58,6 +59,7 @@ func TestUndeploy_RefusesWhenUnlabeledInstanceExists(t *testing.T) {
 // With SkipCRD=true (e.g. removing an old version's CDC while the shared CRD stays) the
 // guard must not trip even if instances exist — the CRD is not being deleted.
 func TestUndeploy_SkipCRDBypassesGuard(t *testing.T) {
+	t.Attr("okf-feature", "definition-delete")
 	dyn := dynWith(newInstance("live", "default"))
 
 	err := Undeploy(context.Background(), nil, UndeployOptions{

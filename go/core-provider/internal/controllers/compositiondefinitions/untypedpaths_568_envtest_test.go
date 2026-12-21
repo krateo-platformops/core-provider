@@ -144,6 +144,7 @@ func crdUntypedPaths(s *apiextensionsv1.JSONSchemaProps) []string {
 // finding for it, though crdgen gives its items "any value"). plumbing#226 reports it (empty[]), so
 // the exemption is gone and any difference fails with both sides printed.
 func TestEnvtest_568_UntypedPathsReportMatchesTheCRD(t *testing.T) {
+	t.Attr("okf-feature", "values-schema-inference")
 	ctx := context.Background()
 	cl, dyn := startAddEnv(t)
 

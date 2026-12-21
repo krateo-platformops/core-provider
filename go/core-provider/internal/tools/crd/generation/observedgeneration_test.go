@@ -19,6 +19,7 @@ import (
 // This test exists because the previous failure was invisible: nothing errored, nothing logged, and
 // the generator's own tests passed the whole time.
 func TestStatusSchemaDeclaresObservedGeneration(t *testing.T) {
+	t.Attr("okf-feature", "composition-observed-generation")
 	var schema struct {
 		Properties map[string]struct {
 			Type string `json:"type"`

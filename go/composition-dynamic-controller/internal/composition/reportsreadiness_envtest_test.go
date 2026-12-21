@@ -63,6 +63,7 @@ func reportsReadiness(u *unstructured.Unstructured) (observedGeneration int64, r
 }
 
 func TestEnvtest_ReportsReadiness_EveryRejectionLeavesObservedGenerationOrReady(t *testing.T) {
+	t.Attr("okf-feature", "composition-observed-generation")
 	const valuesSchema = `{"$schema":"http://json-schema.org/draft-07/schema#","type":"object","properties":{"k":{"type":"string","maxLength":2}}}`
 	cases := []struct {
 		name  string

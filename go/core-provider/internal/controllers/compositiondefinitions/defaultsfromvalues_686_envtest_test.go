@@ -61,6 +61,7 @@ func chartTGZWithSchema(t *testing.T, name, schemaJSON, values string) []byte {
 // (quota.enabled = true), not the schema's (false), which is what a `helm install` of the same chart
 // would use; and a schema default with no values.yaml key (group.enabled) is NOT applied.
 func TestEnvtest_686_ACompositionStoresValuesYamlsDefault(t *testing.T) {
+	t.Attr("okf-feature", "schema-defaults-from-values")
 	ctx := context.Background()
 	cl, dyn := startAddEnv(t)
 

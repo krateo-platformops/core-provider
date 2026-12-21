@@ -87,6 +87,7 @@ func mdRow(cells ...string) string {
 // renderings are checked, the markdown and the JSON (#667), each against its own committed file:
 // either one stale fails.
 func TestCDReadyReasonTableIsCurrent(t *testing.T) {
+	t.Attr("okf-feature", "definition-ready-reasons")
 	for _, doc := range []struct {
 		path string
 		want string
@@ -168,6 +169,7 @@ func statusFieldExists(path string) bool {
 // an action unless it is healthy or steady, and detail fields that CompositionDefinitionStatus really
 // has.
 func TestEveryReasonHasItsAuthoredFields(t *testing.T) {
+	t.Attr("okf-feature", "definition-ready-reasons")
 	// Control: the resolver must find a field core-provider writes, and refuse one it does not, or a
 	// pass below would say nothing.
 	if !statusFieldExists("status.migratedValues.refused") || statusFieldExists("status.migratedValues.nope") ||
