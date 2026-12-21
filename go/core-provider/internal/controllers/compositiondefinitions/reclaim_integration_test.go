@@ -21,7 +21,7 @@ import (
 )
 
 // #327, against a real apiserver with the shipped templates: a per-version controller left behind
-// for a version the CRD does not carry is retired by the next Update of its definition, the way
+// for a version the CRD does not carry is retired without any change to its definition, the way
 // 2.13.45's aborted retirements left installers-v0-3-480-controller on krateo-057.
 //
 // The plant uses the names the templates render for a version (resource-version for the
@@ -93,24 +93,14 @@ func assessReclaimLeaked(ctx context.Context, t *testing.T, _ *envconf.Config, r
 		}
 	}
 
-	// Update runs only when something changed, so change something real: one more worker re-renders
-	// the current controller's Deployment, which is what a roll does to every definition.
+	// NOTHING IS CHANGED on the definition (#977). This step used to bump spec.controller.workers to force
+	// an Update, because nothing else ran the reclaim. Observe drives it now, so the leftover must go on
+	// the definition's own polls (20s here); with the drive removed, this wait times out.
 	var cd v1alpha1.CompositionDefinition
 	if err := r.Get(ctx, rehomeCDName, namespace, &cd); err != nil {
 		t.Fatal(err)
 	}
-	before := cd.Spec.Controller.DeepCopy()
-	workers := int32(2)
-	if cd.Spec.Controller == nil {
-		cd.Spec.Controller = &v1alpha1.ControllerConfig{}
-	}
-	if w := cd.Spec.Controller.Workers; w != nil && *w < 512 {
-		workers = *w + 1
-	}
-	cd.Spec.Controller.Workers = &workers
-	if err := r.Update(ctx, &cd); err != nil {
-		t.Fatalf("changing workers to trigger an Update: %v", err)
-	}
+	generation := cd.Generation
 
 	gone := func(o client.Object) bool {
 		err := r.Get(ctx, o.GetName(), o.GetNamespace(), o)
@@ -147,13 +137,13 @@ func assessReclaimLeaked(ctx context.Context, t *testing.T, _ *envconf.Config, r
 		t.Fatalf("setup: the CRD no longer serves %s (%v)", rehomeVersion, vs)
 	}
 
-	// Leave the definition as later steps expect it.
+	// The spec must not have moved: an edit would have run an Update of its own, and the wait above would
+	// then prove nothing about the drive.
 	if err := r.Get(ctx, rehomeCDName, namespace, &cd); err != nil {
 		t.Fatal(err)
 	}
-	cd.Spec.Controller = before
-	if err := r.Update(ctx, &cd); err != nil {
-		t.Fatalf("restoring spec.controller: %v", err)
+	if cd.Generation != generation {
+		t.Fatalf("the definition's generation moved from %d to %d during this step", generation, cd.Generation)
 	}
 	return ctx
 }
