@@ -80,8 +80,8 @@ func TestRestConfigFromSecret_ExplicitCredentialRules(t *testing.T) {
 				if strings.Contains(err.Error(), "DUMMY-FILE-CONTENT-123") {
 					t.Errorf("the file's content leaked into the error: %q", err)
 				}
-				if !strings.Contains(err.Error(), tc.field) {
-					t.Errorf("message %q does not name %q", err, tc.field)
+				if !strings.Contains(err.Error(), "sets "+tc.field+";") {
+					t.Errorf("message %q does not say `sets %s;`", err, tc.field)
 				}
 				return
 			}
@@ -145,9 +145,9 @@ func TestRestConfigFromSecret_NoCurrentContext(t *testing.T) {
 	if err := os.WriteFile(tokenFile, []byte("x"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	for _, tc := range []struct{ name, user string }{
-		{"exec", "    exec:\n      apiVersion: client.authentication.k8s.io/v1\n      command: /nonexistent\n      interactiveMode: Never\n"},
-		{"tokenFile", "    tokenFile: " + tokenFile + "\n"},
+	for _, tc := range []struct{ name, field, user string }{
+		{"exec", "exec", "    exec:\n      apiVersion: client.authentication.k8s.io/v1\n      command: /nonexistent\n      interactiveMode: Never\n"},
+		{"tokenFile", "tokenFile", "    tokenFile: " + tokenFile + "\n"},
 	} {
 		kc := "apiVersion: v1\nkind: Config\nclusters:\n- name: \"\"\n  cluster:\n    server: https://kube.example.com:6443\nusers:\n- name: \"\"\n  user:\n" + tc.user
 		// Control: does client-go itself yield a config from this kubeconfig?
@@ -159,6 +159,9 @@ func TestRestConfigFromSecret_NoCurrentContext(t *testing.T) {
 		}
 		if rc != nil {
 			t.Errorf("%s: a config was returned", tc.name)
+		}
+		if err == nil || !strings.Contains(err.Error(), "sets "+tc.field+";") {
+			t.Errorf("%s: message %v does not say `sets %s;`", tc.name, err, tc.field)
 		}
 	}
 }

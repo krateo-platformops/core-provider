@@ -66,8 +66,8 @@ func TestReconcile_CredentialsNotExplicit(t *testing.T) {
 			if string(c.Reason) != "CredentialsNotExplicit" || c.Status != metav1.ConditionFalse {
 				t.Errorf("Ready = %s/%s (%q), want False/CredentialsNotExplicit", c.Status, c.Reason, c.Message)
 			}
-			if !strings.Contains(c.Message, userBody) {
-				t.Errorf("message %q does not name %q", c.Message, userBody)
+			if !strings.Contains(c.Message, "sets "+userBody+";") {
+				t.Errorf("message %q does not say `sets %s;`", c.Message, userBody)
 			}
 			if got.Status.ConnectionStatus != connDown {
 				t.Errorf("connectionStatus = %q, want %q", got.Status.ConnectionStatus, connDown)
