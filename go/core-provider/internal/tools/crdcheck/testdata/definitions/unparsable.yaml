@@ -1,0 +1,3 @@
+apiVersion: core.krateo.io/v1alpha1
+kind: CompositionDefinition
+spec: [unclosed

@@ -1,0 +1,10 @@
+apiVersion: core.krateo.io/v1alpha1
+kind: CompositionDefinition
+metadata:
+  name: repo-ok
+  namespace: demo
+spec:
+  chart:
+    repo: boundedchart
+    url: https://charts.example.com
+    version: "0.1.0"

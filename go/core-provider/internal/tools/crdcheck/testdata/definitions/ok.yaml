@@ -1,0 +1,21 @@
+apiVersion: core.krateo.io/v1alpha1
+kind: CompositionDefinition
+metadata:
+  name: ok
+  namespace: demo
+spec:
+  chart:
+    url: oci://registry.example/charts/boundedchart
+    version: "0.1.0"
+  statusDataTemplate:
+    - forPath: endpoint
+      expression: ${ .status.endpoint }
+      type: string
+    - forPath: network.hosts
+      expression: ${ .status.hosts }
+      schema:
+        type: array
+        maxItems: 8
+        items:
+          type: string
+          maxLength: 63

@@ -17,7 +17,8 @@ import (
 // maxDefaultDifferencesInMessage bounds the SchemaDefaultsMatchValues message.
 const maxDefaultDifferencesInMessage = 10
 
-// generatedFromChart is the CRD for a chart (#686): crdgen's render of its values.schema.json, with
+// generatedFromChart is crdutils.GeneratedFromChart, the one function the `crdcheck` subcommand also calls
+// (so the CRD an offline check judges is the CRD this controller writes): the CRD for a chart (#686): crdgen's render of its values.schema.json, with
 // every default the schema declares replaced by its values.yaml value, and none added
 // (crdutils.ApplyValuesDefaults), so a Composition and a `helm install` of the chart agree by
 // construction. Every place that generates a CRD for a
@@ -31,14 +32,7 @@ const maxDefaultDifferencesInMessage = 10
 // A values.yaml that exists and cannot be read is an error, not "no values": reading it as empty
 // would strip every default from the CRD.
 func generatedFromChart(spec chart.SpecSchemaResult, gvk schema.GroupVersionKind) (crdutils.Generated, []crdutils.DefaultDifference, error) {
-	if spec.ValuesErr != nil {
-		return crdutils.Generated{}, nil, spec.ValuesErr
-	}
-	g, err := crdutils.GenerateCRDWithValues(spec.Bytes, spec.Values, gvk)
-	if err != nil {
-		return crdutils.Generated{}, nil, err
-	}
-	return g, crdutils.ApplyValuesDefaults(g.CRD, spec.Values, spec.Bytes), nil
+	return crdutils.GeneratedFromChart(spec, gvk)
 }
 
 // crdFromChart is generatedFromChart for the callers that need only the CRD.
@@ -60,8 +54,8 @@ func generatedCRDToWrite(cr *v1alpha1.CompositionDefinition, spec chart.SpecSche
 	if crd == nil {
 		return nil, fmt.Errorf("crd is nil")
 	}
-	if err := crdutils.InjectStatusFields(crd, statusFieldsFromSpec(cr)); err != nil {
-		return nil, fmt.Errorf("error injecting declared status fields: %w", err)
+	if err := crdutils.ApplyDeclaredStatusFields(crd, statusFieldsFromSpec(cr)); err != nil {
+		return nil, err
 	}
 	return crd, nil
 }

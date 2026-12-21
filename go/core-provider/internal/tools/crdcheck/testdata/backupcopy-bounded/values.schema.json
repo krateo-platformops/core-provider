@@ -1,0 +1,185 @@
+{
+ "$schema": "http://json-schema.org/draft-07/schema#",
+ "type": "object",
+ "properties": {
+  "jobs": {
+   "type": "array",
+   "items": {
+    "type": "object",
+    "properties": {
+     "source": {
+      "type": "object",
+      "properties": {
+       "endpoint": {
+        "type": "string",
+        "maxLength": 253
+       },
+       "bucket": {
+        "type": "string",
+        "maxLength": 63
+       },
+       "externalSecret": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+         "enabled": {
+          "type": "boolean"
+         },
+         "storeRef": {
+          "type": "object",
+          "properties": {
+           "kind": {
+            "type": "string",
+            "maxLength": 63
+           },
+           "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 253
+           }
+          }
+         },
+         "accessKeyIdRemoteKey": {
+          "type": "string",
+          "maxLength": 253
+         },
+         "secretAccessKeyRemoteKey": {
+          "type": "string",
+          "maxLength": 253
+         }
+        },
+        "if": {
+         "properties": {
+          "enabled": {
+           "const": true
+          }
+         },
+         "required": [
+          "enabled"
+         ]
+        },
+        "then": {
+         "required": [
+          "storeRef",
+          "accessKeyIdRemoteKey",
+          "secretAccessKeyRemoteKey"
+         ],
+         "properties": {
+          "accessKeyIdRemoteKey": {
+           "type": "string",
+           "minLength": 1,
+           "maxLength": 253
+          },
+          "secretAccessKeyRemoteKey": {
+           "type": "string",
+           "minLength": 1,
+           "maxLength": 253
+          },
+          "storeRef": {
+           "required": [
+            "name"
+           ],
+           "properties": {
+            "name": {
+             "type": "string",
+             "minLength": 1,
+             "maxLength": 253
+            }
+           }
+          }
+         }
+        }
+       }
+      }
+     },
+     "destination": {
+      "type": "object",
+      "properties": {
+       "endpoint": {
+        "type": "string",
+        "maxLength": 253
+       },
+       "bucket": {
+        "type": "string",
+        "maxLength": 63
+       },
+       "externalSecret": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+         "enabled": {
+          "type": "boolean"
+         },
+         "storeRef": {
+          "type": "object",
+          "properties": {
+           "kind": {
+            "type": "string",
+            "maxLength": 63
+           },
+           "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 253
+           }
+          }
+         },
+         "accessKeyIdRemoteKey": {
+          "type": "string",
+          "maxLength": 253
+         },
+         "secretAccessKeyRemoteKey": {
+          "type": "string",
+          "maxLength": 253
+         }
+        },
+        "if": {
+         "properties": {
+          "enabled": {
+           "const": true
+          }
+         },
+         "required": [
+          "enabled"
+         ]
+        },
+        "then": {
+         "required": [
+          "storeRef",
+          "accessKeyIdRemoteKey",
+          "secretAccessKeyRemoteKey"
+         ],
+         "properties": {
+          "accessKeyIdRemoteKey": {
+           "type": "string",
+           "minLength": 1,
+           "maxLength": 253
+          },
+          "secretAccessKeyRemoteKey": {
+           "type": "string",
+           "minLength": 1,
+           "maxLength": 253
+          },
+          "storeRef": {
+           "required": [
+            "name"
+           ],
+           "properties": {
+            "name": {
+             "type": "string",
+             "minLength": 1,
+             "maxLength": 253
+            }
+           }
+          }
+         }
+        }
+       }
+      }
+     }
+    }
+   },
+   "maxItems": 16
+  }
+ }
+}

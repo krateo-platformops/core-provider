@@ -43,6 +43,11 @@ func FromReader(in io.Reader, pkgurl string) (*ChartFS, error) {
 	}, nil
 }
 
+// New is a ChartFS over an already-opened chart: fsys holds the chart's files under rootDir.
+func New(fsys fs.FS, rootDir, pkgURL string) *ChartFS {
+	return &ChartFS{packageURL: pkgURL, rootdir: rootDir, fs: fsys}
+}
+
 // ForSpec fetches the chart nfo names. cdNamespace is the CompositionDefinition's own namespace (see
 // chart.ChartInfoFromSpec).
 func ForSpec(ctx context.Context, dyn dynamic.Interface, nfo *v1alpha1.ChartInfo, cdNamespace string) (*ChartFS, error) {

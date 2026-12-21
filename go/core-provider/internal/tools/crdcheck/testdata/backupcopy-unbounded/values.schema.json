@@ -1,0 +1,166 @@
+{
+ "$schema": "http://json-schema.org/draft-07/schema#",
+ "type": "object",
+ "properties": {
+  "jobs": {
+   "type": "array",
+   "items": {
+    "type": "object",
+    "properties": {
+     "source": {
+      "type": "object",
+      "properties": {
+       "endpoint": {
+        "type": "string"
+       },
+       "bucket": {
+        "type": "string"
+       },
+       "externalSecret": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+         "enabled": {
+          "type": "boolean"
+         },
+         "storeRef": {
+          "type": "object",
+          "properties": {
+           "kind": {
+            "type": "string"
+           },
+           "name": {
+            "type": "string",
+            "minLength": 1
+           }
+          }
+         },
+         "accessKeyIdRemoteKey": {
+          "type": "string"
+         },
+         "secretAccessKeyRemoteKey": {
+          "type": "string"
+         }
+        },
+        "if": {
+         "properties": {
+          "enabled": {
+           "const": true
+          }
+         },
+         "required": [
+          "enabled"
+         ]
+        },
+        "then": {
+         "required": [
+          "storeRef",
+          "accessKeyIdRemoteKey",
+          "secretAccessKeyRemoteKey"
+         ],
+         "properties": {
+          "accessKeyIdRemoteKey": {
+           "type": "string",
+           "minLength": 1
+          },
+          "secretAccessKeyRemoteKey": {
+           "type": "string",
+           "minLength": 1
+          },
+          "storeRef": {
+           "required": [
+            "name"
+           ],
+           "properties": {
+            "name": {
+             "type": "string",
+             "minLength": 1
+            }
+           }
+          }
+         }
+        }
+       }
+      }
+     },
+     "destination": {
+      "type": "object",
+      "properties": {
+       "endpoint": {
+        "type": "string"
+       },
+       "bucket": {
+        "type": "string"
+       },
+       "externalSecret": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+         "enabled": {
+          "type": "boolean"
+         },
+         "storeRef": {
+          "type": "object",
+          "properties": {
+           "kind": {
+            "type": "string"
+           },
+           "name": {
+            "type": "string",
+            "minLength": 1
+           }
+          }
+         },
+         "accessKeyIdRemoteKey": {
+          "type": "string"
+         },
+         "secretAccessKeyRemoteKey": {
+          "type": "string"
+         }
+        },
+        "if": {
+         "properties": {
+          "enabled": {
+           "const": true
+          }
+         },
+         "required": [
+          "enabled"
+         ]
+        },
+        "then": {
+         "required": [
+          "storeRef",
+          "accessKeyIdRemoteKey",
+          "secretAccessKeyRemoteKey"
+         ],
+         "properties": {
+          "accessKeyIdRemoteKey": {
+           "type": "string",
+           "minLength": 1
+          },
+          "secretAccessKeyRemoteKey": {
+           "type": "string",
+           "minLength": 1
+          },
+          "storeRef": {
+           "required": [
+            "name"
+           ],
+           "properties": {
+            "name": {
+             "type": "string",
+             "minLength": 1
+            }
+           }
+          }
+         }
+        }
+       }
+      }
+     }
+    }
+   }
+  }
+ }
+}
