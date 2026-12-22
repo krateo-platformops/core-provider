@@ -198,6 +198,24 @@ func TestEnvtest_984_AStablePairCausesNoWritesAndNoUpdates(t *testing.T) {
 	if updates.Load() != 0 {
 		t.Errorf("Update was called %d times on a settled pair", updates.Load())
 	}
+	// BASELINE: one unrelated definition, no sibling, so nothing of #984 has anything to say. The runtime sends
+	// one status per pass whatever the condition; the pair must add none.
+	e.charts.addAt(t, "/c/solo-1.0.0.tgz", "solo", "1.0.0", schemaPlain984)
+	var baseStatuses, baseUpdates atomic.Int32
+	solo := e.defineAt984(t, "solo", "solo-a", "/c/solo-1.0.0.tgz", "1.0.0")
+	solo.r = e.counting984(&baseStatuses, &baseUpdates)
+	solo.rest(8)
+	_, _ = solo.pass()
+	baseStatuses.Store(0)
+	for i := 0; i < passes; i++ {
+		if _, err := solo.pass(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Logf("BASELINE (one definition with no sibling): %d status updates in %d passes; the pair: %d in %d", baseStatuses.Load(), passes, statuses.Load(), 2*passes)
+	if statuses.Load() != 2*baseStatuses.Load() {
+		t.Errorf("the pair sent %d status updates in %d passes; the baseline sends %d per %d passes: the condition added writes", statuses.Load(), 2*passes, baseStatuses.Load(), passes)
+	}
 	if a.cd().ResourceVersion != rvA || b.cd().ResourceVersion != rvB {
 		t.Errorf("a settled pair is still being written: A %s -> %s, B %s -> %s", rvA, a.cd().ResourceVersion, rvB, b.cd().ResourceVersion)
 	}
@@ -251,7 +269,13 @@ func TestEnvtest_984_AnOlderCRDPrunesTheDigests(t *testing.T) {
 	}
 	a.rest(8)
 	b.rest(8)
+	preA, preB := a.cd(), b.cd()
 	wa, wb := a.watch(), b.watch()
+	// POSITIVE CONTROL: a write that MUST be delivered to each watch, so that a watch that sees nothing
+	// cannot pass for "no write woke anyone". A settled definition writes nothing by itself, which is the
+	// property under test: without this write the watches would rightly be empty.
+	a.annotate(map[string]string{"test.krateo.io/control": "a"})
+	b.annotate(map[string]string{"test.krateo.io/control": "b"})
 	for i := 0; i < 4; i++ {
 		_, _ = a.pass()
 		_, _ = b.pass()
@@ -261,16 +285,24 @@ func TestEnvtest_984_AnOlderCRDPrunesTheDigests(t *testing.T) {
 	}
 	// Every version the apiserver served during the passes: no pair of consecutive versions may wake the siblings.
 	for name, w := range map[string]*watch644{"old-a": wa, "old-b": wb} {
-		w.served()
+		w.waitFor984(t, name)
 		w.mu.Lock()
-		var prev *compositiondefinitionsv1alpha1.CompositionDefinition
+		if len(w.evs) == 0 {
+			w.mu.Unlock()
+			t.Fatalf("%s: the control write was never delivered to the watch: the instrument sees nothing", name)
+		}
+		t.Logf("%s: the watch delivered %d versions", name, len(w.evs))
+		prev := preA
+		if name == "old-b" {
+			prev = preB
+		}
 		for _, u := range w.evs {
 			cd := &compositiondefinitionsv1alpha1.CompositionDefinition{}
 			if err := runtime.DefaultUnstructuredConverter.FromUnstructured(u.Object, cd); err != nil {
 				w.mu.Unlock()
 				t.Fatal(err)
 			}
-			if prev != nil && siblingHandoverPredicate().Update(ctrlevent.UpdateEvent{ObjectOld: prev, ObjectNew: cd}) {
+			if siblingHandoverPredicate().Update(ctrlevent.UpdateEvent{ObjectOld: prev, ObjectNew: cd}) {
 				t.Errorf("%s: a write of an unchanged definition (resourceVersion %s -> %s) woke the siblings", name, prev.ResourceVersion, cd.ResourceVersion)
 			}
 			prev = cd
@@ -285,4 +317,22 @@ func TestEnvtest_984_AnOlderCRDPrunesTheDigests(t *testing.T) {
 	if a.cd().ResourceVersion != rvA || b.cd().ResourceVersion != rvB {
 		t.Errorf("pruned fields keep the definitions being written: A %s -> %s, B %s -> %s", rvA, a.cd().ResourceVersion, rvB, b.cd().ResourceVersion)
 	}
+}
+
+// waitFor984 gives the watch a moment to deliver what was written; unlike served() it does not demand a
+// version, because a settled definition legitimately writes none.
+func (w *watch644) waitFor984(t *testing.T, name string) {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for time.Now().Before(deadline) {
+		w.mu.Lock()
+		n := len(w.evs)
+		w.mu.Unlock()
+		if n > 0 {
+			time.Sleep(500 * time.Millisecond) // let the rest of the burst arrive
+			return
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	t.Logf("%s: no version delivered within 10s", name)
 }

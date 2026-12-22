@@ -773,15 +773,15 @@ var (
 	KindNoEarlierDefinition = on(TypeKindFromOneChart, "NoEarlierDefinition", metav1.ConditionTrue, WriterCoreProvider,
 		"no older CompositionDefinition produces the Kind this definition's chart generates, so nothing else's chart came first: the oldest definition of a Kind always reads this, however many follow it",
 		Clearance{Steady, "the healthy end state"},
-		Doc{Since: Unreleased, Action: "Nothing to do: no older definition produces this Kind."})
+		Doc{Since: Unreleased, Action: "Nothing to do: no older blueprint produces this Kind."})
 	KindSameChart = on(TypeKindFromOneChart, "SameChart", metav1.ConditionTrue, WriterCoreProvider,
 		"an older definition produces the same Kind from the same chart: at the same chart version the chart files are identical (the message says so), at another version both read the same source; a mirror, a re-packaged archive or a definition being moved is this. The message names the older definition",
 		Clearance{Steady, "while the two definitions read the same chart"},
-		Doc{Since: Unreleased, Action: "Nothing to do: the older definition the message names produces this Kind from the same chart.", DetailFields: []string{"status.owner", "status.chart.contentDigest", "status.chart.sourceDigest"}})
+		Doc{Since: Unreleased, Action: "Nothing to do: the older blueprint the message names produces this Kind from the same chart.", DetailFields: []string{"status.owner", "status.chart.contentDigest", "status.chart.sourceDigest"}})
 	KindDifferentChart = on(TypeKindFromOneChart, "DifferentChart", metav1.ConditionFalse, WriterCoreProvider,
 		"an older definition produces the same Kind at the same chart version, from chart files that differ: the two share one CRD, so the API server checks compositions of this definition against the CRD generated from the other chart's schema. The message names the older definition, the version and both sources. Ready is not changed and nothing is refused",
 		Clearance{Indefinite, "until the two definitions read the same chart files, one of them is deleted, or one of them reads a chart with another name"},
-		Doc{Since: Unreleased, Action: "Two different charts share one Kind: give one of them another chart name, or point both definitions at the same chart. The message names the other definition and both sources.", Actors: []Actor{ActorAdmin, ActorMaintainers}, DetailFields: []string{"status.owner", "status.chart.contentDigest", "status.chart.sourceDigest"}})
+		Doc{Since: Unreleased, Action: "Two different charts share one Kind: give one of them another chart name, or point both blueprints at the same chart. The message names the other blueprint and both sources.", Actors: []Actor{ActorAdmin, ActorMaintainers}, DetailFields: []string{"status.owner", "status.chart.contentDigest", "status.chart.sourceDigest"}})
 	KindSourcesDiffer = on(TypeKindFromOneChart, "SourcesDiffer", metav1.ConditionUnknown, WriterCoreProvider,
 		"an older definition produces the same Kind at another chart version, from a different source: the two versions are served from one CRD, each from its own chart, so their contents cannot be compared and only the sources are; they may be different charts that share a name, or one chart served from a mirror. The message names the older definition, its version and both sources",
 		Clearance{Indefinite, "while the two sources differ; recomputed on every Observe"},
@@ -789,7 +789,7 @@ var (
 	KindChartsNotComparable = on(TypeKindFromOneChart, "ChartsNotComparable", metav1.ConditionUnknown, WriterCoreProvider,
 		"an older definition produces the same Kind but the charts cannot be compared: one of the two has not recorded the digests of the chart it read (not read yet by this core-provider version, or its files could not be hashed), or the older one has changed its chart since it recorded it. Never read as the same chart or as a different one. The message says which",
 		Clearance{NextPass, "when the definition that has not recorded its chart reads it again"},
-		Doc{Since: Unreleased, Action: "Wait: it is retried when the other definition has read its chart. If it lasts, the message names which definition has no recorded chart."})
+		Doc{Since: Unreleased, Action: "Wait: it is retried when the other blueprint has read its chart. If it lasts, the message names which blueprint has no recorded chart."})
 
 	MigratedValuesAllValid = on(TypeMigratedValuesValid, "AllValid", metav1.ConditionTrue, WriterCoreProvider,
 		"every instance on the served version satisfies its schema and CEL rules, judged as an update that keeps its values without ratcheting, after the last migration; nothing reopens this until the next migration",
