@@ -437,29 +437,33 @@ func TestAuditExportShutdownIsBoundedAndSaysWhatWasLost(t *testing.T) {
 // The SDK's batch processor drops the OLDEST records when its queue is full and tells nobody: it
 // returns no count (the only trace is the OpenTelemetry-internal logger and an experimental
 // self-observability metric, both off by default). What we can say is how many records we handed it
-// that no export carried, at shutdown.
+// that no export carried, at shutdown. The receiver holds the first export, so the queue (4) overflows.
 func TestAuditExportAFullQueueDropsSilentlyAndShutdownCountsIt(t *testing.T) {
 	t.Attr("okf-feature", "audit-records")
 	t.Setenv("OTEL_BLRP_MAX_QUEUE_SIZE", "4")
 	t.Setenv("OTEL_BLRP_SCHEDULE_DELAY", "600000")
 	rcv := otlptest.New(t)
+	rcv.Block()
 	var log capture
 	emit, _, shutdown := pipeline(t, rcv, &log)
-	for i := 0; i < 40; i++ {
+	const written = 40
+	for i := 0; i < written; i++ {
 		emit()
 	}
+	rcv.Unblock()
 	if err := ShutdownWithin(10*time.Second, shutdown); err != nil {
 		t.Fatalf("shutdown: %v", err)
 	}
-	if got := rcv.Count(audit.EventName); got != 4 {
-		t.Fatalf("the receiver got %d records of 40 written into a queue of 4, want 4", got)
+	got := rcv.Count(audit.EventName)
+	if got >= written || got == 0 {
+		t.Fatalf("the receiver got %d records of %d written into a queue of 4: the SDK must have dropped some, and delivered some", got, written)
 	}
 	if n := len(log.of(AuditExportFailedMsg)); n != 0 {
 		t.Errorf("a full queue made the exporter fail %d times: the exports all succeeded", n)
 	}
 	lost := log.of(AuditExportShutdownMsg)
-	if len(lost) != 1 || lost[0].kv["notDelivered"] != int64(36) {
-		t.Fatalf("shutdown lines %+v, want one with notDelivered=36", lost)
+	if len(lost) != 1 || lost[0].kv["notDelivered"] != int64(written-got) {
+		t.Fatalf("shutdown lines %+v, want one with notDelivered=%d (written %d - arrived %d)", lost, written-got, written, got)
 	}
 }
 
