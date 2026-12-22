@@ -395,7 +395,7 @@ jobs:
           { echo "go<<EOF"; printf '%s' "$go"; echo "EOF"; echo "junit<<EOF"; printf '%s' "$junit"; echo "EOF"; } >> "$GITHUB_OUTPUT"
           printf 'go:\n%sjunit:\n%s' "$go" "$junit"
       - name: Write the report
-        uses: krateo-platformops/krateo-docs/.github/actions/okf-test-report@a50edc0e82caab960bc82039b9cb4d838ffafaa3 # main 2026-12-22
+        uses: krateo-platformops/krateo-docs/.github/actions/okf-test-report@2f84137ab0a249864932d23429d971bbbc7136c2 # main 2026-12-22
         with:
           go: ${{ steps.files.outputs.go }}
           junit: ${{ steps.files.outputs.junit }}
