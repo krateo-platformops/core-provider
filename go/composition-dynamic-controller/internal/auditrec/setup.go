@@ -2,6 +2,8 @@ package auditrec
 
 import (
 	"context"
+	"os"
+	"time"
 
 	"github.com/krateo-platformops/audit"
 	"go.opentelemetry.io/otel"
@@ -64,7 +66,12 @@ func New(cfg *rest.Config, resource, saNamespace, saName string, auditLogs otell
 // OTEL_EXPORTER_OTLP_* environment, as traces, metrics and OTEL_LOGS_ENABLED logs. When enabled is
 // false it returns a nil provider and a no-op shutdown: the audit recorder then uses the global
 // provider, which is today's behaviour (OTLP when OTEL_LOGS_ENABLED, a no-op otherwise).
-func NewAuditLoggerProvider(ctx context.Context, enabled bool, serviceName string) (otellog.LoggerProvider, func(context.Context) error, error) {
+//
+// log is where the export says that it works (one INFO line with the endpoint, no credentials), that
+// it stopped working and that it recovered (AuditExportFailedMsg, AuditExportRecoveredMsg): the
+// process's stderr logger, never one that feeds this provider. The returned shutdown flushes the queue
+// within ctx; the caller bounds ctx, and what was not delivered is in the line it logs (#998).
+func NewAuditLoggerProvider(ctx context.Context, enabled bool, serviceName string, log ExportLogger) (otellog.LoggerProvider, func(context.Context) error, error) {
 	if !enabled {
 		return nil, func(context.Context) error { return nil }, nil
 	}
@@ -72,8 +79,11 @@ func NewAuditLoggerProvider(ctx context.Context, enabled bool, serviceName strin
 	if err != nil {
 		return nil, nil, err
 	}
-	lp := newLoggerProvider(sdklog.NewBatchProcessor(exporter), serviceName)
-	return lp, lp.Shutdown, nil
+	endpoint := AuditEndpoint(os.Getenv)
+	pipeline := newAuditPipeline(exporter, endpoint, auditSecrets(os.Getenv), log, time.Now, AuditExportReportInterval)
+	lp := newLoggerProvider(pipeline.processor, serviceName)
+	pipeline.exporter.log.Info(AuditExportStartedMsg, "endpoint", endpoint)
+	return lp, func(ctx context.Context) error { return pipeline.shutdown(ctx, lp.Shutdown) }, nil
 }
 
 // newLoggerProvider is a LoggerProvider over processor with the service.name resource; the seam the

@@ -172,7 +172,13 @@ The controller is thin; the work is in these packages:
   RBAC, the two ConfigMaps, the Deployment and optional Service, hashing every
   object into a single FNV **digest**; `Lookup` recomputes that digest from the live
   cluster; `Undeploy` tears it down. Resources are named
-  `<plural>-<version>-controller` etc. (`resourceNamer`). Siblings grown since the
+  `<plural>-<version>-controller` etc. (`resourceNamer`). A controller's pods carry the
+  Deployment's own `app.kubernetes.io` labels (#992): `name`, `instance` (the resource), `version`
+  (the CRD version), `component=controller`, `part-of` and `managed-by`, so
+  `kubectl get pods -l app.kubernetes.io/instance=<resource>` finds a Kind's controllers without parsing
+  names. A pool's pods carry `name`, `krateo.io/cdc-pool`, `component`, `part-of` and `managed-by`, and no
+  `instance` or `version` (one pod serves many Kinds). `spec.selector` is the `name` label only and is
+  immutable. Siblings grown since the
   first version of this doc: `chartinspector.go` (derives the chart-inspector
   Service coords from the cdc-configmap template so it can be projected onto
   spokes), `restactionrbac.go` (turns snowplow's `GET /rbac` read-set into

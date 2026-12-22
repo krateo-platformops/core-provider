@@ -68,6 +68,7 @@ func TestObserveFollower_WaitsForItsOwnInstancesToMigrate(t *testing.T) {
 			dynamic: dynfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(),
 				map[schema.GroupVersionResource]string{followerGVR: "FireworksAppList"}, objs...),
 			mgmtDynamic: hub,
+			mgmt:        clientfake.NewClientBuilder().WithScheme(mgmtScheme991(t)).Build(),
 		}
 		obs, err := e.observeFollower(ctx, follower.DeepCopy(), crd, followerGVR, gvk, "", &owner, []byte(followerSchema))
 		if err != nil {

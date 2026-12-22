@@ -97,8 +97,10 @@ func TestEveryDriftReturnInObserveMarksUpdatePending(t *testing.T) {
 	// authn mapping is missing, so Observe routes to Update, which writes it. 10 since core-provider#652:
 	// the controller's pool is not current. 11 since core-provider#776: the number|string admission
 	// policy is missing or stale, so Observe routes to Update, which writes it.
-	if len(drift) != 11 {
-		t.Errorf("found %d drift returns in Observe (lines %v), want 11; update this count deliberately", len(drift), drift)
+	// 12 since core-provider#991: the owner's schema ConfigMap holds another schema, so Observe routes to
+	// Update, whose Deploy writes it.
+	if len(drift) != 12 {
+		t.Errorf("found %d drift returns in Observe (lines %v), want 12; update this count deliberately", len(drift), drift)
 	}
 	if len(unmarked) > 0 {
 		t.Errorf("drift returns without markUpdatePending in their block: lines %v", unmarked)

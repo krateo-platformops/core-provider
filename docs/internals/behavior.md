@@ -187,7 +187,11 @@ then `deploy.Undeploy`. For remote targets, discovery runs against the **spoke**
    Role/RoleBinding `<plural>-<version>-lease` in the controller's namespace
    (`leaserbac.go`): `create` on leases, and `get`/`update` on the one Lease the
    controller takes. Deleted by `Undeploy` with the ServiceAccount, after the drain.
-2. **JSON-schema ConfigMap** holding the chart's `values.schema.json`.
+2. **JSON-schema ConfigMap** holding the chart's `values.schema.json`, in the definition's own namespace. Definitions
+   of one Kind and version in one namespace share it, and it carries the schema of the one that **publishes** there
+   (#991): the owner when the owner is in that namespace (the schema the CRD comes from), else the oldest follower of
+   that namespace. A follower in the owner's namespace writes nothing and is not out of date because of it; the owner
+   compares the content, not only the presence, so a ConfigMap holding another schema is put right by the next pass.
 3. **CDC config ConfigMap** carrying the SA name/namespace plus the
    status-projection config: `COMPOSITION_CONTROLLER_STATUS_DATA_TEMPLATE` (the
    encoded `statusDataTemplate`) and

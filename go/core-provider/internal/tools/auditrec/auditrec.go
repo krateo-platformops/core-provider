@@ -63,6 +63,12 @@ const (
 // MetricExcluded counts the writes core-provider sent that get no record, by reason.
 const MetricExcluded = "core_provider_audit_excluded_total"
 
+// MetricRecords counts the audit records this process WRITTEN, by action and outcome (and nothing
+// else: no object names, no namespaces), at the one place a record is emitted. It says what was
+// written, not what arrived: against the records a receiver counts it shows a loss anywhere on the
+// way (#998).
+const MetricRecords = "core_provider_audit_records_total"
+
 // Excluded reasons.
 const (
 	// ExcludedUnchanged: an Update the apiserver persisted nothing for.
@@ -113,6 +119,7 @@ type Recorder struct {
 	emitter    *audit.Emitter
 	namespaces NamespaceLabels
 	excluded   metric.Int64Counter
+	written    metric.Int64Counter
 }
 
 // NewRecorder builds a Recorder on emitter, counting on mp. namespaces reads the preview label; nil
@@ -123,7 +130,12 @@ func NewRecorder(emitter *audit.Emitter, mp metric.MeterProvider, namespaces Nam
 	if err != nil {
 		return nil, err
 	}
-	return &Recorder{emitter: emitter, namespaces: namespaces, excluded: excluded}, nil
+	written, err := mp.Meter(Scope).Int64Counter(MetricRecords,
+		metric.WithDescription("Audit records core-provider wrote, by action and outcome. Written, not delivered: compare with what the OTLP receiver counts."))
+	if err != nil {
+		return nil, err
+	}
+	return &Recorder{emitter: emitter, namespaces: namespaces, excluded: excluded, written: written}, nil
 }
 
 // Apply records one objectclient.Apply of t, with its result and error, caused by cause.
@@ -231,6 +243,7 @@ func (r *Recorder) emit(ctx context.Context, action, verb string, t Target, id i
 		ev.ObjectGeneration, ev.ObjectResourceVersion = id.generation, id.resourceVersion
 	}
 	r.emitter.Emit(ctx, ev)
+	r.written.Add(ctx, 1, metric.WithAttributes(attribute.String("action", ev.Action), attribute.String("outcome", ev.Outcome)))
 }
 
 func (r *Recorder) count(ctx context.Context, action, reason string) {
