@@ -183,11 +183,18 @@ func TestCrdcheck_JSON(t *testing.T) {
 			Applied      bool
 			StatusFields int
 		}
-		CRD      string `json:"crd"`
-		GVK      struct{ Group, Version, Kind string }
-		Warnings []struct{ Path, Kind, Message string }
-		Rules    []struct{ Path, Rule, Message string }
-		Error    string
+		CRD            string `json:"crd"`
+		GVK            struct{ Group, Version, Kind string }
+		Warnings       []struct{ Path, Kind, Message string }
+		Rules          []struct{ Path, Rule, Message string }
+		SchemaDefaults struct {
+			Differ []struct {
+				Path, Kind     string
+				Schema, Values any
+			}
+			Dropped int
+		} `json:"schemaDefaults"`
+		Error string
 	}
 	dec := json.NewDecoder(strings.NewReader(out))
 	dec.DisallowUnknownFields()
