@@ -568,8 +568,8 @@ func TestObserve_RecordsTheDigestsOfTheChartItRead(t *testing.T) {
 	}
 }
 
-// A chart whose Kind can be derived but whose Chart.yaml helm's own metadata cannot read (an unquoted
-// `version: 1.0` is a float) cannot be described: status.chart keeps what it was, but its digests must
+// A chart whose Kind can be derived but whose Chart.yaml helm's own metadata cannot read (a `maintainers`
+// that is not a list) cannot be described: status.chart keeps what it was, but its digests must
 // not, or a stale pair of them would say "same" about a chart that was not read. The definition then
 // reads ChartsNotComparable against an older one, never SameChart or DifferentChart.
 func TestObserve_AChartThatCannotBeDescribedLosesItsDigests(t *testing.T) {
@@ -578,13 +578,14 @@ func TestObserve_AChartThatCannotBeDescribedLosesItsDigests(t *testing.T) {
 	aSpec := chartRef984("https://charts-a.example/foo-1.0.0.tgz", "1.0.0")
 	older := def984("krateo-system", "a", 10, aSpec, recordOf984(t, a, aSpec))
 
-	unreadable := kindChartTGZ(t, "foo", "foo", "1.0", `{"type":"object"}`, "kind: A\n")
+	// maintainers must be a list: helm's metadata reader refuses it, the generic Chart.yaml read that derives the Kind does not.
+	unreadable := kindChartTGZ(t, "foo", "foo", "1.0.0\nmaintainers: not-a-list", `{"type":"object"}`, "kind: A\n")
 	if pkg, root, err := chart.ChartInfoFromBytes(context.Background(), unreadable); err != nil {
 		t.Fatal(err)
 	} else if _, err := chart.Info(pkg, root); err == nil {
 		t.Fatal("control: chart.Info must fail on this Chart.yaml, or the test exercises nothing")
 	}
-	self := fooSelf984("b", 20, "/foo-1.0.tgz", "1.0")
+	self := fooSelf984("b", 20, "/foo-1.0.0.tgz", "1.0.0")
 	self.Status.Chart = rec984("0.9.0", dgA984, chartRef984("x", "0.9.0")) // digests recorded by an earlier pass
 	got := observe984(t, self, unreadable, older)
 	if c := got.Status.Chart; c == nil || c.Version != "0.9.0" || c.ContentDigest != "" || c.SourceDigest != "" {

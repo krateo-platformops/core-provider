@@ -682,6 +682,18 @@ spec:
                   and never fabricated. ABSENT: this core-provider could not read the chart's Chart.yaml, or it is
                   older than this field; a reader treats absent as "chart unread", not as "no maintainers".
                 properties:
+                  contentDigest:
+                    description: |-
+                      ContentDigest is the sha256 (as "sha256:<hex>") over every file of the chart this definition read,
+                      path by path in sorted order (core-provider#984). It ignores how the chart was packaged, so a
+                      mirror or a re-packaged archive of the same files gives the same value, and it exists for sources
+                      that have no manifest digest (a chart repository, a .tgz URL). Written on the same pass and from
+                      the same loaded chart as Version, never from a second fetch. The KindFromOneChart condition of a
+                      definition that shares its generated Kind compares it with the other definitions'. ABSENT: the
+                      chart's files could not be hashed, or this core-provider is older than the field; a reader treats
+                      absent as "not comparable", never as "same" or "different".
+                    pattern: ^sha256:[a-f0-9]{64}$
+                    type: string
                   maintainers:
                     description: |-
                       Maintainers is Chart.yaml's maintainers list, exactly helm's shape and nothing added. ABSENT
@@ -708,6 +720,15 @@ spec:
                       type: object
                     type: array
                     x-kubernetes-list-type: atomic
+                  sourceDigest:
+                    description: |-
+                      SourceDigest is the sha256 (as "sha256:<hex>") of the chart reference ContentDigest was read from:
+                      spec.chart's url, repo, version and digest, without credentials. A reader that hashes another
+                      definition's CURRENT spec.chart the same way and finds a different value knows that definition has
+                      changed its chart since and has not read it again, so its ContentDigest is stale. Absent exactly
+                      when ContentDigest is.
+                    pattern: ^sha256:[a-f0-9]{64}$
+                    type: string
                   version:
                     description: |-
                       Version is the chart version the maintainers were read from (Chart.yaml version), so a
