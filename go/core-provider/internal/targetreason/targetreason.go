@@ -75,7 +75,7 @@ var (
 		Name: "CredentialsNotExplicit", Status: metav1.ConditionFalse, Connection: ConnectionDown,
 		Meaning: "core-provider refused the target's kubeconfig before building any client, so it never called the target: the user of its current-context does not carry its credential in the Secret. It obtains it from an `exec` plugin or an `auth-provider`, or points at a file (`tokenFile`, `client-certificate`, `client-key`) instead of holding the value inline. Credentials must be explicit, carried in the Secret: nothing relies on a cloud metadata server, node identity or a file on the pod. The message names the field.",
 		Action:  "Store the credential in the Secret itself (a token, or a client certificate and its key) and remove the field the message names.",
-		Since:   Unreleased,
+		Since:   "2.13.183",
 	}
 	AuthFailed = Reason{
 		Name: "AuthFailed", Status: metav1.ConditionFalse, Connection: ConnectionDown,
