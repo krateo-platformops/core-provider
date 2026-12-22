@@ -17,6 +17,8 @@ type ControllerProfileList struct {
 	Items []ControllerProfile `json:"items"`
 }
 
+// A named set of controller settings that definitions can share: helm timeout and history, memory limit and resync interval. A definition uses one by naming it in spec.controller.profile. Every field is optional and what you leave out is inherited: a value set on the definition beats the profile, and the profile beats the installation's default. Changing a profile restarts every controller that uses it.
+// ---
 // ControllerProfile is a named, cluster-scoped set of composition-controller settings that a
 // CompositionDefinition references by name (spec.controller.profile, #901). It carries the settings that
 // are chart-wide values today (cdc.helmTimeout, cdc.goMemLimit, cdc.env HELM_MAX_HISTORY, cdc.resyncInterval),
@@ -34,19 +36,26 @@ type ControllerProfile struct {
 	metav1.TypeMeta   `json:",inline"`
 	metav1.ObjectMeta `json:"metadata,omitempty"`
 
+	// The settings this profile applies. Every group and field is optional.
 	Spec ControllerProfileSpec `json:"spec,omitempty"`
 }
 
 // ControllerProfileSpec is the settings a profile carries. Every group and field is optional.
 type ControllerProfileSpec struct {
+	// How helm behaves in the controller. These settings apply to the whole controller process, so a definition in a controller pool cannot use them.
+	// ---
 	// Helm holds the helm settings of the controller.
 	// +optional
 	Helm *ControllerProfileHelm `json:"helm,omitempty"`
 
+	// Settings of the controller's Go process. They apply to the whole process, so a definition in a controller pool cannot use them.
+	// ---
 	// Runtime holds the Go runtime settings of the controller's process.
 	// +optional
 	Runtime *ControllerProfileRuntime `json:"runtime,omitempty"`
 
+	// How the controller reconciles the compositions of the blueprint.
+	// ---
 	// Reconcile holds how the controller reconciles the Kind's instances.
 	// +optional
 	Reconcile *ControllerProfileReconcile `json:"reconcile,omitempty"`
@@ -55,6 +64,8 @@ type ControllerProfileSpec struct {
 // ControllerProfileHelm is the profile's helm settings. Both are PROCESS-WIDE in the controller (read
 // once from its environment), so a definition in a controller pool is refused them (NotApplicableInPool).
 type ControllerProfileHelm struct {
+	// How long helm waits for each hook and each resource during an install, upgrade, rollback or uninstall (not for the whole operation), as a duration such as 15m. It must be positive. Default: the installation's value (15m in the chart as shipped).
+	// ---
 	// Timeout bounds every helm install, upgrade, rollback and uninstall the controller runs, as a Go
 	// duration (the chart's cdc.helmTimeout, COMPOSITION_CONTROLLER_HELM_TIMEOUT). helm applies it to each
 	// hook and each resource wait, not to the whole operation. Positive.
@@ -63,6 +74,8 @@ type ControllerProfileHelm struct {
 	// +kubebuilder:validation:XValidation:rule="duration(self) > duration('0s')",message="timeout must be a positive Go duration such as 15m"
 	Timeout *string `json:"timeout,omitempty"`
 
+	// How many helm release revisions the controller keeps, at least 2 because retrying a failed install needs room for the revision it replaces. Default: the installation's value.
+	// ---
 	// MaxHistory is how many helm release revisions the controller keeps (HELM_MAX_HISTORY). At least 2: a
 	// retry of a failed install needs room for the revision it replaces (the controller's retryMaxHistory).
 	// +optional
@@ -72,6 +85,8 @@ type ControllerProfileHelm struct {
 
 // ControllerProfileRuntime is the profile's Go runtime settings. PROCESS-WIDE: refused for a pool member.
 type ControllerProfileRuntime struct {
+	// The soft memory limit of the controller process (GOMEMLIMIT). Set exactly one of from and size.
+	// ---
 	// GoMemLimit is the controller's GOMEMLIMIT: exactly one of from and size.
 	// +optional
 	GoMemLimit *GoMemLimit `json:"goMemLimit,omitempty"`
@@ -97,11 +112,15 @@ var goMemLimitSize = regexp.MustCompile(GoMemLimitSizePattern)
 // GoMemLimit is one of from and size, never both and never neither.
 // +kubebuilder:validation:XValidation:rule="(has(self.from) ? 1 : 0) + (has(self.size) ? 1 : 0) == 1",message="goMemLimit sets exactly one of from and size"
 type GoMemLimit struct {
+	// Follow the container's own memory setting, request or limit, so the limit cannot drift from spec.controller.resources. Set this or size, not both.
+	// ---
 	// From tracks the container's own memory field, so the limit cannot drift from the resources
 	// (spec.controller.resources included). Divisor 1, in bytes.
 	// +optional
 	From *GoMemLimitFrom `json:"from,omitempty"`
 
+	// A fixed limit in Go's own units, such as 384MiB (B, KiB, MiB, GiB or TiB). Kubernetes units such as 128Mi are refused. Set this or from, not both.
+	// ---
 	// Size is a literal in Go's syntax, such as 384MiB (units B, KiB, MiB, GiB, TiB).
 	// +optional
 	// +kubebuilder:validation:Pattern=`^[1-9][0-9]*(B|KiB|MiB|GiB|TiB)$`
@@ -110,6 +129,8 @@ type GoMemLimit struct {
 
 // ControllerProfileReconcile is the profile's reconcile settings.
 type ControllerProfileReconcile struct {
+	// How often the controller re-checks every composition to correct drift, as a positive duration such as 30m. The same as spec.controller.resyncInterval on a definition, which beats the profile. It applies to pool members too.
+	// ---
 	// ResyncInterval is how often the controller re-lists and re-observes every instance, as a Go
 	// duration: the same field and rules as spec.controller.resyncInterval, which beats it. Per member in a
 	// controller pool, so it applies there too.
@@ -125,20 +146,32 @@ type ControllerProfileReconcile struct {
 // definition's fields are applied over them and before a pool drops the process-wide ones.
 type ControllerProfileApplied struct {
 	// Name of the profile the settings came from.
+	// ---
+	// Name of the profile the settings came from.
 	Name string `json:"name"`
 
+	// The profile's helm.timeout, if it set one.
+	// ---
 	// HelmTimeout is the profile's helm.timeout, when it set one.
 	// +optional
 	HelmTimeout string `json:"helmTimeout,omitempty"`
+	// The profile's helm.maxHistory, if it set one.
+	// ---
 	// HelmMaxHistory is the profile's helm.maxHistory, when it set one.
 	// +optional
 	HelmMaxHistory int32 `json:"helmMaxHistory,omitempty"`
+	// The profile's runtime.goMemLimit.from, if it set one.
+	// ---
 	// GoMemLimitFrom is the profile's runtime.goMemLimit.from, when it set one.
 	// +optional
 	GoMemLimitFrom string `json:"goMemLimitFrom,omitempty"`
+	// The profile's runtime.goMemLimit.size, if it set one.
+	// ---
 	// GoMemLimitSize is the profile's runtime.goMemLimit.size, when it set one.
 	// +optional
 	GoMemLimitSize string `json:"goMemLimitSize,omitempty"`
+	// The profile's reconcile.resyncInterval, if it set one.
+	// ---
 	// ResyncInterval is the profile's reconcile.resyncInterval, when it set one.
 	// +optional
 	ResyncInterval string `json:"resyncInterval,omitempty"`

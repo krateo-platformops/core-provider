@@ -25,16 +25,12 @@ spec:
     name: v1alpha1
     schema:
       openAPIV3Schema:
-        description: |-
-          ControllerProfile is a named, cluster-scoped set of composition-controller settings that a
-          CompositionDefinition references by name (spec.controller.profile, #901). It carries the settings that
-          are chart-wide values today (cdc.helmTimeout, cdc.goMemLimit, cdc.env HELM_MAX_HISTORY, cdc.resyncInterval),
-          so one Kind can differ from the rest without a chart edit.
-
-          Every field is optional and there are NO defaults: an unset field inherits, so a definition's own
-          spec.controller field beats the profile and the profile beats the chart. The shape is closed (a
-          misspelt key is refused at admission): there is no env map. A change rolls every controller that
-          references it. core-provider reads profiles in the management cluster, also for a remote target.
+        description: 'A named set of controller settings that definitions can share:
+          helm timeout and history, memory limit and resync interval. A definition
+          uses one by naming it in spec.controller.profile. Every field is optional
+          and what you leave out is inherited: a value set on the definition beats
+          the profile, and the profile beats the installation''s default. Changing
+          a profile restarts every controller that uses it.'
         properties:
           apiVersion:
             description: |-
@@ -54,24 +50,26 @@ spec:
           metadata:
             type: object
           spec:
-            description: ControllerProfileSpec is the settings a profile carries.
-              Every group and field is optional.
+            description: The settings this profile applies. Every group and field
+              is optional.
             properties:
               helm:
-                description: Helm holds the helm settings of the controller.
+                description: How helm behaves in the controller. These settings apply
+                  to the whole controller process, so a definition in a controller
+                  pool cannot use them.
                 properties:
                   maxHistory:
-                    description: |-
-                      MaxHistory is how many helm release revisions the controller keeps (HELM_MAX_HISTORY). At least 2: a
-                      retry of a failed install needs room for the revision it replaces (the controller's retryMaxHistory).
+                    description: 'How many helm release revisions the controller keeps,
+                      at least 2 because retrying a failed install needs room for
+                      the revision it replaces. Default: the installation''s value.'
                     format: int32
                     minimum: 2
                     type: integer
                   timeout:
-                    description: |-
-                      Timeout bounds every helm install, upgrade, rollback and uninstall the controller runs, as a Go
-                      duration (the chart's cdc.helmTimeout, COMPOSITION_CONTROLLER_HELM_TIMEOUT). helm applies it to each
-                      hook and each resource wait, not to the whole operation. Positive.
+                    description: 'How long helm waits for each hook and each resource
+                      during an install, upgrade, rollback or uninstall (not for the
+                      whole operation), as a duration such as 15m. It must be positive.
+                      Default: the installation''s value (15m in the chart as shipped).'
                     pattern: ^([0-9]+(\.[0-9]+)?(ns|us|µs|ms|s|m|h))+$
                     type: string
                     x-kubernetes-validations:
@@ -79,14 +77,14 @@ spec:
                       rule: duration(self) > duration('0s')
                 type: object
               reconcile:
-                description: Reconcile holds how the controller reconciles the Kind's
-                  instances.
+                description: How the controller reconciles the compositions of the
+                  blueprint.
                 properties:
                   resyncInterval:
-                    description: |-
-                      ResyncInterval is how often the controller re-lists and re-observes every instance, as a Go
-                      duration: the same field and rules as spec.controller.resyncInterval, which beats it. Per member in a
-                      controller pool, so it applies there too.
+                    description: How often the controller re-checks every composition
+                      to correct drift, as a positive duration such as 30m. The same
+                      as spec.controller.resyncInterval on a definition, which beats
+                      the profile. It applies to pool members too.
                     pattern: ^([0-9]+(\.[0-9]+)?(ns|us|µs|ms|s|m|h))+$
                     type: string
                     x-kubernetes-validations:
@@ -95,24 +93,26 @@ spec:
                       rule: duration(self) > duration('0s')
                 type: object
               runtime:
-                description: Runtime holds the Go runtime settings of the controller's
-                  process.
+                description: Settings of the controller's Go process. They apply to
+                  the whole process, so a definition in a controller pool cannot use
+                  them.
                 properties:
                   goMemLimit:
-                    description: 'GoMemLimit is the controller''s GOMEMLIMIT: exactly
-                      one of from and size.'
+                    description: The soft memory limit of the controller process (GOMEMLIMIT).
+                      Set exactly one of from and size.
                     properties:
                       from:
-                        description: |-
-                          From tracks the container's own memory field, so the limit cannot drift from the resources
-                          (spec.controller.resources included). Divisor 1, in bytes.
+                        description: Follow the container's own memory setting, request
+                          or limit, so the limit cannot drift from spec.controller.resources.
+                          Set this or size, not both.
                         enum:
                         - request
                         - limit
                         type: string
                       size:
-                        description: Size is a literal in Go's syntax, such as 384MiB
-                          (units B, KiB, MiB, GiB, TiB).
+                        description: A fixed limit in Go's own units, such as 384MiB
+                          (B, KiB, MiB, GiB or TiB). Kubernetes units such as 128Mi
+                          are refused. Set this or from, not both.
                         pattern: ^[1-9][0-9]*(B|KiB|MiB|GiB|TiB)$
                         type: string
                     type: object
