@@ -269,6 +269,7 @@ func TestChartSourceKey(t *testing.T) {
 		{"https://c.example/releases/1.0.5/foo.tgz", "https://c.example/releases/1.0.6/foo.tgz", "1.0", "1.0"},
 		{"https://c.example/releases/1.0.5/foo.tgz", "https://c.example/releases/1.0.6/foo.tgz", "", ""},
 		{"https://c.example/a-1.0.5/foo.tgz", "https://c.example/b-1.0.5/foo.tgz", "1.0.5", "1.0.5"},
+		{"https://c.example/foo1.0/chart", "https://c.example/foo1.1/chart", "1.0", "1.1"},
 		{"https://c.example/team-a/foo.tgz", "https://c.example/team-b/foo.tgz", "1.0.0", "1.0.0"},
 		{"oci://r.example/charts/foo:1.0.5", "oci://r.example/charts/foo:1.0.6", "1.0", "1.0"},
 		{"oci://r.example/a/foo:1.0.0", "oci://r.example/b/foo:1.0.0", "1.0.0", "1.0.0"},
