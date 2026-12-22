@@ -27,6 +27,7 @@ is green and one that does not is red, like any other run; without it, a red con
 as that commit's CI failing (installer's pin gate did, on 2.13.129).
 """
 import argparse, datetime, json, subprocess, sys, threading, time
+from xml.sax.saxutils import quoteattr
 
 NS, CP_NS = "exercise", "krateo-system"
 SWITCH = "krateo.io/interrupted-install-recovery"
@@ -36,8 +37,34 @@ NEVER = "krateo.io/release-never-deployed"
 RETRIED = {"Interrupted": "InterruptedInstallRetried", "Failed": "FailedInstallRetried"}
 HOOK_SECONDS = 45
 results = []  # (arm, verdict, detail, deciding)
+FEATURE = "interrupted-install-recovery"
+WROTE_JUNIT = False
+JUNIT = None  # the --junit path, once parsed
 REQUIRED = ["sigkill", "kill-switch", "once-deployed", "witness", "force-delete", "lease-stolen", "graceful-delete", "failing-hook"]
 FAIL_BEFORE_636 = {"sigkill", "force-delete", "lease-stolen", "graceful-delete", "failing-hook"}
+
+
+def write_junit(path, feature, cases):
+    """The small JUnit file the docs feature report reads (krateo-docs CONTRIBUTING.md, "Features and tests").
+    cases: [(name, failure text or "")]. Each test name carries [feature:<id>], and a failing one a <failure/>.
+    Also used by resource-policy-e2e/run.py, which loads this file."""
+    out = ['<testsuite name=%s>' % quoteattr(feature)]
+    for name, failure in cases:
+        tag = quoteattr("%s [feature:%s]" % (name, feature))
+        out.append("  <testcase name=%s>" % tag + ("<failure message=%s/></testcase>" % quoteattr(failure[:2000]) if failure else "</testcase>"))
+    out.append("</testsuite>")
+    with open(path, "w", encoding="utf-8") as f:
+        f.write("\n".join(out) + "\n")
+
+
+def write_junit_for(path, bad):
+    """One test per required arm: it fails with the problems() lines that name it. A problem naming no arm
+    (the setup, an arm that is not required) is a test of its own, so a run that broke early is never all-green."""
+    global WROTE_JUNIT
+    cases = [(arm, "; ".join(p for p in bad if p.startswith(arm + ":"))) for arm in REQUIRED]
+    cases += [(p.split(":")[0], p) for p in bad if p.split(":")[0] not in REQUIRED]
+    write_junit(path, FEATURE, cases)
+    WROTE_JUNIT = True
 
 
 def problems(results, control):
@@ -556,6 +583,15 @@ def diagnostics():
 
 
 def main():
+    try:
+        run()
+    except BaseException as e:  # SystemExit included: the file is written on every way out
+        if JUNIT and not WROTE_JUNIT:
+            write_junit(JUNIT, FEATURE, [("exercise did not finish", repr(e))])
+        raise
+
+
+def run():
     ap = argparse.ArgumentParser()
     ap.add_argument("--version", required=True)
     ap.add_argument("--node", required=True, help="the kind node's container name")
@@ -564,7 +600,10 @@ def main():
     ap.add_argument("--charts-dir", default=None, help="the checkout's helm/ dir: install this commit's charts "
                     "instead of the released ones at --version (a PR's images need its own CRDs)")
     ap.add_argument("--control", action="store_true", help="a version before #636: exactly its known arms must FAIL")
+    ap.add_argument("--junit", help="also write a JUnit file with one test per arm, for the docs feature report")
     o = ap.parse_args()
+    global JUNIT
+    JUNIT = o.junit
     if o.charts_dir and not o.image_tag:
         ap.error("--charts-dir needs --image-tag: the checkout's charts deploy the checkout's images")
 
@@ -593,6 +632,8 @@ def main():
     bad = problems(results, o.control)
     for p in bad:
         print("  " + p)
+    if o.junit:
+        write_junit_for(o.junit, bad)
     if bad:
         diagnostics()
     print("first-install exercise" + (" CONTROL" if o.control else ""), "FAILED" if bad else "passed",

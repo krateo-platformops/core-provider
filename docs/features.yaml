@@ -1,198 +1,227 @@
 component: core-provider
 features:
-  # ---- From a chart to an API
   - id: chart-to-crd
     name: Turn a Helm chart into a Kubernetes API
     description: A CompositionDefinition names a chart, and core-provider generates a versioned composition CRD from the chart's values.schema.json.
+    group: From a chart to an API
     capability: "1.1"
     doc: overview.md
     levels: [unit, envtest, kind]
   - id: chart-credentials
     name: Fetch charts from private registries and repositories
     description: A definition authenticates to its chart source with a username and password Secret or an image pull Secret, and a change to that Secret re-reconciles the definitions that use it.
+    group: From a chart to an API
     doc: api.md#spec
     levels: [unit]
   - id: chart-digest-pin
     name: Pin a chart to an OCI digest
     description: A definition with chart.digest fetches the chart by digest only, refuses anything else, and runs only on a controller that announces it enforces the pin.
+    group: From a chart to an API
     doc: api.md#spec
     levels: [unit, envtest]
   - id: chart-fetch-grace
     name: Ride out a brief chart-source outage
     description: A reconciled definition keeps its Ready condition through a retryable chart fetch failure for a short grace, and reads Unavailable only if the failure persists.
+    group: From a chart to an API
     doc: internals/behavior.md#observe-externalobserve
     levels: [unit]
   - id: values-schema-inference
     name: Use a chart that has no values.schema.json
     description: A definition annotated krateo.io/values-schema=infer gets a schema inferred from the chart's values.yaml, and says so in its conditions.
+    group: From a chart to an API
     capability: "1.1"
     doc: values-schema-inference.md
     levels: [unit, envtest]
   - id: schema-defaults-from-values
     name: Composition defaults follow values.yaml
     description: A generated CRD defaults a field to the value in the chart's values.yaml, as helm install does, and the definition reports where the schema's own defaults disagree.
+    group: From a chart to an API
     doc: usage.md#requirements
     levels: [unit, envtest]
   - id: number-or-string-policy
     name: Accept numbers and strings where a chart's schema allows either
     description: A composition field that the chart's schema allows to be a number or a string is untyped in the CRD, and compositionTypePolicy sets whether the cluster denies, warns about or audits a value of another kind.
+    group: From a chart to an API
     doc: configuration.md#compositiontypepolicy--number-or-string-fields-776
     levels: [unit, envtest]
   - id: crdcheck
     name: Check a chart's composition CRD offline
     description: The crdcheck subcommand generates and validates a chart's composition CRD exactly as the controller does, with no cluster.
+    group: From a chart to an API
     since: "2.13.182"
     doc: usage.md#checking-a-charts-composition-crd-offline-crdcheck
     levels: [unit]
   - id: upgrade-policy
     name: Control when compositions move to a new chart version
     description: spec.upgradePolicy makes a chart version bump migrate existing compositions at once, only when approved by annotation, or never.
+    group: From a chart to an API
     capability: "1.1"
     doc: api.md#spec
     levels: [unit]
   - id: pruned-fields-record
     name: See what a narrowing migration discards
     description: Before a version change drops spec fields from a composition, the dropped values are recorded in an annotation and an Event on that composition.
+    group: From a chart to an API
     doc: internals/behavior.md#narrowing-transitions-discard-spec-fields-and-say-so-188
     levels: [unit, envtest, kind]
   - id: definition-contents
     name: See what a blueprint creates before using it
     description: A definition's status lists the kinds its chart renders at default values, the images it uses and the chart's maintainers, without any cluster call.
+    group: From a chart to an API
     capability: "1.1"
     doc: usage.md#what-a-definitions-chart-creates-statuscontents
     levels: [unit, envtest]
   - id: definition-ready-reasons
     name: Read why a definition is or is not Ready
     description: A definition's Ready condition carries a documented reason, and observedGeneration says whether it is about the current spec.
+    group: From a chart to an API
     doc: cd-ready-reasons.md
     levels: [unit, envtest]
   - id: definition-delete
     name: Delete a definition safely
     description: Deleting a definition waits until its compositions are gone and removes the generated CRD only when no other definition shares it.
+    group: From a chart to an API
     doc: internals/gotchas.md#delete-blocks-until-compositions-are-gone-by-design
     levels: [unit, envtest]
-
-  # ---- The controller that runs a chart's compositions
   - id: per-version-controller
     name: One composition controller per Kind and version
     description: core-provider deploys a composition-dynamic-controller, with its config and RBAC, for each generated Kind and served version, and does not redeploy it when nothing changed.
+    group: The controller that runs a chart's compositions
     doc: usage.md#first-composition
     levels: [unit, kind]
   - id: one-controller-per-kind
     name: One controller reconciles a Kind at a time
     description: A second controller for the same Kind and version is refused, so two never reconcile the same compositions.
+    group: The controller that runs a chart's compositions
     doc: configuration.md#cdc--defaults-for-every-spawned-composition-controller
     levels: [unit, envtest]
   - id: composition-version-label
     name: Label each composition with its served version, without webhooks
     description: A MutatingAdmissionPolicy stamps krateo.io/composition-version on every composition, so no admission or conversion webhook is needed.
+    group: The controller that runs a chart's compositions
     since: "2.0.0"
     doc: overview.md#no-admission-webhooks-since-200
     levels: [unit, envtest, kind]
   - id: derived-rbac
     name: Generate the controller's RBAC from the chart
     description: The controller's permissions are computed by rendering the chart through chart-inspector, so they cover what the chart creates and nothing hand-written.
+    group: The controller that runs a chart's compositions
     doc: overview.md
     levels: [unit, envtest, kind]
   - id: derived-rbac-prune
     name: Remove derived RBAC rules the chart no longer needs
     description: With the prune switched on, rules the chart stopped rendering are taken out of the controller's derived RBAC once its release has settled.
+    group: The controller that runs a chart's compositions
     doc: configuration.md#stale-derived-rbac-rule-removal-814
     levels: [unit, envtest, kind]
   - id: cdc-rbac-bound
     name: Bound what a composition controller may grant
     description: The cdcRBACPolicy values install admission policies that warn about, audit or deny a controller writing RBAC beyond what its chart needs.
+    group: The controller that runs a chart's compositions
     doc: configuration.md#cdcrbacpolicy--bounding-what-a-composition-controller-writes-on-rbac-kinds-812-stage-1
     levels: [unit, envtest]
   - id: chart-inspector-render
     name: Preview what a chart would touch in the cluster
     description: chart-inspector renders a chart server-side and returns the resources an install would touch, or a classified refusal when the chart or its values are rejected.
+    group: The controller that runs a chart's compositions
     doc: api.md#http-surfaces
     levels: [unit, envtest]
   - id: controller-tuning
     name: Tune a Kind's controller
     description: spec.controller sets the workers and resync interval of one Kind's controller, overriding the chart-wide defaults.
+    group: The controller that runs a chart's compositions
     doc: configuration.md#cdc--defaults-for-every-spawned-composition-controller
     levels: [unit]
   - id: controller-profile
     name: Share controller settings through a ControllerProfile
     description: A cluster-scoped ControllerProfile sets helm timeout, history, memory limit and resync interval for every definition that references it.
+    group: The controller that runs a chart's compositions
     doc: api.md#controllerprofile
     levels: [unit, envtest]
   - id: controller-pools
     name: Run several Kinds in a shared controller pool
     description: A definition with spec.controller.pool runs its Kind in a shared cdc-pool Deployment instead of a Deployment of its own, to cut the number of pods.
+    group: The controller that runs a chart's compositions
     doc: api.md#spec
     levels: [unit, envtest]
   - id: scale-to-zero
     name: Scale an idle Kind's controller to zero
     description: With spec.controller.scaleToZero a controller with no compositions is held at zero replicas after a hold-down and woken by the first composition.
+    group: The controller that runs a chart's compositions
     doc: api.md#spec
     levels: [unit, envtest]
   - id: cpu-saturation-gating
     name: Slow a controller down when its CPU is saturated
     description: Two cdc.env variables make a composition controller limit its own concurrent reconciles while its CPU is saturated.
+    group: The controller that runs a chart's compositions
     doc: configuration.md#cpu-saturation-gating-opt-in-off-by-default
     levels: []  # the opt-in wiring has unit tests, but the back-off itself is in unstructured-runtime, so no test here proves it
-
-  # ---- Compositions
   - id: composition-helm-release
     name: A composition is one Helm release
     description: Creating, changing or deleting a composition installs, upgrades or uninstalls one Helm release with the composition's spec as values, and repairs drift.
+    group: Compositions
     capability: "1.1"
     doc: overview.md
     levels: [envtest, kind]
   - id: composition-ready
     name: A composition is Ready when what it created is healthy
     description: A composition's Ready condition is rolled up from the health of the objects its chart created, with a documented reason when it is not True.
+    group: Compositions
     capability: "1.1"
     doc: ready-reasons.md
     levels: [unit, envtest]
   - id: composition-observed-generation
     name: Tell whether Ready is about the current spec
     description: status.observedGeneration of a composition is the generation its conditions describe, and a refused edit still carries it or a Ready condition.
+    group: Compositions
     doc: api.md#a-compositions-statusobservedgeneration-the-generation-its-conditions-describe-831
     levels: [unit, envtest]
   - id: pause-composition
     name: Pause a composition
     description: The krateo.io/paused and krateo.io/gracefully-paused annotations stop reconciliation at once or after the change in flight, and say so in the conditions.
+    group: Compositions
     doc: usage.md#pausing-a-composition
     levels: [unit, envtest]
   - id: management-policy
     name: Limit what the controller may do to a composition
     description: The krateo.io/management-policy annotation withholds create, update or delete, and the conditions name what was held back.
+    group: Compositions
     doc: usage.md#limiting-what-the-controller-may-do-krateoiomanagement-policy
     levels: [unit, envtest]
   - id: reconcile-on-demand
     name: Ask for a reconcile now
     description: Writing a new value to krateo.io/reconcile-requested-at starts a pass at once, and status.lastReconcileRequest echoes the value that pass read.
+    group: Compositions
     doc: usage.md#reconciling-now-krateoioreconcile-requested-at
     levels: [unit, envtest]
   - id: interrupted-install-recovery
     name: Recover a first install that was interrupted or failed
     description: The controller installs a never-deployed release again, as an install, so its hooks run, and reports InstallFailing after repeated failures.
+    group: Compositions
     doc: usage.md#a-first-install-that-was-interrupted-or-failed
     levels: [unit, envtest, kind]
   - id: child-progress-deadline
     name: Fail a workload that stops making progress
     description: A StatefulSet, DaemonSet or ReplicaSet that makes no progress for ten minutes turns its composition Unavailable, and an annotation changes the deadline.
+    group: Compositions
     doc: api.md#statuschildprogress-the-no-progress-clock-of-a-converging-workload-498
     levels: [unit]
   - id: resource-policy-keep
     name: Keep objects marked helm.sh/resource-policy keep
     description: An object a chart marks helm.sh/resource-policy keep is kept, not deleted, when an upgrade stops rendering it or the composition is deleted.
+    group: Compositions
     doc: usage.md#a-first-install-that-was-interrupted-or-failed
     levels: [kind]
   - id: stuck-roll-keeps-templates
     name: Keep rendering the old templates while a roll is stuck
     description: While a core-provider roll is stuck, a running pod keeps rendering the controller templates it was deployed with, because they come from immutable ConfigMaps named after their content.
+    group: Compositions
     doc: internals/gotchas.md#cdc-asset-templates-are-read-from-disk-at-runtime-not-embedded
     levels: [kind]
-
-  # ---- Status projection
   - id: status-projection
     name: Project fields into a composition's status
     description: spec.statusDataTemplate writes jq-computed fields under each composition's status, and the generated CRD's status schema is widened to keep them.
+    group: Status projection
     capability: "1.1"
     since: "2.3.0"
     doc: overview.md#status-projection-since-230
@@ -200,65 +229,72 @@ features:
   - id: apiref-status-source
     name: Read a RESTAction while projecting status
     description: spec.apiRef resolves a snowplow RESTAction on every reconcile under the controller's own authn identity and exposes the result to the projection as .api.
+    group: Status projection
     since: "2.3.0"
     doc: how-to/apiref-status-projection-authn.md
     levels: [unit]
   - id: apiref-rbac-generation
     name: Generate the RBAC an apiRef needs
     description: With apiRefRBAC on, core-provider grants the controller the reads the RESTAction performs, and for a read set it cannot fully resolve it grants only what it can, removes nothing and names the unresolved stage in ApiRefRBACComplete=False.
+    group: Status projection
     doc: how-to/apiref-status-projection-authn.md#rbac-for-the-issued-identity-auto-generated-manual-fallback
     levels: [unit, envtest, kind]
   - id: projected-health
     name: Let a chart decide its own health
     description: A projected health field makes the composition Creating, Degraded or Ready by the chart's own verdict, and projecting an empty object withdraws it.
+    group: Status projection
     capability: "1.1"
     doc: how-to/projected-health.md
     levels: [unit, envtest]
-
-  # ---- Remote targets
   - id: remote-targets
     name: Deploy a definition onto another cluster
     description: A definition with deploy.targetRef projects its CRD, RBAC and controller onto the target cluster, while the definition, its Secrets and its status stay on the hub.
+    group: Remote targets
     since: "2.0.0"
     doc: overview.md#local-vs-remote-targets
-    levels: [unit, envtest]
+    levels: [unit, envtest, kind]
   - id: target-probe
     name: See whether a target cluster is reachable
     description: A KubernetesTarget reports whether its cluster is Healthy or Down and the cluster's Kubernetes version, and a probe can be requested on demand.
+    group: Remote targets
     doc: api.md#kubernetestarget
     levels: [unit, envtest]
   - id: target-credentials
     name: Rotate a target's credentials without a restart
     description: A KubernetesTarget's credentials Secret can hold a kubeconfig or a token and server, and a change to the Secret re-reconciles the definitions that use it, so rotating it needs no restart.
+    group: Remote targets
     doc: how-to/remote-target-credentials.md#rotation-model
     levels: [unit]
   - id: target-credentials-explicit
     name: Refuse target credentials that are not in the Secret
     description: A target kubeconfig whose user relies on a plugin or a file, instead of an inline credential, is refused before any call to the target, and the KubernetesTarget says which field to remove.
+    group: Remote targets
     since: "2.13.183"
     doc: how-to/remote-target-credentials.md
     levels: [unit]
   - id: composition-mirror
     name: Author a remote composition like a local one
     description: A composition created on the hub is mirrored to its target cluster, with the spoke's status copied back and orphans removed.
+    group: Remote targets
     doc: overview.md#the-engines-controllers
-    levels: [unit, envtest]
+    levels: [unit, envtest, kind]
   - id: remote-orphan-delete
     name: Delete a remote definition whose target is gone
     description: Deleting a remote definition whose target cannot be reached is held until a reason is recorded in core.krateo.io/abandon-remote-seed, and krateo.io/deletion-policy=orphan releases it without contacting the target; neither deletes anything on the target.
+    group: Remote targets
     doc: how-to/remote-target-credentials.md#deleting-a-remote-definition-whose-target-cannot-be-reached
     levels: [unit]
-
-  # ---- Telemetry
   - id: otel-telemetry
     name: Export metrics, traces and logs over OTLP
     description: The otel values switch OTLP export of metrics, traces and logs on for core-provider and every composition controller, and render nothing when off.
+    group: Telemetry
     capability: "5.1"
     doc: configuration.md#opentelemetry-otel--engine-and-every-cdc
     levels: [unit]
   - id: audit-records
     name: Record what a controller changes as audit records
     description: Controllers emit an audit record for each change they make (Helm releases from the composition controller; RBAC, Secrets, authn mappings and composition mirroring from core-provider), and with otel.auditLogs export only those records.
+    group: Telemetry
     capability: "4.4"
     doc: configuration.md#opentelemetry-otel--engine-and-every-cdc
     levels: [unit, envtest, kind]

@@ -78,6 +78,7 @@ func clientsFor(t *testing.T, kubeconfigEnv string) (client.Client, dynamic.Inte
 }
 
 func TestE2E_RemoteCompositionMirror(t *testing.T) {
+	t.Attr("okf-feature", "composition-mirror")
 	if os.Getenv("MGMT_KUBECONFIG") == "" || os.Getenv("TARGET_KUBECONFIG") == "" {
 		t.Skip("MGMT_KUBECONFIG and TARGET_KUBECONFIG must be set")
 	}
@@ -322,6 +323,7 @@ func applyAndWaitCRD(ctx context.Context, t *testing.T, cl client.Client, crd *a
 // real reconcileDelete orchestration (finalizer + clusterkube.Remote from the CD + cross-cluster
 // delete), which fakes cannot.
 func TestE2E_RemoteCompositionMirrorTeardown(t *testing.T) {
+	t.Attr("okf-feature", "composition-mirror")
 	if os.Getenv("MGMT_KUBECONFIG") == "" || os.Getenv("TARGET_KUBECONFIG") == "" {
 		t.Skip("MGMT_KUBECONFIG and TARGET_KUBECONFIG must be set")
 	}

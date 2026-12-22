@@ -107,7 +107,7 @@ or when blast-radius isolation across shards is an operational requirement.
 
 ### 1.1 Re-verification, 2026-10-29 — there is no hot Kind left to shard
 
-Measured on krateo-057 (2.13.37), enumerating CDC Deployments by container image and counting the
+Measured on a live cluster (2.13.37), enumerating CDC Deployments by container image and counting the
 live instances of each one's GVR, with the composition total controlled against a known 83:
 
 ```

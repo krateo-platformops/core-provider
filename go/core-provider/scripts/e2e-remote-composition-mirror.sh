@@ -85,7 +85,16 @@ else
 fi
 
 echo "==> Running reflector e2e test"
+# E2E_JSON_OUT (optional): also write `go test -json` to that file, for the feature report
+# (.github/workflows/feature-report.yaml). Unset, the output is the plain -v output it always was.
+GO_TEST_OUT=(-v)
+if [ -n "${E2E_JSON_OUT:-}" ]; then GO_TEST_OUT=(-json); fi
+set +e
 MGMT_KUBECONFIG="$MGMT_KUBECONFIG" TARGET_KUBECONFIG="$TARGET_KUBECONFIG" \
-  go test -tags e2e -run TestE2E_RemoteCompositionMirror -v ./internal/controllers/compositionmirror/
+  go test -tags e2e -run TestE2E_RemoteCompositionMirror "${GO_TEST_OUT[@]}" ./internal/controllers/compositionmirror/ \
+  | if [ -n "${E2E_JSON_OUT:-}" ]; then tee "$E2E_JSON_OUT"; else cat; fi
+status=("${PIPESTATUS[@]}")
+set -e
+if [ "${status[0]}" -ne 0 ]; then exit "${status[0]}"; fi
 
 echo "==> e2e validation passed"

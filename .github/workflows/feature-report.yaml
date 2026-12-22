@@ -1,0 +1,418 @@
+name: feature-report
+
+# One report for the commit it is dispatched on, once per release: which feature of docs/features.yaml has a test that RAN, and where (unit, envtest,
+# kind). It runs ONLY the tests that carry t.Attr("okf-feature", ...), at the level their build tag says, with
+# `go test -json`, and joins the results with docs/features.yaml through krateo-docs' okf-test-report action. The
+# result is the artifact `okf-test-report` (okf-test-report.json); release-tag.yaml attaches it to the release of
+# exactly that commit, which is what docs.krateo.io shows for the version.
+#
+# The test names are never listed here. .github/scripts/okf-tests.py reads them from the source and fails the job
+# when it finds none, when a -run pattern matched nothing, or when a tagged group is run by no job (see its header).
+# A FAILING test does not fail a job: it is recorded in the JSON and the report shows it. A job fails only when its
+# part of the report would be incomplete. Every job uploads its raw results whatever happened.
+#
+# Dispatched by hand on main after the last merge and before the tag (docs/release.md, step 3), never per merge: the
+# org's runner queue is shared, a run costs ~105 runner minutes, and only released commits need a report.
+# release-tag.yaml finds the run by its head commit, so a dispatch on main is the release candidate's report.
+#
+# The full suites keep running in release-pullrequest, integration, integration-cdc and e2e-remote; this workflow
+# is what the docs read, not what gates a merge or a release.
+on:
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+# Per ref, and never cancelling a run in progress: a second dispatch (main moved before the tag) must not kill the
+# first. (A run still QUEUED behind a running one is replaced by a newer one, which is how GitHub's concurrency works.)
+concurrency:
+  group: feature-report-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  RESULTS: ${{ github.workspace }}/raw
+  # kindest/node has no v1.36.0 image; v1.36.4 is the usable 1.36 tag, and kind v0.33.0 is the CLI that
+  # publishes it (integration.yaml says why the two go together).
+  KIND_NODE_IMAGE: kindest/node:v1.36.4
+
+jobs:
+  unit:
+    name: unit (${{ matrix.name }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {name: core-provider, module: go/core-provider}
+          - {name: composition-dynamic-controller, module: go/composition-dynamic-controller}
+          - {name: chart-inspector, module: go/chart-inspector}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        with:
+          go-version: 'stable'
+      - name: Run the tests tagged with a feature
+        env:
+          MODULE: ${{ matrix.module }}
+          NAME: ${{ matrix.name }}
+        run: python3 -I .github/scripts/okf-tests.py run --module "$MODULE" --tag unit --out "$RESULTS/unit--$NAME.json" --timeout 15m
+      - name: Upload the raw results
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: raw-unit-${{ matrix.name }}
+          path: ${{ env.RESULTS }}
+          if-no-files-found: warn
+
+  envtest:
+    # A real kube-apiserver and etcd, no cluster. core-provider's whole envtest suite needs ~29 minutes on one
+    # runner (release-pullrequest shards it in four); this runs only the tagged tests of it. Split it if the
+    # measured time of this job passes ~25 minutes.
+    name: envtest (${{ matrix.name }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {name: core-provider, module: go/core-provider}
+          - {name: composition-dynamic-controller, module: go/composition-dynamic-controller}
+          - {name: chart-inspector, module: go/chart-inspector}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        with:
+          go-version: 'stable'
+      # The same exact pin as release-pullrequest.yaml, for the same reasons (see envtest-cdc there).
+      - name: Install setup-envtest
+        run: go install sigs.k8s.io/controller-runtime/tools/setup-envtest@v0.0.0-20260125163108-a19ec76a3c5d
+      # The cdc's #310 suite BUILDS go/testprovider from inside a test: warm its module cache, so a cold runner
+      # does not report a failed `go build` as a failed test.
+      - name: Pre-build the #310 test provider
+        if: matrix.name == 'composition-dynamic-controller'
+        working-directory: go/testprovider
+        run: |
+          set -euo pipefail
+          go mod download
+          go build ./...
+      - name: Run the tests tagged with a feature
+        env:
+          MODULE: ${{ matrix.module }}
+          NAME: ${{ matrix.name }}
+        run: |
+          set -euo pipefail
+          KUBEBUILDER_ASSETS="$(setup-envtest use 1.36.0 -p path)"
+          export KUBEBUILDER_ASSETS
+          echo "KUBEBUILDER_ASSETS=$KUBEBUILDER_ASSETS"
+          python3 -I .github/scripts/okf-tests.py run --module "$MODULE" --tag envtest --out "$RESULTS/envtest--$NAME.json" --timeout 40m
+      - name: Upload the raw results
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: raw-envtest-${{ matrix.name }}
+          path: ${{ env.RESULTS }}
+          if-no-files-found: warn
+
+  kind-integration:
+    # The `integration`-tagged suites, each package on its own kind cluster, as integration.yaml and
+    # integration-cdc.yaml run them (the tagged tests only).
+    name: kind integration (${{ matrix.name }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {name: core-provider, module: go/core-provider}
+          - {name: composition-dynamic-controller, module: go/composition-dynamic-controller}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        with:
+          go-version: 'stable'
+      # The suites create and destroy their own clusters: install the CLI only (v0.33.0 publishes the node image).
+      - name: Install kind
+        uses: helm/kind-action@ef37e7f390d99f746eb8b610417061a60e82a6cc # v1.14.0
+        with:
+          install_only: true
+          version: v0.33.0
+      # core-provider's suite deploys composition controllers from the chart's templates with THIS commit's cdc.
+      - name: Build the cdc from this commit
+        if: matrix.name == 'core-provider'
+        run: docker build -t "composition-dynamic-controller:ci-${GITHUB_SHA::12}" go/composition-dynamic-controller
+      - name: Run the tests tagged with a feature
+        env:
+          MODULE: ${{ matrix.module }}
+          NAME: ${{ matrix.name }}
+        run: |
+          set -euo pipefail
+          export CDC_IMAGE="composition-dynamic-controller:ci-${GITHUB_SHA::12}"
+          python3 -I .github/scripts/okf-tests.py run --module "$MODULE" --tag integration --out "$RESULTS/kind--integration-$NAME.json" --timeout 55m
+      - name: Upload the raw results
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: raw-kind-integration-${{ matrix.name }}
+          path: ${{ env.RESULTS }}
+          if-no-files-found: warn
+
+  kind-e2e:
+    # release-pullrequest's e2e job: internal/tools/crd against a real kind cluster (Kubernetes >= 1.36 for the
+    # GA MutatingAdmissionPolicy), the tagged tests only.
+    name: kind e2e (core-provider)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        with:
+          go-version: 'stable'
+      - name: Create kind cluster (k8s 1.36)
+        uses: helm/kind-action@ef37e7f390d99f746eb8b610417061a60e82a6cc # v1.14.0
+        with:
+          version: v0.33.0
+          node_image: ${{ env.KIND_NODE_IMAGE }}
+          cluster_name: core-provider-e2e
+      # The policy test SKIPS without MutatingAdmissionPolicy, and a skipped test is not counted as run: wait for it.
+      - name: Wait for the MutatingAdmissionPolicy API
+        run: |
+          set -euo pipefail
+          deadline=$((SECONDS + 120))
+          until kubectl api-resources --api-group=admissionregistration.k8s.io 2>/dev/null | grep -q mutatingadmissionpolicies; do
+            if [ "$SECONDS" -ge "$deadline" ]; then
+              echo "::error::MutatingAdmissionPolicy (GA) still absent after 120s"
+              exit 1
+            fi
+            sleep 5
+          done
+      - name: Run the tests tagged with a feature
+        run: |
+          set -euo pipefail
+          export KUBECONFIG="${KUBECONFIG:-$HOME/.kube/config}"
+          python3 -I .github/scripts/okf-tests.py run --module go/core-provider --tag e2e --pkg-prefix ./internal/tools/crd --out "$RESULTS/kind--e2e-core-provider.json" --timeout 20m
+      - name: Upload the raw results
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: raw-kind-e2e
+          path: ${{ env.RESULTS }}
+          if-no-files-found: warn
+
+  kind-e2e-remote:
+    # e2e-remote.yaml's two scripts, each on two clusters of its own: a hub and a spoke. The script runs the test
+    # with `go test -json` when E2E_JSON_OUT is set.
+    name: kind ${{ matrix.script }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {script: e2e-remote-targeting, pkg: ./internal/tools/clusterkube}
+          - {script: e2e-remote-composition-mirror, pkg: ./internal/controllers/compositionmirror}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        with:
+          go-version: 'stable'
+      - name: Install kind
+        uses: helm/kind-action@ef37e7f390d99f746eb8b610417061a60e82a6cc # v1.14.0
+        with:
+          install_only: true
+          version: v0.33.0
+      - name: Run the script
+        env:
+          SCRIPT: ${{ matrix.script }}
+          PKG: ${{ matrix.pkg }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RESULTS"
+          out="$RESULTS/kind--$SCRIPT.json"
+          rc=0
+          E2E_JSON_OUT="$out" "go/core-provider/scripts/$SCRIPT.sh" || rc=$?
+          if [ "$rc" -ne 0 ]; then echo "::warning::$SCRIPT exited $rc (a failing test is recorded in the report)"; fi
+          # The planned tests must each have ended; the script deletes its clusters.
+          python3 -I .github/scripts/okf-tests.py verify --module go/core-provider --tag e2e --pkg "$PKG" --json "$out"
+          test -z "$(kind get clusters 2>/dev/null)"
+      - name: Upload the raw results
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: raw-kind-${{ matrix.script }}
+          path: ${{ env.RESULTS }}
+          if-no-files-found: warn
+
+  kind-interrupted-install:
+    # ~16 runner minutes. exercise-interrupted-install.yaml in its pull-request mode: this commit's three images and charts on a
+    # kind cluster, the controller killed mid-hook. The script writes a JUnit file.
+    name: kind interrupted-install-recovery
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - name: Create the kind cluster
+        uses: helm/kind-action@ef37e7f390d99f746eb8b610417061a60e82a6cc # v1.14.0
+        with:
+          version: v0.33.0
+          node_image: ${{ env.KIND_NODE_IMAGE }}
+          cluster_name: exercise
+      - name: Build and load this commit's images
+        run: |
+          set -euo pipefail
+          tag="ci-${GITHUB_SHA::12}"
+          for m in core-provider composition-dynamic-controller; do
+            docker build -q -t "ghcr.io/krateo-platformops/$m:$tag" "go/$m"
+          done
+          docker build -q -t "ghcr.io/krateo-platformops/chart-inspector:$tag" -f go/chart-inspector/Dockerfile go
+          for m in core-provider composition-dynamic-controller chart-inspector; do
+            kind load docker-image "ghcr.io/krateo-platformops/$m:$tag" --name exercise
+          done
+          echo "IMAGE_TAG=$tag" >> "$GITHUB_ENV"
+      - name: Exercise
+        env:
+          # With --charts-dir this is only a label (exercise-interrupted-install.yaml): the charts and all three
+          # images are this commit's.
+          VERSION_LABEL: "2.13.129"
+        run: |
+          set -euo pipefail
+          mkdir -p "$RESULTS"
+          rc=0
+          python3 -I go/composition-dynamic-controller/hack/interrupted-install-e2e/run.py \
+            --version "$VERSION_LABEL" --node exercise-control-plane --image-tag "$IMAGE_TAG" --charts-dir helm \
+            --chart go/composition-dynamic-controller/hack/interrupted-install-e2e/chart \
+            --junit "$RESULTS/kind--interrupted-install-recovery.xml" || rc=$?
+          if [ "$rc" -ne 0 ]; then echo "::warning::the interrupted-install exercise exited $rc (its arms are recorded in the report)"; fi
+          test -s "$RESULTS/kind--interrupted-install-recovery.xml"
+      - name: Upload the raw results
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: raw-kind-interrupted-install
+          path: ${{ env.RESULTS }}
+          if-no-files-found: warn
+
+  kind-stuck-roll:
+    # ~21 runner minutes. exercise-upgrade-templates.yaml's main suite in its pull-request mode: an upgrade FROM the last release
+    # before #651 TO this commit's images and charts, the new pod kept from starting.
+    name: kind stuck-roll-keeps-templates
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      BEFORE_651: "2.13.129"
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - name: Install Helm
+        uses: azure/setup-helm@1a275c3b69536ee54be43f2070a358922e12c8d4 # v4.3.1
+        with:
+          version: v3.19.0
+      - name: Create the kind cluster
+        uses: helm/kind-action@ef37e7f390d99f746eb8b610417061a60e82a6cc # v1.14.0
+        with:
+          version: v0.33.0
+          node_image: ${{ env.KIND_NODE_IMAGE }}
+          cluster_name: exercise
+          config: go/core-provider/hack/upgrade-templates-e2e/kind.yaml
+      - name: Build and load this commit's images
+        run: |
+          set -euo pipefail
+          tag="ci-${GITHUB_SHA::12}"
+          for m in core-provider composition-dynamic-controller; do
+            docker build -q -t "ghcr.io/krateo-platformops/$m:$tag" "go/$m"
+            kind load docker-image "ghcr.io/krateo-platformops/$m:$tag" --name exercise
+          done
+          echo "IMAGE_TAG=$tag" >> "$GITHUB_ENV"
+      - name: Exercise
+        run: |
+          set -euo pipefail
+          mkdir -p "$RESULTS"
+          rc=0
+          python3 -I go/core-provider/hack/upgrade-templates-e2e/run.py \
+            --suite main --from "$BEFORE_651" --node exercise-control-plane \
+            --target-chart helm/core-provider --crds-chart helm/core-provider-crds --image-tag "$IMAGE_TAG" \
+            --chart-inspector-tag "$BEFORE_651" \
+            --probe go/composition-dynamic-controller/hack/interrupted-install-e2e/chart \
+            --junit "$RESULTS/kind--stuck-roll-keeps-templates.xml" || rc=$?
+          if [ "$rc" -ne 0 ]; then echo "::warning::the upgrade-templates exercise exited $rc (its arms are recorded in the report)"; fi
+          test -s "$RESULTS/kind--stuck-roll-keeps-templates.xml"
+      - name: Upload the raw results
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: raw-kind-stuck-roll
+          path: ${{ env.RESULTS }}
+          if-no-files-found: warn
+
+  report:
+    # ONE report for this commit, from every job's raw results. Runs when a job failed, too: the report then says
+    # "not run" for what is missing.
+    name: report
+    needs: [unit, envtest, kind-integration, kind-e2e, kind-e2e-remote, kind-interrupted-install, kind-stuck-roll]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - name: Download the raw results
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: raw-*
+          path: ${{ env.RESULTS }}
+          merge-multiple: true
+      - name: List the result files, one level=file line per file
+        id: files
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          go="" junit=""
+          for f in "$RESULTS"/*.json; do
+            # A file with no test event is a job that never got to run its tests: not a result.
+            if ! grep -q '"Test":' "$f"; then echo "::warning::$(basename "$f") holds no test result: skipped"; continue; fi
+            level="$(basename "$f")"; level="${level%%--*}"
+            go+="${level}=${f}"$'\n'
+          done
+          for f in "$RESULTS"/*.xml; do
+            if ! grep -q '<testcase' "$f"; then echo "::warning::$(basename "$f") holds no test case: skipped"; continue; fi
+            level="$(basename "$f")"; level="${level%%--*}"
+            junit+="${level}=${f}"$'\n'
+          done
+          { echo "go<<EOF"; printf '%s' "$go"; echo "EOF"; echo "junit<<EOF"; printf '%s' "$junit"; echo "EOF"; } >> "$GITHUB_OUTPUT"
+          printf 'go:\n%sjunit:\n%s' "$go" "$junit"
+      - name: Write the report
+        uses: krateo-platformops/krateo-docs/.github/actions/okf-test-report@a50edc0e82caab960bc82039b9cb4d838ffafaa3 # main 2026-12-22
+        with:
+          go: ${{ steps.files.outputs.go }}
+          junit: ${{ steps.files.outputs.junit }}
+          mode: warn
+      - name: Upload the report
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: okf-test-report
+          path: okf-test-report.json
+          if-no-files-found: error
+      # After the upload, so that a gap never costs the report itself: every tagged group was run by some job.
+      - name: Every tagged test group was run, or is excluded with its reason
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          python3 -I .github/scripts/okf-tests.py coverage "$RESULTS"/*.groups
+      - name: The report is for this commit
+        run: |
+          set -euo pipefail
+          jq -e --arg sha "$GITHUB_SHA" '.commit == $sha' okf-test-report.json

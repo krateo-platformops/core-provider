@@ -206,10 +206,27 @@ def cr_arms(v):
     arm("cr-keep (the GatewayClass case)", True, run("cr-keep", True, "same", "with keep from the start, the object SURVIVES, same UID"))
 
 
+FEATURE = "resource-policy-keep"
+JUNIT = None  # the --junit path, once parsed
+WROTE_JUNIT = False
+
+
 def main():
+    try:
+        run()
+    except BaseException as e:  # SystemExit included: the docs feature report's file is written on every way out
+        if JUNIT and not WROTE_JUNIT:
+            ex.write_junit(JUNIT, FEATURE, [("exercise did not finish", repr(e))])
+        raise
+
+
+def run():
+    global JUNIT, WROTE_JUNIT
     ap = argparse.ArgumentParser()
     ap.add_argument("--version", required=True)
+    ap.add_argument("--junit", help="also write a JUnit file with one test per deciding arm, for the docs feature report")
     o = ap.parse_args()
+    JUNIT = o.junit
     try:
         ex.install_core_provider(o.version)
         urls = ex.serve_charts(os.path.join(here, "crdprobe"), os.path.join(here, "crprobe"))
@@ -226,6 +243,13 @@ def main():
     want = {"cr-no-keep (control)", "cr-keep (the GatewayClass case)", "crd-no-keep (control)", "crd-two-rolls"}
     missing = want - {r[0] for r in results}
     bad = missing or [r for r in results if r[2] and r[1] != "PASS"]
+    if o.junit:
+        verdict = {r[0]: r for r in results}
+        cases = [(a, "did not run" if a not in verdict else ("%s: %s" % (verdict[a][1], verdict[a][3]) if verdict[a][1] != "PASS" else ""))
+                 for a in sorted(want)]
+        cases += [(r[0], "%s: %s" % (r[1], r[3])) for r in results if r[0] not in want and r[2] and r[1] != "PASS"]
+        ex.write_junit(o.junit, FEATURE, cases)
+        WROTE_JUNIT = True
     if missing:
         print("  deciding arms that did not run:", sorted(missing))
     for r in results:
