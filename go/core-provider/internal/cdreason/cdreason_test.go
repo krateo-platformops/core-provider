@@ -59,6 +59,11 @@ written by the managed reconciler on the same objects. The set is CLOSED.
   ` + "`TestCompositionDefinitionReasonsRollUpAsDeclared`" + ` reads this file and fails when ` + "`krateoEval`" + `
   disagrees with a row. ` + "`converging`" + ` keeps the parent ` + "`Ready=False/Creating`" + ` while it lasts, and
   ` + "`Creating`" + ` has no deadline of its own. The rollup reads only ` + "`Ready`" + `, so every other type shows ` + "`—`" + `.
+- **display**, in the JSON file only and on every row of a condition other than ` + "`Ready`" + `, is how a page
+  that lists a definition's conditions shows the reason: ` + "`error`" + ` if something does not work for people now,
+  ` + "`warning`" + ` if somebody should do something, ` + "`info`" + ` if it is good to know, ` + "`none`" + ` otherwise. It
+  belongs to the reason, not to the condition's type: a condition a page leaves out as a whole can have a row
+  somebody has to act on. A ` + "`Ready`" + ` row has none (its parent verdict is the answer).
 - **written by** says when it is written.
 
 | condition | reason | status | writer | parent verdict | written by |
