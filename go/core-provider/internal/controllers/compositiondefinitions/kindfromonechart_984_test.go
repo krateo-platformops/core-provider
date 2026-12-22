@@ -235,6 +235,87 @@ func TestKindFromOneChart_MessageIsBoundedAndKeepsNoCredentials(t *testing.T) {
 	}
 }
 
+// The other definition's chart source is printed only when it is in this definition's namespace: a reader
+// of one namespace must not learn a registry address from a definition of another.
+func TestKindFromOneChart_AnotherNamespacesSourceIsNotPrinted(t *testing.T) {
+	t.Attr("okf-feature", kindFeature984)
+	secret := chartRef984("https://secret-registry.internal.example:5000/private/path/foo-1.0.0.tgz", "1.0.0")
+	secret.Repo = "private-repo-name"
+	mine := chartRef984("oci://registry-b.example/charts/foo", "1.0.0")
+	mine2 := chartRef984("oci://registry-b.example/charts/foo", "2.0.0")
+	leaks := []string{"secret-registry", "internal.example", "5000", "private/path", "foo-1.0.0.tgz", "private-repo-name", "/private"}
+	pair := func(otherNS string, otherSpec, selfSpec *compositiondefinitionsv1alpha1.ChartInfo, selfDigest string) (compositiondefinitionsv1alpha1.CompositionDefinition, *compositiondefinitionsv1alpha1.CompositionDefinition) {
+		o := def984(otherNS, "a", 10, otherSpec, rec984(otherSpec.Version, dgA984, otherSpec))
+		sd := def984("team-b", "b", 20, selfSpec, rec984(selfSpec.Version, selfDigest, selfSpec))
+		return o, &sd
+	}
+	noLeak := func(t *testing.T, msg string) {
+		t.Helper()
+		for _, l := range leaks {
+			if strings.Contains(msg, l) {
+				t.Errorf("the message carries %q of another namespace's source: %s", l, msg)
+			}
+		}
+	}
+	t.Run("DifferentChart, another namespace", func(t *testing.T) {
+		o, s := pair("team-a", secret, mine, dgB984)
+		got := kindFromOneChartCondition(s, "Foo", []compositiondefinitionsv1alpha1.CompositionDefinition{o, *s})
+		want984(t, got, cdreason.KindDifferentChart,
+			"team-a/a also defines Kind Foo 1.0.0, from a different chart: both share one CRD version, so the API server checks the compositions of both against one schema, which may not be this chart's; the chart files differ (this definition: oci://registry-b.example/charts/foo; the other's source is in its own spec.chart)")
+		noLeak(t, got.Message)
+	})
+	t.Run("DifferentChart, same namespace shows both", func(t *testing.T) {
+		o, s := pair("team-b", secret, mine, dgB984)
+		o.Name = "a"
+		want984(t, kindFromOneChartCondition(s, "Foo", []compositiondefinitionsv1alpha1.CompositionDefinition{o, *s}),
+			cdreason.KindDifferentChart,
+			"team-b/a also defines Kind Foo 1.0.0, from a different chart: both share one CRD version, so the API server checks the compositions of both against one schema, which may not be this chart's; the chart files differ (oci://registry-b.example/charts/foo / https://secret-registry.internal.example:5000/private/path/foo-1.0.0.tgz (repo private-repo-name))")
+	})
+	t.Run("SourcesDiffer, another namespace", func(t *testing.T) {
+		o, s := pair("team-a", secret, mine2, dgB984)
+		got := kindFromOneChartCondition(s, "Foo", []compositiondefinitionsv1alpha1.CompositionDefinition{o, *s})
+		want984(t, got, cdreason.KindSourcesDiffer,
+			"team-a/a also defines Kind Foo, at chart version 1.0.0, from a different source (this definition: oci://registry-b.example/charts/foo; the other's source is in its own spec.chart): both feed one CRD and may be different charts that share a name; charts of different versions cannot be compared")
+		noLeak(t, got.Message)
+	})
+	t.Run("SourcesDiffer, same namespace shows both", func(t *testing.T) {
+		o, s := pair("team-b", secret, mine2, dgB984)
+		want984(t, kindFromOneChartCondition(s, "Foo", []compositiondefinitionsv1alpha1.CompositionDefinition{o, *s}),
+			cdreason.KindSourcesDiffer,
+			"team-b/a also defines Kind Foo, at chart version 1.0.0, from a different source (oci://registry-b.example/charts/foo / https://secret-registry.internal.example:5000/private/path/foo-1.0.0.tgz (repo private-repo-name)): both feed one CRD and may be different charts that share a name; charts of different versions cannot be compared")
+	})
+	t.Run("SameChart and ChartsNotComparable print no source at all", func(t *testing.T) {
+		o, s := pair("team-a", secret, mine, dgA984)
+		same := kindFromOneChartCondition(s, "Foo", []compositiondefinitionsv1alpha1.CompositionDefinition{o, *s})
+		want984(t, same, cdreason.KindSameChart, "team-a/a also defines Kind Foo 1.0.0 from the same chart files")
+		noLeak(t, same.Message)
+		o.Status.Chart = nil
+		nc := kindFromOneChartCondition(s, "Foo", []compositiondefinitionsv1alpha1.CompositionDefinition{o, *s})
+		want984(t, nc, cdreason.KindChartsNotComparable, "")
+		noLeak(t, nc.Message)
+		o, s = pair("team-a", secret, mine2, dgB984)
+		o.Spec.Chart = chartRef984("https://other.example/changed", "1.0.0")
+		nc = kindFromOneChartCondition(s, "Foo", []compositiondefinitionsv1alpha1.CompositionDefinition{o, *s})
+		want984(t, nc, cdreason.KindChartsNotComparable, "")
+		noLeak(t, nc.Message)
+		if strings.Contains(nc.Message, "other.example") {
+			t.Errorf("a changed spec is not printed either: %s", nc.Message)
+		}
+	})
+	t.Run("a very long source of another namespace is not printed, not even cut", func(t *testing.T) {
+		long := chartRef984("oci://"+strings.Repeat("h", 400)+".example/charts/foo", "1.0.0")
+		long.Repo = "long-private-repo"
+		o, s := pair("team-a", long, mine, dgB984)
+		got := kindFromOneChartCondition(s, "Foo", []compositiondefinitionsv1alpha1.CompositionDefinition{o, *s})
+		want984(t, got, cdreason.KindDifferentChart, "")
+		for _, l := range []string{"hhhh", "long-private-repo", "..."} {
+			if strings.Contains(got.Message, l) {
+				t.Errorf("the message carries %q: %s", l, got.Message)
+			}
+		}
+	})
+}
+
 // What "the same source" means across versions.
 func TestChartSourceKey(t *testing.T) {
 	t.Attr("okf-feature", kindFeature984)

@@ -217,6 +217,15 @@ type kindComparison struct {
 // of the same Kind, from the two records alone.
 func compareWithOlder(self, other *compositiondefinitionsv1alpha1.CompositionDefinition, kind string) kindComparison {
 	name := other.Namespace + "/" + other.Name
+	// sources is the parenthesis that names where the two charts come from. The other definition's source
+	// is printed only when it lives in this definition's namespace: someone who may read only their own
+	// namespace must not learn a private registry address from a definition of another one.
+	sources := func() string {
+		if other.Namespace != self.Namespace {
+			return "(this definition: " + describeChartSource(self.Spec.Chart) + "; the other's source is in its own spec.chart)"
+		}
+		return "(" + describeChartSource(self.Spec.Chart) + " / " + describeChartSource(other.Spec.Chart) + ")"
+	}
 	notComparable := func(why string) kindComparison {
 		return kindComparison{verdictNotComparable, other, fmt.Sprintf("cannot tell whether %s defines Kind %s from the same chart: %s", name, kind, why)}
 	}
@@ -235,15 +244,15 @@ func compareWithOlder(self, other *compositiondefinitionsv1alpha1.CompositionDef
 			return kindComparison{verdictSame, other, fmt.Sprintf("%s also defines Kind %s %s from the same chart files", name, kind, sc.Version)}
 		}
 		return kindComparison{verdictDifferent, other, fmt.Sprintf(
-			"%s also defines Kind %s %s, from a different chart: both share one CRD version, so the API server checks the compositions of both against one schema, which may not be this chart's; the chart files differ (%s / %s)",
-			name, kind, sc.Version, describeChartSource(self.Spec.Chart), describeChartSource(other.Spec.Chart))}
+			"%s also defines Kind %s %s, from a different chart: both share one CRD version, so the API server checks the compositions of both against one schema, which may not be this chart's; the chart files differ %s",
+			name, kind, sc.Version, sources())}
 	}
 	if chartSourceKey(self.Spec.Chart, ownVersions(self)...) == chartSourceKey(other.Spec.Chart, ownVersions(other)...) {
 		return kindComparison{verdictSame, other, fmt.Sprintf("%s also defines Kind %s, at chart version %s, from the same source", name, kind, oc.Version)}
 	}
 	return kindComparison{verdictSourcesDiffer, other, fmt.Sprintf(
-		"%s also defines Kind %s, at chart version %s, from a different source (%s / %s): both feed one CRD and may be different charts that share a name; charts of different versions cannot be compared",
-		name, kind, oc.Version, describeChartSource(self.Spec.Chart), describeChartSource(other.Spec.Chart))}
+		"%s also defines Kind %s, at chart version %s, from a different source %s: both feed one CRD and may be different charts that share a name; charts of different versions cannot be compared",
+		name, kind, oc.Version, sources())}
 }
 
 // kindFromOneChartCondition is self's KindFromOneChart. cds are the definitions whose status says they

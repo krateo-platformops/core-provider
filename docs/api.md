@@ -377,7 +377,7 @@ status:
 - **Same chart version: the files are compared.** `contentDigest` is the sha256 over every file of the chart, path by
   path, so a mirror, a re-packaged archive or an `oci://` and an `https://` source of one chart give one value, and a
   chart from a source with no manifest digest has one. Equal: `True/SameChart`. Different: `False/DifferentChart`,
-  and the message names the other definition and both sources; it says the chart files differ, never that the
+  and the message names the other definition and both sources (the other's source only when it is in the same namespace: a reader of one namespace must not learn a registry address from a definition of another, so across namespaces the message reads `(this definition: <source>; the other's source is in its own spec.chart)`); it says the chart files differ, never that the
   charts behave differently.
 - **Another chart version: only the source is compared,** because the content always differs. Equal sources (the
   URL without credentials, query, trailing slash, digest or, for a `.tgz`, the file name; a path segment or OCI tag that is the definition's own chart version, `v` plus it, or ends in `-` plus it, counts as "the version"; and the repo): `True/SameChart`.
