@@ -100,7 +100,18 @@ see the history note in `helm/core-provider/values.yaml`).
    Only this chart knows which reasons it writes. A missing title is a wording gap; a
    wrong state is a correctness gap, and only the second holds a release.
 
-3. **Tag with plain semver — `X.Y.Z`, no `v` prefix — and make it ANNOTATED.** The
+3. **Build the feature report for the commit you will tag.** After the last merge, dispatch the workflow on `main`
+   and wait for it (see [the report](#the-feature-test-report)):
+
+   ```sh
+   gh workflow run feature-report.yaml --ref main
+   gh run list --workflow feature-report.yaml --limit 1 --json databaseId,headSha,status,conclusion
+   ```
+
+   Check that the run's `headSha` is the commit you are about to tag, and that it finished `success`. If `main` moved
+   in the meantime, dispatch again. A tag without a report publishes normally, with a warning in `attach-test-report`.
+
+4. **Tag with plain semver — `X.Y.Z`, no `v` prefix — and make it ANNOTATED.** The
    release workflows trigger on `[0-9]+.[0-9]+.[0-9]+` only; a `v`-prefixed tag ships
    **nothing**, silently.
 
@@ -124,7 +135,7 @@ see the history note in `helm/core-provider/values.yaml`).
    match the ones already verified and rolled, and the fleet's deployed artifact stops
    corresponding to what the registry serves. Fix it on the next tag.
 
-4. **CI builds and publishes**, no manual steps:
+5. **CI builds and publishes**, no manual steps:
    - [`release-tag.yaml`](../.github/workflows/release-tag.yaml) → the shared
      `component-image-build` workflow (`krateo-platformops/.github`) builds the three
      multi-arch (amd64+arm64) images →
@@ -140,14 +151,14 @@ see the history note in `helm/core-provider/values.yaml`).
      `helm/target-chart/`), and `core-provider-crds:X.Y.Z` (`helm/core-provider-crds/`,
      versioned from the tag like the others since #157).
 
-5. **Verify** the artifacts pair up:
+6. **Verify** the artifacts pair up:
 
    ```sh
    helm show chart oci://ghcr.io/krateo-platformops/charts/core-provider --version X.Y.Z
    # appVersion in the output must equal X.Y.Z
    ```
 
-6. **Roll it out** by bumping the Krateo installer's core-provider chart pin, or
+7. **Roll it out** by bumping the Krateo installer's core-provider chart pin, or
    `helm upgrade` on a standalone install. Existing CDCs re-roll to the release's CDC
    image on their definitions' next reconcile (digest change — expected, fleet-wide).
 
@@ -180,18 +191,17 @@ see the history note in `helm/core-provider/values.yaml`).
 
 ## The feature test report
 
-Each commit of `main` gets one feature test report: `feature-report.yaml` runs only the tests that declare a feature
-of [features.yaml](features.yaml) with `t.Attr("okf-feature", ...)` (the names are read from the source by
-`.github/scripts/okf-tests.py`, never listed), at the level their build tag gives (unit, envtest, kind), and uploads `okf-test-report.json` as the artifact `okf-test-report`. When a
-tag is pushed, the `attach-test-report` job of `release-tag.yaml` runs after the release exists and attaches that
-file to the release **only if** a successful `feature-report` run exists for exactly the tagged commit and the
-report's `commit` is that commit; otherwise it warns and attaches nothing, and the release is unaffected. So tag a
-commit of `main` whose `feature-report` run has finished successfully (about 30 minutes; a failing test does not fail
-the run, the report shows it), and within 90 days of that run, the artifact's retention; a tag cut earlier or later
-simply has no report. A run can be started by hand (`workflow_dispatch`) for another commit, with `exercises` to add
-the two kind exercises that write a JUnit file (interrupted-install-recovery, stuck-roll-keeps-templates; about 37
-runner minutes more, so off by default and "not run" in the report without them). The report says "not run" for a feature level that
-was declared and had no test result; it is not a gate.
+A release carries a feature test report: `okf-test-report.json`, which says for each feature of
+[features.yaml](features.yaml) at which level (unit, envtest, kind) a test of it ran. It is built by hand-started
+runs only, once per release (step 3), never per merge: `feature-report.yaml` runs just the tests that declare a
+feature with `t.Attr("okf-feature", ...)` (the names are read from the source by `.github/scripts/okf-tests.py`,
+never listed), plus the two kind exercises that write a JUnit file, and uploads the artifact `okf-test-report`
+(about 105 runner minutes, about 30 minutes of wall time). A failing test does not fail the run: the report shows it.
+When the tag is pushed, the `attach-test-report` job of `release-tag.yaml` runs after the release exists and
+attaches the report **only if** a successful `feature-report` run exists for exactly the tagged commit and the
+report's `commit` is that commit; otherwise it warns and attaches nothing, and the release is unaffected. A report
+with failing tests is attached all the same, with a warning that names the failed features. The artifact is kept 90
+days. The report says "not run" for a feature level that was declared and had no test result; it is not a gate.
 
 ## CRD changes
 

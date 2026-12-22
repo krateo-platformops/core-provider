@@ -1,6 +1,6 @@
 name: feature-report
 
-# One report per commit of main: which feature of docs/features.yaml has a test that RAN, and where (unit, envtest,
+# One report for the commit it is dispatched on, once per release: which feature of docs/features.yaml has a test that RAN, and where (unit, envtest,
 # kind). It runs ONLY the tests that carry t.Attr("okf-feature", ...), at the level their build tag says, with
 # `go test -json`, and joins the results with docs/features.yaml through krateo-docs' okf-test-report action. The
 # result is the artifact `okf-test-report` (okf-test-report.json); release-tag.yaml attaches it to the release of
@@ -11,23 +11,20 @@ name: feature-report
 # A FAILING test does not fail a job: it is recorded in the JSON and the report shows it. A job fails only when its
 # part of the report would be incomplete. Every job uploads its raw results whatever happened.
 #
+# Dispatched by hand on main after the last merge and before the tag (docs/release.md, step 3), never per merge: the
+# org's runner queue is shared, a run costs ~105 runner minutes, and only released commits need a report.
+# release-tag.yaml finds the run by its head commit, so a dispatch on main is the release candidate's report.
+#
 # The full suites keep running in release-pullrequest, integration, integration-cdc and e2e-remote; this workflow
 # is what the docs read, not what gates a merge or a release.
 on:
-  push:
-    branches: [main]
-  workflow_dispatch:
-    inputs:
-      exercises:
-        description: "Also run the two exercises that write a JUnit file (interrupted-install-recovery, stuck-roll-keeps-templates): ~37 more runner minutes"
-        type: boolean
-        default: false
+  workflow_dispatch: {}
 
 permissions:
   contents: read
 
-# Per ref, and never cancelling a run in progress: every commit of main needs its own report. (A run still
-# QUEUED behind a running one is replaced by a newer one, which is how GitHub's concurrency works.)
+# Per ref, and never cancelling a run in progress: a second dispatch (main moved before the tag) must not kill the
+# first. (A run still QUEUED behind a running one is replaced by a newer one, which is how GitHub's concurrency works.)
 concurrency:
   group: feature-report-${{ github.ref }}
   cancel-in-progress: false
@@ -257,10 +254,9 @@ jobs:
           if-no-files-found: warn
 
   kind-interrupted-install:
-    # Opt-in (workflow_dispatch, `exercises`): ~16 runner minutes. exercise-interrupted-install.yaml in its pull-request mode: this commit's three images and charts on a
+    # ~16 runner minutes. exercise-interrupted-install.yaml in its pull-request mode: this commit's three images and charts on a
     # kind cluster, the controller killed mid-hook. The script writes a JUnit file.
     name: kind interrupted-install-recovery
-    if: ${{ github.event_name == 'workflow_dispatch' && inputs.exercises }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -309,10 +305,9 @@ jobs:
           if-no-files-found: warn
 
   kind-stuck-roll:
-    # Opt-in (workflow_dispatch, `exercises`): ~21 runner minutes. exercise-upgrade-templates.yaml's main suite in its pull-request mode: an upgrade FROM the last release
+    # ~21 runner minutes. exercise-upgrade-templates.yaml's main suite in its pull-request mode: an upgrade FROM the last release
     # before #651 TO this commit's images and charts, the new pod kept from starting.
     name: kind stuck-roll-keeps-templates
-    if: ${{ github.event_name == 'workflow_dispatch' && inputs.exercises }}
     runs-on: ubuntu-latest
     timeout-minutes: 40
     env:

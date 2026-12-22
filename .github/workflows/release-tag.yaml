@@ -168,7 +168,7 @@ jobs:
     with:
       tag: ${{ github.ref_name }}
 
-  # The feature test report (feature-report.yaml) of exactly this commit, attached to the release so that
+  # The feature test report (feature-report.yaml, dispatched by hand before the tag) of exactly this commit, attached to the release so that
   # docs.krateo.io shows which features were tested for this version. It runs AFTER release-notes, which is the job
   # that creates the release: the two never race to create it, and this job only ever adds a file to a release
   # that exists. Nothing here can delay or endanger publishing: the images, the charts and the release are
@@ -217,4 +217,10 @@ jobs:
             echo "attached the report of feature-report run $run to $TAG"
           else
             echo "::warning::could not attach the report to $TAG"
+          fi
+          # A report with failing tests is attached all the same (it is the honest one), and said aloud here.
+          failed="$(jq -r '[.features[].levels[]? | .failed] | add // 0' "$dir/okf-test-report.json")"
+          if [ "${failed:-0}" -gt 0 ]; then
+            ids="$(jq -r '[.features | to_entries[] | select([.value.levels[]? | .failed] | any(. > 0)) | .key] | join(", ")' "$dir/okf-test-report.json")"
+            echo "::warning::the test report attached to $TAG has $failed failed test results (per feature and level), in: $ids"
           fi
