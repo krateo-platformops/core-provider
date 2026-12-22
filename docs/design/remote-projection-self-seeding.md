@@ -106,7 +106,7 @@ a single denial — and the mechanism that protected them has never been identif
 won, not a race that is structurally safe. A spoke would inherit that same unexplained dependency
 on luck, and whoever installs the target chart has no reason to suspect it.
 
-Not reproducible today: krateo-057 has the `kubernetestargets` resource but zero objects, and all
+Not reproducible today: the live cluster has the `kubernetestargets` resource but zero objects, and all
 55 CompositionDefinitions have `status.target.mode` unset — there is no spoke for a stale copy to
 be stale on (verified 2026-10-19 by this session and independently by the installer session). It
 becomes real with the first spoke.

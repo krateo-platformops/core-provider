@@ -31,7 +31,7 @@ core-provider already refuses to remove a cdc while compositions exist (`deploy.
 core-provider, and a namespace deletion goes through the namespace controller.
 
 **Observed:** a0-openstack-d4 (#313's body: 35 definitions, 5 compositions, 0 pods, no progress), and
-krateo-057 on 2026-11-05. There, deleting `demo-system` killed `eventsites-v0-1-0-controller` and
+a live cluster on 2026-11-05. There, deleting `demo-system` killed `eventsites-v0-1-0-controller` and
 `meetupsites-v0-3-0-controller` at 06:43:26Z. `event-site` and `meetup-site` then waited until Diego
 cleared the finalizers by hand, about 2h06m later. While `demo-system` was terminating, no
 Kubernetes event could be recorded in it, so the incident left none.
@@ -146,7 +146,7 @@ so both reconcile the same compositions. That is the overlap section 4 exists to
 include `-group=composition.krateo.io`. Select them by those args, **not by label**: oasgen-provider's
 controllers live in the same namespace with the same labels (`app.kubernetes.io/component=controller`,
 `app.kubernetes.io/managed-by=krateo`), and a label-selected delete would remove them too (on
-krateo-057, 2026-11-09: 70 composition controllers and 34 oasgen ones, all in krateo-system). Print both
+live cluster, 2026-11-09: 70 composition controllers and 34 oasgen ones, all in krateo-system). Print both
 counts before deleting anything.
 
 **Remove each relocated controller's whole set, not only its Deployment**, because 2.13.76 knows

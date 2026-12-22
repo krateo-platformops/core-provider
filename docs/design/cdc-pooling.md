@@ -29,7 +29,7 @@ removes pods, and everything that scales with pods.
 
 ### 2.1 Almost every controller watches one composition
 
-krateo-057, #245, cdc Deployments enumerated by container image and instances counted per GVR. The
+live cluster, #245, cdc Deployments enumerated by container image and instances counted per GVR. The
 composition total was checked against an independent count of 83:
 
 | | |
@@ -169,7 +169,7 @@ view by giving it its own handler. Process-level signals stay process-level: CPU
 resource attributes (`krateo.io/composition-gvr`, `service.instance.id`), which a pool will set to the
 pool. Proven by two views in one process recording distinct streams, in both the runtime and the cdc.
 
-## 5b. Sizing, measured (2026-11-15, krateo-057, read-only)
+## 5b. Sizing, measured (2026-11-15, live cluster, read-only)
 
 Measured before funding step 5, as §4 requires, not assumed.
 
@@ -233,7 +233,7 @@ cheaper lever.
 
 Step 5 is the first step that removes pods. Everything below is opt-in. A definition without
 `spec.controller.pool` renders exactly what it renders today. Step 6, moving the idle cohort on
-krateo-057, is a separate roll that waits for Diego's go.
+the live cluster, is a separate roll with its own decision.
 
 ### Scope
 Local definitions only, for the same reason as `scaleToZero`. A remote definition's controller runs

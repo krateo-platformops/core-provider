@@ -21,7 +21,7 @@ constant across every CDC instance, and which of them the CDC shares with other 
 controllers.
 
 Traced against `go/composition-dynamic-controller/` at engine 2.13.x. Counts were measured on a
-live cluster (krateo-057, 88.6M `otel_logs` rows, 7-day window) and are illustrative of shape and
+live cluster (88.6M `otel_logs` rows, 7-day window) and are illustrative of shape and
 order of magnitude, not of your cluster.
 
 ## The three modules that emit
@@ -38,7 +38,7 @@ All three are in the repo-mcp-server corpus, so each claim below can be read at 
 
 Every CDC instance is a separate Deployment named `<plural>-v<major>-<minor>-<patch>-controller`
 (`alerttroubleshooters-v0-2-42-controller`, `awsrdsstacks-v0-3-0-controller`). 44 of them ran on
-krateo-057. The OTel `ServiceName` column therefore holds a **different value per instance**, and
+that cluster. The OTel `ServiceName` column therefore holds a **different value per instance**, and
 so do `k8s.container.name` and `k8s.deployment.name`. None of them select "the CDC".
 
 Two fields are constant across every instance:
@@ -214,7 +214,7 @@ workers, not restarts.
 
 ## Selecting these rows in ClickHouse
 
-Every predicate below was executed against krateo-057 before being written here; the count is what
+Every predicate below was executed against that cluster before being written here; the count is what
 it returned over 7 days. A zero means the condition did not occur in the window — it still proves
 the clause parses and names real columns.
 

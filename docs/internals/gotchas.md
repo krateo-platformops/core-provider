@@ -276,7 +276,7 @@ kubectl get --raw /apis/<group>/<version>    # or /api/v1 for the core group
 #   got  = entry.path
 ```
 
-Measured this way on krateo-057 (2.13.x, 85 compositions, 1184 entries): **1184 exact matches, 0
+Measured this way on a live cluster (2.13.x, 85 compositions, 1184 entries): **1184 exact matches, 0
 mismatches, 0 entries in the defect cell**, with 162 cluster-scoped-and-empty entries as the
 positive control proving the check could see that cell at all. A differential with no positive arm
 is a zero with extra steps.
