@@ -169,3 +169,7 @@ the upstream roadmap and set the direction for everything below.
 ## Features and architecture as data (2026-12-21)
 
 - **`docs/features.yaml` and `docs/architecture.yaml`** describe what the component provides and what it runs, in the format of the krateo-docs `okf` tools. Each feature lists the test levels (unit, envtest, kind, live) at which an existing test checks it, and `levels: []` marks a feature with no such test. Go tests carry `t.Attr("okf-feature", "<id>")` as their first statement; the kind scripts under `hack/` and `scripts/` and the `exercise-*` workflows do not carry a tag yet. The architecture diagram is rendered from `architecture.yaml` by CI, not committed by hand.
+
+## No ambient credentials: target kubeconfigs must be explicit (#974, 2026-12-21)
+
+- **A KubernetesTarget kubeconfig whose current-context user does not carry its credential in the Secret (`exec`, `auth-provider`, or a file: `tokenFile`, `client-certificate`, `client-key`) is refused** with the new `Ready=False` reason `CredentialsNotExplicit` (connectionStatus `Down`), before any client is built; the same refusal applies to every consumer of `clusterkube.Remote`. Inline token / client-certificate-data kubeconfigs and the token+server shape are unchanged. Managed clusters are reached keylessly through a minted and rotated token Secret (for example by External Secrets Operator). See [kubernetestarget-reasons.md](kubernetestarget-reasons.md).

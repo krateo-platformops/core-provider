@@ -41,6 +41,7 @@ features:
   - id: crdcheck
     name: Check a chart's composition CRD offline
     description: The crdcheck subcommand generates and validates a chart's composition CRD exactly as the controller does, with no cluster.
+    since: "2.13.182"
     doc: usage.md#checking-a-charts-composition-crd-offline-crdcheck
     levels: [unit]
   - id: upgrade-policy
@@ -230,6 +231,12 @@ features:
     name: Rotate a target's credentials without a restart
     description: A KubernetesTarget's credentials Secret can hold a kubeconfig or a token and server, and a change to the Secret re-reconciles the definitions that use it, so rotating it needs no restart.
     doc: how-to/remote-target-credentials.md#rotation-model
+    levels: [unit]
+  - id: target-credentials-explicit
+    name: Refuse target credentials that are not in the Secret
+    description: A target kubeconfig whose user relies on a plugin or a file, instead of an inline credential, is refused before any call to the target, and the KubernetesTarget says which field to remove.
+    since: "2.13.183"
+    doc: how-to/remote-target-credentials.md
     levels: [unit]
   - id: composition-mirror
     name: Author a remote composition like a local one
