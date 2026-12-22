@@ -13,6 +13,7 @@ features:
     group: From a chart to an API
     doc: api.md#spec
     levels: [unit]
+    notCovered: a download from a private registry; the tests check which credential is chosen, and for which host
   - id: chart-digest-pin
     name: Pin a chart to an OCI digest
     description: A definition with chart.digest fetches the chart by digest only, refuses anything else, and runs only on a controller that announces it enforces the pin.
@@ -58,6 +59,7 @@ features:
     capability: "1.1"
     doc: api.md#spec
     levels: [unit]
+    notCovered: a migration that waits for its approval on a cluster; only the decision is tested
   - id: pruned-fields-record
     name: See what a narrowing migration discards
     description: Before a version change drops spec fields from a composition, the dropped values are recorded in an annotation and an Event on that composition.
@@ -83,6 +85,7 @@ features:
     group: From a chart to an API
     doc: internals/gotchas.md#delete-blocks-until-compositions-are-gone-by-design
     levels: [unit, envtest]
+    notCovered: waiting on a cluster while compositions are still being deleted; the tests check that nothing is removed while one exists
   - id: per-version-controller
     name: One composition controller per Kind and version
     description: core-provider deploys a composition-dynamic-controller, with its config and RBAC, for each generated Kind and served version, and does not redeploy it when nothing changed.
@@ -120,6 +123,7 @@ features:
     group: The controller that runs a chart's compositions
     doc: configuration.md#cdcrbacpolicy--bounding-what-a-composition-controller-writes-on-rbac-kinds-812-stage-1
     levels: [unit, envtest]
+    notCovered: the entries that the Audit action writes to the API server's audit log
   - id: chart-inspector-render
     name: Preview what a chart would touch in the cluster
     description: chart-inspector renders a chart server-side and returns the resources an install would touch, or a classified refusal when the chart or its values are rejected.
@@ -188,6 +192,7 @@ features:
     group: Compositions
     doc: usage.md#limiting-what-the-controller-may-do-krateoiomanagement-policy
     levels: [unit, envtest]
+    notCovered: withholding a delete
   - id: reconcile-on-demand
     name: Ask for a reconcile now
     description: Writing a new value to krateo.io/reconcile-requested-at starts a pass at once, and status.lastReconcileRequest echoes the value that pass read.
@@ -253,6 +258,7 @@ features:
     since: "2.0.0"
     doc: overview.md#local-vs-remote-targets
     levels: [unit, envtest, kind]
+    notCovered: the composition controller running on the target cluster
   - id: target-probe
     name: See whether a target cluster is reachable
     description: A KubernetesTarget reports whether its cluster is Healthy or Down and the cluster's Kubernetes version, and a probe can be requested on demand.
@@ -291,6 +297,7 @@ features:
     capability: "5.1"
     doc: configuration.md#opentelemetry-otel--engine-and-every-cdc
     levels: [unit]
+    notCovered: data arriving at a collector; the tests check the settings that switch the export on and off
   - id: audit-records
     name: Record what a controller changes as audit records
     description: Controllers emit an audit record for each change they make (Helm releases from the composition controller; RBAC, Secrets, authn mappings and composition mirroring from core-provider), and with otel.auditLogs export only those records.

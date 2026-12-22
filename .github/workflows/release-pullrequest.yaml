@@ -581,13 +581,13 @@ jobs:
         with:
           persist-credentials: false
       - name: Check the docs bundle against the chart
-        uses: krateo-platformops/krateo-docs/.github/actions/okf-check@a50edc0e82caab960bc82039b9cb4d838ffafaa3 # main 2026-12-22
+        uses: krateo-platformops/krateo-docs/.github/actions/okf-check@2f84137ab0a249864932d23429d971bbbc7136c2 # main 2026-12-22
         with:
           chart: helm/core-provider
           chart-args: --kube-version 1.36.0
           mode: warn
       - name: Render the architecture diagram
-        uses: krateo-platformops/krateo-docs/.github/actions/okf-render@a50edc0e82caab960bc82039b9cb4d838ffafaa3 # main 2026-12-22
+        uses: krateo-platformops/krateo-docs/.github/actions/okf-render@2f84137ab0a249864932d23429d971bbbc7136c2 # main 2026-12-22
       - name: Upload the diagram
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
