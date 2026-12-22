@@ -61,8 +61,14 @@ func TestObserve_RecordsChartMaintainersAndTheVersionRead(t *testing.T) {
 	}
 	want := compositiondefinitionsv1alpha1.ChartStatus{Version: "2.3.4", Maintainers: []compositiondefinitionsv1alpha1.ChartMaintainer{
 		{Name: "Ada", URL: "https://example.com/ada"}, {Name: "Bob"}}}
-	if !reflect.DeepEqual(*c, want) {
-		t.Errorf("status.chart = %+v, want %+v", *c, want)
+	// #984: the digests of the files read are recorded beside them; they are not what this test is about.
+	if c.ContentDigest == "" || c.SourceDigest == "" {
+		t.Errorf("status.chart carries no digests: %+v", *c)
+	}
+	got := *c
+	got.ContentDigest, got.SourceDigest = "", ""
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("status.chart = %+v, want %+v", got, want)
 	}
 	// The chart declared ada@example.com; the marshalled status must not carry it or an email key.
 	b, err := json.Marshal(c)

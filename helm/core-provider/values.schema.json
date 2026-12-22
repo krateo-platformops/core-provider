@@ -1004,14 +1004,16 @@
           "type": "boolean"
         },
         "tracing": {
-          "type": "boolean"
+          "type": "boolean",
+          "description": "OTLP trace export (OTEL_TRACING_ENABLED). On a platform with compositions, switching otel.enabled on with tracing on writes one Helm revision, with the upgrade hooks, for each composition that has *.krateo.io children (core-provider#999)."
         },
         "logs": {
           "type": "boolean"
         },
         "auditLogs": {
           "type": "boolean",
-          "description": "OTLP export of controller audit records ONLY, for core-provider and every composition controller (OTEL_AUDIT_LOGS_ENABLED); the log stream stays on stderr."
+          "default": true,
+          "description": "OTLP export of controller audit records ONLY, for core-provider and every composition controller (OTEL_AUDIT_LOGS_ENABLED); the log stream stays on stderr. On by default, rendered only under otel.enabled. The endpoint must accept OTLP logs."
         },
         "endpoint": {
           "type": "string"

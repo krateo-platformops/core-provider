@@ -163,8 +163,27 @@ type Clearance struct {
 // runs the same test without UPDATE and refuses a tag that still has one.
 const Unreleased = "unreleased"
 
+// Display is how a page that lists a definition's conditions shows a condition other than Ready (#996): the
+// rule is that error means something does not work for people now, warning that somebody should do
+// something, info that it is good to know, and none otherwise. Ready's own answer is its verdict, so a
+// Ready row has no Display. The value belongs to the reason, not to the condition's type.
+type Display string
+
+const (
+	DisplayNone    Display = "none"
+	DisplayInfo    Display = "info"
+	DisplayWarning Display = "warning"
+	DisplayError   Display = "error"
+)
+
+// Displays is every value a Display may take.
+var Displays = []Display{DisplayNone, DisplayInfo, DisplayWarning, DisplayError}
+
 // Doc is what docs/cd-ready-reasons.json publishes about a reason beyond its condition (#667).
 type Doc struct {
+	// Display is how a page shows this reason (#996): required on every row whose condition is not Ready,
+	// refused on a Ready row (its verdict is the answer).
+	Display Display
 	// Since is the first core-provider release tag whose released source contains the reason: the
 	// module's own non-test source plus the provider-runtime and plumbing versions its go.mod pins (a
 	// runtime-written reason's literal lives in the runtime), and, on a type other than Ready and
@@ -303,6 +322,9 @@ func (r Reason) Reclassified() *Reclassified {
 
 // Action is what a person does on seeing it.
 func (r Reason) Action() string { return r.docOf().Action }
+
+// Display is how a page shows the reason (#996); empty on a Ready row.
+func (r Reason) Display() Display { return r.docOf().Display }
 
 // DetailFields are the status fields carrying its detail.
 func (r Reason) DetailFields() []string { return append([]string(nil), r.docOf().DetailFields...) }
@@ -585,6 +607,13 @@ const (
 	// absent. Recomputed on every pass. Ready is unaffected: the running controller keeps working, with
 	// the settings it was last rendered with.
 	TypeControllerProfileResolved rtv1.ConditionType = "ControllerProfileResolved"
+	// TypeKindFromOneChart: whether the Kind this definition generates comes from one chart, or another
+	// CompositionDefinition (an older one, by creation time) generates the same Kind from a chart that is
+	// not provably the same (#984). The Kind comes from the chart's Chart.yaml name alone, so two charts
+	// from different sources with one name share one Kind and one CRD. Present on every definition that
+	// has read its chart. Compared only with OLDER definitions of the Kind, so the oldest always reads
+	// True. Ready is unaffected and nothing is refused: this only says what is there.
+	TypeKindFromOneChart rtv1.ConditionType = "KindFromOneChart"
 )
 
 // The reasons of those types, each with the one status it is written with.
@@ -592,62 +621,62 @@ var (
 	ControllerRunning = on(TypeControllerActive, conditions.ReasonRunning, metav1.ConditionTrue, WriterCoreProvider,
 		"the controller Deployment has replicas declared; the message says whether scale-to-zero applies and when; for a pool member, its pool runs, and its controller holds its ownership Lease, is starting or is taking over (#653)",
 		Clearance{Steady, "the healthy end state"},
-		Doc{Since: "2.13.84", Action: "Nothing to do: the controller is running; for a pool member, its pool runs and the member holds, or is taking, its ownership Lease."})
+		Doc{Display: DisplayNone, Since: "2.13.84", Action: "Nothing to do: the controller is running; for a pool member, its pool runs and the member holds, or is taking, its ownership Lease."})
 	ControllerScaledToZero = on(TypeControllerActive, conditions.ReasonScaledToZero, metav1.ConditionFalse, WriterCoreProvider,
 		"0 replicas, and the definition opted into scale-to-zero: idle, wakes on the first instance (#393)",
 		Clearance{Steady, "idle until the first instance, which wakes the controller"},
-		Doc{Since: "2.13.84", Action: "Nothing to do: the controller is scaled to zero because no instance exists; it scales up when one is created.", DetailFields: []string{"status.scaleToZero.replicas", "status.scaleToZero.lastSeen"}})
+		Doc{Display: DisplayNone, Since: "2.13.84", Action: "Nothing to do: the controller is scaled to zero because no instance exists; it scales up when one is created.", DetailFields: []string{"status.scaleToZero.replicas", "status.scaleToZero.lastSeen"}})
 	ControllerUnavailable = on(TypeControllerActive, rtv1.ReasonUnavailable, metav1.ConditionFalse, WriterCoreProvider,
 		"0 replicas, and the definition did NOT opt into scale-to-zero, or, for a pool member, its ownership Lease has not been held by the pool for G or more (#653): nothing reconciles the Kind",
 		Clearance{Indefinite, "until the controller has replicas, the definition opts into scale-to-zero, or the pool holds the member's Lease"},
-		Doc{Since: "2.13.84", Action: "Give the controller replicas, or let the blueprint scale to zero; for a shared pool, an admin checks the pool.", Actors: []Actor{ActorAdmin}})
+		Doc{Display: DisplayError, Since: "2.13.84", Action: "Give the controller replicas, or let the blueprint scale to zero; for a shared pool, an admin checks the pool.", Actors: []Actor{ActorAdmin}})
 	ControllerChartDigestNotEnforceable = on(TypeControllerActive, ReasonChartDigestNotEnforceable, metav1.ConditionFalse, WriterCoreProvider,
 		"core-provider holds the controller at 0 replicas (the hold recorded on the Deployment) because its image has not announced that it fetches a pinned chart by digest, so it would ignore spec.chart.digest (#846); also when the definition opted into scale-to-zero, which never wakes a held controller. The one cause is Ready's ChartDigestNotEnforceable, with the same reason word so the two conditions join. The release itself (the hold ended, replicas not yet declared again) reads Unavailable, for the pass that writes the replicas",
 		Clearance{Indefinite, "until the controller runs an image that announces chart-digest, or spec.chart.digest is removed"},
-		Doc{Since: "2.13.164", Action: "The cause is the same as the blueprint's readiness reason: roll an image that supports pinning a chart to one build, or remove the pin from the blueprint.", Actors: []Actor{ActorAdmin, ActorMaintainers}, ClearsBy: ClearsByUndetermined, Undetermined: &Undetermined{Routes: []ClearsBy{ClearsByOutside, ClearsBySpec}, Why: "the same as Ready's ChartDigestNotEnforceable: the controller image is rolled to one that announces chart-digest (outside), or the definition drops spec.chart.digest (spec)"}})
+		Doc{Display: DisplayError, Since: "2.13.164", Action: "The cause is the same as the blueprint's readiness reason: roll an image that supports pinning a chart to one build, or remove the pin from the blueprint.", Actors: []Actor{ActorAdmin, ActorMaintainers}, ClearsBy: ClearsByUndetermined, Undetermined: &Undetermined{Routes: []ClearsBy{ClearsByOutside, ClearsBySpec}, Why: "the same as Ready's ChartDigestNotEnforceable: the controller image is rolled to one that announces chart-digest (outside), or the definition drops spec.chart.digest (spec)"}})
 	ControllerNotObserved = on(TypeControllerActive, rtv1.ReasonNotObserved, metav1.ConditionUnknown, WriterCoreProvider,
 		"the controller Deployment was not found or could not be read, or, for a pool member, core-provider has not listed the ownership Leases yet (#653)",
 		Clearance{NextPass, "the next Observe that can read the controller Deployment (or list the pool's Leases)"},
-		Doc{Since: "2.13.84", Action: "Wait: it is retried. If it lasts, an admin checks that the controller Deployment exists."})
+		Doc{Display: DisplayInfo, Since: "2.13.84", Action: "Wait: it is retried. If it lasts, an admin checks that the controller Deployment exists."})
 
 	SchemaFullyEnforced = on(TypeSchemaFullyEnforced, "FullyEnforced", metav1.ConditionTrue, WriterCoreProvider,
 		"the generated CRD enforces every constraint in the chart's values schema",
 		Clearance{Steady, "the healthy end state"},
-		Doc{Since: "2.13.68", Action: "Nothing to do: the generated CRD enforces every constraint in the chart's values schema."})
+		Doc{Display: DisplayNone, Since: "2.13.68", Action: "Nothing to do: the generated CRD enforces every constraint in the chart's values schema."})
 	SchemaConstraintsNotEnforced = on(TypeSchemaFullyEnforced, "ConstraintsNotEnforced", metav1.ConditionFalse, WriterCoreProvider,
 		"crdgen could not express some constraints, so the cluster accepts values the schema rejects; the message names them (recomputed on every Observe)",
 		Clearance{Indefinite, "until the chart's schema or crdgen changes; recomputed on every Observe"},
-		Doc{Since: "2.13.68", Action: "Review the constraints the message names: the cluster does not enforce them, so values that break them are accepted.", Actors: []Actor{ActorMaintainers}})
+		Doc{Display: DisplayInfo, Since: "2.13.68", Action: "Review the constraints the message names: the cluster does not enforce them, so values that break them are accepted.", Actors: []Actor{ActorMaintainers}})
 	SchemaEnforcedOwnedElsewhere = on(TypeSchemaFullyEnforced, "OwnedByAnotherDefinition", metav1.ConditionUnknown, WriterCoreProvider,
 		"a follower: another definition generates the CRD; the message names it",
 		Clearance{Steady, "while another definition generates the CRD"},
-		Doc{Since: "2.13.68", Action: "See the blueprint the message names: its schema is the one in use.", Actors: []Actor{ActorYou}, DetailFields: []string{"status.owner"}})
+		Doc{Display: DisplayNone, Since: "2.13.68", Action: "See the blueprint the message names: its schema is the one in use.", Actors: []Actor{ActorYou}, DetailFields: []string{"status.owner"}})
 	SchemaInferred = on(TypeSchemaFullyEnforced, "SchemaInferred", metav1.ConditionUnknown, WriterCoreProvider,
 		"the spec schema was inferred (ValuesSchemaAuthored=False): it has no authored constraints, so True, which means authored constraints all enforced, cannot be claimed (#568 D6)",
 		Clearance{Steady, "while the spec schema is inferred (ValuesSchemaAuthored=False)"},
-		Doc{Since: "2.13.117", Action: "To have constraints enforced, ship a values.schema.json at the chart's root.", Actors: []Actor{ActorMaintainers}})
+		Doc{Display: DisplayNone, Since: "2.13.117", Action: "To have constraints enforced, ship a values.schema.json at the chart's root.", Actors: []Actor{ActorMaintainers}})
 
 	SpecSchemaCurrent = on(TypeSpecSchemaCurrent, "Current", metav1.ConditionTrue, WriterCoreProvider,
 		"the served and generated spec schemas are identical",
 		Clearance{Steady, "the healthy end state"},
-		Doc{Since: "2.13.104", Action: "Nothing to do: the served spec schema is the one generated from the chart."})
+		Doc{Display: DisplayNone, Since: "2.13.104", Action: "Nothing to do: the served spec schema is the one generated from the chart."})
 	SpecSchemaLooserPending = on(TypeSpecSchemaCurrent, "LooserSchemaPending", metav1.ConditionFalse, WriterCoreProvider,
 		"transient: the generated schema is provably looser, or differs from the served one only in its defaults, or in its defaults and provable loosenings (#686), and the next Update writes it",
 		Clearance{NextPass, "the next Update writes the generated schema"},
-		Doc{Since: "2.13.104", Action: "Wait: the next update writes the new schema."})
+		Doc{Display: DisplayInfo, Since: "2.13.104", Action: "Wait: the next update writes the new schema."})
 	SpecSchemaNotLooser = on(TypeSpecSchemaCurrent, "GeneratedSchemaNotLooser", metav1.ConditionFalse, WriterCoreProvider,
 		"until the chart version changes: the generated schema differs in a way not provably looser, so the served one is kept rather than risk refusing stored values",
 		Clearance{Indefinite, "until the chart version changes"},
-		Doc{Since: "2.13.104", Action: "Publish the schema change under a new chart version: the served schema is kept until the version changes.", Actors: []Actor{ActorMaintainers}})
+		Doc{Display: DisplayWarning, Since: "2.13.104", Action: "Publish the schema change under a new chart version: the served schema is kept until the version changes.", Actors: []Actor{ActorMaintainers}})
 	SpecSchemaOwnedElsewhere = on(TypeSpecSchemaCurrent, "OwnedByAnotherDefinition", metav1.ConditionUnknown, WriterCoreProvider,
 		"a follower: another definition generates the CRD",
 		Clearance{Steady, "while another definition generates the CRD"},
-		Doc{Since: "2.13.104", Action: "See the blueprint the message names: its schema is the one in use.", Actors: []Actor{ActorYou}, DetailFields: []string{"status.owner"}})
+		Doc{Display: DisplayNone, Since: "2.13.104", Action: "See the blueprint the message names: its schema is the one in use.", Actors: []Actor{ActorYou}, DetailFields: []string{"status.owner"}})
 
 	ApiRefReadSetResolved = on(TypeApiRefRBACComplete, "ReadSetResolved", metav1.ConditionTrue, WriterCoreProvider,
 		"the apiRef's RESTAction read-set was resolved and its RBAC rendered",
 		Clearance{Steady, "the healthy end state"},
-		Doc{Since: "2.13.72", Action: "Nothing to do: the data source's read-set was resolved and its RBAC rendered."})
+		Doc{Display: DisplayNone, Since: "2.13.72", Action: "Nothing to do: the data source's read-set was resolved and its RBAC rendered."})
 
 	// ApiRefClusterWide: the read-set is resolved and granted, with the rows whose namespace no composition
 	// can resolve kept cluster-wide and named in status.apiRefRBAC.clusterWide (#691). It stays True: the
@@ -655,126 +684,147 @@ var (
 	ApiRefClusterWide = on(TypeApiRefRBACComplete, "ClusterWideRows", metav1.ConditionTrue, WriterCoreProvider,
 		"the apiRef's read-set was resolved and its RBAC rendered, but some namespaced reads take their namespace from a prior stage's output, which no composition can resolve before the RESTAction runs: they stay in the definition's ClusterRole, named in status.apiRefRBAC.clusterWide; every other read is a Role in the namespace the compositions' reads land in",
 		Clearance{Steady, "while the RESTAction has such reads"},
-		Doc{Since: "2.13.138", Action: "To scope these reads to a namespace, derive the stage's namespace from the composition (its name, namespace or id) rather than from an earlier stage's output.", Actors: []Actor{ActorMaintainers}, DetailFields: []string{"status.apiRefRBAC.clusterWide"}})
+		Doc{Display: DisplayInfo, Since: "2.13.138", Action: "To scope these reads to a namespace, derive the stage's namespace from the composition (its name, namespace or id) rather than from an earlier stage's output.", Actors: []Actor{ActorMaintainers}, DetailFields: []string{"status.apiRefRBAC.clusterWide"}})
 	ApiRefRolesNotDetermined = on(TypeApiRefRBACComplete, "RolesNotDetermined", metav1.ConditionUnknown, WriterCoreProvider,
 		"snowplow could not be asked, or failed, while resolving a composition's reads, so which namespaces need a Role is not known, or the Roles and RoleBindings that exist could not be read; the Roles that exist are left exactly as they are (not knowing is not the same as needing none) and the pass is retried",
 		Clearance{NextPass, "retried until snowplow answers"},
-		Doc{Since: "2.13.138", Action: "Wait: it is retried. If it lasts, an admin checks that snowplow is running."})
+		Doc{Display: DisplayInfo, Since: "2.13.138", Action: "Wait: it is retried. If it lasts, an admin checks that snowplow is running."})
 	// ApiRefRolesPending: the read-set is resolved, but the Roles and RoleBindings that grant it do not
 	// all exist yet with the current plan's digest (#885 b). The condition reports what EXISTS, read from
 	// the cluster, not what this process applied.
 	ApiRefRolesPending = on(TypeApiRefRBACComplete, "RolesPending", metav1.ConditionUnknown, WriterCoreProvider,
 		"the apiRef's read-set was resolved, but the Roles and RoleBindings that grant it are not yet all present with the current plan's digest (core.krateo.io/apiref-rbac-digest) in every namespace the plan needs; the message gives how many namespaces lack them and names the first. Read from the cluster on every pass; the Roles reconciler is asked to write them",
 		Clearance{NextPass, "written by the apiRef Roles reconciler; re-checked every pass"},
-		Doc{Since: "2.13.169", Action: "Wait: the Roles are being written. If it lasts, an admin checks core-provider's log for errors writing them."})
+		Doc{Display: DisplayInfo, Since: "2.13.169", Action: "Wait: the Roles are being written. If it lasts, an admin checks core-provider's log for errors writing them."})
 
 	AuthnDelegationRendered = on(TypeAuthnDelegation, "Rendered", metav1.ConditionTrue, WriterCoreProvider,
 		"the authn mapping CRD serves spec.delegation and it is rendered onto the mapping",
 		Clearance{Steady, "the healthy end state"},
-		Doc{Since: "2.13.79", Action: "Nothing to do: the authn mapping serves delegation and it is rendered onto the mapping."})
+		Doc{Display: DisplayNone, Since: "2.13.79", Action: "Nothing to do: the authn mapping serves delegation and it is rendered onto the mapping."})
 	AuthnDelegationUnsupported = on(TypeAuthnDelegation, "DelegationUnsupported", metav1.ConditionFalse, WriterCoreProvider,
 		"the installed authn mapping CRD does not serve spec.delegation (authn-crds < 0.37.0), so it is not rendered rather than pruned",
 		Clearance{Indefinite, "until authn-crds 0.37.0 or later is installed"},
-		Doc{Since: "2.13.79", Action: "An admin upgrades authn's CRDs to 0.37.0 or later.", Actors: []Actor{ActorAdmin}})
+		Doc{Display: DisplayInfo, Since: "2.13.79", Action: "An admin upgrades authn's CRDs to 0.37.0 or later.", Actors: []Actor{ActorAdmin}})
 
 	AuthnMappingApplied = on(TypeAuthnMappingApplied, "Applied", metav1.ConditionTrue, WriterCoreProvider,
 		"read live on this pass, both authorize: the controller's mapping, where the controller runs, and core-provider's own, on the management cluster (#642)",
 		Clearance{Steady, "the healthy end state"},
-		Doc{Since: "2.13.97", Action: "Nothing to do: the controller's authn mapping and core-provider's own are both applied."})
+		Doc{Display: DisplayNone, Since: "2.13.97", Action: "Nothing to do: the controller's authn mapping and core-provider's own are both applied."})
 	AuthnNotInstalled = on(TypeAuthnMappingApplied, "AuthnNotInstalled", metav1.ConditionFalse, WriterCoreProvider,
 		"the cluster the controller runs in, or the management cluster (for core-provider's own mapping, #642), serves no serviceaccounts.serviceaccount.authn.krateo.io, so the mapping that belongs there is not written; the message names the cluster and what waits on it, and every pass looks again",
 		Clearance{Indefinite, "until authn is installed on that cluster; every pass looks again"},
-		Doc{Since: "2.13.97", Action: "An admin installs authn on the cluster the message names.", Actors: []Actor{ActorAdmin}})
+		Doc{Display: DisplayInfo, Since: "2.13.97", Action: "An admin installs authn on the cluster the message names.", Actors: []Actor{ActorAdmin}})
 	AuthnMappingMissing = on(TypeAuthnMappingApplied, "MappingMissing", metav1.ConditionFalse, WriterCoreProvider,
 		"read live on this pass: the cluster serves the mapping kind, and the controller's mapping or core-provider's own is absent or does not authorize its ServiceAccount; the message names which. Written again by the next pass that may write; it stays only while a policy withholds update (#642)",
 		Clearance{NextPass, "written again by the next pass that may write; stays only while a policy withholds update"},
-		Doc{Since: "2.13.129", Action: "Wait: the next pass writes the mapping. If it stays, an admin allows updates in the blueprint's management policy.", Annotation: editAnnotation(managementpolicy.AnnotationKey)})
+		Doc{Display: DisplayInfo, Since: "2.13.129", Action: "Wait: the next pass writes the mapping. If it stays, an admin allows updates in the blueprint's management policy.", Annotation: editAnnotation(managementpolicy.AnnotationKey)})
 	AuthnMappingNotObserved = on(TypeAuthnMappingApplied, "NotObserved", metav1.ConditionUnknown, WriterCoreProvider,
 		"a mapping could not be read on this pass, so it is not known to be there or to be missing; the message names which and the error, which is on Synced too, and the pass is retried (#642)",
 		Clearance{NextPass, "the pass is retried"},
-		Doc{Since: "2.13.97", Action: "Wait: it is retried. If it lasts, the message names the error."})
+		Doc{Display: DisplayInfo, Since: "2.13.97", Action: "Wait: it is retried. If it lasts, the message names the error."})
 
 	ValuesSchemaAuthored = on(TypeValuesSchemaAuthored, "Authored", metav1.ConditionTrue, WriterCoreProvider,
 		"the chart ships values.schema.json at its root, and the CRD is generated from it",
 		Clearance{Steady, "the healthy end state"},
-		Doc{Since: "2.13.117", Action: "Nothing to do: the chart ships a values.schema.json and the CRD is generated from it."})
+		Doc{Display: DisplayNone, Since: "2.13.117", Action: "Nothing to do: the chart ships a values.schema.json and the CRD is generated from it."})
 	ValuesSchemaInferred = on(TypeValuesSchemaAuthored, "InferredFromValues", metav1.ConditionFalse, WriterCoreProvider,
 		"the chart ships no values.schema.json and the definition opted in (krateo.io/values-schema: infer): the schema is inferred from values.yaml, typed-open, with no authored constraints; the message gives the rules version and the untyped paths",
 		Clearance{Steady, "while the chart ships no values.schema.json and the definition opts into inference"},
-		Doc{Since: "2.13.117", Action: "To have an authored schema, ship a values.schema.json at the chart's root.", Actors: []Actor{ActorMaintainers}})
+		Doc{Display: DisplayInfo, Since: "2.13.117", Action: "To have an authored schema, ship a values.schema.json at the chart's root.", Actors: []Actor{ActorMaintainers}})
 	ValuesSchemaOwnedElsewhere = on(TypeValuesSchemaAuthored, "OwnedByAnotherDefinition", metav1.ConditionUnknown, WriterCoreProvider,
 		"a follower: another definition generates the CRD; the message names it",
 		Clearance{Steady, "while another definition generates the CRD"},
-		Doc{Since: "2.13.117", Action: "See the blueprint the message names: its schema is the one in use.", Actors: []Actor{ActorYou}, DetailFields: []string{"status.owner"}})
+		Doc{Display: DisplayNone, Since: "2.13.117", Action: "See the blueprint the message names: its schema is the one in use.", Actors: []Actor{ActorYou}, DetailFields: []string{"status.owner"}})
 
 	SchemaDefaultsAligned = on(TypeSchemaDefaultsMatchValues, "Aligned", metav1.ConditionTrue, WriterCoreProvider,
 		"every default in the chart's values.schema.json equals the value at the same path in values.yaml, or the schema declares none",
 		Clearance{Steady, "the healthy end state"},
-		Doc{Since: "2.13.137", Action: "Nothing to do: every default in the chart's values.schema.json equals its value in values.yaml."})
+		Doc{Display: DisplayNone, Since: "2.13.137", Action: "Nothing to do: every default in the chart's values.schema.json equals its value in values.yaml."})
 	SchemaDefaultsDiffer = on(TypeSchemaDefaultsMatchValues, "SchemaDefaultsDiffer", metav1.ConditionFalse, WriterCoreProvider,
 		"the schema declares a default that values.yaml does not agree with: a different value, or no key at that path; the generated CRD defaults from values.yaml, what helm uses, so a composition and a helm install of the chart agree; the message names each path (capped), and any values.yaml value the schema refuses as a default (recomputed on every Observe)",
 		Clearance{Indefinite, "until the chart's values.schema.json and values.yaml agree; recomputed on every Observe"},
-		Doc{Since: "2.13.137", Action: "Align values.schema.json's defaults with values.yaml; new compositions use values.yaml's.", Actors: []Actor{ActorMaintainers}})
+		Doc{Display: DisplayInfo, Since: "2.13.137", Action: "Align values.schema.json's defaults with values.yaml; new compositions use values.yaml's.", Actors: []Actor{ActorMaintainers}})
 	SchemaDefaultsOwnedElsewhere = on(TypeSchemaDefaultsMatchValues, "OwnedByAnotherDefinition", metav1.ConditionUnknown, WriterCoreProvider,
 		"a follower: another definition generates the CRD; the message names it",
 		Clearance{Steady, "while another definition generates the CRD"},
-		Doc{Since: "2.13.137", Action: "See the blueprint the message names: its schema is the one in use.", Actors: []Actor{ActorYou}, DetailFields: []string{"status.owner"}})
+		Doc{Display: DisplayNone, Since: "2.13.137", Action: "See the blueprint the message names: its schema is the one in use.", Actors: []Actor{ActorYou}, DetailFields: []string{"status.owner"}})
 
 	NumberOrStringPolicyChecked = on(TypeNumberOrStringPolicyChecked, "Checked", metav1.ConditionTrue, WriterCoreProvider,
 		"the admission policy for the schema's number|string fields exists, is current, and the apiserver's type check reported nothing; or the schema has none now",
 		Clearance{Steady, "the healthy end state"},
-		Doc{Since: "2.13.157", Action: "Nothing to do: the admission policy for the schema's number|string fields is current, or the schema has none."})
+		Doc{Display: DisplayNone, Since: "2.13.157", Action: "Nothing to do: the admission policy for the schema's number|string fields is current, or the schema has none."})
 	NumberOrStringPolicyTypeCheckFailed = on(TypeNumberOrStringPolicyChecked, "TypeCheckFailed", metav1.ConditionFalse, WriterCoreProvider,
 		"the apiserver's type checker reported a problem in the number|string admission policy (the message gives the policy and the warnings, recomputed on every Observe). On apiserver 1.36 admission still evaluates correctly on the unstructured object; a future apiserver that enforces type checking at admission could refuse writes of the kind",
 		Clearance{Indefinite, "until the policy type-checks; recomputed on every Observe"},
-		Doc{Since: "2.13.157", Action: "No action needed for admission: writes are still checked correctly on apiserver 1.36. Upgrade core-provider to the release containing the type-check fix (core-provider #796) to clear this condition; if a future apiserver enforces type checking at admission, upgrade before moving to it.", Actors: []Actor{ActorAdmin, ActorMaintainers}})
+		Doc{Display: DisplayInfo, Since: "2.13.157", Action: "No action needed for admission: writes are still checked correctly on apiserver 1.36. Upgrade core-provider to the release containing the type-check fix (core-provider #796) to clear this condition; if a future apiserver enforces type checking at admission, upgrade before moving to it.", Actors: []Actor{ActorAdmin, ActorMaintainers}})
 	NumberOrStringPolicyNotChecked = on(TypeNumberOrStringPolicyChecked, "NotChecked", metav1.ConditionUnknown, WriterCoreProvider,
 		"the schema has number|string fields and the policy is missing or stale, or the apiserver has not type-checked it yet; it is written on the next Update",
 		Clearance{NextPass, "the next pass writes the policy; the apiserver type-checks it shortly after"},
-		Doc{Since: "2.13.157", Action: "Wait: it clears on the next pass. If it lasts, the sync error says why."})
+		Doc{Display: DisplayInfo, Since: "2.13.157", Action: "Wait: it clears on the next pass. If it lasts, the sync error says why."})
 
 	ChartImagesRecordedOK = on(TypeChartImagesRecorded, "Recorded", metav1.ConditionTrue, WriterCoreProvider,
 		"status.chartImages lists every distinct image the chart renders at its default values (plus the render values its Chart.yaml names in krateo.io/render-values, when it names one) and with the API versions the cluster serves (status.chartImages.capabilities says which, and which groups failed discovery, so an object gated on one of them may be missing), and the digest of the chart manifest it was read from when the chart comes from an OCI registry; recorded when the chart (url, version or digest) or the cluster's served APIs change, not on every pass; the message says what the images were rendered with",
 		Clearance{Steady, "the healthy end state, until the chart changes"},
-		Doc{Since: "2.13.161", Action: "Nothing to do: the images the chart renders are recorded; they are refreshed when the chart or the cluster's served APIs change.", DetailFields: []string{"status.chartImages"}})
+		Doc{Display: DisplayNone, Since: "2.13.161", Action: "Nothing to do: the images the chart renders are recorded; they are refreshed when the chart or the cluster's served APIs change.", DetailFields: []string{"status.chartImages"}})
 	ChartImagesTooMany = on(TypeChartImagesRecorded, "TooManyImages", metav1.ConditionFalse, WriterCoreProvider,
 		"the chart renders, at its default values (plus the render values its Chart.yaml names in krateo.io/render-values, when it names one) and with the cluster's API versions, more distinct images than the fixed cap (256, a constant) allows; NOTHING is recorded: status.chartImages is absent (a list from an earlier chart version is cleared), never a truncated list, and the message names the count and the cap",
 		Clearance{Indefinite, "until the chart renders no more than 256 distinct images"},
-		Doc{Since: "2.13.161", Action: "The chart renders more distinct images than core-provider records, so none are recorded. Reduce the chart's images, or split the chart.", Actors: []Actor{ActorMaintainers}})
+		Doc{Display: DisplayWarning, Since: "2.13.161", Action: "The chart renders more distinct images than core-provider records, so none are recorded. Reduce the chart's images, or split the chart.", Actors: []Actor{ActorMaintainers}})
 	ChartImagesNotRendered = on(TypeChartImagesRecorded, "NotRendered", metav1.ConditionUnknown, WriterCoreProvider,
 		"the chart does not render at its default values, nor with the render values its Chart.yaml names in krateo.io/render-values when it names one (a value it requires, a values.schema.json the values violate, a missing dependency, a render values file that is missing or not a YAML map) or an image reference in it cannot be recorded; NOTHING is recorded: status.chartImages is absent (a list from an earlier chart version is cleared), and the message says why",
 		Clearance{Indefinite, "until the chart renders at its default values, or at them with the render values it names"},
-		Doc{Since: "2.13.161", Action: "Make the chart render at its default values, or, for an input with no sensible default, name render values in the chart's Chart.yaml (the chart author ships them with the chart, core-provider#906); until then its images are not recorded.", Actors: []Actor{ActorMaintainers}})
+		Doc{Display: DisplayInfo, Since: "2.13.161", Action: "Make the chart render at its default values, or, for an input with no sensible default, name render values in the chart's Chart.yaml (the chart author ships them with the chart, core-provider#906); until then its images are not recorded.", Actors: []Actor{ActorMaintainers}})
 
 	ControllerProfileResolved = on(TypeControllerProfileResolved, "Resolved", metav1.ConditionTrue, WriterCoreProvider,
 		"the ControllerProfile spec.controller.profile names exists and is valid, and its settings are rendered into this definition's controller (a field set on the definition itself beats the profile's); the message names the profile",
 		Clearance{Steady, "until the profile or the definition changes"},
-		Doc{Since: "2.13.171", Action: "Nothing to do: the profile the blueprint names is valid and rendered into its controller."})
+		Doc{Display: DisplayNone, Since: "2.13.171", Action: "Nothing to do: the profile the blueprint names is valid and rendered into its controller."})
 	ControllerProfileNotFound = on(TypeControllerProfileResolved, "NotFound", metav1.ConditionFalse, WriterCoreProvider,
 		"no ControllerProfile has the name spec.controller.profile gives (never created, or deleted): the controller is NOT re-rendered, it keeps the settings it was last rendered with, or the chart's values when none were applied yet. Never absent: the condition is absent only when no profile is referenced",
 		Clearance{Indefinite, "until the profile or the definition changes: creating the profile clears it with no edit of the definition"},
-		Doc{Since: "2.13.171", Action: "An admin creates the controller profile the blueprint names, or corrects the name; the controller keeps its last settings meanwhile.", Actors: []Actor{ActorAdmin}})
+		Doc{Display: DisplayWarning, Since: "2.13.171", Action: "An admin creates the controller profile the blueprint names, or corrects the name; the controller keeps its last settings meanwhile.", Actors: []Actor{ActorAdmin}})
 	ControllerProfileInvalid = on(TypeControllerProfileResolved, "Invalid", metav1.ConditionFalse, WriterCoreProvider,
 		"the ControllerProfile exists but fails core-provider's render-time validation (a duration that is not a positive Go duration, a maxHistory below 2, a goMemLimit that sets both or neither of from and size or a size that is not Go syntax such as a Kubernetes quantity); the message names the field. The controller is NOT re-rendered: it keeps its last settings",
 		Clearance{Indefinite, "until the profile or the definition changes"},
-		Doc{Since: "2.13.171", Action: "An admin fixes the controller profile as the message says; the controller keeps its last settings meanwhile.", Actors: []Actor{ActorAdmin}})
+		Doc{Display: DisplayWarning, Since: "2.13.171", Action: "An admin fixes the controller profile as the message says; the controller keeps its last settings meanwhile.", Actors: []Actor{ActorAdmin}})
 	ControllerProfileNotApplicableInPool = on(TypeControllerProfileResolved, "NotApplicableInPool", metav1.ConditionFalse, WriterCoreProvider,
 		"the definition's controller runs in a pool (spec.controller.pool) and the profile sets fields that are process-wide there (helm.timeout, helm.maxHistory, runtime.goMemLimit): they are NOT applied, and the message names them. reconcile.resyncInterval, a per-member field, is applied",
 		Clearance{Indefinite, "until the profile or the definition changes"},
-		Doc{Since: "2.13.171", Action: "An admin removes the fields the message names from the profile, or takes the blueprint out of its pool; a pool is sized in the chart, not by a profile.", Actors: []Actor{ActorAdmin}})
+		Doc{Display: DisplayWarning, Since: "2.13.171", Action: "An admin removes the fields the message names from the profile, or takes the blueprint out of its pool; a pool is sized in the chart, not by a profile.", Actors: []Actor{ActorAdmin}})
+
+	KindNoEarlierDefinition = on(TypeKindFromOneChart, "NoEarlierDefinition", metav1.ConditionTrue, WriterCoreProvider,
+		"no older CompositionDefinition produces the Kind this definition's chart generates, so nothing else's chart came first: the oldest definition of a Kind always reads this, however many follow it",
+		Clearance{Steady, "the healthy end state"},
+		Doc{Display: DisplayNone, Since: Unreleased, Action: "Nothing to do: no older blueprint produces this Kind."})
+	KindSameChart = on(TypeKindFromOneChart, "SameChart", metav1.ConditionTrue, WriterCoreProvider,
+		"an older definition produces the same Kind from the same chart: at the same chart version the chart files are identical (the message says so), at another version both read the same source; a mirror, a re-packaged archive or a definition being moved is this. The message names the older definition",
+		Clearance{Steady, "while the two definitions read the same chart"},
+		Doc{Display: DisplayNone, Since: Unreleased, Action: "Nothing to do: the older blueprint the message names produces this Kind from the same chart.", DetailFields: []string{"status.owner", "status.chart.contentDigest", "status.chart.sourceDigest"}})
+	KindDifferentChart = on(TypeKindFromOneChart, "DifferentChart", metav1.ConditionFalse, WriterCoreProvider,
+		"an older definition produces the same Kind at the same chart version, from chart files that differ: the two share one CRD version, so the API server checks the compositions of both against one schema, which may not be this chart's (a served version keeps its schema). The message names the older definition, the version and both sources when the two definitions share a namespace (otherwise only this definition's). Ready is not changed and nothing is refused",
+		Clearance{Indefinite, "until the two definitions read the same chart files, one of them is deleted, or one of them reads a chart with another name"},
+		Doc{Display: DisplayWarning, Since: Unreleased, Action: "Two different charts share one Kind: give one of them another chart name, or point both blueprints at the same chart. The message names the other blueprint.", Actors: []Actor{ActorAdmin, ActorMaintainers}, DetailFields: []string{"status.owner", "status.chart.contentDigest", "status.chart.sourceDigest"}})
+	KindSourcesDiffer = on(TypeKindFromOneChart, "SourcesDiffer", metav1.ConditionUnknown, WriterCoreProvider,
+		"an older definition produces the same Kind at another chart version, from a different source: the two versions are served from one CRD, each from its own chart, so their contents cannot be compared and only the sources are; they may be different charts that share a name, or one chart served from a mirror. The message names the older definition, its version and both sources when the two definitions share a namespace (otherwise only this definition's)",
+		Clearance{Indefinite, "while the two sources differ; recomputed on every Observe"},
+		Doc{Display: DisplayInfo, Since: Unreleased, Action: "Check that the two sources are the same chart (a mirror) and not two different charts that share a name.", Actors: []Actor{ActorAdmin, ActorMaintainers}})
+	KindChartsNotComparable = on(TypeKindFromOneChart, "ChartsNotComparable", metav1.ConditionUnknown, WriterCoreProvider,
+		"an older definition produces the same Kind but the charts cannot be compared: one of the two has not recorded the digests of the chart it read (not read yet by this core-provider version, or its files could not be hashed), or the older one has changed its chart since it recorded it. Never read as the same chart or as a different one. The message says which",
+		Clearance{NextPass, "when the definition that has not recorded its chart reads it again"},
+		Doc{Display: DisplayNone, Since: Unreleased, Action: "Wait: it is retried when the other blueprint has read its chart. If it lasts, the message names which blueprint has no recorded chart."})
 
 	MigratedValuesAllValid = on(TypeMigratedValuesValid, "AllValid", metav1.ConditionTrue, WriterCoreProvider,
 		"every instance on the served version satisfies its schema and CEL rules, judged as an update that keeps its values without ratcheting, after the last migration; nothing reopens this until the next migration",
 		Clearance{Steady, "until the next migration"},
-		Doc{Since: "2.13.125", Action: "Nothing to do: every instance satisfies the schema after the last migration; it is checked again after the next migration."})
+		Doc{Display: DisplayNone, Since: "2.13.125", Action: "Nothing to do: every instance satisfies the schema after the last migration; it is checked again after the next migration."})
 	MigratedValuesRefused = on(TypeMigratedValuesValid, "ValuesRefusedByNewVersion", metav1.ConditionFalse, WriterCoreProvider,
 		"some instances hold values the served version refuses (validation ratcheting let the migration through); the message names them and the fields, and a write that changes those fields will be refused until they satisfy the new schema; rechecked on every Observe until all pass",
 		Clearance{Indefinite, "until the named instances satisfy the served version's schema; rechecked on every Observe"},
-		Doc{Since: "2.13.125", Action: "Edit the named compositions' values so they satisfy the new version's schema.", Actors: []Actor{ActorYou}, DetailFields: []string{"status.migratedValues.version", "status.migratedValues.refusedCount", "status.migratedValues.refused"}})
+		Doc{Display: DisplayWarning, Since: "2.13.125", Action: "Edit the named compositions' values so they satisfy the new version's schema.", Actors: []Actor{ActorYou}, DetailFields: []string{"status.migratedValues.version", "status.migratedValues.refusedCount", "status.migratedValues.refused"}})
 	MigratedValuesUnchecked = on(TypeMigratedValuesValid, "ValidationIncomplete", metav1.ConditionUnknown, WriterCoreProvider,
 		"no instance was refused, but some could not be judged (the served version's schema or CEL rules could not be evaluated for them: the CRD is unreadable or not structural, a rule does not compile, or the cost budget ran out); the message names them; rechecked on every Observe",
 		Clearance{NextPass, "rechecked on every Observe"},
-		Doc{Since: "2.13.125", Action: "Wait: it is rechecked on every pass. If it lasts, the message names the compositions that could not be checked.", DetailFields: []string{"status.migratedValues.uncheckedCount", "status.migratedValues.unchecked"}})
+		Doc{Display: DisplayInfo, Since: "2.13.125", Action: "Wait: it is rechecked on every pass. If it lasts, the message names the compositions that could not be checked.", DetailFields: []string{"status.migratedValues.uncheckedCount", "status.migratedValues.unchecked"}})
 )
 
 // apiRefRBACFailures are ApiRefRBACComplete=False, one per restactionrbac.Cause: each sends an
@@ -783,39 +833,39 @@ var apiRefRBACFailures = map[restactionrbac.Cause]Reason{
 	restactionrbac.CauseRESTActionNotFound: on(TypeApiRefRBACComplete, rtv1.ConditionReason(restactionrbac.CauseRESTActionNotFound), metav1.ConditionFalse, WriterCoreProvider,
 		"snowplow says the RESTAction does not exist",
 		Clearance{Indefinite, "until the RESTAction exists; retried on every pass"},
-		Doc{Since: "2.13.72", Action: "The data source this blueprint reads its details from doesn't exist. An admin creates it, or the blueprint stops referring to it.", Actors: []Actor{ActorAdmin, ActorMaintainers}}),
+		Doc{Display: DisplayWarning, Since: "2.13.72", Action: "The data source this blueprint reads its details from doesn't exist. An admin creates it, or the blueprint stops referring to it.", Actors: []Actor{ActorAdmin, ActorMaintainers}}),
 	restactionrbac.CauseRESTActionForbidden: on(TypeApiRefRBACComplete, rtv1.ConditionReason(restactionrbac.CauseRESTActionForbidden), metav1.ConditionFalse, WriterCoreProvider,
 		"the caller may not read the RESTAction; it MAY ALSO NOT EXIST, so this never means missing",
 		Clearance{Indefinite, "until the caller may read the RESTAction (it may also not exist); retried on every pass"},
-		Doc{Since: "2.13.72", Action: "An admin lets the blueprint read the data source, and checks that it exists.", Actors: []Actor{ActorAdmin}}),
+		Doc{Display: DisplayWarning, Since: "2.13.72", Action: "An admin lets the blueprint read the data source, and checks that it exists.", Actors: []Actor{ActorAdmin}}),
 	restactionrbac.CauseStageUnresolvable: on(TypeApiRefRBACComplete, rtv1.ConditionReason(restactionrbac.CauseStageUnresolvable), metav1.ConditionFalse, WriterCoreProvider,
 		"a stage cannot be enumerated without dispatching it; from snowplow 1.12.81 the rows of the stages that could be enumerated are granted, add-only (nothing is narrowed or pruned), and the message and status.apiRefRBAC.unresolvedStages name each stage that could not by its reason token",
 		Clearance{Indefinite, "until the RESTAction changes; retried on every pass"},
-		Doc{Since: "2.13.72", Action: "Change the data source step the message names so it can be resolved without running it.", Actors: []Actor{ActorMaintainers}, DetailFields: []string{"status.apiRefRBAC.unresolvedStages", "status.apiRefRBAC.unresolvedStagesDropped"}}),
+		Doc{Display: DisplayWarning, Since: "2.13.72", Action: "Change the data source step the message names so it can be resolved without running it.", Actors: []Actor{ActorMaintainers}, DetailFields: []string{"status.apiRefRBAC.unresolvedStages", "status.apiRefRBAC.unresolvedStagesDropped"}}),
 	restactionrbac.CauseInvalidApiRef: on(TypeApiRefRBACComplete, rtv1.ConditionReason(restactionrbac.CauseInvalidApiRef), metav1.ConditionFalse, WriterCoreProvider,
 		"snowplow refused the request itself, such as extras naming a reserved key",
 		Clearance{Indefinite, "until the request snowplow refused is fixed; retried on every pass"},
-		Doc{Since: "2.13.72", Action: "Fix the blueprint's API reference: the message says what was refused.", Actors: []Actor{ActorMaintainers}}),
+		Doc{Display: DisplayWarning, Since: "2.13.72", Action: "Fix the blueprint's API reference: the message says what was refused.", Actors: []Actor{ActorMaintainers}}),
 	restactionrbac.CauseUnauthorized: on(TypeApiRefRBACComplete, rtv1.ConditionReason(restactionrbac.CauseUnauthorized), metav1.ConditionFalse, WriterCoreProvider,
 		"no usable identity reached snowplow",
 		Clearance{Indefinite, "until a usable identity reaches snowplow; retried on every pass"},
-		Doc{Since: "2.13.72", Action: "An admin checks the identity core-provider uses to call snowplow.", Actors: []Actor{ActorAdmin}}),
+		Doc{Display: DisplayWarning, Since: "2.13.72", Action: "An admin checks the identity core-provider uses to call snowplow.", Actors: []Actor{ActorAdmin}}),
 	restactionrbac.CauseSnowplowUnavailable: on(TypeApiRefRBACComplete, rtv1.ConditionReason(restactionrbac.CauseSnowplowUnavailable), metav1.ConditionFalse, WriterCoreProvider,
 		"snowplow could not be reached, or ran out of time",
 		Clearance{NextPass, "retried on every pass; persists while snowplow cannot be reached"},
-		Doc{Since: "2.13.72", Action: "Wait: it is retried. If it lasts, an admin checks that snowplow is running."}),
+		Doc{Display: DisplayInfo, Since: "2.13.72", Action: "Wait: it is retried. If it lasts, an admin checks that snowplow is running."}),
 	restactionrbac.CauseSnowplowError: on(TypeApiRefRBACComplete, rtv1.ConditionReason(restactionrbac.CauseSnowplowError), metav1.ConditionFalse, WriterCoreProvider,
 		"snowplow, or something in front of it, answered in a way nothing here recognises (including cyclic stages)",
 		Clearance{Indefinite, "until snowplow, or what is in front of it, answers as expected; retried on every pass"},
-		Doc{Since: "2.13.72", Action: "An admin checks snowplow and anything in front of it: the message names the answer.", Actors: []Actor{ActorAdmin}}),
+		Doc{Display: DisplayWarning, Since: "2.13.72", Action: "An admin checks snowplow and anything in front of it: the message names the answer.", Actors: []Actor{ActorAdmin}}),
 	restactionrbac.CauseExtrasTooLarge: on(TypeApiRefRBACComplete, rtv1.ConditionReason(restactionrbac.CauseExtrasTooLarge), metav1.ConditionFalse, WriterCoreProvider,
 		"a composition's extras are too large for snowplow's /rbac request (HTTP 431: the request's headers, the path and the bearer included, exceed a limit; on the default direct path, core-provider calling the snowplow Service, it is snowplow's Go default of about 1 MiB, and through a gateway (apiRefRBAC.snowplowUrl pointing at one) it is the gateway's header budget, about 16 KiB with the bearer and path included; if extras ever legitimately exceed it, the fix is a request-body transport for /rbac in snowplow, not a wider limit); that composition's reads are not granted and its existing Roles are kept (never narrowed), nothing is granted cluster-wide in their place, and every other composition is resolved as usual, so the definition is not held; the message and status.apiRefRBAC.unresolvedCompositions name them (namespace/name)",
 		Clearance{Indefinite, "until the composition's extras fit, or the limit is raised; retried on every pass"},
-		Doc{Since: "2.13.138", Action: "Shrink the blueprint's API reference extras.", Actors: []Actor{ActorMaintainers}, DetailFields: []string{"status.apiRefRBAC.unresolvedCompositions"}}),
+		Doc{Display: DisplayWarning, Since: "2.13.138", Action: "Shrink the blueprint's API reference extras.", Actors: []Actor{ActorMaintainers}, DetailFields: []string{"status.apiRefRBAC.unresolvedCompositions"}}),
 	restactionrbac.CauseNotConfigured: on(TypeApiRefRBACComplete, rtv1.ConditionReason(restactionrbac.CauseNotConfigured), metav1.ConditionFalse, WriterCoreProvider,
 		"core-provider has no snowplow URL (apiRef RBAC is off in the chart) while the definition declares an apiRef",
 		Clearance{Indefinite, "until core-provider has a snowplow URL, or the apiRef is removed"},
-		Doc{Since: "2.13.72", Action: "An admin sets snowplow's address in core-provider's chart, or the blueprint stops referring to a data source.", Actors: []Actor{ActorAdmin, ActorMaintainers}}),
+		Doc{Display: DisplayWarning, Since: "2.13.72", Action: "An admin sets snowplow's address in core-provider's chart, or the blueprint stops referring to a data source.", Actors: []Actor{ActorAdmin, ActorMaintainers}}),
 }
 
 // ApiRefRBACFailure is the ApiRefRBACComplete=False reason for cause, and false for a cause this
@@ -846,7 +896,8 @@ func nonReady() []Reason {
 		MigratedValuesAllValid, MigratedValuesRefused, MigratedValuesUnchecked,
 		NumberOrStringPolicyChecked, NumberOrStringPolicyTypeCheckFailed, NumberOrStringPolicyNotChecked,
 		ChartImagesRecordedOK, ChartImagesTooMany, ChartImagesNotRendered,
-		ControllerProfileResolved, ControllerProfileNotFound, ControllerProfileInvalid, ControllerProfileNotApplicableInPool)
+		ControllerProfileResolved, ControllerProfileNotFound, ControllerProfileInvalid, ControllerProfileNotApplicableInPool,
+		KindNoEarlierDefinition, KindSameChart, KindDifferentChart, KindSourcesDiffer, KindChartsNotComparable)
 }
 
 // The reasons provider-runtime's managed reconciler writes on the same objects. Unexported: core-provider
@@ -870,15 +921,15 @@ var (
 	runtimeSyncedSuccess = on(rtv1.TypeSynced, rtv1.ReasonReconcileSuccess, metav1.ConditionTrue, WriterRuntime,
 		"the pass completed",
 		Clearance{Steady, "the healthy end state"},
-		Doc{Since: "2.0.0", Action: "Nothing to do: the reconcile pass completed."})
+		Doc{Display: DisplayNone, Since: "2.0.0", Action: "Nothing to do: the reconcile pass completed."})
 	runtimeSyncedError = on(rtv1.TypeSynced, rtv1.ReasonReconcileError, metav1.ConditionFalse, WriterRuntime,
 		"the pass failed (message: the error); with Ready=False/SchemaDefaultContradiction it reads \"observe failed: \" followed by Ready's message",
 		Clearance{NextPass, "retried with backoff; persists while the cause does"},
-		Doc{Since: "2.0.0", Action: "Wait: the change is retried automatically. If it keeps failing, an administrator fixes the error the message names."})
+		Doc{Display: DisplayWarning, Since: "2.0.0", Action: "Wait: the change is retried automatically. If it keeps failing, an administrator fixes the error the message names."})
 	runtimeSyncedPaused = on(rtv1.TypeSynced, rtv1.ReasonReconcilePaused, metav1.ConditionFalse, WriterRuntime,
 		"krateo.io/paused is set; Ready is left as it was",
 		Clearance{Steady, "until krateo.io/paused is removed"},
-		Doc{Since: "2.0.0", Action: "An admin resumes the blueprint by removing its pause.", Actors: []Actor{ActorAdmin}, Annotation: removeAnnotation(prmeta.AnnotationKeyReconciliationPaused)})
+		Doc{Display: DisplayInfo, Since: "2.0.0", Action: "An admin resumes the blueprint by removing its pause.", Actors: []Actor{ActorAdmin}, Annotation: removeAnnotation(prmeta.AnnotationKeyReconciliationPaused)})
 
 	// provider-runtime v1.21.0 (unstructured-runtime#110): the management policy reported on a
 	// CompositionDefinition that carries krateo.io/management-policy or krateo.io/deletion-policy. The
@@ -913,11 +964,11 @@ var (
 	runtimeSyncedPolicyInvalid = on(rtv1.TypeSynced, rtv1.ReasonManagementPolicyInvalid, metav1.ConditionFalse, WriterRuntime,
 		"krateo.io/management-policy does not parse: the reconciler acts on nothing (observe only); wins over the pass's own Synced outcome; paused and deferred passes keep theirs",
 		Clearance{Indefinite, "until a human fixes krateo.io/management-policy"},
-		Doc{Since: "2.13.120", Action: "An admin fixes its management policy: the message names the value that can't be read.", Actors: []Actor{ActorAdmin}, Annotation: editAnnotation(managementpolicy.AnnotationKey)})
+		Doc{Display: DisplayWarning, Since: "2.13.120", Action: "An admin fixes its management policy: the message names the value that can't be read.", Actors: []Actor{ActorAdmin}, Annotation: editAnnotation(managementpolicy.AnnotationKey)})
 	runtimeSyncedDeletionPolicyInvalid = on(rtv1.TypeSynced, rtv1.ReasonDeletionPolicyInvalid, metav1.ConditionFalse, WriterRuntime,
 		"krateo.io/deletion-policy is neither delete nor orphan, so the external resource is KEPT on delete; reported on every pass while set",
 		Clearance{Indefinite, "until a human fixes krateo.io/deletion-policy"},
-		Doc{Since: "2.13.120", Action: "An admin sets its deletion policy to delete or orphan.", Actors: []Actor{ActorAdmin}, Annotation: editAnnotation(managementpolicy.DeletionAnnotationKey)})
+		Doc{Display: DisplayWarning, Since: "2.13.120", Action: "An admin sets its deletion policy to delete or orphan.", Actors: []Actor{ActorAdmin}, Annotation: editAnnotation(managementpolicy.DeletionAnnotationKey)})
 )
 
 func ready(reason rtv1.ConditionReason, status metav1.ConditionStatus, writer Writer, verdict Verdict, meaning string, clears Clearance, doc Doc) Reason {

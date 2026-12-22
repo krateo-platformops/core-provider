@@ -24,6 +24,12 @@ image:
 # (Logs are always-on structured JSON regardless of this block.)
 otel:
   enabled: false
+  # OTLP trace export (OTEL_TRACING_ENABLED; needs enabled: true).
+  # WARNING, for a platform that already runs compositions: with tracing on, the composition controller
+  # renders a krateo.io/traceparent marker onto every *.krateo.io child. Switching `enabled` on (this
+  # value is already true) therefore makes the controller write ONE Helm revision, with the pre- and
+  # post-upgrade hooks, for each composition that has *.krateo.io children, all within one pass
+  # (core-provider#999). The children's content does not change. Set `tracing: false` to avoid it.
   tracing: true
   # OTLP log export, for core-provider AND every composition controller (OTEL_LOGS_ENABLED; needs
   # enabled: true). Controller audit records travel as OTLP logs, so with this off neither process's
@@ -35,8 +41,11 @@ otel:
   # (OTEL_AUDIT_LOGS_ENABLED; needs enabled: true). A dedicated logger provider carries just the audit
   # records to krateo_audit; the application log stream stays on stderr for the node log collector.
   # Independent of `logs`, which exports the whole stream. An explicit OTEL_AUDIT_LOGS_ENABLED in env
-  # or cdc.env still wins for that process.
-  auditLogs: false
+  # or cdc.env still wins for that process. On by default (#998), but only rendered under `enabled`:
+  # with telemetry off nothing changes. The endpoint must accept OTLP LOGS: a collector with pipelines
+  # for metrics and traces only refuses them, and each process then says so on stderr ("audit records
+  # are not reaching the OTLP endpoint"). One record per object changed, none for unchanged ones.
+  auditLogs: true
   # Empty (the default): core-provider and every composition controller send to the OpenTelemetry
   # daemonset agent on THEIR OWN NODE, via the node IP and the daemonset's OTLP hostPort
   # (http://$(HOST_IP):4318, or :4317 for protocol grpc). Node-local matters: the agent attaches pod
