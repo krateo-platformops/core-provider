@@ -221,7 +221,8 @@ func run() int {
 	// slog-backed, not logr-backed: only a slog Logger can carry a context, so logging.WithContext(log,
 	// ctx) at the reconcile sites adds trace_id/span_id to their records (provider-runtime v1.13.0;
 	// review of #434, L1). The logr-backed form silently ignored WithContext.
-	log := logging.NewSlogLogger(*slog.New(logging.NewOTelHandler(logLevel, os.Stderr, *metricsServiceName)))
+	stderrLog := slog.New(logging.NewOTelHandler(logLevel, os.Stderr, *metricsServiceName))
+	log := logging.NewSlogLogger(*stderrLog)
 
 	// Announce the build stamp first: `kubectl logs` alone should answer "which commit is this pod
 	// running", without needing an OTel pipeline or a metrics scrape (#105).
@@ -369,12 +370,14 @@ func run() int {
 	// core-provider#423: one controller audit record per write that changed what an object holds.
 	// OTEL_AUDIT_LOGS_ENABLED gives the records their own OTLP provider, so they reach krateo_audit
 	// without exporting the whole log stream (Diego, 2026-11-14).
-	auditLogs, auditLogsShutdown, err := coretelemetry.NewAuditLoggerProvider(context.Background(), *auditLogsEnabled, *metricsServiceName)
+	auditLogs, auditLogsShutdown, err := coretelemetry.NewAuditLoggerProvider(context.Background(), *auditLogsEnabled, *metricsServiceName, stderrLog)
 	if err != nil {
 		log.Error(err, "Cannot initialize the audit OTLP logger provider")
 		return 1
 	}
-	defer func() { _ = auditLogsShutdown(context.Background()) }()
+	// Bounded like the other signals: a collector that cannot be reached must not use up the pod's
+	// grace period. The records that did not get out are in the line the shutdown logs (#998).
+	defer func() { _ = coretelemetry.ShutdownWithin(shutdownTimeout, auditLogsShutdown) }()
 	auditRecorder, hasActor, err := auditrec.New(mgr.GetConfig(), auditLogs)
 	if err != nil {
 		log.Error(err, "Cannot create the audit recorder")

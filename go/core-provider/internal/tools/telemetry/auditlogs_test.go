@@ -54,7 +54,7 @@ func TestAuditLoggerProviderExportsOnlyAuditRecords(t *testing.T) {
 	t.Setenv("OTEL_EXPORTER_OTLP_PROTOCOL", "http/protobuf")
 
 	globalBefore := logglobal.GetLoggerProvider()
-	lp, shutdown, err := NewAuditLoggerProvider(context.Background(), true, "core-provider")
+	lp, shutdown, err := NewAuditLoggerProvider(context.Background(), true, "core-provider", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -112,7 +112,7 @@ func TestAuditLoggerProviderExportsOnlyAuditRecords(t *testing.T) {
 
 // Disabled is no provider at all: the recorder falls back to the global one (today's behaviour).
 func TestAuditLoggerProviderDisabledIsNil(t *testing.T) {
-	lp, shutdown, err := NewAuditLoggerProvider(context.Background(), false, "core-provider")
+	lp, shutdown, err := NewAuditLoggerProvider(context.Background(), false, "core-provider", nil)
 	if err != nil || lp != nil || shutdown(context.Background()) != nil {
 		t.Fatalf("disabled = (%v, err %v), want (nil, nil) and a no-op shutdown", lp, err)
 	}
