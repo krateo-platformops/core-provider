@@ -63,6 +63,8 @@ import (
 // repository); the static ClusterRole is a copy, kept in step by eye. The real hook wait is exercised, but
 // a Job that never completes is not. `update` is not exercised on a path that needs it (unmeasured).
 func TestScopedDerivedRBACIsEnoughForInstallUpgradeUninstall(t *testing.T) {
+	t.Attr("okf-feature", "derived-rbac")
+	t.Attr("okf-feature", "composition-helm-release")
 	const (
 		scNS       = "scoped-923"
 		scKind     = "Scoped"

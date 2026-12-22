@@ -12,6 +12,7 @@ import (
 // #381. A graceful pause that is requested and not yet in effect must say so, on every observation
 // that does not already speak for the pause, and nowhere else.
 func TestWithGracefulPausePending(t *testing.T) {
+	t.Attr("okf-feature", "pause-composition")
 	obj := func(annotations map[string]string, deleting bool) *unstructured.Unstructured {
 		u := &unstructured.Unstructured{}
 		u.SetAPIVersion("composition.krateo.io/v1-0-0")

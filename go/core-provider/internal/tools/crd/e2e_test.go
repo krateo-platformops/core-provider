@@ -221,6 +221,7 @@ func TestE2E_NoneVacuumRoundTrip(t *testing.T) {
 // MutatingAdmissionPolicy (GA v1) and proves it stamps the request's served version onto
 // a composition instance, in-apiserver, with no webhook. Requires Kubernetes >= 1.36.
 func TestE2E_CompositionVersionPolicy(t *testing.T) {
+	t.Attr("okf-feature", "composition-version-label")
 	if os.Getenv("KUBECONFIG") == "" {
 		t.Skip("KUBECONFIG must be set")
 	}

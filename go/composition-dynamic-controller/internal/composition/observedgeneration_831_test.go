@@ -24,6 +24,7 @@ func og831(u *unstructured.Unstructured) (int64, bool) {
 }
 
 func TestStampJudged_831(t *testing.T) {
+	t.Attr("okf-feature", "composition-observed-generation")
 	i := func(v int64) *int64 { return &v }
 	for _, tc := range []struct {
 		name    string

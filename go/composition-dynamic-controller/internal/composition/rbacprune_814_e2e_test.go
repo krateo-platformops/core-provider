@@ -229,6 +229,7 @@ func pr8Wildcard(rules []rbacv1.PolicyRule) bool {
 }
 
 func TestRBACPrune814(t *testing.T) {
+	t.Attr("okf-feature", "derived-rbac-prune")
 	f := features.New("RBACPrune814").Assess("stale derived-RBAC rules are removed only when it is safe", func(ctx context.Context, t *testing.T, cfg *envconf.Config) context.Context {
 		admin := cfg.Client().RESTConfig()
 		dyn := dynamic.NewForConfigOrDie(admin)

@@ -11,6 +11,7 @@ import (
 // setStatus must project the declarative statusDataTemplate (over self/spec + helm) and
 // stamp observedGeneration, alongside the baseline fields.
 func TestSetStatus_ProjectsDeclaredFieldsAndObservedGeneration(t *testing.T) {
+	t.Attr("okf-feature", "status-projection")
 	h := &handler{
 		statusDataTemplate: []statusprojection.Mapping{
 			{ForPath: "url", Expression: `${ "https://\(.self.spec.host)" }`},

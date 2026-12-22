@@ -31,6 +31,7 @@ func writeToken(t *testing.T, content string) string {
 }
 
 func TestToken_ExchangeAndCache(t *testing.T) {
+	t.Attr("okf-feature", "apiref-status-source")
 	now := time.Unix(1_000_000, 0)
 	exp := now.Add(time.Hour).Unix()
 

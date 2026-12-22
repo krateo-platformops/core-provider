@@ -29,6 +29,7 @@ func krateoRef(name string) map[string]any {
 // while the condition said Available anyway. That combination is the one nobody reads as a warning,
 // which is how 0 of 44 blueprints noticed they never attached a RESTAction.
 func TestRollup_ZeroEvidenceIsNotAvailable(t *testing.T) {
+	t.Attr("okf-feature", "composition-ready")
 	h := &handler{}
 	// A krateo.io CR with no conditions at all: childUnevaluated, the authn-seed shape.
 	child := namedKrateoCR("opaque", "", "", false)

@@ -167,6 +167,7 @@ func clearanceParts(t *testing.T, r conditionreason.Reason) (kind, note string) 
 // Both renderings are checked, the markdown and the JSON (core-provider#667), each against its own
 // committed file: either one stale fails.
 func TestReadyReasonTableIsCurrent(t *testing.T) {
+	t.Attr("okf-feature", "composition-ready")
 	for _, doc := range []struct {
 		path string
 		want string

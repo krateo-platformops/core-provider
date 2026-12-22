@@ -42,6 +42,7 @@ func pausedObj831(gen int64, stored *int64, readyStatus, readyReason string) *un
 // pausePending: generation ahead of what the conditions describe, or the stored Ready is already the
 // Unknown (the stamp made the generations equal, and the change is still not applied).
 func TestPausePending_831(t *testing.T) {
+	t.Attr("okf-feature", "pause-composition")
 	i := func(v int64) *int64 { return &v }
 	for _, c := range []struct {
 		name string

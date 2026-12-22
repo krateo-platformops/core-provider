@@ -103,6 +103,7 @@ func TestRollup_NotObservedIsIndistinguishableFromZeroEvidence(t *testing.T) {
 // does the parent report", for the all-or-nothing case, and it is a different branch of the rollup from
 // the partial case above. The full split, with its precedence, is TestRollup_NothingAssessedSplitsIntoThreeReasons.
 func TestRollup_AllChildrenNotObservedIsChildrenNotObserved(t *testing.T) {
+	t.Attr("okf-feature", "composition-ready")
 	h := &handler{}
 	a, b := namedKrateoCR("child-a", "False", "ObserveFailed", true), namedKrateoCR("child-b", "False", "ObserveFailed", true)
 	mg := &unstructured.Unstructured{Object: map[string]any{}}

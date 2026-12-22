@@ -46,6 +46,7 @@ func hasArgPrefix(args []string, prefix string) bool {
 // at all, so the CDC applies its own defaults and existing definitions stay byte-identical (and do
 // not restart on upgrade).
 func TestControllerConfig_OmittedWhenUnset(t *testing.T) {
+	t.Attr("okf-feature", "controller-tuning")
 	args := cdcArgs(t, renderCDCDeployment(t))
 	assert.False(t, hasArgPrefix(args, "-workers="), "unset workers must emit no -workers arg: %v", args)
 	assert.False(t, hasArgPrefix(args, "-resync-interval="), "unset resync must emit no -resync-interval arg: %v", args)
@@ -54,6 +55,7 @@ func TestControllerConfig_OmittedWhenUnset(t *testing.T) {
 // spec.controller values (as deploy.Deploy threads them: Workers as int32, ResyncInterval as a Go
 // duration string) must appear as args on the one Kind, leaving every other CDC untouched.
 func TestControllerConfig_OverridesPerKind(t *testing.T) {
+	t.Attr("okf-feature", "controller-tuning")
 	args := cdcArgs(t, renderCDCDeployment(t, "workers", int32(64), "resyncInterval", "1h0m0s"))
 	assert.Contains(t, args, "-workers=64")
 	assert.Contains(t, args, "-resync-interval=1h0m0s")
@@ -61,6 +63,7 @@ func TestControllerConfig_OverridesPerKind(t *testing.T) {
 
 // Only the field that is set is emitted (workers without resync, and vice versa).
 func TestControllerConfig_PartialOnlyEmitsSet(t *testing.T) {
+	t.Attr("okf-feature", "controller-tuning")
 	args := cdcArgs(t, renderCDCDeployment(t, "workers", int32(8)))
 	assert.Contains(t, args, "-workers=8")
 	assert.False(t, hasArgPrefix(args, "-resync-interval="), "resync unset must emit no arg: %v", args)

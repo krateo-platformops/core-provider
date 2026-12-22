@@ -16,6 +16,7 @@ func chartCredsSecret(name, namespace string) *rtv1.SecretKeySelector {
 }
 
 func TestCompositionReferencesChartSecret(t *testing.T) {
+	t.Attr("okf-feature", "chart-credentials")
 	cd := &compositiondefinitionsv1alpha1.CompositionDefinition{
 		Spec: compositiondefinitionsv1alpha1.CompositionDefinitionSpec{
 			Chart: &compositiondefinitionsv1alpha1.ChartInfo{
@@ -37,6 +38,7 @@ func TestCompositionReferencesChartSecret(t *testing.T) {
 }
 
 func TestCompositionReferencesTargetIn(t *testing.T) {
+	t.Attr("okf-feature", "target-credentials")
 	// The CompositionDefinition resolves its targetRef in its OWN namespace, so the match is
 	// on (namespace, name) — a same-named target in another namespace must NOT match.
 	cd := &compositiondefinitionsv1alpha1.CompositionDefinition{

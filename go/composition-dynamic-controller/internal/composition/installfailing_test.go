@@ -48,6 +48,7 @@ func storedPortal(t *testing.T, dyn *dynamicfake.FakeDynamicClient) *unstructure
 // before and during a retry keeps it; an interrupted retry is counted as a retry and not as a failure;
 // both numbers in the message are the stored ones at every write; and it clears.
 func TestInstallFailing(t *testing.T) {
+	t.Attr("okf-feature", "interrupted-install-recovery")
 	ctx := context.Background()
 	dyn := frFakeDyn(ndPortal(""))
 	opts, log := srOpts(dyn), logging.NewNopLogger()

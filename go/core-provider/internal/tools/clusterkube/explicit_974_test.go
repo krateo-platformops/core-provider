@@ -40,6 +40,7 @@ func secretOf(kc string) *corev1.Secret {
 }
 
 func TestRestConfigFromSecret_ExplicitCredentialRules(t *testing.T) {
+	t.Attr("okf-feature", "target-credentials-explicit")
 	const execUser = "    exec:\n      apiVersion: client.authentication.k8s.io/v1\n      command: /nonexistent/plugin\n      interactiveMode: Never\n"
 	const apUser = "    auth-provider:\n      name: gcp\n"
 	tokenFile := filepath.Join(t.TempDir(), "dummy-credential-value")
@@ -141,6 +142,7 @@ func TestAssertExplicitFiles(t *testing.T) {
 
 // With no current-context, client-go resolves the user named "" ; the pre-check judges that one too.
 func TestRestConfigFromSecret_NoCurrentContext(t *testing.T) {
+	t.Attr("okf-feature", "target-credentials-explicit")
 	tokenFile := filepath.Join(t.TempDir(), "tok")
 	if err := os.WriteFile(tokenFile, []byte("x"), 0o600); err != nil {
 		t.Fatal(err)

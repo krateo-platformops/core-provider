@@ -29,6 +29,7 @@ func versionSchema(props map[string]apiextensionsv1.JSONSchemaProps, preserveSpe
 }
 
 func TestPredict(t *testing.T) {
+	t.Attr("okf-feature", "pruned-fields-record")
 	narrow := versionSchema(map[string]apiextensionsv1.JSONSchemaProps{
 		"replicas": {Type: "integer"},
 	}, false)

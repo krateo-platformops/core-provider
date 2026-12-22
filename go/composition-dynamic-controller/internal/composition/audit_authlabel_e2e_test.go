@@ -46,6 +46,7 @@ import (
 // what a recorder that records EVERY label change would produce; the plain-label change must
 // produce nothing, and its write must be seen to land, or the silence proves nothing.
 func TestAuthorizationLabelOnlyChangeIsAudited(t *testing.T) {
+	t.Attr("okf-feature", "audit-records")
 	const (
 		alNS        = "authlabel-system"
 		alKind      = "AuthLabel"

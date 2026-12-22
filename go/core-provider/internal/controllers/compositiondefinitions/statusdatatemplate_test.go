@@ -65,6 +65,7 @@ func TestApiRefAccessors(t *testing.T) {
 // COMPOSITION_CONTROLLER_STATUS_DATA_TEMPLATE as a YAML-safe quoted string, so the CDC
 // receives the raw JSON. The apiRef coordinates and extras travel alongside.
 func TestConfigMapRendersStatusDataTemplate(t *testing.T) {
+	t.Attr("okf-feature", "status-projection")
 	cm := corev1.ConfigMap{}
 	json := `[{"forPath":"url","expression":"${ .self.spec.host }"}]`
 	extras := `{"region":"eu"}`

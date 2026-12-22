@@ -23,6 +23,7 @@ func chartImagesCond(cr *v1alpha1.CompositionDefinition) (reason string, status 
 
 // Recorded: the field and the condition, with the chart's manifest digest.
 func TestRecordChartImages_Recorded(t *testing.T) {
+	t.Attr("okf-feature", "definition-contents")
 	cr := &v1alpha1.CompositionDefinition{}
 	recordChartImages(cr, recordedList(), imgDigest)
 	ci := cr.Status.ChartImages

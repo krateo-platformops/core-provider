@@ -46,6 +46,7 @@ import (
 // What this does NOT run: reconcileDelete itself (it needs the hub's CompositionDefinition client and the
 // hub Compositions' owner labels; the teardown's spoke call, garbageCollectWhere, is run directly).
 func TestDocumentedRoleLetsTheMirrorWriteOnTheSpoke(t *testing.T) {
+	t.Attr("okf-feature", "composition-mirror")
 	if os.Getenv("KUBEBUILDER_ASSETS") == "" {
 		t.Fatal("KUBEBUILDER_ASSETS is not set: this test exists to run against a real apiserver, and a skip would read as a pass")
 	}

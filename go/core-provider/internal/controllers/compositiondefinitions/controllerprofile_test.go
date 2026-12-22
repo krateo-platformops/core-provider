@@ -55,6 +55,7 @@ func fullProfile() compositiondefinitionsv1alpha1.ControllerProfileSpec {
 
 // Each reason of ControllerProfileResolved, and the settings the pass renders with.
 func TestResolveControllerProfileReasons(t *testing.T) {
+	t.Attr("okf-feature", "controller-profile")
 	ctx := context.Background()
 	held := &compositiondefinitionsv1alpha1.ControllerProfileApplied{Name: "old", HelmTimeout: "20m"}
 	size128 := "128Mi"

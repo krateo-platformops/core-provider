@@ -7,6 +7,7 @@ import (
 )
 
 func TestGenerate_GroupSubjectAndPerRowVerbs(t *testing.T) {
+	t.Attr("okf-feature", "apiref-rbac-generation")
 	readSet := []Resource{
 		{Group: "", Version: "v1", Resource: "services", Namespace: "apps", Verb: "list"},
 		{Group: "", Version: "v1", Resource: "configmaps", Namespace: "apps", Verb: "get"},

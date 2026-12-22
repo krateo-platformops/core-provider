@@ -389,6 +389,7 @@ func TestSetServedStorage(t *testing.T) {
 }
 
 func TestGenerateCRD_Success(t *testing.T) {
+	t.Attr("okf-feature", "chart-to-crd")
 	spec := []byte(`{
         "type":"object",
         "properties":{

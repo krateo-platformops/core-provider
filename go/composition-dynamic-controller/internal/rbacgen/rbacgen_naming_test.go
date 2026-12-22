@@ -67,6 +67,7 @@ func TestGeneratedRBACNamesCannotCollideWithChartFullname(t *testing.T) {
 // collision it did not merely replace the rules — it rewrote the subject to the chart's own SA,
 // leaving the cdc with no link to the Role at all. Restoring the rules alone would not have helped.
 func TestGeneratedRoleBindingBindsTheControllerServiceAccount(t *testing.T) {
+	t.Attr("okf-feature", "derived-rbac")
 	p := genNamed(t, "nightly-review", []chartinspector.Resource{
 		{Group: "batch", Version: "v1", Resource: "cronjobs", Namespace: "krateo-system", Name: "nightly-review", Verbs: []string{"*"}},
 	})

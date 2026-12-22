@@ -32,6 +32,10 @@ all three images and the chart ship together from a single plain-semver tag.
   `KubernetesTarget`), the generated composition CRDs, the chart-inspector HTTP API,
   the metrics endpoint.
 - [examples](./examples.md) — the runnable examples under `examples/`.
+- [features](./features.yaml) — every feature a user or operator can rely on, with the
+  test levels (unit, envtest, kind, live) that check it; `[]` means no test yet.
+- [architecture](./architecture.yaml) — what core-provider runs, the resources it owns,
+  its peers and the flows between them (the diagram is rendered from this file).
 - [release](./release.md) — how a release ships (one tag → three images + chart).
 - [log](./log.md) — curated history.
 - [llms.txt](./llms.txt) — the version-pinned agent index of this bundle.

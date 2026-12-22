@@ -30,6 +30,7 @@ func specFor(t *testing.T, schema, version string, actions ...string) NumberOrSt
 }
 
 func TestNumberOrStringObjects_Shape(t *testing.T) {
+	t.Attr("okf-feature", "number-or-string-policy")
 	p, b := NumberOrStringObjects(specFor(t, twoUnions, "v1"))
 	if p == nil || b == nil {
 		t.Fatal("no objects for a spec with paths")
@@ -64,6 +65,7 @@ func TestNumberOrStringObjects_Shape(t *testing.T) {
 
 // The binding carries the configured validationActions (staged enforcement).
 func TestNumberOrStringObjects_BindingCarriesTheConfiguredActions(t *testing.T) {
+	t.Attr("okf-feature", "number-or-string-policy")
 	for _, tc := range []struct {
 		in   string
 		want []any
@@ -109,6 +111,7 @@ func getNOS(t *testing.T, c client.Client, kind, name string) (*unstructured.Uns
 }
 
 func TestEnsureNumberOrString_CreateUpdateDelete(t *testing.T) {
+	t.Attr("okf-feature", "number-or-string-policy")
 	ctx := context.Background()
 	c := fake.NewClientBuilder().Build()
 	name := NumberOrStringPolicyName("nsqs.composition.krateo.io", "v1")

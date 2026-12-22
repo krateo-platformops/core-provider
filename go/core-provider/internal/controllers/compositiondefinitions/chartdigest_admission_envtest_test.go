@@ -17,6 +17,7 @@ const digest534 = "sha256:0123456789abcdef0123456789abcdef0123456789abcdef012345
 // that it is valid only with an oci:// url. The controls are the accepted cases, so a refusal below
 // is the rule firing and not a CRD that refuses every definition.
 func TestEnvtest_534_ChartDigestAdmission(t *testing.T) {
+	t.Attr("okf-feature", "chart-digest-pin")
 	e := start644(t)
 	mk := func(name, url, digest string) error {
 		cd := &compositiondefinitionsv1alpha1.CompositionDefinition{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: self642CDNS}}

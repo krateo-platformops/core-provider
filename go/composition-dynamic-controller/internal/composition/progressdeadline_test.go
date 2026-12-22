@@ -221,6 +221,7 @@ func newMG() *unstructured.Unstructured {
 }
 
 func TestRollup_StalledStatefulSetFailsAtTheDeadline(t *testing.T) {
+	t.Attr("okf-feature", "child-progress-deadline")
 	mg := newMG()
 	sts := stsObj("db", nil, nil, nil)
 	if v := rollupOver(t, mg, t0, sts); v.reason != "Creating" {
@@ -246,6 +247,7 @@ func TestRollup_StalledStatefulSetFailsAtTheDeadline(t *testing.T) {
 }
 
 func TestRollup_SlowSteadyRolloutNeverFails(t *testing.T) {
+	t.Attr("okf-feature", "child-progress-deadline")
 	mg := newMG()
 	for i := int64(0); i < 30; i++ { // 30 steps, one every 9 minutes: 4.5 hours
 		o := stsObj("db", map[string]any{"updatedReplicas": i, "currentReplicas": i}, nil, nil)
@@ -292,6 +294,7 @@ func TestRollup_PrunedWriteReadsAsFirstSight(t *testing.T) {
 }
 
 func TestRollup_AnnotationOverride(t *testing.T) {
+	t.Attr("okf-feature", "child-progress-deadline")
 	mg := newMG()
 	short := stsObj("db", nil, nil, map[string]any{"krateo.io/progress-deadline-seconds": "30"})
 	rollupOver(t, mg, t0, short)
@@ -313,6 +316,7 @@ func TestRollup_AnnotationOverride(t *testing.T) {
 }
 
 func TestRollup_OnDeleteIsExempt(t *testing.T) {
+	t.Attr("okf-feature", "child-progress-deadline")
 	onDelete := map[string]any{"updateStrategy": map[string]any{"type": "OnDelete"}}
 	t.Run("StatefulSet not ready never fails", func(t *testing.T) {
 		mg := newMG()

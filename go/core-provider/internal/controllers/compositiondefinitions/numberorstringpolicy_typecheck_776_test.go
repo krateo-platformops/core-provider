@@ -17,6 +17,7 @@ import (
 // (what the generator now produces, proved against a real apiserver in the policy package's envtest)
 // reads True/Checked; a warning reads False/TypeCheckFailed and carries the warning.
 func TestNumberOrStringPolicyCondition_FollowsTheTypeCheckStatus(t *testing.T) {
+	t.Attr("okf-feature", "number-or-string-policy")
 	const sch = `{"type":"object","properties":{"cpu":{"anyOf":[{"type":"number"},{"type":"string"}]}}}`
 	run := func(t *testing.T, warnings []any) *v1alpha1.CompositionDefinition {
 		t.Helper()

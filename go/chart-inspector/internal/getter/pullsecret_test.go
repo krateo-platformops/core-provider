@@ -27,6 +27,7 @@ func pullSecretObj(ns string, ann map[string]any, auths map[string]map[string]an
 // chart-inspector renders with the chart credential too; a definition using pullSecretRef must not
 // make every render fail on an empty passwordRef.
 func TestGetPullSecretCredential(t *testing.T) {
+	t.Attr("okf-feature", "chart-credentials")
 	auths := map[string]map[string]any{"registry.example": {"auth": base64.StdEncoding.EncodeToString([]byte("svc:tok"))}}
 	ref := coreprovv1.PullSecretReference{Name: "pull", Namespace: "krateo-system"}
 

@@ -63,6 +63,7 @@ func writes(dyn *fake.FakeDynamicClient) []string {
 // BEFORE the dedicated controller is retired, the dedicated Deployment is deleted (and drained) before
 // its Service and ServiceAccount, and a failure stops everything after it.
 func TestCutoverToPool_Order(t *testing.T) {
+	t.Attr("okf-feature", "controller-pools")
 	opts := func(dyn *fake.FakeDynamicClient) DeployOptions {
 		return DeployOptions{Pool: "general", GVR: oldPortalGVR, DynClient: dyn, KubeClient: clientfake.NewClientBuilder().Build()}
 	}

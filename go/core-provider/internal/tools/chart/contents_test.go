@@ -37,6 +37,7 @@ func kinds(c v1alpha1.ChartContents) string {
 // The release manifest at default values: counted by kind, ordered by count desc, then apiVersion,
 // then kind; NOTES.txt is not an object; a List counts its items.
 func TestContents_CountsAndOrder(t *testing.T) {
+	t.Attr("okf-feature", "definition-contents")
 	c := Contents(fixture(map[string]string{
 		"values.yaml":           "replicas: 2\n",
 		"templates/cms.yaml":    cm("a") + cm("b") + cm("c"),
@@ -79,6 +80,7 @@ func TestContents_SubchartsIncluded(t *testing.T) {
 
 // Hooks are not part of the release manifest. CONTROL: the same Job without the hook annotation is.
 func TestContents_HooksExcluded(t *testing.T) {
+	t.Attr("okf-feature", "definition-contents")
 	job := "apiVersion: batch/v1\nkind: Job\nmetadata:\n  name: j\n%s"
 	hooked := Contents(fixture(map[string]string{
 		"templates/job.yaml": fmt.Sprintf(job, "  annotations:\n    helm.sh/hook: pre-install\n"),
@@ -99,6 +101,7 @@ func TestContents_HooksExcluded(t *testing.T) {
 // A chart that cannot render at its defaults is Unknown with the reason, and Kinds is empty, never
 // an empty list read as "creates nothing".
 func TestContents_UnknownWhenNotRenderableAtDefaults(t *testing.T) {
+	t.Attr("okf-feature", "definition-contents")
 	for name, tc := range map[string]struct {
 		files map[string]string
 		why   string

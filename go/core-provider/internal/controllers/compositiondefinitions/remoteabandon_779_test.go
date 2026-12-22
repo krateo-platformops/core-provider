@@ -72,6 +72,7 @@ func spokeActions(spoke *dynamicfake.FakeDynamicClient) int { return len(spoke.A
 var errUnreachable = errors.New("reading the target's kube-system Namespace to identify the target: dial tcp 10.0.0.1:6443: i/o timeout")
 
 func TestObserve_RemoteDeleteWithUnreachableTarget_HoldsWithTeardownAwaitingDecision_779(t *testing.T) {
+	t.Attr("okf-feature", "remote-orphan-delete")
 	e, events, sink, spoke, _ := newAbandonExternal(t, errUnreachable)
 	cd := deletedRemoteCD(nil)
 
@@ -100,6 +101,7 @@ func TestObserve_RemoteDeleteWithUnreachableTarget_HoldsWithTeardownAwaitingDeci
 }
 
 func TestObserve_RemoteDeleteAbandonedWithAReason_ReleasesAndRecords_779(t *testing.T) {
+	t.Attr("okf-feature", "remote-orphan-delete")
 	e, events, sink, spoke, _ := newAbandonExternal(t, errUnreachable)
 	cd := deletedRemoteCD(map[string]string{cdreason.AbandonRemoteSeedAnnotation: "  cluster decommissioned  "})
 

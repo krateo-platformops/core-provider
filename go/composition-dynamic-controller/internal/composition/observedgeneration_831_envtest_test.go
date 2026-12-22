@@ -88,6 +88,7 @@ func fetchFails831(t *testing.T, status int) string {
 }
 
 func TestEnvtest_831_ObservedGenerationIsTheGenerationTheConditionsDescribe(t *testing.T) {
+	t.Attr("okf-feature", "composition-observed-generation")
 	const valuesSchema = `{"$schema":"http://json-schema.org/draft-07/schema#","type":"object","properties":{"k":{"type":"string","maxLength":2}}}`
 	cases := []struct {
 		name string

@@ -73,6 +73,7 @@ func TestEnvtest_842_PendingPauseResumedThenObserveErrors(t *testing.T) {
 
 // Test 2: the True branch, nothing pending.
 func TestEnvtest_842_TruePauseResumedThenObserveErrors(t *testing.T) {
+	t.Attr("okf-feature", "pause-composition")
 	e := start636(t)
 	a := e.arm(t, "resume-true", getter636{ann: map[string]string{}})
 	a.create646(nil)

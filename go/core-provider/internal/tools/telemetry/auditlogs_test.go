@@ -26,6 +26,7 @@ import (
 //     NOT: the dedicated provider is never installed globally, so the slog bridge cannot see it;
 //   - the global provider is left as it was.
 func TestAuditLoggerProviderExportsOnlyAuditRecords(t *testing.T) {
+	t.Attr("okf-feature", "audit-records")
 	var mu sync.Mutex
 	var records []*collogspb.ExportLogsServiceRequest
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

@@ -37,6 +37,7 @@ func get(t *testing.T, c client.Client, kind, name string) *unstructured.Unstruc
 }
 
 func TestEnsureCreatesPolicyAndBinding(t *testing.T) {
+	t.Attr("okf-feature", "composition-version-label")
 	c := fakeclient.NewClientBuilder().WithScheme(newScheme()).Build()
 
 	if err := EnsureCompositionVersionPolicy(context.Background(), c); err != nil {

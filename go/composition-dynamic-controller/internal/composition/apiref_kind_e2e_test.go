@@ -38,6 +38,7 @@ func envOrSkip(t *testing.T, key string) string {
 }
 
 func TestE2E_ApiRefChain_AuthnJWT_Snowplow_Extras(t *testing.T) {
+	t.Attr("okf-feature", "apiref-status-source")
 	authnURL := envOrSkip(t, "APIREF_E2E_AUTHN_URL")
 	snowplowURL := envOrSkip(t, "APIREF_E2E_SNOWPLOW_URL")
 	tokenPath := envOrSkip(t, "APIREF_E2E_TOKEN_PATH")

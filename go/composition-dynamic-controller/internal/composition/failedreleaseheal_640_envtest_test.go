@@ -157,6 +157,7 @@ const (
 // what was last APPLIED (revision 1's objects), not to the failed render, and runs no upgrade to do it:
 // the post-upgrade witness stays absent and the release stays failed. The log names the heal.
 func TestEnvtest_640_PreUpgradeHookFailingHealsToWhatWasApplied(t *testing.T) {
+	t.Attr("okf-feature", "composition-helm-release")
 	e := start636(t)
 	a := e.arm640(t, "pre640")
 	a.failUpgrade(map[string]any{"k": "v2", "hookns": a.ns, "both": true, "prens": "no-such-namespace"})

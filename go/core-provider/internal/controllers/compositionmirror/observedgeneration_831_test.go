@@ -20,6 +20,7 @@ func hubObs831(t *testing.T, u *unstructured.Unstructured) (int64, bool) {
 }
 
 func TestMirrorStatusUp_ObservedGenerationIsTheHubsOwn_831(t *testing.T) {
+	t.Attr("okf-feature", "composition-mirror")
 	i := func(v int64) *int64 { return &v }
 	for _, c := range []struct {
 		name string

@@ -61,6 +61,7 @@ func refs(r ImagesResult) []string {
 // Every pod-bearing kind, containers and initContainers; an ephemeral container is not an image the
 // chart runs; duplicates collapse; a ref pinned by digest carries it and a tag ref carries none.
 func TestExtractImages_EveryKind(t *testing.T) {
+	t.Attr("okf-feature", "definition-contents")
 	docs := []string{
 		workloadDoc("apps/v1", "Deployment", "tmpl", spec([]string{"reg/dep:1"}, []string{"reg/dep-init:1"}, []string{"reg/dep-eph:1"})),
 		workloadDoc("apps/v1", "StatefulSet", "tmpl", spec([]string{"reg/sts:1"}, []string{"reg/sts-init:1"}, nil)),

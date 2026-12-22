@@ -78,6 +78,7 @@ func TestConnectObserve_UnreadableKubeconfigDuringDelete_HoldsWithTeardownAwaiti
 }
 
 func TestConnectObserve_UnreadableKubeconfigDuringDelete_AbandonedWithAReason_Releases_779(t *testing.T) {
+	t.Attr("okf-feature", "remote-orphan-delete")
 	c, events, sink := connectorForUnreadableKubeconfig(t)
 	cd := deletedRemoteCD(map[string]string{cdreason.AbandonRemoteSeedAnnotation: "kubeconfig revoked"})
 

@@ -73,6 +73,7 @@ func TestShadow_ForeignSameNameCDIsNeverUpdatedOrDeleted_766(t *testing.T) {
 
 // Control: a shadow this hub seeded is updated by the seed and deleted by the teardown.
 func TestShadow_OwnedShadowIsUpdatedAndDeleted_766(t *testing.T) {
+	t.Attr("okf-feature", "remote-targets")
 	owned := cdObject("team-a", "app-a", map[string]any{SeededByHubLabel: ownHub}, "0.0.1")
 	dyn, kube := spokeOf(t, nil, kubeSystem("target-uid"), owned)
 	if err := SeedRemoteTarget(context.Background(), kube, dyn, seedOpts(ownHub)); err != nil {

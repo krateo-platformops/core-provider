@@ -42,6 +42,7 @@ func stubPinnedGetter(t *testing.T, fn func(opts getter.GetOptions) (*getter.Res
 // #846, site 1 (ChartFromSpec: Observe, Update, Delete): a definition that pins its chart fetches it by
 // digest, once.
 func TestChartFromSpec_PinnedIsFetchedByDigest(t *testing.T) {
+	t.Attr("okf-feature", "chart-digest-pin")
 	archive := mustChartArchive(t, "demo-chart")
 	var seen getter.GetOptions
 	calls := stubPinnedGetter(t, func(o getter.GetOptions) (*getter.Result, error) {
@@ -76,6 +77,7 @@ func TestChartFromSpec_UnpinnedCarriesNoDigest(t *testing.T) {
 // A mismatch is refused as a DigestMismatchError, is not retried (the answer is the same every time),
 // and never falls back to a fetch without the digest.
 func TestChartFromSpec_PinnedMismatchIsRefusedNotRetriedNotFallenBack(t *testing.T) {
+	t.Attr("okf-feature", "chart-digest-pin")
 	calls := stubPinnedGetter(t, func(o getter.GetOptions) (*getter.Result, error) {
 		if o.Digest == "" {
 			t.Error("fell back to a fetch with no digest")
@@ -95,6 +97,7 @@ func TestChartFromSpec_PinnedMismatchIsRefusedNotRetriedNotFallenBack(t *testing
 
 // A pin the getter cannot honour (a non-OCI url) is an error, once, and never a read by version.
 func TestChartFromSpec_PinnedUnsupportedIsRefusedNotFallenBack(t *testing.T) {
+	t.Attr("okf-feature", "chart-digest-pin")
 	calls := stubPinnedGetter(t, func(o getter.GetOptions) (*getter.Result, error) {
 		if o.Digest == "" {
 			t.Error("fell back to a version fetch for a pin the getter refused")

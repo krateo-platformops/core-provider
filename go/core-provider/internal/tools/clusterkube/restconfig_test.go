@@ -26,6 +26,7 @@ users:
 `
 
 func TestRestConfigFromSecret_KubeconfigForm(t *testing.T) {
+	t.Attr("okf-feature", "target-credentials")
 	s := &corev1.Secret{Data: map[string][]byte{"kubeconfig": []byte(testKubeconfig)}}
 	rc, err := restConfigFromSecret(s, "kubeconfig")
 	if err != nil {
@@ -40,6 +41,7 @@ func TestRestConfigFromSecret_KubeconfigForm(t *testing.T) {
 }
 
 func TestRestConfigFromSecret_TokenForm(t *testing.T) {
+	t.Attr("okf-feature", "target-credentials")
 	s := &corev1.Secret{Data: map[string][]byte{
 		"token":  []byte("  sa-bearer-token\n"),
 		"server": []byte("https://spoke.example.com:6443\n"),

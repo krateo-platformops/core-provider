@@ -146,6 +146,7 @@ func replicasOf(d appsv1.Deployment) int32 {
 // The whole history: an incapable controller is stopped after its grace, stays stopped, and a capable image
 // rolled later starts, announces and is released to Available. Every step names the replicas.
 func TestChartDigestStop_IncapableThenCapableImage(t *testing.T) {
+	t.Attr("okf-feature", "chart-digest-pin")
 	r := newCycleRig(t, gateOldImage)
 
 	// 1. Rolled out 10 minutes ago on an image that never announced: refused, and Update has a stop to make.
@@ -222,6 +223,7 @@ func (r *cycleRig) deleteLease() {
 // A capable image that is slow to announce is never stopped inside the grace, and is stopped once the grace
 // is over without an announcement: the same Deployment, only the clock moves.
 func TestChartDigestStop_GraceBeforeStop(t *testing.T) {
+	t.Attr("okf-feature", "chart-digest-pin")
 	r := newCycleRig(t, capableImage)
 	r.rollTo(capableImage) // the rollout completed "now"
 	base := r.now

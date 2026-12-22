@@ -25,6 +25,7 @@ import (
 )
 
 func TestRBACGranter814PruneAgainstARealApiserver(t *testing.T) {
+	t.Attr("okf-feature", "derived-rbac-prune")
 	e := startStzEnv(t)
 	ctx := context.Background()
 	require.NoError(t, e.kube.Create(ctx, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "ns"}}))

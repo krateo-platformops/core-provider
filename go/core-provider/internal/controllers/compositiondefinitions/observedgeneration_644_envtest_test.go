@@ -460,6 +460,7 @@ func (e *env644) spokeAt(t *testing.T, cfg *rest.Config, authnURL string) {
 
 // A version bump, from what every served version says.
 func TestEnvtest_644_VersionBump(t *testing.T) {
+	t.Attr("okf-feature", "definition-ready-reasons")
 	e := start644(t)
 	d := e.settled(t, "bumped")
 	d.want("at rest at 1.0.0", 1, 1, "True/Available")
@@ -567,6 +568,7 @@ const contradicting644 = `{"type":"object","properties":{"security":{"type":"obj
 // place Observe decides Ready is an arm, and each starts from a definition whose last verdict is about
 // an earlier spec (the CONTROL: behind before the pass).
 func TestEnvtest_644_RefusalsAreAboutThisSpec(t *testing.T) {
+	t.Attr("okf-feature", "definition-ready-reasons")
 	e := start644(t)
 	for _, tc := range []struct {
 		name, chart string
@@ -784,6 +786,7 @@ func TestEnvtest_644_FrozenWhileDeleting(t *testing.T) {
 // nothing of the pass is persisted, so no served version pairs the new generation with the old spec's
 // conditions.
 func TestEnvtest_644_EditMidPassConflicts(t *testing.T) {
+	t.Attr("okf-feature", "definition-ready-reasons")
 	e := start644(t)
 	d := e.settled(t, "conflict")
 	w := d.watch()

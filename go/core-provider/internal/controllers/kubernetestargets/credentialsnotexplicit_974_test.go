@@ -20,6 +20,7 @@ import (
 // A target kubeconfig whose user delegates its credential to a plugin is refused with
 // CredentialsNotExplicit, and the plugin is never started: the script would leave a marker file.
 func TestReconcile_CredentialsNotExplicit(t *testing.T) {
+	t.Attr("okf-feature", "target-credentials-explicit")
 	for _, userBody := range []string{"exec", "auth-provider", "tokenFile"} {
 		t.Run(userBody, func(t *testing.T) {
 			dir := t.TempDir()

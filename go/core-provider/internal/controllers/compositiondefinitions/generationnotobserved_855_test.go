@@ -31,6 +31,7 @@ func TestCompositionDefinitionImplementsTheStatusSetters(t *testing.T) {
 // Observe's copy of the live spec over the cached one, which Observe no longer makes: it returns a
 // Conflict when the live resourceVersion is not the pass-start one, so Connect and Observe see one spec.)
 func TestGenerationNotObservedArms(t *testing.T) {
+	t.Attr("okf-feature", "definition-ready-reasons")
 	now := metav1.Now()
 	for _, tc := range []struct {
 		name     string

@@ -56,6 +56,7 @@ func resolve(t *testing.T, auths map[string]map[string]any, chartURL string) (Cr
 
 // Requirement 2: the host must EQUAL an auths key. A suffix or a parent domain does not match.
 func TestResolve_ExactHostOnly(t *testing.T) {
+	t.Attr("okf-feature", "chart-credentials")
 	auths := map[string]map[string]any{"ghcr.io": authEntry("u", "p")}
 	if c, err := resolve(t, auths, "oci://ghcr.io/org/chart"); err != nil || c.Username != "u" || c.Password != "p" {
 		t.Fatalf("exact host: cred=%+v err=%v", c, err)
@@ -218,6 +219,7 @@ func TestResolve_Transport(t *testing.T) {
 
 // Requirement 8: own namespace by default; another namespace only when it lists the CD's namespace.
 func TestResolve_CrossNamespaceOptIn(t *testing.T) {
+	t.Attr("okf-feature", "chart-credentials")
 	auths := map[string]map[string]any{"r.example": authEntry("u", "p")}
 	cfg := cfgJSON(t, auths)
 	ref := Ref{Name: "pull", Namespace: "secrets-ns"}

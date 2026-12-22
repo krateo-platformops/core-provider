@@ -112,6 +112,7 @@ func requireReachedRender(t *testing.T, rec *httptest.ResponseRecorder) {
 }
 
 func TestHandler_UnservedKindAnswers422NotInternalError(t *testing.T) {
+	t.Attr("okf-feature", "chart-inspector-render")
 	rec := doRequest(t, wiringFixture(t, unservedKindHelmClient{}))
 
 	requireReachedRender(t, rec)

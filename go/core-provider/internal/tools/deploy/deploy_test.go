@@ -84,6 +84,7 @@ func TestMain(m *testing.M) {
 }
 
 func TestDeploy(t *testing.T) {
+	t.Attr("okf-feature", "per-version-controller")
 	os.Setenv("DEBUG", "1")
 
 	f := features.New("Setup").
@@ -190,6 +191,7 @@ func TestDeploy(t *testing.T) {
 	testenv.Test(t, f)
 }
 func TestLookup(t *testing.T) {
+	t.Attr("okf-feature", "per-version-controller")
 	os.Setenv("DEBUG", "1")
 
 	f := features.New("Lookup").

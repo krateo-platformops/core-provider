@@ -31,6 +31,7 @@ func spokeWrites(spoke *dynamicfake.FakeDynamicClient) (creates, updates *int) {
 // core-provider#423: mirrorDown sends a write only when the mirror differs from the hub, and says
 // which one it sent. A mirror that already matches gets no request.
 func TestMirrorDownWritesOnlyWhatDiffers(t *testing.T) {
+	t.Attr("okf-feature", "composition-mirror")
 	ctx := context.Background()
 	hubLabels := map[string]string{"krateo.io/composition-version": "v1-0-0"}
 	for _, tc := range []struct {

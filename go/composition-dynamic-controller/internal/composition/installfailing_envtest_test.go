@@ -87,6 +87,7 @@ func (a *arm636) sample(what string) {
 // interrupted retry, and names both stored counts; the last error can be read while a retry runs; and once
 // the spec is fixed it is Available, with the retries still recorded.
 func TestEnvtest_636_InstallFailingThroughTheRuntime(t *testing.T) {
+	t.Attr("okf-feature", "interrupted-install-recovery")
 	e := start636(t)
 	podName, podNamespace = "cdc-1", "no-such-namespace" // a starter that is gone is found gone
 	t.Cleanup(func() { podName, podNamespace = "", "" })

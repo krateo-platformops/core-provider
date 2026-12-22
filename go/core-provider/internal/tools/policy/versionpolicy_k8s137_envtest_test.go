@@ -36,6 +36,7 @@ import (
 // be refused with the structpb conversion error, and on 1.36 it must be admitted. If the control were
 // admitted on 1.37, a pass of the version policy would say nothing, so that case fails the test.
 func TestCompositionVersionPolicyOnK8s136And137Envtest(t *testing.T) {
+	t.Attr("okf-feature", "composition-version-label")
 	if os.Getenv("KUBEBUILDER_ASSETS") == "" {
 		t.Fatal("KUBEBUILDER_ASSETS is not set: this test exists to run against a real apiserver, and a skip would read as a pass")
 	}

@@ -19,6 +19,7 @@ import (
 // the clients the rest of Delete needs. Cases span the INPUT STATES — chart readable, chart
 // unreadable with a recorded GVK, chart unreadable with nothing recorded — rather than the arms.
 func TestDeleteGVK_SpansTheInputStates(t *testing.T) {
+	t.Attr("okf-feature", "definition-delete")
 	fromChart := schema.GroupVersionKind{Group: "composition.krateo.io", Version: "v0-3-34", Kind: "Keystone"}
 	recorded := schema.GroupVersionKind{Group: "composition.krateo.io", Version: "v0-3-33", Kind: "Keystone"}
 	chartDown := errors.New("error getting chart info: secret openstack/registry-creds not found")

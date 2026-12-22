@@ -103,6 +103,7 @@ func interruptedAt(n int) *helmconfig.Release {
 // failed to be retried, which are settled for a human, and which keep #563's recovery. NO row uninstalls:
 // the client would record it.
 func TestRecoverStuckOperation_InterruptedFirstInstall(t *testing.T) {
+	t.Attr("okf-feature", "interrupted-install-recovery")
 	const (
 		neverKey = compositionMeta.AnnotationKeyReleaseNeverDeployed
 		countKey = compositionMeta.AnnotationKeyInterruptedInstallReinstalls

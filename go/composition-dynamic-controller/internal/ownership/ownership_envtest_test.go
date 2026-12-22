@@ -54,6 +54,7 @@ func (p fixedPluralizer) GVKtoGVR(schema.GroupVersionKind) (schema.GroupVersionR
 }
 
 func TestEnvtest_ASecondControllerForTheSameKindVersionIsRefused(t *testing.T) {
+	t.Attr("okf-feature", "one-controller-per-kind")
 	if os.Getenv("KUBEBUILDER_ASSETS") == "" {
 		t.Skip("KUBEBUILDER_ASSETS unset")
 	}

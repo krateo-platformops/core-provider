@@ -164,6 +164,7 @@ func pretty(v any) string {
 }
 
 func TestChartPolicyMatchesGeneratedPolicy(t *testing.T) {
+	t.Attr("okf-feature", "composition-version-label")
 	root, err := filepath.Abs(repoRootFromPackage)
 	if err != nil {
 		t.Fatalf("resolving repository root: %v", err)

@@ -1,0 +1,74 @@
+component: core-provider
+title: core-provider
+parts:
+  - id: core-provider
+    name: core-provider engine
+    description: Reconciles CompositionDefinitions, KubernetesTargets and remote compositions; generates each chart's CRD and deploys its composition controller.
+    image: ghcr.io/krateo-platformops/core-provider
+    runs: deployment
+  - id: chart-inspector
+    name: chart-inspector
+    description: Stateless HTTP service that renders a chart server-side and returns the resources an install would touch.
+    image: ghcr.io/krateo-platformops/chart-inspector
+    runs: deployment
+  - id: cdc
+    name: composition-dynamic-controller
+    description: One Deployment per generated Kind and version. Reconciles that Kind's compositions as Helm releases.
+    image: ghcr.io/krateo-platformops/composition-dynamic-controller
+    runs: deployment
+    spawnedBy: core-provider
+  - id: cdc-pool
+    name: composition-dynamic-controller pool
+    description: An opt-in shared Deployment (cdc-pool-NAME) that runs the controllers of several Kinds in one pod.
+    image: ghcr.io/krateo-platformops/composition-dynamic-controller
+    runs: deployment
+    spawnedBy: core-provider
+resources:
+  - id: compositiondefinition
+    name: CompositionDefinition
+    description: Names a chart and, optionally, a target cluster.
+  - id: kubernetestarget
+    name: KubernetesTarget
+    description: Names the Secret that holds a target cluster's kubeconfig.
+  - id: controllerprofile
+    name: ControllerProfile
+    description: Shared controller settings that definitions refer to.
+  - id: composition-crd
+    name: Generated composition CRD
+    description: One CRD per chart, with one version per chart version.
+  - id: composition
+    name: Compositions
+    description: Instances of a generated CRD; each one is a Helm release.
+  - id: chart-objects
+    name: Objects a chart creates
+    description: The objects of each composition's Helm release.
+peers:
+  - id: chart-registry
+    name: Chart registry or repository
+    external: true
+  - id: snowplow
+    name: snowplow
+  - id: authn
+    name: authn
+  - id: target-cluster
+    name: Target cluster
+    external: true
+flows:
+  - { from: core-provider, to: compositiondefinition, label: "reconciles" }
+  - { from: core-provider, to: chart-registry, label: "fetches the chart" }
+  - { from: core-provider, to: composition-crd, label: "generates and applies" }
+  - { from: core-provider, to: kubernetestarget, label: "probes it, reads its kubeconfig Secret" }
+  - { from: core-provider, to: controllerprofile, label: "reads controller settings" }
+  - { from: core-provider, to: target-cluster, label: "seeds it and mirrors compositions" }
+  - { from: core-provider, to: snowplow, label: "reads an apiRef's read set (GET /rbac)" }
+  - { from: core-provider, to: authn, label: "logs in with its ServiceAccount token" }
+  - { from: cdc, to: composition, label: "reconciles" }
+  - { from: cdc, to: compositiondefinition, label: "reads the chart reference" }
+  - { from: cdc, to: chart-inspector, label: "asks what a chart touches (GET /resources)" }
+  - { from: cdc, to: chart-objects, label: "installs, upgrades, uninstalls with Helm" }
+  - { from: cdc, to: chart-registry, label: "fetches the chart to install" }
+  - { from: cdc, to: snowplow, label: "resolves an apiRef RESTAction" }
+  - { from: cdc, to: authn, label: "exchanges its token for a JWT" }
+  - { from: cdc-pool, to: composition, label: "reconciles its members' compositions" }
+  - { from: chart-inspector, to: compositiondefinition, label: "reads the chart reference" }
+  - { from: chart-inspector, to: chart-registry, label: "renders the chart" }
