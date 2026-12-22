@@ -197,3 +197,8 @@ the upstream roadmap and set the direction for everything below.
   controller. Not driven from Observe: a remote definition (its Deployment list is a call to the target) and a leftover that
   only a pool member has (its list is live); both wait for the next Update, as before. A pass that pruned a version now logs the
   reclaim's outcome, `kept` and any check error included, at Info.
+
+## Composition controller pods carry their Deployment's labels (#992, 2026-12-22)
+
+- **The pod template of a dedicated controller now carries all six `app.kubernetes.io` labels of its Deployment** (`name`, `instance`, `version`, `component`, `part-of`, `managed-by`), and a pool's pod template adds `component` and `managed-by` to the `name`, `krateo.io/cdc-pool` and `part-of` it had. A pod can be selected by resource, version or component without parsing its name. `spec.selector` is unchanged (it is immutable): nothing that selects on `app.kubernetes.io/name` (the controller Service, the drain wait, the scale-to-zero pod list) matches a different set of pods.
+- **Every composition controller restarts once** when core-provider is upgraded to this version, because its pod template changed; a release does that anyway through the image tag. The `profile-free-render-901` golden moved with the template.
