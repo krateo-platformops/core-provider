@@ -171,6 +171,65 @@ exception, name that one release and binding, never `cluster-admin` generally.
 **Remote targets.** The policy lives on the cluster that runs the controllers. It is not in the
 target chart, so a remote target's controllers are not yet covered.
 
+## `rbacGranter.*` — core-provider writes the derived RBAC (#812 stage 2, #989)
+
+`rbacGranter.mode` (`CORE_PROVIDER_RBAC_GRANTER_MODE`) is `off` (default), `shadow` (compute and compare, write
+nothing) or `write` (write each local composition's `<release>-krateo-rbac` roles and bindings, then the commit
+marker). The modes are described next to the value in `helm/core-provider/values.yaml`; the marker and the wait rule
+are in `docs/design/rbac-grant-contract.md`. Remote-target compositions are skipped in every mode: they have no marker.
+
+### Switching an existing platform over
+
+Do it in this order, one rollout each:
+
+1. Set `rbacGranter.mode: write`. The composition controllers still create their own roles (their
+   `COMPOSITION_CONTROLLER_RBAC_GRANT` is unset), so nothing waits for the granter yet.
+2. Wait until every local composition is `Granted` (the command below lists the ones that are not).
+3. Only then set `COMPOSITION_CONTROLLER_RBAC_GRANT=wait` (through `cdc.env`). With `wait`, a composition whose
+   ClusterRole has no `Granted` marker for the inputs of this pass is not installed or upgraded, and after 5 minutes its
+   `Ready` goes `Unknown/GrantNotSettled`. Setting `wait` first would put every composition the granter has not reached
+   yet in that state.
+
+Which compositions are still missing a marker (needs `kubectl` and `jq`; run it until it prints nothing):
+
+```sh
+granted=$(kubectl get clusterroles -o json | jq -c '[.items[]
+  | select(.metadata.annotations["rbac.krateo.io/grant-state"] == "Granted") | .metadata.name]')
+for r in $(kubectl api-resources --api-group=composition.krateo.io -o name); do kubectl get "$r" -A -o json; done |
+  jq -r --argjson granted "$granted" '.items[]
+    | (.metadata.labels["krateo.io/release-name"] // "") as $rel
+    | select(($rel + "-krateo-rbac") as $cr | $granted | any(. == $cr) | not)
+    | "\(.kind) \(.metadata.namespace)/\(.metadata.name)\trelease=\($rel)"'
+```
+
+A line with an empty `release=` is a composition whose controller has not written `krateo.io/release-name` yet. A
+`Refused` marker is listed too (read its `rbac.krateo.io/grant-message`). Compositions of remote targets are always
+listed; they never get a marker. A composition whose spec has just changed is listed until the granter has looked at the
+new generation, because the marker is valid for exactly one set of inputs.
+
+### When the granter looks at a composition
+
+A composition is looked at when it is created, when its spec changes (`metadata.generation`), when
+`krateo.io/release-name` appears or changes (the composition controller writes it after the composition exists, so
+the first look often finds none), when a definition for its Kind appears after a look that found none, when the
+ServiceAccount that serves its Kind changes, and when it is deleted (write mode). Changing any other label or
+annotation does not cause a look, and neither do the granter's own writes: it watches compositions, not roles. A
+look that cannot finish is repeated on a timer: 30 seconds when a namespace of the chart does not exist yet
+(`namespace_pending`) or chart-inspector did not answer, 5 minutes when the roles the controller wrote do not exist
+yet (shadow mode), 30 minutes when nothing is wrong (the resync). After a restart or a switch to `write`, every
+composition gets its first look at once; those that wait for a namespace get their marker about 30 seconds later.
+
+### Reading `Ready` and `Granted`
+
+- `Ready` can come up to about 30 seconds before `Granted`. A chart that creates its own namespace is
+  `namespace_pending` until the controller has created it, and the marker is written only when every Role of the
+  grant can be written.
+- `Granted` means the controller's derived permissions are in place. It does not mean the install succeeds. A chart that
+  binds the ClusterRole `edit` is `Granted`, and the admission policy of `cdcRBACPolicy` can still refuse the binding.
+  Read the composition's `Ready` for that.
+- In `write` mode without `wait`, the controller and the granter both create the derived Role, so one of them can log
+  "already exists" once. The next look is clean.
+
 ## `compositionTypePolicy.*` — number-or-string fields (#776)
 
 A `values.schema.json` field declared as `oneOf`/`anyOf` of `{type: number}` and `{type: string}`

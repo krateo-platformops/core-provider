@@ -86,6 +86,13 @@ features:
     doc: internals/gotchas.md#delete-blocks-until-compositions-are-gone-by-design
     levels: [unit, envtest]
     notCovered: waiting on a cluster while compositions are still being deleted; the tests check that nothing is removed while one exists
+  - id: shared-kind-warning
+    name: See when two definitions share a Kind from different charts
+    description: Every definition says in a KindFromOneChart condition whether another, older definition produces the same Kind from the same chart, a different one or one that cannot be compared; Ready never changes and nothing is refused.
+    group: From a chart to an API
+    doc: api.md#statuschartcontentdigest-and-sourcedigest-and-the-kindfromonechart-condition-984
+    levels: [unit, envtest]
+    notCovered: a remote definition sharing a Kind with a local one; the tests compare local definitions on one apiserver
   - id: per-version-controller
     name: One composition controller per Kind and version
     description: core-provider deploys a composition-dynamic-controller, with its config and RBAC, for each generated Kind and served version, and does not redeploy it when nothing changed.

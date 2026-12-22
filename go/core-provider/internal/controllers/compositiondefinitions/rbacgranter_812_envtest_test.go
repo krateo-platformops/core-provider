@@ -41,8 +41,10 @@ import (
 	"k8s.io/utils/ptr"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	clientfake "sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/controller-runtime/pkg/config"
 	metricsserver "sigs.k8s.io/controller-runtime/pkg/metrics/server"
+	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 )
 
 // wireRecorder remembers every request that is not a read.
@@ -205,9 +207,15 @@ type granterHarness struct {
 	rd   *sdkmetric.ManualReader
 	dyn  dynamic.Interface
 	cfg  *rest.Config
+	// startErr receives what mgr.Start returned (set by start; #989).
+	startErr chan error
 }
 
 const granterRelease = "rel-"
+
+// harnessCacheSyncTimeout is the controllers' cache-sync timeout of the harness's manager; zero is controller-runtime's
+// default (2 minutes). A test that wants a controller that cannot start to say so within seconds sets it (#989).
+var harnessCacheSyncTimeout time.Duration
 
 // startGranter creates the definitions, the live roles and the manager with the granter in mode.
 func startGranter(t *testing.T, e *stzEnv, mode rbacgrant.Mode, exceptions string) *granterHarness {
@@ -217,6 +225,27 @@ func startGranter(t *testing.T, e *stzEnv, mode rbacgrant.Mode, exceptions strin
 
 // startGranterWith is startGranter with a hook that runs on the manager before it starts.
 func startGranterWith(t *testing.T, e *stzEnv, mode rbacgrant.Mode, exceptions string, pre func(ctrl.Manager)) *granterHarness {
+	t.Helper()
+	h := newGranterHarness(t, e, mode, exceptions)
+	if pre != nil {
+		pre(h.mgr)
+	}
+	h.start(t)
+	return h
+}
+
+// start runs the manager. A test that has to prepare the cluster (and the inspector's answers) BEFORE the
+// granter sees anything builds the harness with newGranterHarness, prepares, then starts it (#989).
+func (h *granterHarness) start(t *testing.T) {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	h.startErr = make(chan error, 1)
+	go func() { h.startErr <- h.mgr.Start(ctx) }()
+}
+
+// newGranterHarness builds the manager with the granter in mode and does not start it.
+func newGranterHarness(t *testing.T, e *stzEnv, mode rbacgrant.Mode, exceptions string) *granterHarness {
 	t.Helper()
 	oldNS := ManagementNamespace
 	t.Cleanup(func() { ManagementNamespace = oldNS })
@@ -231,7 +260,7 @@ func startGranterWith(t *testing.T, e *stzEnv, mode rbacgrant.Mode, exceptions s
 	h.dyn = dynamic.NewForConfigOrDie(h.cfg)
 
 	mgr, err := ctrl.NewManager(h.cfg, ctrl.Options{Scheme: e.kube.Scheme(), Metrics: metricsserver.Options{BindAddress: "0"},
-		Controller: config.Controller{SkipNameValidation: ptr.To(true)}})
+		Controller: config.Controller{SkipNameValidation: ptr.To(true), CacheSyncTimeout: harnessCacheSyncTimeout}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -248,12 +277,6 @@ func startGranterWith(t *testing.T, e *stzEnv, mode rbacgrant.Mode, exceptions s
 		LeaseNamespace: stzNS, MeterProvider: sdkmetric.NewMeterProvider(sdkmetric.WithReader(h.rd))}, logging.NewNopLogger()); err != nil {
 		t.Fatal(err)
 	}
-	if pre != nil {
-		pre(mgr)
-	}
-	ctx, cancel := context.WithCancel(context.Background())
-	t.Cleanup(cancel)
-	go func() { _ = mgr.Start(ctx) }()
 	return h
 }
 
@@ -460,7 +483,6 @@ func TestRBACGranter812ShadowComputesComparesClampsAndWritesNothing(t *testing.T
 
 // A remote definition starts no watch.
 func TestRBACGranter812RemoteDefinitionStartsNoWatch(t *testing.T) {
-	r := &rbacGranterReconciler{log: logging.NewNopLogger()}
 	mk := func(remote bool) *compositiondefinitionsv1alpha1.CompositionDefinition {
 		cd := &compositiondefinitionsv1alpha1.CompositionDefinition{ObjectMeta: metav1.ObjectMeta{Namespace: "default", Name: "d"}}
 		cd.Status.ApiVersion, cd.Status.Kind, cd.Status.Resource = stzGVK.GroupVersion().String(), stzGVK.Kind, stzGVR.Resource
@@ -469,8 +491,9 @@ func TestRBACGranter812RemoteDefinitionStartsNoWatch(t *testing.T) {
 		}
 		return cd
 	}
-	if got := r.definitionEvent(context.Background(), mk(true)); got != nil {
-		t.Errorf("a remote definition enqueued %v", got)
+	r := &rbacGranterReconciler{log: logging.NewNopLogger(), kube: clientfake.NewClientBuilder().WithScheme(scheme885b(t)).WithObjects(mk(true)).Build()}
+	if res, err := r.reconcileDefinition(context.Background(), grantRequest{DefinitionNamespace: "default", DefinitionName: "d"}); err != nil || res != (reconcile.Result{}) {
+		t.Errorf("a remote definition's pass = %v, %v; want nothing", res, err)
 	}
 	if watchesFor(r.cache).Registered(stzGVK, watchSubscriberRBACGranter) {
 		t.Error("a remote definition started a composition watch")

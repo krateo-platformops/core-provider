@@ -995,6 +995,27 @@ type ChartStatus struct {
 	// +optional
 	// +listType=atomic
 	Maintainers []ChartMaintainer `json:"maintainers,omitempty"`
+
+	// ContentDigest is the sha256 (as "sha256:<hex>") over every file of the chart this definition read,
+	// path by path in sorted order (core-provider#984). It ignores how the chart was packaged, so a
+	// mirror or a re-packaged archive of the same files gives the same value, and it exists for sources
+	// that have no manifest digest (a chart repository, a .tgz URL). Written on the same pass and from
+	// the same loaded chart as Version, never from a second fetch. The KindFromOneChart condition of a
+	// definition that shares its generated Kind compares it with the other definitions'. ABSENT: the
+	// chart's files could not be hashed, or this core-provider is older than the field; a reader treats
+	// absent as "not comparable", never as "same" or "different".
+	// +optional
+	// +kubebuilder:validation:Pattern=`^sha256:[a-f0-9]{64}$`
+	ContentDigest string `json:"contentDigest,omitempty"`
+
+	// SourceDigest is the sha256 (as "sha256:<hex>") of the chart reference ContentDigest was read from:
+	// spec.chart's url, repo, version and digest, without credentials. A reader that hashes another
+	// definition's CURRENT spec.chart the same way and finds a different value knows that definition has
+	// changed its chart since and has not read it again, so its ContentDigest is stale. Absent exactly
+	// when ContentDigest is.
+	// +optional
+	// +kubebuilder:validation:Pattern=`^sha256:[a-f0-9]{64}$`
+	SourceDigest string `json:"sourceDigest,omitempty"`
 }
 
 // ChartMaintainer is a Chart.yaml maintainer reduced to name and url. helm's chart.Maintainer also
