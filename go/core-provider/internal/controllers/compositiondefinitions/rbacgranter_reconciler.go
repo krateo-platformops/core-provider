@@ -74,6 +74,14 @@ type grantRequest struct {
 	// is gone. A request with RevokeUID reads no composition and renders nothing.
 	RevokeUID types.UID
 	GVR       schema.GroupVersionResource
+	// DefinitionName is set only by the form of the request that names a DEFINITION (#989): the pass starts the
+	// watch on the definition's Kind, wakes the compositions that found no definition, and re-subjects them when its
+	// controller's ServiceAccount moved. GVK, Namespace and Name are then empty; DefinitionNamespace is the
+	// definition's. The definition's event handler only builds this request: it runs inside Controller.Start's
+	// wait for the handler to see its initial events, and Controller.Watch needs the lock Start holds there, so a
+	// handler that starts a watch stalls Start until its cache-sync timeout when a deployed definition already exists.
+	DefinitionNamespace string
+	DefinitionName      string
 }
 
 const (
@@ -190,6 +198,34 @@ type rbacGranterReconciler struct {
 	ctrl controller.TypedController[grantRequest]
 	// subjects remembers the ServiceAccount last seen serving each Kind (write mode only).
 	subjects sync.Map // schema.GroupVersionKind -> rbacv1.Subject
+	// noDefinition holds the compositions whose last pass found no definition serving them (#989). A definition
+	// event for their Kind enqueues them, instead of leaving them to the rbacGranterResync timer. It lives in
+	// memory: a restart enqueues every composition again anyway. An entry for a composition that is deleted
+	// meanwhile is taken out by that wake, whose pass finds the composition gone.
+	noDefinition sync.Map // grantRequest -> struct{}
+	// queue is the controller's work queue, captured by a source the controller starts (setupRBACGranter), so that
+	// a pass can enqueue other compositions: the ones that waited for a definition, the ones of a re-subjected Kind.
+	queueMu sync.RWMutex
+	queue   workqueue.TypedRateLimitingInterface[grantRequest]
+}
+
+func (r *rbacGranterReconciler) setQueue(q workqueue.TypedRateLimitingInterface[grantRequest]) {
+	r.queueMu.Lock()
+	r.queue = q
+	r.queueMu.Unlock()
+}
+
+// enqueue adds req to the work queue; an error means there is no queue (the controller has not started), which a
+// pass reports so that the queue retries it.
+func (r *rbacGranterReconciler) enqueue(req grantRequest) error {
+	r.queueMu.RLock()
+	q := r.queue
+	r.queueMu.RUnlock()
+	if q == nil {
+		return errors.New("the rbac granter's work queue is not available yet")
+	}
+	q.Add(req)
+	return nil
 }
 
 var (
@@ -208,6 +244,9 @@ func (r *rbacGranterReconciler) Reconcile(ctx context.Context, req grantRequest)
 	if req.RevokeUID != "" {
 		return r.revokeFor(ctx, req)
 	}
+	if req.DefinitionName != "" {
+		return r.reconcileDefinition(ctx, req)
+	}
 	comp := &metav1.PartialObjectMetadata{}
 	comp.SetGroupVersionKind(req.GVK)
 	if err := r.kube.Get(ctx, client.ObjectKey{Namespace: req.Namespace, Name: req.Name}, comp); err != nil {
@@ -221,7 +260,7 @@ func (r *rbacGranterReconciler) Reconcile(ctx context.Context, req grantRequest)
 		return reconcile.Result{}, nil
 	}
 
-	cd, err := r.definitionOf(ctx, comp, req.GVK)
+	cd, err := r.awaitDefinition(ctx, req, comp)
 	if err != nil {
 		return reconcile.Result{}, err
 	}
@@ -479,6 +518,39 @@ func (r *rbacGranterReconciler) inspectorFailure(ctx context.Context, log loggin
 	return reconcile.Result{}, fmt.Errorf("asking chart-inspector for the composition's resources: %w", err)
 }
 
+// awaitDefinition is definitionOf for a pass that can wait for the answer (#989). A composition no definition
+// serves is registered, so that the event of the definition that arrives later enqueues it, and the lookup is
+// repeated once after the registration: a definition event that fired between the first lookup and the
+// registration found nobody to wake, and only this second look can still see that definition.
+func (r *rbacGranterReconciler) awaitDefinition(ctx context.Context, req grantRequest, comp *metav1.PartialObjectMetadata) (*compositiondefinitionsv1alpha1.CompositionDefinition, error) {
+	key := grantRequest{GVK: req.GVK, Namespace: req.Namespace, Name: req.Name}
+	cd, err := r.definitionOf(ctx, comp, req.GVK)
+	if err != nil || cd != nil {
+		r.noDefinition.Delete(key)
+		return cd, err
+	}
+	r.noDefinition.Store(key, struct{}{})
+	if cd, err = r.definitionOf(ctx, comp, req.GVK); err != nil || cd != nil {
+		r.noDefinition.Delete(key)
+		return cd, err
+	}
+	return nil, nil
+}
+
+// wakeNoDefinition takes the compositions of gvk that were waiting for a definition out of the registry and
+// returns them, to be enqueued. A composition that still finds no definition registers itself again.
+func (r *rbacGranterReconciler) wakeNoDefinition(gvk schema.GroupVersionKind) []grantRequest {
+	var reqs []grantRequest
+	r.noDefinition.Range(func(k, _ any) bool {
+		if req := k.(grantRequest); req.GVK == gvk {
+			reqs = append(reqs, req)
+			r.noDefinition.Delete(k)
+		}
+		return true
+	})
+	return reqs
+}
+
 // definitionOf finds the definition that serves the composition: the one its labels name, else the
 // oldest live one of the Kind and version (the controller owner).
 func (r *rbacGranterReconciler) definitionOf(ctx context.Context, comp *metav1.PartialObjectMetadata, gvk schema.GroupVersionKind) (*compositiondefinitionsv1alpha1.CompositionDefinition, error) {
@@ -617,7 +689,7 @@ func refusalStrings(rs []rbacgrant.Refusal) []string {
 }
 
 // ensureWatch starts, once per Kind and version, a metadata-only watch on the Kind's compositions that
-// enqueues a composition when it is created or its generation changes. In write mode a delete is also a
+// enqueues a composition when it is created, its generation changes or its release-name label appears or changes. In write mode a delete is also a
 // trigger: it enqueues a revocation request (the composition's UID and the resource it lived under), which
 // revokeFor confirms with a live read before it touches anything. In shadow mode Delete is not a trigger:
 // shadow revokes nothing.
@@ -648,11 +720,9 @@ func (r *rbacGranterReconciler) startWatch(gvk schema.GroupVersionKind, gvr sche
 			},
 		},
 		predicate.Funcs{
-			CreateFunc: func(event.CreateEvent) bool { return true },
-			DeleteFunc: func(event.DeleteEvent) bool { return r.writes() },
-			// metadata.generation moves with the composition's spec (the CRD has a status subresource, so a
-			// status write does not move it).
-			UpdateFunc:  func(e event.UpdateEvent) bool { return e.ObjectOld.GetGeneration() != e.ObjectNew.GetGeneration() },
+			CreateFunc:  func(event.CreateEvent) bool { return true },
+			DeleteFunc:  func(event.DeleteEvent) bool { return r.writes() },
+			UpdateFunc:  func(e event.UpdateEvent) bool { return compositionUpdateWakesGranter(e.ObjectOld, e.ObjectNew) },
 			GenericFunc: func(event.GenericEvent) bool { return false },
 		})
 	if err := r.ctrl.Watch(src); err != nil {
@@ -662,47 +732,88 @@ func (r *rbacGranterReconciler) startWatch(gvk schema.GroupVersionKind, gvr sche
 	return nil
 }
 
-// definitionEvent starts the watch for a deployed, local definition's Kind. The watch's own create events
-// enqueue the compositions, so it enqueues nothing itself, EXCEPT in write mode when the ServiceAccount
-// that serves the Kind has changed since it last looked (a pool joined, the controller's owner moved):
-// that is the re-subject trigger of the design, and every composition of the Kind is enqueued so its
-// bindings gain the new subject. The first sight of a Kind enqueues nothing (the creates do).
-func (r *rbacGranterReconciler) definitionEvent(ctx context.Context, o client.Object) []grantRequest {
-	cd, ok := o.(*compositiondefinitionsv1alpha1.CompositionDefinition)
-	if !ok || cd.GetDeletionTimestamp() != nil || clusterkube.IsRemote(cd.Spec.Deploy) {
-		return nil
+// compositionUpdateWakesGranter is the watch's update predicate: a composition's spec changed, or its release
+// name appeared or changed.
+//
+// metadata.generation moves with the composition's spec (the CRD has a status subresource, so a status write does
+// not move it). The release-name label (#989) does not move it, and it is what a pass needs: the composition
+// controller writes it AFTER the composition is created, so the first pass finds none, writes no marker and, without
+// this trigger, looks again only after rbacGranterLiveAbsentRetry. Only that one label: any other label or
+// annotation change, and the label's removal (a pass would find none again), enqueue nothing.
+func compositionUpdateWakesGranter(oldObj, newObj client.Object) bool {
+	if oldObj.GetGeneration() != newObj.GetGeneration() {
+		return true
 	}
-	gvr, ok := statusGVR(cd)
+	now := newObj.GetLabels()[ReleaseNameLabel]
+	return now != "" && now != oldObj.GetLabels()[ReleaseNameLabel]
+}
+
+// definitionRequest is the definition source's map function. It does NOTHING but name the definition: any watch
+// start, listing or API read belongs to the worker (reconcileDefinition), not to an event handler (see
+// grantRequest.DefinitionName for why).
+func definitionRequest(_ context.Context, o client.Object) []grantRequest {
+	return []grantRequest{{DefinitionNamespace: o.GetNamespace(), DefinitionName: o.GetName()}}
+}
+
+// reconcileDefinition is a definition's pass. It starts the watch on a deployed, local definition's Kind (a failed
+// start is returned, so the queue retries it with backoff); its create events enqueue the compositions. It then
+// enqueues the compositions of the Kind whose last pass found no definition (#989), in every mode: the shadow pass
+// compares too. In write mode it also enqueues every composition of the Kind when the ServiceAccount that serves
+// the Kind has changed since it last looked (a pool joined, the controller's owner moved): that is the re-subject
+// trigger of the design, and the bindings of each gain the new subject. The first sight of a Kind enqueues
+// nothing there (the creates do).
+func (r *rbacGranterReconciler) reconcileDefinition(ctx context.Context, req grantRequest) (reconcile.Result, error) {
+	var cd compositiondefinitionsv1alpha1.CompositionDefinition
+	if err := r.kube.Get(ctx, client.ObjectKey{Namespace: req.DefinitionNamespace, Name: req.DefinitionName}, &cd); err != nil {
+		return reconcile.Result{}, client.IgnoreNotFound(err)
+	}
+	if cd.GetDeletionTimestamp() != nil || clusterkube.IsRemote(cd.Spec.Deploy) {
+		return reconcile.Result{}, nil
+	}
+	gvr, ok := statusGVR(&cd)
 	if !ok {
-		return nil
+		return reconcile.Result{}, nil // not deployed: the status write is an event of its own
 	}
 	gvk := cd.Status.CurrentGVK()
 	if err := r.ensureWatch(gvk, gvr); err != nil {
-		r.log.Info("rbac granter shadow: could not start a composition watch; the next definition event retries",
-			"definition", cd.Namespace+"/"+cd.Name, "error", err.Error())
+		return reconcile.Result{}, err
+	}
+	var errs []error
+	for _, w := range r.wakeNoDefinition(gvk) {
+		if err := r.enqueue(w); err != nil {
+			r.noDefinition.Store(w, struct{}{}) // not woken: still waiting
+			errs = append(errs, err)
+		}
+	}
+	if err := errors.Join(errs...); err != nil {
+		return reconcile.Result{}, err
 	}
 	if !r.writes() {
-		return nil
+		return reconcile.Result{}, nil
 	}
-	subject, err := r.controllerSubject(ctx, cd, gvk)
+	subject, err := r.controllerSubject(ctx, &cd, gvk)
 	if err != nil {
-		return nil // undecidable now: the composition passes decide for themselves, and fail closed
+		// undecidable now: the composition passes decide for themselves, and fail closed
+		r.log.Info("rbac granter: the controller's ServiceAccount cannot be named yet; no re-subject", "definition", req.DefinitionNamespace+"/"+req.DefinitionName, "error", err.Error())
+		return reconcile.Result{}, nil
 	}
 	prev, seen := r.subjects.Swap(gvk, subject)
 	if !seen || prev == subject {
-		return nil
+		return reconcile.Result{}, nil
 	}
 	var list metav1.PartialObjectMetadataList
 	list.SetGroupVersionKind(gvk.GroupVersion().WithKind(gvk.Kind + "List"))
 	if err := r.kube.List(ctx, &list); err != nil {
-		r.subjects.Store(gvk, prev) // look again at the next event
-		return nil
+		r.subjects.Store(gvk, prev) // look again: the retry finds the subject changed again
+		return reconcile.Result{}, fmt.Errorf("listing the compositions of %s to re-subject them: %w", gvk.String(), err)
 	}
-	reqs := make([]grantRequest, 0, len(list.Items))
 	for i := range list.Items {
-		reqs = append(reqs, grantRequest{GVK: gvk, Namespace: list.Items[i].Namespace, Name: list.Items[i].Name})
+		if err := r.enqueue(grantRequest{GVK: gvk, Namespace: list.Items[i].Namespace, Name: list.Items[i].Name}); err != nil {
+			r.subjects.Store(gvk, prev)
+			return reconcile.Result{}, err
+		}
 	}
-	return reqs
+	return reconcile.Result{}, nil
 }
 
 // RBACGranterOptions are what SetupRBACGranter needs beyond the manager.
@@ -765,7 +876,14 @@ func setupRBACGranter(mgr ctrl.Manager, dyn dynamic.Interface, o RBACGranterOpti
 	}
 	r.ctrl = c
 	if err := c.Watch(source.TypedKind[client.Object, grantRequest](mgr.GetCache(), &compositiondefinitionsv1alpha1.CompositionDefinition{},
-		handler.TypedEnqueueRequestsFromMapFunc[client.Object, grantRequest](r.definitionEvent))); err != nil {
+		handler.TypedEnqueueRequestsFromMapFunc[client.Object, grantRequest](definitionRequest))); err != nil {
+		return err
+	}
+	// Hands the controller's queue to the reconciler: a pass enqueues other requests (see queue).
+	if err := c.Watch(source.TypedFunc[grantRequest](func(_ context.Context, q workqueue.TypedRateLimitingInterface[grantRequest]) error {
+		r.setQueue(q)
+		return nil
+	})); err != nil {
 		return err
 	}
 	// The heartbeat is built only in a write mode (rbacgrant.HeartbeatFor returns nil for shadow).
