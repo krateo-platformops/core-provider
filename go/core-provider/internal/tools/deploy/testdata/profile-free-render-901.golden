@@ -22,9 +22,15 @@ spec:
     metadata:
       name: pages-v1-0-0
       namespace: krateo-system
+      # #992: the Deployment's own labels (the selector's name label included), so a pod can be selected
+      # by resource, version or component without parsing its name. spec.selector is immutable and stays.
       labels:
         app.kubernetes.io/name: pages-v1-0-0
+        app.kubernetes.io/instance: pages
+        app.kubernetes.io/version: v1-0-0
+        app.kubernetes.io/component: controller
         app.kubernetes.io/part-of: krateo
+        app.kubernetes.io/managed-by: krateo
       # The env ConfigMap's checksum (#391): a change to it changes this template, so the pod rolls
       # in the same apply instead of in a second write. Absent where no checksum is passed (Lookup,
       # Undeploy), which only use the Deployment's name.
@@ -192,9 +198,15 @@ spec:
     metadata:
       name: pages-v1-0-0
       namespace: krateo-system
+      # #992: the Deployment's own labels (the selector's name label included), so a pod can be selected
+      # by resource, version or component without parsing its name. spec.selector is immutable and stays.
       labels:
         app.kubernetes.io/name: pages-v1-0-0
+        app.kubernetes.io/instance: pages
+        app.kubernetes.io/version: v1-0-0
+        app.kubernetes.io/component: controller
         app.kubernetes.io/part-of: krateo
+        app.kubernetes.io/managed-by: krateo
       # The env ConfigMap's checksum (#391): a change to it changes this template, so the pod rolls
       # in the same apply instead of in a second write. Absent where no checksum is passed (Lookup,
       # Undeploy), which only use the Deployment's name.
@@ -435,9 +447,15 @@ spec:
     metadata:
       name: pages-v1-0-0
       namespace: krateo-system
+      # #992: the Deployment's own labels (the selector's name label included), so a pod can be selected
+      # by resource, version or component without parsing its name. spec.selector is immutable and stays.
       labels:
         app.kubernetes.io/name: pages-v1-0-0
+        app.kubernetes.io/instance: pages
+        app.kubernetes.io/version: v1-0-0
+        app.kubernetes.io/component: controller
         app.kubernetes.io/part-of: krateo
+        app.kubernetes.io/managed-by: krateo
     spec:
       serviceAccountName: sa
       # Must exceed the graceful-shutdown drain window so the kubelet does not SIGKILL mid-drain.
@@ -610,7 +628,11 @@ spec:
       labels:
         app.kubernetes.io/name: cdc-pool-general
         krateo.io/cdc-pool: general
+        # #992: the Deployment's own labels, so a pod can be selected by component or pool. No instance
+        # or version: one pod serves many Kinds. spec.selector is immutable and stays.
+        app.kubernetes.io/component: controller
         app.kubernetes.io/part-of: krateo
+        app.kubernetes.io/managed-by: krateo
       # The pool's process ConfigMap checksum (#391), so a change to it rolls the pod in the same
       # apply. Members' env ConfigMaps are NOT in it: the process reads them at runtime through the
       # index, and a member's change restarts that member only (§5c), never the pod.
@@ -709,9 +731,15 @@ spec:
     metadata:
       name: pages-v1-0-0
       namespace: krateo-system
+      # #992: the Deployment's own labels (the selector's name label included), so a pod can be selected
+      # by resource, version or component without parsing its name. spec.selector is immutable and stays.
       labels:
         app.kubernetes.io/name: pages-v1-0-0
+        app.kubernetes.io/instance: pages
+        app.kubernetes.io/version: v1-0-0
+        app.kubernetes.io/component: controller
         app.kubernetes.io/part-of: krateo
+        app.kubernetes.io/managed-by: krateo
       # The env ConfigMap's checksum (#391): a change to it changes this template, so the pod rolls
       # in the same apply instead of in a second write. Absent where no checksum is passed (Lookup,
       # Undeploy), which only use the Deployment's name.
@@ -877,9 +905,15 @@ spec:
     metadata:
       name: pages-v1-0-0
       namespace: krateo-system
+      # #992: the Deployment's own labels (the selector's name label included), so a pod can be selected
+      # by resource, version or component without parsing its name. spec.selector is immutable and stays.
       labels:
         app.kubernetes.io/name: pages-v1-0-0
+        app.kubernetes.io/instance: pages
+        app.kubernetes.io/version: v1-0-0
+        app.kubernetes.io/component: controller
         app.kubernetes.io/part-of: krateo
+        app.kubernetes.io/managed-by: krateo
       # The env ConfigMap's checksum (#391): a change to it changes this template, so the pod rolls
       # in the same apply instead of in a second write. Absent where no checksum is passed (Lookup,
       # Undeploy), which only use the Deployment's name.
@@ -1120,9 +1154,15 @@ spec:
     metadata:
       name: pages-v1-0-0
       namespace: krateo-system
+      # #992: the Deployment's own labels (the selector's name label included), so a pod can be selected
+      # by resource, version or component without parsing its name. spec.selector is immutable and stays.
       labels:
         app.kubernetes.io/name: pages-v1-0-0
+        app.kubernetes.io/instance: pages
+        app.kubernetes.io/version: v1-0-0
+        app.kubernetes.io/component: controller
         app.kubernetes.io/part-of: krateo
+        app.kubernetes.io/managed-by: krateo
     spec:
       serviceAccountName: sa
       # Must exceed the graceful-shutdown drain window so the kubelet does not SIGKILL mid-drain.
@@ -1293,7 +1333,11 @@ spec:
       labels:
         app.kubernetes.io/name: cdc-pool-general
         krateo.io/cdc-pool: general
+        # #992: the Deployment's own labels, so a pod can be selected by component or pool. No instance
+        # or version: one pod serves many Kinds. spec.selector is immutable and stays.
+        app.kubernetes.io/component: controller
         app.kubernetes.io/part-of: krateo
+        app.kubernetes.io/managed-by: krateo
       # The pool's process ConfigMap checksum (#391), so a change to it rolls the pod in the same
       # apply. Members' env ConfigMaps are NOT in it: the process reads them at runtime through the
       # index, and a member's change restarts that member only (§5c), never the pod.
@@ -1392,9 +1436,15 @@ spec:
     metadata:
       name: pages-v1-0-0
       namespace: krateo-system
+      # #992: the Deployment's own labels (the selector's name label included), so a pod can be selected
+      # by resource, version or component without parsing its name. spec.selector is immutable and stays.
       labels:
         app.kubernetes.io/name: pages-v1-0-0
+        app.kubernetes.io/instance: pages
+        app.kubernetes.io/version: v1-0-0
+        app.kubernetes.io/component: controller
         app.kubernetes.io/part-of: krateo
+        app.kubernetes.io/managed-by: krateo
       # The env ConfigMap's checksum (#391): a change to it changes this template, so the pod rolls
       # in the same apply instead of in a second write. Absent where no checksum is passed (Lookup,
       # Undeploy), which only use the Deployment's name.
@@ -1561,9 +1611,15 @@ spec:
     metadata:
       name: pages-v1-0-0
       namespace: krateo-system
+      # #992: the Deployment's own labels (the selector's name label included), so a pod can be selected
+      # by resource, version or component without parsing its name. spec.selector is immutable and stays.
       labels:
         app.kubernetes.io/name: pages-v1-0-0
+        app.kubernetes.io/instance: pages
+        app.kubernetes.io/version: v1-0-0
+        app.kubernetes.io/component: controller
         app.kubernetes.io/part-of: krateo
+        app.kubernetes.io/managed-by: krateo
       # The env ConfigMap's checksum (#391): a change to it changes this template, so the pod rolls
       # in the same apply instead of in a second write. Absent where no checksum is passed (Lookup,
       # Undeploy), which only use the Deployment's name.
@@ -1806,9 +1862,15 @@ spec:
     metadata:
       name: pages-v1-0-0
       namespace: krateo-system
+      # #992: the Deployment's own labels (the selector's name label included), so a pod can be selected
+      # by resource, version or component without parsing its name. spec.selector is immutable and stays.
       labels:
         app.kubernetes.io/name: pages-v1-0-0
+        app.kubernetes.io/instance: pages
+        app.kubernetes.io/version: v1-0-0
+        app.kubernetes.io/component: controller
         app.kubernetes.io/part-of: krateo
+        app.kubernetes.io/managed-by: krateo
     spec:
       serviceAccountName: sa
       # Must exceed the graceful-shutdown drain window so the kubelet does not SIGKILL mid-drain.
@@ -1980,7 +2042,11 @@ spec:
       labels:
         app.kubernetes.io/name: cdc-pool-general
         krateo.io/cdc-pool: general
+        # #992: the Deployment's own labels, so a pod can be selected by component or pool. No instance
+        # or version: one pod serves many Kinds. spec.selector is immutable and stays.
+        app.kubernetes.io/component: controller
         app.kubernetes.io/part-of: krateo
+        app.kubernetes.io/managed-by: krateo
       # The pool's process ConfigMap checksum (#391), so a change to it rolls the pod in the same
       # apply. Members' env ConfigMaps are NOT in it: the process reads them at runtime through the
       # index, and a member's change restarts that member only (§5c), never the pod.
@@ -2079,9 +2145,15 @@ spec:
     metadata:
       name: pages-v1-0-0
       namespace: krateo-system
+      # #992: the Deployment's own labels (the selector's name label included), so a pod can be selected
+      # by resource, version or component without parsing its name. spec.selector is immutable and stays.
       labels:
         app.kubernetes.io/name: pages-v1-0-0
+        app.kubernetes.io/instance: pages
+        app.kubernetes.io/version: v1-0-0
+        app.kubernetes.io/component: controller
         app.kubernetes.io/part-of: krateo
+        app.kubernetes.io/managed-by: krateo
       # The env ConfigMap's checksum (#391): a change to it changes this template, so the pod rolls
       # in the same apply instead of in a second write. Absent where no checksum is passed (Lookup,
       # Undeploy), which only use the Deployment's name.
@@ -2247,9 +2319,15 @@ spec:
     metadata:
       name: pages-v1-0-0
       namespace: krateo-system
+      # #992: the Deployment's own labels (the selector's name label included), so a pod can be selected
+      # by resource, version or component without parsing its name. spec.selector is immutable and stays.
       labels:
         app.kubernetes.io/name: pages-v1-0-0
+        app.kubernetes.io/instance: pages
+        app.kubernetes.io/version: v1-0-0
+        app.kubernetes.io/component: controller
         app.kubernetes.io/part-of: krateo
+        app.kubernetes.io/managed-by: krateo
       # The env ConfigMap's checksum (#391): a change to it changes this template, so the pod rolls
       # in the same apply instead of in a second write. Absent where no checksum is passed (Lookup,
       # Undeploy), which only use the Deployment's name.
@@ -2490,9 +2568,15 @@ spec:
     metadata:
       name: pages-v1-0-0
       namespace: krateo-system
+      # #992: the Deployment's own labels (the selector's name label included), so a pod can be selected
+      # by resource, version or component without parsing its name. spec.selector is immutable and stays.
       labels:
         app.kubernetes.io/name: pages-v1-0-0
+        app.kubernetes.io/instance: pages
+        app.kubernetes.io/version: v1-0-0
+        app.kubernetes.io/component: controller
         app.kubernetes.io/part-of: krateo
+        app.kubernetes.io/managed-by: krateo
     spec:
       serviceAccountName: sa
       # Must exceed the graceful-shutdown drain window so the kubelet does not SIGKILL mid-drain.
@@ -2663,7 +2747,11 @@ spec:
       labels:
         app.kubernetes.io/name: cdc-pool-general
         krateo.io/cdc-pool: general
+        # #992: the Deployment's own labels, so a pod can be selected by component or pool. No instance
+        # or version: one pod serves many Kinds. spec.selector is immutable and stays.
+        app.kubernetes.io/component: controller
         app.kubernetes.io/part-of: krateo
+        app.kubernetes.io/managed-by: krateo
       # The pool's process ConfigMap checksum (#391), so a change to it rolls the pod in the same
       # apply. Members' env ConfigMaps are NOT in it: the process reads them at runtime through the
       # index, and a member's change restarts that member only (§5c), never the pod.
@@ -2762,9 +2850,15 @@ spec:
     metadata:
       name: pages-v1-0-0
       namespace: krateo-system
+      # #992: the Deployment's own labels (the selector's name label included), so a pod can be selected
+      # by resource, version or component without parsing its name. spec.selector is immutable and stays.
       labels:
         app.kubernetes.io/name: pages-v1-0-0
+        app.kubernetes.io/instance: pages
+        app.kubernetes.io/version: v1-0-0
+        app.kubernetes.io/component: controller
         app.kubernetes.io/part-of: krateo
+        app.kubernetes.io/managed-by: krateo
       # The env ConfigMap's checksum (#391): a change to it changes this template, so the pod rolls
       # in the same apply instead of in a second write. Absent where no checksum is passed (Lookup,
       # Undeploy), which only use the Deployment's name.
@@ -2926,9 +3020,15 @@ spec:
     metadata:
       name: pages-v1-0-0
       namespace: krateo-system
+      # #992: the Deployment's own labels (the selector's name label included), so a pod can be selected
+      # by resource, version or component without parsing its name. spec.selector is immutable and stays.
       labels:
         app.kubernetes.io/name: pages-v1-0-0
+        app.kubernetes.io/instance: pages
+        app.kubernetes.io/version: v1-0-0
+        app.kubernetes.io/component: controller
         app.kubernetes.io/part-of: krateo
+        app.kubernetes.io/managed-by: krateo
       # The env ConfigMap's checksum (#391): a change to it changes this template, so the pod rolls
       # in the same apply instead of in a second write. Absent where no checksum is passed (Lookup,
       # Undeploy), which only use the Deployment's name.
@@ -3165,9 +3265,15 @@ spec:
     metadata:
       name: pages-v1-0-0
       namespace: krateo-system
+      # #992: the Deployment's own labels (the selector's name label included), so a pod can be selected
+      # by resource, version or component without parsing its name. spec.selector is immutable and stays.
       labels:
         app.kubernetes.io/name: pages-v1-0-0
+        app.kubernetes.io/instance: pages
+        app.kubernetes.io/version: v1-0-0
+        app.kubernetes.io/component: controller
         app.kubernetes.io/part-of: krateo
+        app.kubernetes.io/managed-by: krateo
     spec:
       serviceAccountName: sa
       # Must exceed the graceful-shutdown drain window so the kubelet does not SIGKILL mid-drain.
@@ -3334,7 +3440,11 @@ spec:
       labels:
         app.kubernetes.io/name: cdc-pool-general
         krateo.io/cdc-pool: general
+        # #992: the Deployment's own labels, so a pod can be selected by component or pool. No instance
+        # or version: one pod serves many Kinds. spec.selector is immutable and stays.
+        app.kubernetes.io/component: controller
         app.kubernetes.io/part-of: krateo
+        app.kubernetes.io/managed-by: krateo
       # The pool's process ConfigMap checksum (#391), so a change to it rolls the pod in the same
       # apply. Members' env ConfigMaps are NOT in it: the process reads them at runtime through the
       # index, and a member's change restarts that member only (§5c), never the pod.
@@ -3429,9 +3539,15 @@ spec:
     metadata:
       name: pages-v1-0-0
       namespace: krateo-system
+      # #992: the Deployment's own labels (the selector's name label included), so a pod can be selected
+      # by resource, version or component without parsing its name. spec.selector is immutable and stays.
       labels:
         app.kubernetes.io/name: pages-v1-0-0
+        app.kubernetes.io/instance: pages
+        app.kubernetes.io/version: v1-0-0
+        app.kubernetes.io/component: controller
         app.kubernetes.io/part-of: krateo
+        app.kubernetes.io/managed-by: krateo
       # The env ConfigMap's checksum (#391): a change to it changes this template, so the pod rolls
       # in the same apply instead of in a second write. Absent where no checksum is passed (Lookup,
       # Undeploy), which only use the Deployment's name.
@@ -3575,9 +3691,15 @@ spec:
     metadata:
       name: pages-v1-0-0
       namespace: krateo-system
+      # #992: the Deployment's own labels (the selector's name label included), so a pod can be selected
+      # by resource, version or component without parsing its name. spec.selector is immutable and stays.
       labels:
         app.kubernetes.io/name: pages-v1-0-0
+        app.kubernetes.io/instance: pages
+        app.kubernetes.io/version: v1-0-0
+        app.kubernetes.io/component: controller
         app.kubernetes.io/part-of: krateo
+        app.kubernetes.io/managed-by: krateo
       # The env ConfigMap's checksum (#391): a change to it changes this template, so the pod rolls
       # in the same apply instead of in a second write. Absent where no checksum is passed (Lookup,
       # Undeploy), which only use the Deployment's name.
@@ -3796,9 +3918,15 @@ spec:
     metadata:
       name: pages-v1-0-0
       namespace: krateo-system
+      # #992: the Deployment's own labels (the selector's name label included), so a pod can be selected
+      # by resource, version or component without parsing its name. spec.selector is immutable and stays.
       labels:
         app.kubernetes.io/name: pages-v1-0-0
+        app.kubernetes.io/instance: pages
+        app.kubernetes.io/version: v1-0-0
+        app.kubernetes.io/component: controller
         app.kubernetes.io/part-of: krateo
+        app.kubernetes.io/managed-by: krateo
     spec:
       serviceAccountName: sa
       # Must exceed the graceful-shutdown drain window so the kubelet does not SIGKILL mid-drain.
@@ -3947,7 +4075,11 @@ spec:
       labels:
         app.kubernetes.io/name: cdc-pool-general
         krateo.io/cdc-pool: general
+        # #992: the Deployment's own labels, so a pod can be selected by component or pool. No instance
+        # or version: one pod serves many Kinds. spec.selector is immutable and stays.
+        app.kubernetes.io/component: controller
         app.kubernetes.io/part-of: krateo
+        app.kubernetes.io/managed-by: krateo
       # The pool's process ConfigMap checksum (#391), so a change to it rolls the pod in the same
       # apply. Members' env ConfigMaps are NOT in it: the process reads them at runtime through the
       # index, and a member's change restarts that member only (§5c), never the pod.
@@ -4040,9 +4172,15 @@ spec:
     metadata:
       name: pages-v1-0-0
       namespace: krateo-system
+      # #992: the Deployment's own labels (the selector's name label included), so a pod can be selected
+      # by resource, version or component without parsing its name. spec.selector is immutable and stays.
       labels:
         app.kubernetes.io/name: pages-v1-0-0
+        app.kubernetes.io/instance: pages
+        app.kubernetes.io/version: v1-0-0
+        app.kubernetes.io/component: controller
         app.kubernetes.io/part-of: krateo
+        app.kubernetes.io/managed-by: krateo
       # The env ConfigMap's checksum (#391): a change to it changes this template, so the pod rolls
       # in the same apply instead of in a second write. Absent where no checksum is passed (Lookup,
       # Undeploy), which only use the Deployment's name.
@@ -4208,9 +4346,15 @@ spec:
     metadata:
       name: pages-v1-0-0
       namespace: krateo-system
+      # #992: the Deployment's own labels (the selector's name label included), so a pod can be selected
+      # by resource, version or component without parsing its name. spec.selector is immutable and stays.
       labels:
         app.kubernetes.io/name: pages-v1-0-0
+        app.kubernetes.io/instance: pages
+        app.kubernetes.io/version: v1-0-0
+        app.kubernetes.io/component: controller
         app.kubernetes.io/part-of: krateo
+        app.kubernetes.io/managed-by: krateo
       # The env ConfigMap's checksum (#391): a change to it changes this template, so the pod rolls
       # in the same apply instead of in a second write. Absent where no checksum is passed (Lookup,
       # Undeploy), which only use the Deployment's name.
@@ -4451,9 +4595,15 @@ spec:
     metadata:
       name: pages-v1-0-0
       namespace: krateo-system
+      # #992: the Deployment's own labels (the selector's name label included), so a pod can be selected
+      # by resource, version or component without parsing its name. spec.selector is immutable and stays.
       labels:
         app.kubernetes.io/name: pages-v1-0-0
+        app.kubernetes.io/instance: pages
+        app.kubernetes.io/version: v1-0-0
+        app.kubernetes.io/component: controller
         app.kubernetes.io/part-of: krateo
+        app.kubernetes.io/managed-by: krateo
     spec:
       serviceAccountName: sa
       # Must exceed the graceful-shutdown drain window so the kubelet does not SIGKILL mid-drain.
@@ -4624,7 +4774,11 @@ spec:
       labels:
         app.kubernetes.io/name: cdc-pool-general
         krateo.io/cdc-pool: general
+        # #992: the Deployment's own labels, so a pod can be selected by component or pool. No instance
+        # or version: one pod serves many Kinds. spec.selector is immutable and stays.
+        app.kubernetes.io/component: controller
         app.kubernetes.io/part-of: krateo
+        app.kubernetes.io/managed-by: krateo
       # The pool's process ConfigMap checksum (#391), so a change to it rolls the pod in the same
       # apply. Members' env ConfigMaps are NOT in it: the process reads them at runtime through the
       # index, and a member's change restarts that member only (§5c), never the pod.

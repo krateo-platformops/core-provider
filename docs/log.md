@@ -198,6 +198,10 @@ the upstream roadmap and set the direction for everything below.
   only a pool member has (its list is live); both wait for the next Update, as before. A pass that pruned a version now logs the
   reclaim's outcome, `kept` and any check error included, at Info.
 
+## Composition controller pods carry their Deployment's labels (#992, 2026-12-22)
+
+- **The pod template of a dedicated controller now carries all six `app.kubernetes.io` labels of its Deployment** (`name`, `instance`, `version`, `component`, `part-of`, `managed-by`), and a pool's pod template adds `component` and `managed-by` to the `name`, `krateo.io/cdc-pool` and `part-of` it had. A pod can be selected by resource, version or component without parsing its name. `spec.selector` is unchanged (it is immutable): nothing that selects on `app.kubernetes.io/name` (the controller Service, the drain wait, the scale-to-zero pod list) matches a different set of pods.
+- **Every composition controller restarts once** when core-provider is upgraded to this version, because its pod template changed; a release does that anyway through the image tag. The `profile-free-render-901` golden moved with the template.
 ## Audit records are exported by default with telemetry on, and the export says when it fails (#998, 2026-12-22)
 
 - **`otel.auditLogs` defaults to `true`** (rendered only under `otel.enabled`: with telemetry off the chart is byte-identical; `otel.logs` and `otel.tracing` keep their defaults). Switching `otel.enabled` on for a platform that has compositions writes one Helm revision, with the upgrade hooks, per composition with `*.krateo.io` children, because `otel.tracing` is already `true` ([#999](https://github.com/krateo-platformops/core-provider/issues/999)); the chart values and [configuration.md](configuration.md#opentelemetry-otel--engine-and-every-cdc) say so.
