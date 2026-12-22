@@ -722,7 +722,7 @@ func (e *external) observeFollower(ctx context.Context, cr *compositiondefinitio
 
 	// The follower's own published schema (definitionschema.go): missing or stale routes to Update,
 	// which writes it. A read that fails is an error, never "current".
-	if current, why, err := e.ownSchemaCurrent(ctx, cr, gvr, specSchemaBytes); err != nil {
+	if current, why, err := e.schemaCurrentForPublisher(ctx, cr, true, gvk, gvr, specSchemaBytes); err != nil {
 		return reconciler.ExternalObservation{}, err
 	} else if !current {
 		log.Debug("Follower's JSON schema ConfigMap is not current", "gvr", gvr.String(), "why", why)

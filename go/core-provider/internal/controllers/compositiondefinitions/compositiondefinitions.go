@@ -1760,6 +1760,17 @@ func (e *external) Observe(ctx context.Context, mg resource.Managed) (obs reconc
 		}
 	}
 
+	// The owner checks the CONTENT of the schema ConfigMap too (#991), when it is the one that publishes it
+	// in its namespace: the controller's digest hashes the object's name and namespace only, so a ConfigMap
+	// holding another definition's schema, as an earlier version left it, was never put right.
+	if current, why, err := e.schemaCurrentForPublisher(ctx, cr, false, chartGVK, gvr, opts.JsonSchemaBytes); err != nil {
+		return reconciler.ExternalObservation{}, err
+	} else if !current {
+		log.Debug("The JSON schema ConfigMap is not current", "gvr", gvr.String(), "why", why)
+		markUpdatePending(cr, why)
+		return reconciler.ExternalObservation{ResourceExists: true, ResourceUpToDate: false}, nil
+	}
+
 	// The digest covers what is RENDERED for the controller's authn mapping, not the live object (#251,
 	// #405), so a mapping deleted or re-pointed behind it is seen only here (#642). Update writes it.
 	if controllerMapping.state == deploy.MappingMissing {
@@ -2654,7 +2665,9 @@ func (e *external) Update(ctx context.Context, mg resource.Managed) error {
 		// A follower publishes the schema in its own namespace too (definitionschema.go): only the
 		// owner runs Deploy, which writes the owner's copy.
 		if err == nil {
-			err = e.publishOwnSchema(ctx, cr, gvr, specSchemaBytes)
+			// Only the follower that publishes in its namespace (definitionschema.go): one that shares it
+			// with the owner, or with an older follower, leaves the ConfigMap to them (#991).
+			err = e.publishSchemaIfMine(ctx, cr, gvk, gvr, specSchemaBytes)
 		}
 	} else {
 		gvr, err = e.deployController(ctx, cr, gvk, crd, specSchemaBytes, log)

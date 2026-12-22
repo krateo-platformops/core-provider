@@ -87,7 +87,7 @@ func TestObserveFollowerReportsItsSchemaConfigMap(t *testing.T) {
 
 	observe := func(t *testing.T, hub *dynfake.FakeDynamicClient) (bool, string) {
 		t.Helper()
-		e := &external{kube: clientfake.NewClientBuilder().Build(), dynamic: hubDyn(), mgmtDynamic: hub}
+		e := &external{kube: clientfake.NewClientBuilder().Build(), mgmt: clientfake.NewClientBuilder().WithScheme(mgmtScheme991(t)).Build(), dynamic: hubDyn(), mgmtDynamic: hub}
 		cr := follower.DeepCopy()
 		obs, err := e.observeFollower(ctx, cr, crd, followerGVR, gvk, "", &owner, []byte(followerSchema))
 		if err != nil {
