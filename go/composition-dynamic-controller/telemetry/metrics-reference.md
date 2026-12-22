@@ -106,6 +106,20 @@ These boundaries provide millisecond-level precision for sub-second operations a
 - **RBAC split**: The RBAC generation and apply operations are measured separately to distinguish policy generation time from cluster application time.
 - **Helm operations**: Install and upgrade metrics help track deployment performance and identify bottlenecks in the Helm integration.
 
+## Audit Records (`OTEL_AUDIT_LOGS_ENABLED`)
+
+| Metric | Type | Unit | Description | PromQL example |
+|---|---|---|---|---|
+| `composition_audit_records_total` | Counter | count | Audit records this controller WROTE (core-provider#998), by `action` and `outcome` (`success`, `failure`, `denied`), and nothing else: no names, no namespaces. Incremented where the record is emitted, so a child that gets no record (counted in `composition_audit_excluded_total`) adds nothing. It counts records written, not delivered: against the log records a receiver counts (`event.name` = `audit`), the difference is what was lost on the way. Per process: it restarts from 0 with the pod. | `sum by (action, outcome) (increase(composition_audit_records_total[1h]))` |
+
+Is the audit export working? Stderr says: at start INFO `audit records are exported over OTLP` with the `endpoint` (no
+credentials); when it fails ERROR `audit records are not reaching the OTLP endpoint` (`endpoint`, `error`, `since`), once when it
+starts and then at most once an hour while it lasts; INFO `audit records reach the OTLP endpoint again` (`endpoint`, `since`,
+`failedExports`) when it recovers. The SDK's batch processor drops the OLDEST records when its queue (2048,
+`OTEL_BLRP_MAX_QUEUE_SIZE`) is full and reports no count to the process (v1.47.0); a drop shows as a gap between this counter
+and what the receiver counts, and as `notDelivered` in the ERROR line `audit records were not delivered before the process
+exited` at shutdown.
+
 ## Setup Notes
 
 - Metrics are tagged with the following resource attributes:

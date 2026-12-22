@@ -38,10 +38,47 @@ are byte-identical (no churn). `otel.enabled=true` streams metrics+traces
 (`otel.tracing`) to `otel.endpoint` — empty endpoint defaults to the node-local
 daemonset collector in the release namespace. Logs are always-on structured JSON on
 stderr regardless; `otel.logs=true` (default false, needs `otel.enabled`) also exports them over
-OTLP, for core-provider and every CDC alike (`OTEL_LOGS_ENABLED`). Controller **audit records**
-travel only as OTLP logs, so with `otel.logs` off no audit record reaches `krateo_audit` (#469). An
+OTLP, for core-provider and every CDC alike (`OTEL_LOGS_ENABLED`). An
 explicit `OTEL_LOGS_ENABLED` under `env` or `cdc.env` still wins for that one process. Metric catalog:
 [`go/core-provider/telemetry/metrics-reference.md`](../go/core-provider/telemetry/metrics-reference.md).
+
+**Switching `otel.enabled` on for a platform that already has compositions** writes one Helm revision, with the pre- and
+post-upgrade hooks, for each composition that has `*.krateo.io` children, all within one pass: with `otel.tracing` (default
+`true`) the composition controller renders a `krateo.io/traceparent` marker onto every such child, and a child that does not carry
+one yet is written ([#999](https://github.com/krateo-platformops/core-provider/issues/999)). The children's content does not change.
+Set `otel.tracing=false` to avoid it.
+
+### Audit records (`otel.auditLogs`)
+
+Controller **audit records** are exported over OTLP, as log records with `event.name` = `audit`, by core-provider and by every
+composition controller, **on their own**: they do not need `otel.logs`. `otel.auditLogs` (`OTEL_AUDIT_LOGS_ENABLED`) gives
+them a dedicated OTLP logger provider, so the log stream stays on stderr. (Since `otel.auditLogs` exists, 2.13.97, no audit record
+depends on `otel.logs`.) **It is `true` by default (#998) and rendered only under
+`otel.enabled`**: with telemetry off the chart renders exactly what it did before. An explicit `OTEL_AUDIT_LOGS_ENABLED` under
+`env` or `cdc.env` still wins for that process; set `otel.auditLogs=false` to keep them off.
+
+- **The endpoint must accept OTLP logs.** A collector with pipelines for metrics and traces only refuses them (404 or 400), and each
+  process then says so (below). Volume: one record per object changed, none for unchanged ones.
+- **How to check that it works.** Each process writes to stderr, through its normal logger:
+  - at start, INFO `audit records are exported over OTLP`, with `endpoint` (no credentials, no headers);
+  - when an export fails, ERROR `audit records are not reaching the OTLP endpoint` with `endpoint`, `error` and `since`: once when
+    it starts, then at most once an hour while it lasts, never per record. `error` is the exporter's message with the credentials
+    and query of any URL in it, and every configured header value, removed. A partial success that the receiver reports (some
+    records rejected) is a failure too: the exporter returns it as an error;
+  - when it works again, INFO `audit records reach the OTLP endpoint again` with `endpoint`, `since` (when it began to fail) and
+    `failedExports` (the failed exports in between).
+  The messages are fixed text, the same in core-provider and in the composition controller (alert on them). Records of a
+  failed export are **not retried**: the SDK drops that batch (the exporter itself retries a request the receiver answers with 429, 502, 503 or 504 before it gives up; any other refusal, such as the 404 of a collector without a logs pipeline, fails at once).
+- **Counters.** `core_provider_audit_records_total` and `composition_audit_records_total`: audit records **written**, per process,
+  by `action` and `outcome`. Compare them with the audit records the receiver counts (`event.name` = `audit`): a gap is a loss
+  anywhere on the way, also one that raised no error.
+- **A full queue loses records without a word.** The SDK's batch processor (queue of 2048 records, `OTEL_BLRP_MAX_QUEUE_SIZE`)
+  drops the oldest records when it is full and reports no count to the process (`otel/sdk/log` v1.47.0: only the
+  OpenTelemetry-internal logger and an experimental self-observability metric, both off by default). The processes do not count
+  them; the gap against the counter above shows them.
+- **Shutdown.** The final flush is bounded at 5 seconds, so a collector that cannot be reached does not use up the pod's grace
+  period. If records were not delivered by then, ERROR `audit records were not delivered before the process exited` says how many
+  (`notDelivered`: those no successful export carried; an upper bound when a receiver reported a partial success).
 
 ## `apiRefRBAC.*` — authorization for `apiRef` status projection
 
@@ -133,6 +170,65 @@ exception, name that one release and binding, never `cluster-admin` generally.
 
 **Remote targets.** The policy lives on the cluster that runs the controllers. It is not in the
 target chart, so a remote target's controllers are not yet covered.
+
+## `rbacGranter.*` — core-provider writes the derived RBAC (#812 stage 2, #989)
+
+`rbacGranter.mode` (`CORE_PROVIDER_RBAC_GRANTER_MODE`) is `off` (default), `shadow` (compute and compare, write
+nothing) or `write` (write each local composition's `<release>-krateo-rbac` roles and bindings, then the commit
+marker). The modes are described next to the value in `helm/core-provider/values.yaml`; the marker and the wait rule
+are in `docs/design/rbac-grant-contract.md`. Remote-target compositions are skipped in every mode: they have no marker.
+
+### Switching an existing platform over
+
+Do it in this order, one rollout each:
+
+1. Set `rbacGranter.mode: write`. The composition controllers still create their own roles (their
+   `COMPOSITION_CONTROLLER_RBAC_GRANT` is unset), so nothing waits for the granter yet.
+2. Wait until every local composition is `Granted` (the command below lists the ones that are not).
+3. Only then set `COMPOSITION_CONTROLLER_RBAC_GRANT=wait` (through `cdc.env`). With `wait`, a composition whose
+   ClusterRole has no `Granted` marker for the inputs of this pass is not installed or upgraded, and after 5 minutes its
+   `Ready` goes `Unknown/GrantNotSettled`. Setting `wait` first would put every composition the granter has not reached
+   yet in that state.
+
+Which compositions are still missing a marker (needs `kubectl` and `jq`; run it until it prints nothing):
+
+```sh
+granted=$(kubectl get clusterroles -o json | jq -c '[.items[]
+  | select(.metadata.annotations["rbac.krateo.io/grant-state"] == "Granted") | .metadata.name]')
+for r in $(kubectl api-resources --api-group=composition.krateo.io -o name); do kubectl get "$r" -A -o json; done |
+  jq -r --argjson granted "$granted" '.items[]
+    | (.metadata.labels["krateo.io/release-name"] // "") as $rel
+    | select(($rel + "-krateo-rbac") as $cr | $granted | any(. == $cr) | not)
+    | "\(.kind) \(.metadata.namespace)/\(.metadata.name)\trelease=\($rel)"'
+```
+
+A line with an empty `release=` is a composition whose controller has not written `krateo.io/release-name` yet. A
+`Refused` marker is listed too (read its `rbac.krateo.io/grant-message`). Compositions of remote targets are always
+listed; they never get a marker. A composition whose spec has just changed is listed until the granter has looked at the
+new generation, because the marker is valid for exactly one set of inputs.
+
+### When the granter looks at a composition
+
+A composition is looked at when it is created, when its spec changes (`metadata.generation`), when
+`krateo.io/release-name` appears or changes (the composition controller writes it after the composition exists, so
+the first look often finds none), when a definition for its Kind appears after a look that found none, when the
+ServiceAccount that serves its Kind changes, and when it is deleted (write mode). Changing any other label or
+annotation does not cause a look, and neither do the granter's own writes: it watches compositions, not roles. A
+look that cannot finish is repeated on a timer: 30 seconds when a namespace of the chart does not exist yet
+(`namespace_pending`) or chart-inspector did not answer, 5 minutes when the roles the controller wrote do not exist
+yet (shadow mode), 30 minutes when nothing is wrong (the resync). After a restart or a switch to `write`, every
+composition gets its first look at once; those that wait for a namespace get their marker about 30 seconds later.
+
+### Reading `Ready` and `Granted`
+
+- `Ready` can come up to about 30 seconds before `Granted`. A chart that creates its own namespace is
+  `namespace_pending` until the controller has created it, and the marker is written only when every Role of the
+  grant can be written.
+- `Granted` means the controller's derived permissions are in place. It does not mean the install succeeds. A chart that
+  binds the ClusterRole `edit` is `Granted`, and the admission policy of `cdcRBACPolicy` can still refuse the binding.
+  Read the composition's `Ready` for that.
+- In `write` mode without `wait`, the controller and the granter both create the derived Role, so one of them can log
+  "already exists" once. The next look is clean.
 
 ## `compositionTypePolicy.*` — number-or-string fields (#776)
 

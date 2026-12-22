@@ -22,7 +22,11 @@ spec:
       labels:
         app.kubernetes.io/name: {{ "{{" }} trunc 63 .poolDeployment {{ "}}" }}
         krateo.io/cdc-pool: {{ "{{" }} .pool {{ "}}" }}
+        # #992: the Deployment's own labels, so a pod can be selected by component or pool. No instance
+        # or version: one pod serves many Kinds. spec.selector is immutable and stays.
+        app.kubernetes.io/component: controller
         app.kubernetes.io/part-of: krateo
+        app.kubernetes.io/managed-by: krateo
       {{ "{{" }}- if .config_checksum {{ "}}" }}
       # The pool's process ConfigMap checksum (#391), so a change to it rolls the pod in the same
       # apply. Members' env ConfigMaps are NOT in it: the process reads them at runtime through the

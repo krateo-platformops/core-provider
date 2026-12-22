@@ -51,6 +51,8 @@ import (
 const (
 	serviceName               = "composition-dynamic-controller"
 	defaultOtelExportInterval = 30 * time.Second
+	// auditShutdownTimeout bounds the flush of the audit records on exit.
+	auditShutdownTimeout = 5 * time.Second
 )
 
 // Build stamp, injected at image build time with -ldflags -X (see this module's Dockerfile and the
@@ -261,7 +263,9 @@ func main() {
 	// SeverityNumber, trace_id/span_id when a span is in context), compatible with logs-ingester, AND
 	// — when OTEL_LOGS_ENABLED — teed to the OTLP pipeline. The shared handler lives in
 	// unstructured-runtime (pkg/logging) so every composition controller is consistent.
-	log := logging.NewLogrLogger(logr.FromSlogHandler(logging.NewOTelHandler(logLevel, os.Stderr, *otelServiceName)))
+	stderrHandler := logging.NewOTelHandler(logLevel, os.Stderr, *otelServiceName)
+	stderrLog := slog.New(stderrHandler) // the audit export's own lines (#998): stderr, never the audit provider
+	log := logging.NewLogrLogger(logr.FromSlogHandler(stderrHandler))
 
 	// Announce the build stamp first: `kubectl logs` alone should answer "which commit is this
 	// controller running", without needing an OTel pipeline or a metrics scrape (#105).
@@ -440,12 +444,14 @@ func main() {
 	// controller's ServiceAccount (the same one core-provider sets serviceAccountName from).
 	// OTEL_AUDIT_LOGS_ENABLED gives the records their own OTLP provider, so they reach krateo_audit
 	// without exporting the whole log stream (Diego, 2026-11-14).
-	auditLogs, auditLogsShutdown, err := auditrec.NewAuditLoggerProvider(context.Background(), *otelAuditLogsEnabled, *otelServiceName)
+	auditLogs, auditLogsShutdown, err := auditrec.NewAuditLoggerProvider(context.Background(), *otelAuditLogsEnabled, *otelServiceName, stderrLog)
 	if err != nil {
 		log.Error(err, "Creating the audit OTLP logger provider")
 		os.Exit(1)
 	}
-	defer func() { _ = auditLogsShutdown(context.Background()) }()
+	// Bounded, like core-provider's: a collector that cannot be reached must not use up the pod's
+	// grace period. The records that did not get out are in the line the shutdown logs (#998).
+	defer func() { _ = auditrec.ShutdownWithin(auditShutdownTimeout, auditLogsShutdown) }()
 	if auditrec.Actor(*saNamespace, *saName) == "" {
 		log.Info("COMPOSITION_CONTROLLER_SA_NAME or _NAMESPACE is unset: audit records will name no actor and be marked incomplete")
 	}

@@ -31,6 +31,11 @@ const (
 	// MetricIncompleteOperations counts the operations whose verdicts may not name every child
 	// written (plumbing's ObjectsComplete=false), by action: their records may be short.
 	MetricIncompleteOperations = "composition_audit_incomplete_operations_total"
+	// MetricRecords counts the audit records this process WRITTEN, by action and outcome (and nothing
+	// else: no names, no namespaces), at the one place a record is emitted. It says what was written,
+	// not what arrived: against the records a receiver counts it shows a loss anywhere on the way
+	// (core-provider#998).
+	MetricRecords = "composition_audit_records_total"
 )
 
 // Excluded reasons, beside ExcludedMetadataOnly.
@@ -85,6 +90,7 @@ type Recorder struct {
 	excluded     metric.Int64Counter
 	notAttempted metric.Int64Counter
 	incomplete   metric.Int64Counter
+	written      metric.Int64Counter
 }
 
 // NewRecorder builds a Recorder for the compositions of resource (the plural), emitting on emitter
@@ -106,7 +112,12 @@ func NewRecorder(resource string, emitter *audit.Emitter, mp metric.MeterProvide
 	if err != nil {
 		return nil, err
 	}
-	return &Recorder{resource: resource, emitter: emitter, namespaces: namespaces, excluded: excluded, notAttempted: notAttempted, incomplete: incomplete}, nil
+	written, err := m.Int64Counter(MetricRecords,
+		metric.WithDescription("Audit records this controller wrote, by action and outcome. Written, not delivered: compare with what the OTLP receiver counts."))
+	if err != nil {
+		return nil, err
+	}
+	return &Recorder{resource: resource, emitter: emitter, namespaces: namespaces, excluded: excluded, notAttempted: notAttempted, incomplete: incomplete, written: written}, nil
 }
 
 // Record writes one record per recorded verdict of op, every one with the composition mg as its
@@ -129,6 +140,7 @@ func (r *Recorder) Record(ctx context.Context, op Operation, mg *unstructured.Un
 			continue
 		}
 		r.emitter.Emit(ctx, ev)
+		r.written.Add(ctx, 1, metric.WithAttributes(attribute.String("action", ev.Action), attribute.String("outcome", ev.Outcome)))
 	}
 	if op.ReleaseChildren >= 0 {
 		if n := op.ReleaseChildren - len(inRelease); n > 0 {

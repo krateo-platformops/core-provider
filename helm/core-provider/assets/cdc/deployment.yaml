@@ -21,9 +21,15 @@ spec:
     metadata:
       name: {{ "{{" }} .name {{ "}}" }}
       namespace: {{ "{{" }} .namespace {{ "}}" }}
+      # #992: the Deployment's own labels (the selector's name label included), so a pod can be selected
+      # by resource, version or component without parsing its name. spec.selector is immutable and stays.
       labels:
         app.kubernetes.io/name: {{ "{{" }} trunc 63 .name {{ "}}" }}
+        app.kubernetes.io/instance: {{ "{{" }} trunc 63 .resource {{ "}}" }}
+        app.kubernetes.io/version: {{ "{{" }} trunc 63 .apiVersion {{ "}}" }}
+        app.kubernetes.io/component: controller
         app.kubernetes.io/part-of: krateo
+        app.kubernetes.io/managed-by: krateo
       {{ "{{" }}- if .config_checksum {{ "}}" }}
       # The env ConfigMap's checksum (#391): a change to it changes this template, so the pod rolls
       # in the same apply instead of in a second write. Absent where no checksum is passed (Lookup,
