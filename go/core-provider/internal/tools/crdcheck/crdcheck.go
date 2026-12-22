@@ -88,9 +88,15 @@ type Result struct {
 	GVK                 GVK              `json:"gvk"`
 	Definition          DefinitionResult `json:"definition"`
 	Warnings            []Warning        `json:"warnings"`
-	Rules               []Rule           `json:"rules"`
-	Error               string           `json:"error,omitempty"`
-	ExitCode            int              `json:"-"`
+	// SchemaDefaults is status.schemaDefaults as the controller would publish it for this chart, from the
+	// same function (crdutils.SchemaDefaultsReport / SchemaDefaultsStatusOf), but the FULL list: not cut
+	// at 10, so dropped is 0. Always present: {"differ": [], "dropped": 0} when the schema's defaults and
+	// values.yaml agree (the status omits the field then) and when the check failed before the lists
+	// existed. Informational: it never changes the exit code.
+	SchemaDefaults *v1alpha1.SchemaDefaultsStatus `json:"schemaDefaults"`
+	Rules          []Rule                         `json:"rules"`
+	Error          string                         `json:"error,omitempty"`
+	ExitCode       int                            `json:"-"`
 }
 
 // Main runs the subcommand with args (everything after "crdcheck") and returns the process exit code.
@@ -160,7 +166,8 @@ func CheckCRD(ctx context.Context, chartRef, version string) (Result, *apiextens
 
 // CheckCRDWith is CheckCRD with every option.
 func CheckCRDWith(ctx context.Context, o Options) (Result, *apiextensionsv1.CustomResourceDefinition) {
-	res := Result{CoreProviderVersion: o.CoreProviderVersion, Warnings: []Warning{}, Rules: []Rule{}}
+	res := Result{CoreProviderVersion: o.CoreProviderVersion, Warnings: []Warning{}, Rules: []Rule{},
+		SchemaDefaults: &v1alpha1.SchemaDefaultsStatus{Differ: []v1alpha1.SchemaDefaultDifference{}}}
 	fail := func(code int, err error) (Result, *apiextensionsv1.CustomResourceDefinition) {
 		res.ExitCode, res.Error = code, err.Error()
 		return res, nil
@@ -197,10 +204,13 @@ func CheckCRDWith(ctx context.Context, o Options) (Result, *apiextensionsv1.Cust
 		return fail(ExitUsage, fmt.Errorf("getting spec schema: %w", err))
 	}
 
-	g, _, err := Generate(spec, gvk)
+	g, invalid, err := Generate(spec, gvk)
 	if err != nil {
 		return fail(ExitInvalid, err)
 	}
+	// The controller's own list (the one status.schemaDefaults is cut from), whole.
+	diffs := crdutils.SchemaDefaultsReport(spec, invalid)
+	res.SchemaDefaults = crdutils.SchemaDefaultsStatusOf(diffs, len(diffs))
 	for _, w := range g.Warnings {
 		res.Warnings = append(res.Warnings, Warning{Path: w.Path, Kind: string(w.Kind), Message: w.Message})
 	}
@@ -314,6 +324,7 @@ func writeText(w io.Writer, r Result) {
 	for _, x := range r.Warnings {
 		fmt.Fprintf(w, "  path=%q kind=%s message=%s\n", x.Path, x.Kind, x.Message)
 	}
+	writeSchemaDefaults(w, r.SchemaDefaults)
 	fmt.Fprintf(w, "x-kubernetes-validations (%d):\n", len(r.Rules))
 	for _, x := range r.Rules {
 		fmt.Fprintf(w, "  path=%s rule=%s message=%q\n", x.Path, x.Rule, x.Message)
@@ -323,4 +334,49 @@ func writeText(w io.Writer, r Result) {
 		return
 	}
 	fmt.Fprintln(w, "OK: the CRD was generated and passed validation")
+}
+
+// writeSchemaDefaults prints a count line per kind, then its paths; a replaced default shows both values.
+// Nothing is printed when the schema's defaults and values.yaml agree. The kinds are the status's.
+func writeSchemaDefaults(w io.Writer, sd *v1alpha1.SchemaDefaultsStatus) {
+	if sd == nil || len(sd.Differ) == 0 {
+		return
+	}
+	heads := []struct {
+		kind v1alpha1.SchemaDefaultKind
+		line string
+	}{
+		{v1alpha1.SchemaDefaultWithoutValuesKey, "%d schema defaults do not reach the CRD (values.yaml has no such key)"},
+		{v1alpha1.SchemaDefaultValueDiffers, "%d schema defaults are replaced in the CRD by the value in values.yaml"},
+		{v1alpha1.SchemaDefaultValuesInvalid, "%d values.yaml values are refused by the CRD schema, so they are not made defaults"},
+	}
+	for _, h := range heads {
+		var of []v1alpha1.SchemaDefaultDifference
+		for _, d := range sd.Differ {
+			if d.Kind == h.kind {
+				of = append(of, d)
+			}
+		}
+		if len(of) == 0 {
+			continue
+		}
+		fmt.Fprintf(w, h.line+":\n", len(of))
+		for _, d := range of {
+			switch h.kind {
+			case v1alpha1.SchemaDefaultValueDiffers:
+				fmt.Fprintf(w, "  %s: schema=%s values.yaml=%s\n", d.Path, rawJSON(d.Schema), rawJSON(d.Values))
+			case v1alpha1.SchemaDefaultValuesInvalid:
+				fmt.Fprintf(w, "  %s: values.yaml=%s\n", d.Path, rawJSON(d.Values))
+			default:
+				fmt.Fprintf(w, "  %s (schema default %s)\n", d.Path, rawJSON(d.Schema))
+			}
+		}
+	}
+}
+
+func rawJSON(j *apiextensionsv1.JSON) string {
+	if j == nil {
+		return ""
+	}
+	return string(j.Raw)
 }
