@@ -31,7 +31,13 @@ func TestEnvtest_671_ChartMaintainers(t *testing.T) {
 		{Name: "Ada", URL: "https://example.com/ada"},
 		{Name: "Bob"},
 	}}
-	if got == nil || !reflect.DeepEqual(*got, want) {
+	if got == nil {
+		t.Fatalf("status.chart not recorded, want %+v", want)
+	}
+	// #984: the digests of the files read are recorded beside them; they are not what this test is about.
+	noDigests := *got
+	noDigests.ContentDigest, noDigests.SourceDigest = "", ""
+	if !reflect.DeepEqual(noDigests, want) {
 		t.Fatalf("status.chart = %+v, want %+v", got, want)
 	}
 	// The chart declared two emails; what the apiserver STORED must carry neither, nor an email key.
