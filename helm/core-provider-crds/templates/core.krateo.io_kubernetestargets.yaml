@@ -33,11 +33,10 @@ spec:
     name: v1alpha1
     schema:
       openAPIV3Schema:
-        description: |-
-          KubernetesTarget is a namespaced reference to a remote cluster, used by a
-          CompositionDefinition's spec.deploy.targetRef (resolved in the CompositionDefinition's
-          own namespace) to deploy compositions remotely. It is namespaced so per-namespace
-          writes through snowplow /call (which force-namespaces every write) can create it.
+        description: A remote cluster that definitions can deploy their compositions
+          to. A CompositionDefinition names it in spec.deploy.targetRef, from the
+          same namespace. It records how to reach the cluster and, in its status,
+          whether it can be reached.
         properties:
           apiVersion:
             description: |-
@@ -57,25 +56,23 @@ spec:
           metadata:
             type: object
           spec:
-            description: KubernetesTargetSpec describes how to reach a remote target
-              cluster.
+            description: How to reach the remote cluster.
             properties:
               authnUrl:
-                description: |-
-                  AuthnURL is the base URL of the authn service INSIDE the target cluster, which a composition
-                  controller running there calls to exchange its projected ServiceAccount token for a JWT
-                  (definitions with an apiRef). That token is minted by the target's apiserver, so only an authn
-                  in the same target can validate it. Optional: when empty, the controller is given
-                  http://authn.<authn namespace>.svc.cluster.local:8082, where the authn namespace is the one
-                  core-provider writes the controller's authn mapping into (COMPOSITION_AUTHN_NAMESPACE).
-                  Set it when the target's authn Service has another name, namespace or port (#251).
+                description: The address of the authentication service inside the
+                  remote cluster, which the composition controller running there uses
+                  to sign in. Leave empty for http://authn.<namespace>.svc.cluster.local:8082,
+                  with the namespace core-provider is configured to write the controller's
+                  authentication mapping into. Set it if that service has another
+                  name, namespace or port. Must start with http:// or https://.
                 pattern: ^https?://[^\s]+$
                 type: string
               kubeconfigRef:
-                description: |-
-                  KubeconfigRef: reference to a Kubernetes Secret key holding the kubeconfig of the
-                  target cluster. The Secret is the credential rotation seam - populate and rotate
-                  it via External Secrets Operator.
+                description: 'The Secret key that holds the kubeconfig of the remote
+                  cluster. Rotate the credential by updating the Secret (for example
+                  with External Secrets Operator). The kubeconfig must carry its credential
+                  itself, as a token or client certificate data: exec plugins, auth
+                  providers and file paths are refused. Required.'
                 properties:
                   key:
                     description: The key to select.
@@ -95,21 +92,14 @@ spec:
             - kubeconfigRef
             type: object
           status:
-            description: |-
-              KubernetesTargetStatus reports the observed reachability of the target cluster, refreshed by the
-              KubernetesTarget reachability reconciler. It turns the passive reference into a registered spoke
-              with lifecycle: a Ready condition, the reported Kubernetes version, and the credential the last
-              probe used (for rotation traceability).
+            description: Whether the remote cluster can be reached and what core-provider
+              has put on it. Refreshed by a periodic check.
             properties:
               clusterID:
-                description: |-
-                  ClusterID identifies the target CLUSTER, not this object: the UID of its kube-system Namespace,
-                  which exists in every cluster and is never recreated for the cluster's life. Two KubernetesTargets
-                  (in different namespaces, say) that report the same clusterID point at the same cluster. Written by
-                  the KubernetesTarget reconciler on every probe that reads it, and absent when the last probe could
-                  not (unreachable, unauthorised, no UID): a consumer must read absence as "unknown", never as "a
-                  different cluster". core-provider uses it to decide which definitions share a credentials Role on
-                  one target (#769). Not a secret, and not stable across a re-created cluster.
+                description: 'Identifies the cluster, not this object: the UID of
+                  its kube-system namespace. Two targets that report the same value
+                  point at the same cluster. Absent when the last check could not
+                  read it: read that as unknown, never as a different cluster.'
                 type: string
               conditions:
                 description: Conditions of the resource.
@@ -148,60 +138,55 @@ spec:
                   type: object
                 type: array
               connectionStatus:
-                description: ConnectionStatus is Healthy when the target cluster's
-                  API is reachable, Down otherwise.
+                description: Healthy when the remote cluster's API is reachable, Down
+                  otherwise.
                 type: string
               kubeconfigSecretResourceVersion:
-                description: |-
-                  KubeconfigSecretResourceVersion is the resourceVersion of the kubeconfig Secret used by the
-                  last successful probe, for rotation traceability.
+                description: The resourceVersion of the kubeconfig Secret used by
+                  the last successful check, to trace credential rotation.
                 type: string
               lastProbeRequest:
-                description: |-
-                  LastProbeRequest echoes the value of the annotation core.krateo.io/probe-requested-at as read by
-                  the reconcile whose probe was most recently recorded. It is written in the same status write as
-                  lastProbeTime, on every probe outcome (Available and every failure reason), and is absent when the
-                  annotation was absent on that pass. Consumer protocol, to probe now and read that probe's result:
-                  write a new value V to the annotation; wait until status.lastProbeRequest == V; then read
-                  lastProbeTime, connectionStatus and the Ready reason and message as that probe's result. It is
-                  never a timestamp comparison: V is an opaque token (an RFC3339 timestamp is recommended), and the
-                  periodic poll cannot be mistaken for the requested probe.
+                description: 'The value of the annotation core.krateo.io/probe-requested-at
+                  as read by the check that lastProbeTime records. To check now and
+                  read the result: write a new value to the annotation, wait until
+                  this field equals it, then read lastProbeTime, connectionStatus
+                  and the Ready reason. The value is an opaque token (a timestamp
+                  is a good choice). Absent when the annotation was absent.'
                 type: string
               lastProbeTime:
-                description: LastProbeTime is when the target's reachability was last
+                description: When the reachability of the remote cluster was last
                   checked.
                 format: date-time
                 type: string
               projectedCredentials:
-                description: |-
-                  ProjectedCredentials lists the credential Secrets core-provider projected onto this target and the
-                  CompositionDefinitions using each, written by the same code that sets the ProjectedCredentials
-                  condition, so a consumer (the portal) never parses the condition's message. Absent when the
-                  condition is NoProjectedCredentials, and on a target that never had a credential projected.
-                  Never carries a Secret's data or its keys. When the condition is ProjectedCredentialsUnknown the
-                  copies could not be listed and this holds the last list that could be: read the condition's reason
-                  before this.
+                description: The credential Secrets core-provider copied onto this
+                  target and the definitions that use each; never the Secrets' data
+                  or keys. Absent when none were copied. If the copies could not be
+                  listed (the ProjectedCredentials condition says ProjectedCredentialsUnknown),
+                  this holds the last list that could be read.
                 properties:
                   count:
-                    description: Count is the number of projected credential Secrets
-                      on the target. It is exact, even when Secrets is capped.
+                    description: How many credential Secrets were copied onto the
+                      target. Exact, even when secrets is capped.
                     type: integer
                   secrets:
-                    description: Secrets lists the copies sorted by namespace then
-                      name, capped at 100.
+                    description: The copied Secrets, sorted by namespace and name,
+                      at most 100.
                     items:
-                      description: ProjectedSecret is one credential Secret copied
-                        onto a target.
+                      description: One credential Secret copied onto the target.
                       properties:
                         definitions:
-                          description: Definitions are the CompositionDefinitions
-                            using the copy, sorted by namespace then name.
+                          description: The definitions that use this copy, sorted
+                            by namespace and name.
                           items:
-                            description: ProjectedSecretDefinition names a CompositionDefinition.
+                            description: A CompositionDefinition, by namespace and
+                              name.
                             properties:
                               name:
+                                description: Name of the definition.
                                 type: string
                               namespace:
+                                description: Namespace of the definition.
                                 type: string
                             required:
                             - name
@@ -221,36 +206,30 @@ spec:
                     maxItems: 100
                     type: array
                   truncated:
-                    description: Truncated is true when Secrets was capped and Count
-                      is larger than its length.
+                    description: True when secrets was capped and count is larger
+                      than its length.
                     type: boolean
                 required:
                 - count
                 - truncated
                 type: object
               usedBy:
-                description: |-
-                  UsedBy names the CompositionDefinitions that target this cluster. It is computed by the
-                  KubernetesTarget reconciler, the only writer of this status (docs/design/placement-status.md,
-                  section 4). Absent until the first reconcile that computed it; once present, a definitionCount
-                  of 0 means no CompositionDefinition in this namespace references the target.
+                description: The definitions that deploy to this target. Absent until
+                  the first reconcile has computed it; once present, a definitionCount
+                  of 0 means no definition in this namespace uses the target.
                 properties:
                   definitionCount:
-                    description: |-
-                      DefinitionCount is the number of CompositionDefinitions in the target's namespace whose
-                      spec.deploy.targetRef.name equals the target's name. It is exact, even when Definitions is capped.
+                    description: How many definitions in the target's namespace use
+                      this target. Exact, even when definitions is capped.
                     type: integer
                   definitions:
-                    description: |-
-                      Definitions lists those CompositionDefinitions sorted by name, capped at 100. They are in the
-                      target's own namespace, because a targetRef resolves in the referencing object's namespace.
+                    description: The definitions that use this target, sorted by name,
+                      at most 100. They are in the target's own namespace.
                     items:
-                      description: UsedByDefinition names one CompositionDefinition
-                        that targets a KubernetesTarget.
+                      description: A CompositionDefinition that deploys to this target.
                       properties:
                         name:
-                          description: Name of the CompositionDefinition, in the KubernetesTarget's
-                            namespace.
+                          description: Name of the definition, in the target's namespace.
                           type: string
                       required:
                       - name
@@ -258,12 +237,12 @@ spec:
                     maxItems: 100
                     type: array
                   observedAt:
-                    description: ObservedAt is when the set was computed.
+                    description: When this list was computed.
                     format: date-time
                     type: string
                   truncated:
-                    description: Truncated is true when Definitions was capped and
-                      DefinitionCount is larger than its length.
+                    description: True when definitions was capped and definitionCount
+                      is larger than its length.
                     type: boolean
                 required:
                 - definitionCount
@@ -271,8 +250,8 @@ spec:
                 - truncated
                 type: object
               version:
-                description: Version is the Kubernetes version reported by the target
-                  cluster on the last successful probe.
+                description: The Kubernetes version the remote cluster reported on
+                  the last successful check.
                 type: string
             type: object
         type: object

@@ -59,8 +59,9 @@ spec:
     name: v1alpha1
     schema:
       openAPIV3Schema:
-        description: CompositionDefinition is a definition type with a spec and a
-          status.
+        description: Publishes a Helm chart as a blueprint. core-provider turns the
+          chart into a Kubernetes API and runs a controller that installs each composition
+          created from it as a Helm release.
         properties:
           apiVersion:
             description: |-
@@ -80,41 +81,31 @@ spec:
           metadata:
             type: object
           spec:
-            description: |-
-              Scale-to-zero is local-only in this release (#393, Diego 2026-11-11): a remote definition's controller
-              and its instances live on the spoke, which needs spoke watches and spoke RBAC (core-provider#442).
-              Rejected at admission so nobody believes the opt-in is active when it is not. (No quote characters in
-              the rule: gofmt's doc-comment formatter rewrites two single quotes into a typographic quote.)
-              A pool is local-only and excludes scale-to-zero (docs/design/cdc-pooling.md §5c, Diego 2026-11-16).
-              A remote definition's controller runs on its spoke, where a pool in the management namespace would
-              span clusters; and a pool's process is shared, so one member scaling to zero would stop the others.
+            description: Publishes a Helm chart as a blueprint. The chart's values
+              become the fields of its form, and each composition created from it
+              is installed as a Helm release.
             properties:
               apiRef:
-                description: |-
-                  ApiRef references a RESTAction whose calls are resolved (via snowplow, under an
-                  authn-issued scoped service identity) each reconcile; results are keyed by call name
-                  under ".api" in the projection root. Shape copied from snowplow's spec.apiRef
-                  (name/namespace + inline extras).
+                description: A RESTAction that is resolved on every reconcile. Its
+                  results are available to statusDataTemplate expressions under .api,
+                  keyed by call name. Leave out if the status needs no data from other
+                  APIs.
                 properties:
                   delegation:
-                    description: |-
-                      Delegation lets this definition's composition controller act on behalf of a caller through
-                      authn's POST /delegate (#405). It is rendered onto the controller's authn ServiceAccount mapping
-                      (spec.delegation) on every apply; a value set by hand on the mapping is replaced. Absent means no
-                      delegation key on the mapping at all, which authn answers with 403 DelegationNotAllowed.
-
-                      The bounds are authn's own (serviceaccounts.serviceaccount.authn.krateo.io): if this field
-                      accepted more, the apiserver would reject the mapping's update instead, far from this object.
-                      Enabling it on a real definition is a platform decision, not a default.
+                    description: Lets this definition's controller act on behalf of
+                      a caller through the authentication service's delegation endpoint.
+                      Leave out for no delegation, which that service then refuses.
+                      The limits are the authentication service's own. Turning it
+                      on is a platform decision, not a default.
                     properties:
                       allowed:
-                        description: Allowed enables delegation for the controller's
-                          identity. Required whenever delegation is set.
+                        description: Turns delegation on. Required whenever delegation
+                          is set.
                         type: boolean
                       maxDepth:
-                        description: |-
-                          MaxDepth limits how deep a delegation chain may go. Unset leaves authn's own default (3, applied
-                          in authn's code, not by its CRD), so it is rendered only when set.
+                        description: How many delegation hops are allowed, from 1
+                          to 8. Unset uses the authentication service's own default
+                          (3).
                         format: int32
                         maximum: 8
                         minimum: 1
@@ -123,18 +114,17 @@ spec:
                     - allowed
                     type: object
                   extras:
-                    description: |-
-                      Extras are author-declared STATIC values merged into the RESTAction's jq root
-                      (snowplow spec.apiRef.extras). Input-only — they never surface in status. The
-                      controller additionally injects per-instance context (compositionId, namespace, …)
-                      which merges over these (request-wins).
+                    description: Fixed values passed to the RESTAction as extras.
+                      They are inputs only and never appear in the status. The controller
+                      adds values of its own for each composition (such as compositionId
+                      and namespace), which take precedence over these.
                     x-kubernetes-preserve-unknown-fields: true
                   name:
-                    description: Name of the referenced RESTAction.
+                    description: Name of the RESTAction. Required.
                     minLength: 1
                     type: string
                   namespace:
-                    description: Namespace of the referenced RESTAction.
+                    description: Namespace of the RESTAction. Required.
                     minLength: 1
                     type: string
                 required:
@@ -142,42 +132,22 @@ spec:
                 - namespace
                 type: object
               chart:
-                description: rtv1.ManagedSpec `json:",inline"`
+                description: The Helm chart to publish and where to fetch it from.
+                  Not marked required in the schema, but a definition without a chart
+                  cannot be read and reports an error.
                 properties:
                   credentials:
-                    description: 'Credentials: credentials for private repos'
+                    description: Login for a private chart source. Set either username
+                      with passwordRef, or pullSecretRef, not both. Leave out for
+                      a public chart.
                     properties:
                       passwordRef:
-                        description: |-
-                          PasswordRef: reference to secret containing password for private repo.
-
-                          PRIVILEGE BOUNDARY, stated here because this is where someone writing a
-                          CompositionDefinition will read it. The namespace is caller-supplied and is NOT confined to
-                          the CompositionDefinition's own namespace: the referenced Secret is read with
-                          core-provider's ServiceAccount, which can read Secrets cluster-wide, and nothing checks that
-                          the author of this object was entitled to that Secret.
-
-                          So the credential named here travels to whatever `spec.chart.url` says. Granting create or
-                          update on compositiondefinitions is therefore equivalent to granting cluster-wide Secret
-                          READ, and should be treated as a privileged grant when writing RBAC — scope it the way you
-                          would scope secrets access, not the way you would scope an application CR.
-
-                          THIS IS INTENDED AND WAS RULED ON, not an oversight (core-provider#306; Diego,
-                          2026-11-04). Cross-namespace references are a supported capability — deploy.go detects the
-                          cross-namespace case and provisions a Role in the Secret's namespace so the fetch works, and
-                          the equivalent surface in snowplow measured 23 of 26 references as cross-namespace. The
-                          alternative considered was an RBAC check for a `use` verb against the requesting user, as
-                          snowplow#1168 rules for its own endpoint Secrets. core-provider has no requesting user on a
-                          reconcile: there is no SubjectAccessReview, UserInfo, impersonation or admission webhook
-                          anywhere in this repo, so a reconcile sees this object and nothing about who wrote it. A
-                          ServiceAccount substituted for the absent user would be a confused deputy with an
-                          authorization check bolted on, which reads as authorised while being nothing of the kind.
-                          The control therefore lives on who may write a CompositionDefinition at all.
-
-                          What is NOT in scope of that decision, and is fixed separately: the DESTINATION. A
-                          credentialed fetch refuses link-local (including the cloud metadata service at
-                          169.254.169.254), unspecified and multicast addresses, checked at dial time on the resolved
-                          address (plumbing dialguard, snowplow#1131).
+                        description: 'The Secret key that holds the password for username.
+                          The Secret may be in any namespace and core-provider reads
+                          it with its own permissions, without checking that you may
+                          read it; the password is sent to whatever url says. So the
+                          right to create or edit definitions is as powerful as the
+                          right to read Secrets in the whole cluster: grant it accordingly.'
                         properties:
                           key:
                             description: The key to select.
@@ -194,39 +164,22 @@ spec:
                         - namespace
                         type: object
                       pullSecretRef:
-                        description: |-
-                          PullSecretRef: the chart credential is read from a kubernetes.io/dockerconfigjson Secret, so a
-                          chart and the images it deploys can share the cluster's one pull secret. Mutually exclusive with
-                          username and passwordRef (refused at admission when mixed within one definition; different
-                          definitions may use different forms).
-
-                          MATCHING IS BY HOST ONLY. The registry host of spec.chart.url (oci://HOST/... or https://HOST/...)
-                          must EXACTLY equal an `auths` key, after the key's scheme and trailing slash are dropped
-                          (`https://ghcr.io/` and `ghcr.io` both mean `ghcr.io`). There is no wildcard, suffix match,
-                          default entry or docker.io alias. A key that carries a PATH (`ghcr.io/some-org`) does not match:
-                          its credential was scoped to a path and is never widened to the whole host. To separate
-                          repositories on ONE host, use username + passwordRef.
-
-                          Only oci:// and https:// charts are served, and spec.chart.insecureSkipVerifyTLS must be false:
-                          the credential is never sent over plain HTTP or to an unverified endpoint. The credential is
-                          not forwarded across a redirect to another host.
-
-                          The Secret must be type kubernetes.io/dockerconfigjson. It is read in its own namespace; a
-                          namespace other than the CompositionDefinition's own works only if the Secret carries
-                          core.krateo.io/chart-credential-allowed-namespaces: "<ns>[,<ns>...]" naming the definition's
-                          namespace (no wildcard). For a remote definition (spec.deploy.targetRef) the Secret is copied
-                          to the target, holding only the auths entry that serves the chart's registry; revoking the opt-in
-                          annotation removes that copy.
+                        description: Reads the registry login from a kubernetes.io/dockerconfigjson
+                          Secret, such as the cluster's image pull secret. Its auths
+                          entry must name exactly the registry host of url (ghcr.io,
+                          not ghcr.io/org; no wildcards). Only for oci:// and https://
+                          urls, never with insecureSkipVerifyTLS. Set it instead of
+                          username and passwordRef.
                         properties:
                           name:
-                            description: Name of the Secret.
+                            description: Name of the Secret. Required.
                             minLength: 1
                             type: string
                           namespace:
-                            description: |-
-                              Namespace of the Secret. A Secret in the CompositionDefinition's own namespace is usable as is;
-                              a Secret in another namespace is usable only when it carries the annotation
-                              core.krateo.io/chart-credential-allowed-namespaces listing the CompositionDefinition's namespace.
+                            description: Namespace of the Secret. Required. A Secret
+                              in another namespace than this definition's can only
+                              be used if its annotation core.krateo.io/chart-credential-allowed-namespaces
+                              lists this definition's namespace.
                             minLength: 1
                             type: string
                         required:
@@ -234,8 +187,8 @@ spec:
                         - namespace
                         type: object
                       username:
-                        description: 'Username: username for private repo (with passwordRef;
-                          not with pullSecretRef)'
+                        description: User name for the private chart source. Set it
+                          together with passwordRef; not with pullSecretRef.
                         type: string
                     type: object
                     x-kubernetes-validations:
@@ -246,32 +199,42 @@ spec:
                         and passwordRef
                       rule: has(self.pullSecretRef) || (has(self.username) && has(self.passwordRef))
                   digest:
-                    description: |-
-                      Digest pins the chart to one build: the sha256 digest of its OCI manifest. With it set, every
-                      fetch of this chart is by digest, never by tag, and the received manifest must hash to it,
-                      so a tag moved in the registry cannot change what is installed. Valid only with an oci:// url.
-                      spec.chart.version stays the chart's declared version and must equal the Chart.yaml version of
-                      the chart the digest names. Optional and mutable: adding, changing or removing it is allowed
-                      (whether a definition must carry one is the approval policy's decision, not the CRD's).
+                    description: 'Pins the chart to one exact build: the sha256 digest
+                      of its OCI manifest, written sha256: followed by 64 hex characters.
+                      The chart is then fetched by digest only and refused if the
+                      registry returns anything else, so a moved tag cannot change
+                      what is installed. Only for oci:// urls. If version is also
+                      set, it must equal the version declared in the chart.'
                     pattern: ^sha256:[a-f0-9]{64}$
                     type: string
                   insecureSkipVerifyTLS:
-                    description: 'InsecureSkipVerifyTLS: skip tls verification'
+                    description: Skips checking the TLS certificate of the chart source.
+                      Default false. Use it only for a test registry with a self-signed
+                      certificate. It cannot be combined with credentials.pullSecretRef,
+                      because a pull secret is never sent to an unverified endpoint.
                     type: boolean
                   repo:
-                    description: |-
-                      Repo: Helm repo name
-                      Should be set only for helm repo urls
-                      If specified with OCI registries, it will be used as the repository name, instead the URL should contain the full path to the chart.
-                      This is ignored for tgz archives
+                    description: The chart's name inside a Helm repository. Required
+                      when url is a Helm repository address. For an OCI chart it is
+                      added to the end of the url path, so give either the full path
+                      in url and leave this empty, or the registry path in url and
+                      the chart name here. Ignored for archives.
                     maxLength: 256
                     type: string
                   url:
-                    description: 'Url: oci or tgz full url'
+                    description: 'Where to fetch the chart from: an OCI reference
+                      (oci://host/path/chart), the address of a Helm repository (https://host/charts,
+                      with the chart''s name in repo), or the address of a chart archive
+                      ending in .tgz or .tar.gz. Required.'
                     type: string
                   version:
-                    description: 'Version: desired chart version, needed for oci charts
-                      and for helm repo urls'
+                    description: The chart version to use, such as 1.2.3. Empty means
+                      the newest stable version (the highest version tag for an OCI
+                      chart, the highest version in the index for a Helm repository;
+                      versions with a suffix such as -rc1 are skipped), so the definition
+                      follows new releases by itself. For a Helm repository it may
+                      also be a range such as 1.x. Ignored for archives. Once set
+                      it cannot be removed.
                     maxLength: 64
                     type: string
                 required:
@@ -286,44 +249,37 @@ spec:
                     digest names an OCI manifest'
                   rule: '!has(self.digest) || self.url.startsWith(''oci://'')'
               controller:
-                description: |-
-                  Controller tunes the composition-dynamic-controller (CDC) Deployment for THIS definition's
-                  Kind. It is the per-Kind escape hatch from the otherwise-uniform, cluster-wide CDC template:
-                  a Kind with many instances can raise reconcile concurrency and lengthen its resync without
-                  touching — or restarting — any other controller. Omitted fields fall back to the chart-global
-                  defaults, so existing definitions render byte-identically.
+                description: Tunes the controller that runs the compositions of this
+                  blueprint. Every field is optional; what you leave out takes the
+                  installation's default, so most definitions set nothing here.
                 properties:
                   pool:
-                    description: |-
-                      Pool names a shared controller pool this Kind's controller runs in (docs/design/cdc-pooling.md §5c).
-                      Absent, the definition has its own dedicated controller, exactly as before. Set, its controller is
-                      a member of the pool cdc-pool-<pool> in the management namespace, which holds the union of its
-                      members' permissions; names let Kinds with similar permissions share one. Local definitions only,
-                      and not with scaleToZero. At most 54 characters, so the pool's object names (cdc-pool-<pool>) stay
-                      valid DNS-1123 labels.
+                    description: 'Runs this blueprint''s controller in a shared pool
+                      instead of in a Deployment of its own, to save resources. Pool
+                      members share one process and the union of their permissions.
+                      Local definitions only; not with scaleToZero; ignored while
+                      chart.digest is set. Up to 54 characters: lower-case letters,
+                      digits and -.'
                     maxLength: 54
                     minLength: 1
                     pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
                     type: string
                   profile:
-                    description: |-
-                      Profile names a cluster-scoped ControllerProfile (#901) whose settings this Kind's controller
-                      takes: the helm timeout and max history, GOMEMLIMIT and the resync interval. A field set on this
-                      object (resyncInterval) beats the profile, which beats the chart's value. Absent, nothing changes. A
-                      profile that does not exist or is invalid does not roll the controller: it keeps its last settings
-                      and the ControllerProfileResolved condition says why. For a pool member, only the resync interval
-                      applies; the process-wide fields are refused (ControllerProfileResolved=False/NotApplicableInPool).
+                    description: 'Name of a ControllerProfile whose settings (helm
+                      timeout and history, memory limit, resync interval) this blueprint''s
+                      controller takes. A value set on this definition beats the profile,
+                      which beats the installation''s default. A missing or invalid
+                      profile does not restart the controller: it keeps its last settings
+                      and the ControllerProfileResolved condition says why.'
                     maxLength: 253
                     minLength: 1
                     pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
                     type: string
                   resources:
-                    description: |-
-                      Resources sets the CDC container's compute resource requests/limits for this Kind. The shared
-                      template ships resources:{} (no requests), which is bad practice and makes the CDC
-                      unschedulable-aware and impossible to autoscale; set requests here for a Kind whose CDC needs
-                      a memory/CPU floor (e.g. one caching many instances). When unset, the chart-global default
-                      (cdc.resources) applies, so existing definitions render byte-identically.
+                    description: 'CPU and memory requests and limits of the controller''s
+                      container. Default: the installation''s value (in the chart
+                      as shipped: requests of 50m CPU and 128Mi memory, a memory limit
+                      of 512Mi). Raise the requests for a blueprint with many compositions.'
                     properties:
                       claims:
                         description: |-
@@ -382,17 +338,11 @@ spec:
                         type: object
                     type: object
                   resyncInterval:
-                    description: |-
-                      ResyncInterval is how often the CDC re-lists and re-observes every instance of the Kind to
-                      correct drift (the CDC's -resync-interval flag). On a Kind with many instances a short resync
-                      makes the controller re-enqueue the whole population continuously; lengthening it lets steady
-                      state ride watch events instead of full sweeps. Defaults to the chart-global value (3m) when
-                      unset. A Go duration string (e.g. "30m", "1h"); it is passed verbatim to the CDC's
-                      -resync-interval flag. Typed as string (not metav1.Duration) deliberately: core-provider runs
-                      no admission webhook, so the CRD schema is the only gate, and a plain string always decodes —
-                      a bad value can never fail the typed informer's atomic list-decode and stall every
-                      CompositionDefinition. The Pattern + CEL rules then reject unit-less/garbage values and
-                      non-positive durations ("0s"/negative would crash the CDC's ticker) at admission.
+                    description: 'How often the controller re-checks every composition
+                      to correct drift, as a duration such as 30m or 1h; it must be
+                      positive. A short interval on a blueprint with many compositions
+                      keeps the controller busy all the time. Default: the installation''s
+                      value (60s in the chart as shipped).'
                     pattern: ^([0-9]+(\.[0-9]+)?(ns|us|µs|ms|s|m|h))+$
                     type: string
                     x-kubernetes-validations:
@@ -400,91 +350,87 @@ spec:
                         as 30m or 1h
                       rule: duration(self) > duration('0s')
                   scaleToZero:
-                    description: |-
-                      ScaleToZero runs this Kind's controller at zero replicas while no instance of it exists, and
-                      wakes it when the first one appears (#393). Off when unset: the controller runs at the chart's
-                      replica count, as before. Opting in costs one metadata watch on this Kind's instances, which is
-                      what wakes it, so it is per definition rather than global. While idle the definition reports
-                      Ready=True and ControllerActive=False, both with reason ScaledToZero (plumbing conditions, the
-                      strings shared with oasgen-provider).
+                    description: Stops this blueprint's controller while no composition
+                      of it exists and starts it again when the first one appears.
+                      Default false. Local definitions only. It costs one lightweight
+                      watch on the compositions. A controller shared by several definitions
+                      stops only when all of them set this.
                     type: boolean
                   scaleToZeroHoldDown:
-                    description: |-
-                      ScaleToZeroHoldDown is how long the Kind must have no instances before its controller is scaled
-                      to zero, so a delete followed by a re-create does not bounce it. Defaults to 10m. A Go duration
-                      string, typed as a string for the same reason as ResyncInterval.
+                    description: How long the blueprint must have no compositions
+                      before its controller is stopped, so that deleting and re-creating
+                      one does not bounce it. Default 10m. A duration such as 30m
+                      or 1h; it must be positive.
                     pattern: ^([0-9]+(\.[0-9]+)?(ns|us|µs|ms|s|m|h))+$
                     type: string
                     x-kubernetes-validations:
                     - message: scaleToZeroHoldDown must be a positive Go duration
                       rule: duration(self) > duration('0s')
                   workers:
-                    description: |-
-                      Workers is the number of concurrent reconcile workers inside the CDC process (the CDC's
-                      -workers flag; one shared work queue feeds them). It is the primary lever for reconcile
-                      throughput on a Kind with many instances. Defaults to the chart-global value (1) when unset.
+                    description: 'How many compositions the controller reconciles
+                      at the same time, from 1 to 512. Raise it for a blueprint with
+                      many compositions. Default: the installation''s value (10 in
+                      the chart as shipped). In a pool it is this member''s share
+                      of the pool''s workers.'
                     format: int32
                     maximum: 512
                     minimum: 1
                     type: integer
                 type: object
               deploy:
-                description: |-
-                  Deploy: selects whether the composition-dynamic-controller (and the generated
-                  CRD and RBAC) are deployed locally in the management cluster (the default) or to
-                  a remote target cluster referenced by a KubernetesTarget. When omitted, deployment
-                  is local.
+                description: 'Where the blueprint is installed: in this cluster (the
+                  default) or in a remote cluster named by targetRef. It decides where
+                  the controller, the generated API and its permissions are deployed.'
                 properties:
                   targetRef:
-                    description: |-
-                      TargetRef references a KubernetesTarget (resolved in this object's own namespace)
-                      describing the remote cluster to deploy to. When omitted, deployment is local.
+                    description: The KubernetesTarget that describes the remote cluster
+                      to deploy to, in the same namespace as this definition. Leave
+                      out to deploy in this cluster.
                     properties:
                       name:
-                        description: Name of the KubernetesTarget, resolved in the
-                          referencing object's own namespace.
+                        description: Name of the KubernetesTarget, in the same namespace
+                          as this definition. Required.
                         type: string
                     required:
                     - name
                     type: object
                 type: object
               statusDataTemplate:
-                description: |-
-                  StatusDataTemplate declares extra fields projected onto the generated Composition
-                  CRD's status and populated by the controller each reconcile (snowplow
-                  widgetDataTemplate shape). Each entry's ${ jq } Expression is evaluated over the
-                  combined source root (built-in self/spec/status, helm, and api) and written under
-                  .status at ForPath.
+                description: Extra fields to add to the status of every composition.
+                  Each entry evaluates an expression and writes the result at forPath
+                  under status, refreshed on every reconcile. The forPath values must
+                  be unique.
                 items:
-                  description: StatusFieldMapping is one projected status field (snowplow
-                    widgetDataTemplate item).
+                  description: 'One extra status field: the expression to evaluate
+                    and the path to write its result to.'
                   properties:
                     expression:
-                      description: |-
-                        Expression is a ${ jq } program evaluated over the projection root; a bare path is
-                        the trivial copy. Plain literals (no ${ } wrapper) are written verbatim.
+                      description: 'What to write: a ${ jq } program evaluated over
+                        spec, status, the helm release (helm) and the apiRef results
+                        (api). Text without ${ } is written as it is. Required.'
                       minLength: 1
                       type: string
                     forPath:
-                      description: ForPath is the dotted path under .status to write,
-                        e.g. "endpoint" or "network.host".
+                      description: Where to write the value under status, as a dotted
+                        path such as endpoint or network.host. Required and unique
+                        in the list. Names the controller uses for its own status
+                        fields are refused.
                       minLength: 1
                       type: string
                     preserveUnknownFields:
-                      description: |-
-                        PreserveUnknownFields generates the status node with
-                        x-kubernetes-preserve-unknown-fields: true, retaining an arbitrary structure without
-                        pruning. Mutually exclusive with Type/Schema.
+                      description: Keeps whatever structure the expression returns
+                        under this path, without checking it. Cannot be combined with
+                        type or schema.
                       type: boolean
                     schema:
-                      description: |-
-                        Schema optionally supplies the full JSON-schema for a complex output (object, array,
-                        array of objects). Mutually exclusive with PreserveUnknownFields.
+                      description: The full JSON schema of the value, for an object
+                        or list whose structure should be enforced. Cannot be combined
+                        with type or preserveUnknownFields.
                       x-kubernetes-preserve-unknown-fields: true
                     type:
-                      description: |-
-                        Type optionally pins the generated status property's scalar JSON-schema type. For
-                        complex (object/array) outputs use Schema or PreserveUnknownFields instead.
+                      description: 'The JSON type of the value: string (the default),
+                        integer, number or boolean. object and array keep any structure.
+                        Cannot be combined with schema or preserveUnknownFields.'
                       enum:
                       - string
                       - integer
@@ -503,18 +449,12 @@ spec:
                 x-kubernetes-list-type: map
               upgradePolicy:
                 default: Automatic
-                description: |-
-                  UpgradePolicy governs whether existing composition instances are migrated onto a newly
-                  served chart version:
-                    - Automatic (default): eagerly self-heal every owned instance onto the current version
-                      (retire the old version's controller once nothing references it). Backward-compatible
-                      with the pre-policy behavior.
-                    - Manual: keep existing instances on their current version (the new version is still served,
-                      so coexistence holds); migrate only when the krateo.io/upgrade-to-version annotation names
-                      the current served version.
-                    - Paused: never migrate; freeze existing instances on their version.
-                  Under Manual/Paused the old version's controller is kept so coexisting instances are not
-                  orphaned; served-version pruning still keeps any version an instance's label references.
+                description: What happens to existing compositions when this definition
+                  moves to a new chart version. Automatic (default) moves all of them
+                  to it. Manual keeps them on their version until you set the annotation
+                  krateo.io/upgrade-to-version on this CompositionDefinition to the
+                  new version, written like v2-0-0; that moves all of them. Paused
+                  does not move them.
                 enum:
                 - Automatic
                 - Manual
@@ -537,30 +477,33 @@ spec:
               rule: '!(has(self.controller) && has(self.controller.pool) && has(self.controller.scaleToZero)
                 && self.controller.scaleToZero)'
           status:
-            description: CompositionDefinitionStatus is the status of a CompositionDefinition.
+            description: 'What core-provider observed and did for this definition:
+              whether it is ready, the API it generated from the chart and the controller
+              that serves it.'
             properties:
               apiRefRBAC:
-                description: |-
-                  ApiRefRBAC says where this definition's apiRef read grants are, and which stay cluster-wide
-                  (core-provider#691). Set while the definition declares an apiRef on a local cluster, in the same
-                  pass that sets ApiRefRBACComplete; read it instead of that condition's message. Absent without an
-                  apiRef, and from a core-provider older than this field.
+                description: 'Where this definition''s apiRef read permissions are
+                  granted: in the namespaces that hold compositions, or cluster-wide
+                  when a read''s namespace is only known from an earlier stage''s
+                  output. Set while the definition has an apiRef on a local cluster.
+                  Read it instead of the ApiRefRBACComplete condition''s message.'
                 properties:
                   clusterWide:
-                    description: |-
-                      ClusterWide are the reads kept in the definition's ClusterRole because their namespace is
-                      resolved from a prior stage's output, so no composition can place them. Sorted. NOT capped: it is
-                      complete (one entry per group, resource and verb of the RESTAction). Cluster-scoped resources are
-                      not listed: they are cluster-wide by nature.
+                    description: 'The reads kept cluster-wide because their namespace
+                      comes from an earlier stage''s output, so no composition can
+                      place them. Sorted, complete: one entry per group, resource
+                      and verb. Cluster-scoped resources are not listed.'
                     items:
-                      description: ApiRefClusterWideRow is one namespaced read granted
-                        cluster-wide.
+                      description: One namespaced read that is granted cluster-wide.
                       properties:
                         group:
+                          description: API group of the resource.
                           type: string
                         resource:
+                          description: The resource that is read.
                           type: string
                         verb:
+                          description: The verb that is granted.
                           type: string
                       required:
                       - group
@@ -569,28 +512,29 @@ spec:
                       type: object
                     type: array
                   namespaces:
-                    description: |-
-                      Namespaces are the namespaces holding a Role and RoleBinding for this definition's apiRef reads
-                      (one per namespace a composition's reads land in), sorted. NOT capped: it is complete.
+                    description: The namespaces that hold a Role and RoleBinding for
+                      the apiRef reads, sorted. Complete, not capped.
                     items:
                       type: string
                     type: array
                   unresolvedCompositions:
-                    description: |-
-                      UnresolvedCompositions are the compositions whose apiRef request snowplow refused (reason
-                      ExtrasTooLarge: HTTP 431, or InvalidApiRef: 400), sorted by namespace/name and capped at 20
-                      (UnresolvedDropped counts the rest). Their
-                      reads are not granted by this pass and their existing grants are kept: the Roles are only added to
-                      while any is listed. One composition never fails the definition.
+                    description: The compositions whose apiRef request was refused
+                      as too large or invalid, sorted by namespace and name, at most
+                      20. Their reads are not granted by this pass and their existing
+                      grants are kept. One composition never fails the definition.
                     items:
-                      description: ApiRefUnresolvedComposition is one composition
-                        whose reads could not be resolved.
+                      description: One composition whose apiRef reads could not be
+                        resolved.
                       properties:
                         name:
+                          description: Name of the composition.
                           type: string
                         namespace:
+                          description: Namespace of the composition.
                           type: string
                         reason:
+                          description: 'Why the request was refused: ExtrasTooLarge
+                            or InvalidApiRef.'
                           type: string
                       required:
                       - name
@@ -599,29 +543,24 @@ spec:
                       type: object
                     type: array
                   unresolvedDropped:
-                    description: |-
-                      UnresolvedDropped is how many more refused compositions exist beyond those listed in
-                      UnresolvedCompositions; 0 when all are listed. Always present with apiRefRBAC, so a list that is
-                      complete reads differently from one that was cut: the list and this count add up to the total.
+                    description: How many more refused compositions exist beyond those
+                      listed; 0 when all are listed.
                     type: integer
                   unresolvedStages:
-                    description: |-
-                      UnresolvedStages are the RESTAction's stages snowplow could not enumerate (a 422 from snowplow
-                      1.12.81 or later), each with snowplow's stable reason token (never its prose message), sorted by
-                      stage and capped at 20 (UnresolvedStagesDropped counts the rest). The rows of the stages that
-                      WERE enumerated are granted, but the Roles and ClusterRole are only added to while any stage is
-                      listed: what the missing stage reads may already be granted. A stage whose only reason is
-                      retryable (discoveryFailed) is not listed: it says nothing about the stage and is retried.
+                    description: The RESTAction stages whose reads could not be worked
+                      out, each with a short reason, sorted by stage, at most 20.
+                      The reads of the other stages are granted, but grants are only
+                      added to, never removed, while any stage is listed.
                     items:
-                      description: ApiRefUnresolvedStage is one RESTAction stage whose
-                        reads could not be enumerated.
+                      description: One RESTAction stage whose reads could not be worked
+                        out.
                       properties:
                         reason:
-                          description: Reason is snowplow's stable token for why it
-                            could not be enumerated, such as unrenderedTemplate.
+                          description: A short reason token for why the stage could
+                            not be worked out, such as unrenderedTemplate.
                           type: string
                         stage:
-                          description: Stage is the api[] stage's name.
+                          description: Name of the stage.
                           type: string
                       required:
                       - reason
@@ -629,91 +568,77 @@ spec:
                       type: object
                     type: array
                   unresolvedStagesDropped:
-                    description: |-
-                      UnresolvedStagesDropped is how many more unresolved stages exist beyond those listed in
-                      UnresolvedStages; 0 when all are listed. Always present with apiRefRBAC, as UnresolvedDropped is.
+                    description: How many more unresolved stages exist beyond those
+                      listed; 0 when all are listed.
                     type: integer
                 required:
                 - unresolvedDropped
                 - unresolvedStagesDropped
                 type: object
               apiVersion:
-                description: 'ApiVersion: the api version of the custom resource -
-                  Last applied apiVersion'
+                description: The version of the generated composition API, as last
+                  applied. It is the version a blueprint has to name.
                 type: string
               appliedControllerProfile:
-                description: |-
-                  AppliedControllerProfile is the profile settings the controller was last rendered with (#901),
-                  recorded with Digest. A profile that is missing or invalid holds these: the controller is not
-                  re-rendered with the chart's values. Absent: no profile was applied.
+                description: The settings of the ControllerProfile the controller
+                  was last started with. If the profile later goes missing or invalid,
+                  the controller keeps these instead of falling back to the installation's
+                  values. Absent when no profile was applied.
                 properties:
                   goMemLimitFrom:
-                    description: GoMemLimitFrom is the profile's runtime.goMemLimit.from,
-                      when it set one.
+                    description: The profile's runtime.goMemLimit.from, if it set
+                      one.
                     type: string
                   goMemLimitSize:
-                    description: GoMemLimitSize is the profile's runtime.goMemLimit.size,
-                      when it set one.
+                    description: The profile's runtime.goMemLimit.size, if it set
+                      one.
                     type: string
                   helmMaxHistory:
-                    description: HelmMaxHistory is the profile's helm.maxHistory,
-                      when it set one.
+                    description: The profile's helm.maxHistory, if it set one.
                     format: int32
                     type: integer
                   helmTimeout:
-                    description: HelmTimeout is the profile's helm.timeout, when it
-                      set one.
+                    description: The profile's helm.timeout, if it set one.
                     type: string
                   name:
                     description: Name of the profile the settings came from.
                     type: string
                   resyncInterval:
-                    description: ResyncInterval is the profile's reconcile.resyncInterval,
-                      when it set one.
+                    description: The profile's reconcile.resyncInterval, if it set
+                      one.
                     type: string
                 required:
                 - name
                 type: object
               chart:
-                description: |-
-                  Chart is what core-provider read from the chart's own Chart.yaml when it read the chart for
-                  Contents (core-provider#671): who maintains the blueprint, and the chart version that was read.
-                  Written on the same pass and from the same loaded chart as Contents, never from a second fetch
-                  and never fabricated. ABSENT: this core-provider could not read the chart's Chart.yaml, or it is
-                  older than this field; a reader treats absent as "chart unread", not as "no maintainers".
+                description: 'What core-provider read from the chart''s own Chart.yaml:
+                  the chart version and who maintains it. Absent when Chart.yaml could
+                  not be read, which is not the same as the chart having no maintainers.'
                 properties:
                   contentDigest:
-                    description: |-
-                      ContentDigest is the sha256 (as "sha256:<hex>") over every file of the chart this definition read,
-                      path by path in sorted order (core-provider#984). It ignores how the chart was packaged, so a
-                      mirror or a re-packaged archive of the same files gives the same value, and it exists for sources
-                      that have no manifest digest (a chart repository, a .tgz URL). Written on the same pass and from
-                      the same loaded chart as Version, never from a second fetch. The KindFromOneChart condition of a
-                      definition that shares its generated Kind compares it with the other definitions'. ABSENT: the
-                      chart's files could not be hashed, or this core-provider is older than the field; a reader treats
-                      absent as "not comparable", never as "same" or "different".
+                    description: 'A sha256 over every file of the chart this definition
+                      read, independent of how it was packaged, so a mirror or repackaged
+                      copy of the same files gives the same value. It is used to tell
+                      whether definitions that generate the same Kind use the same
+                      chart. Absent when the files could not be hashed: read that
+                      as not comparable.'
                     pattern: ^sha256:[a-f0-9]{64}$
                     type: string
                   maintainers:
-                    description: |-
-                      Maintainers is Chart.yaml's maintainers list, exactly helm's shape and nothing added. ABSENT
-                      (never an empty list) when the chart declares none, so "no maintainers" and "an older
-                      core-provider" both read as absent: the owner is unknown. A maintainer with no name is not
-                      listed (helm's own shape requires one).
+                    description: The maintainers listed in Chart.yaml, with name and
+                      url only (email is left out on purpose). Absent when the chart
+                      lists none, or when it could not be read.
                     items:
-                      description: |-
-                        ChartMaintainer is a Chart.yaml maintainer reduced to name and url. helm's chart.Maintainer also
-                        has an email; it is intentionally not copied: cluster status is dumped wholesale into snapshots,
-                        telemetry and support bundles, so PII-shaped data does not enter it. The contact is in the chart.
+                      description: 'A maintainer listed in the chart: name and, if
+                        given, url.'
                       properties:
                         name:
-                          description: Name is the maintainer's name. Required, as
-                            in helm.
+                          description: The maintainer's name.
                           minLength: 1
                           type: string
                         url:
-                          description: URL is the maintainer's URL. Omitted when the
-                            chart gives none.
+                          description: The maintainer's URL. Omitted when the chart
+                            gives none.
                           type: string
                       required:
                       - name
@@ -721,41 +646,35 @@ spec:
                     type: array
                     x-kubernetes-list-type: atomic
                   sourceDigest:
-                    description: |-
-                      SourceDigest is the sha256 (as "sha256:<hex>") of the chart reference ContentDigest was read from:
-                      spec.chart's url, repo, version and digest, without credentials. A reader that hashes another
-                      definition's CURRENT spec.chart the same way and finds a different value knows that definition has
-                      changed its chart since and has not read it again, so its ContentDigest is stale. Absent exactly
-                      when ContentDigest is.
+                    description: A sha256 of the chart reference that contentDigest
+                      was read from (url, repo, version and digest, without credentials).
+                      If another definition's current reference hashes differently,
+                      its contentDigest is out of date. Absent exactly when contentDigest
+                      is.
                     pattern: ^sha256:[a-f0-9]{64}$
                     type: string
                   version:
-                    description: |-
-                      Version is the chart version the maintainers were read from (Chart.yaml version), so a
-                      consumer can say "owner as of chart X" when it differs from spec.chart.version. Written even
-                      when the chart declares no maintainers: it states what was read.
+                    description: The Chart.yaml version the maintainers were read
+                      from. It can differ from spec.chart.version. Written even when
+                      the chart lists no maintainers.
                     type: string
                 required:
                 - version
                 type: object
               chartFetch:
-                description: |-
-                  ChartFetch is the run of consecutive RETRYABLE chart-fetch failures the definition is holding its
-                  Ready through (core-provider#773): a timeout, a connection reset or refused, a DNS temporary
-                  failure, or an HTTP 5xx or 429 from the registry. While the run is shorter than 3 failures and
-                  younger than 2 minutes, Ready keeps the value it had; past either bound Ready is
-                  False/Unavailable, as for a chart that cannot be read. Kept on status so a controller restart
-                  does not restart the clock. ABSENT whenever the last chart read succeeded or failed with a
-                  non-retryable error (401, 403, 404, an invalid chart): absent is "no run in progress".
+                description: A run of consecutive chart fetch failures that may pass
+                  by themselves (a timeout, a connection reset or refusal, a DNS failure,
+                  or HTTP 5xx or 429), during which Ready keeps its value. After 3
+                  failures or 2 minutes Ready becomes False/Unavailable. Absent when
+                  the last fetch worked or failed for a lasting reason (401, 403,
+                  404, an invalid chart).
                 properties:
                   consecutiveFailures:
-                    description: 'ConsecutiveFailures: how many retryable failures
-                      the run holds, the first included.'
+                    description: How many failures the run holds, the first included.
                     minimum: 1
                     type: integer
                   firstFailureAt:
-                    description: 'FirstFailureAt: when the first failure of the run
-                      happened.'
+                    description: When the first failure of the run happened.
                     format: date-time
                     type: string
                 required:
@@ -763,53 +682,41 @@ spec:
                 - firstFailureAt
                 type: object
               chartImages:
-                description: |-
-                  ChartImages is the container images the chart renders at its DEFAULT values: the input to a
-                  host-side map from a running pod's containerStatuses.imageID to the approved chart that renders
-                  that image. Written from the same render as Contents, never from a second fetch, and only when
-                  the chart (url, version or digest) changes: an unchanged chart writes no status change. It never
-                  affects Ready; the ChartImagesRecorded condition says whether it is recorded. ABSENT: not recorded
-                  (the condition says why: the chart renders more than ChartImagesMax distinct images, or does not
-                  render at its defaults), or this core-provider is older than the field. A reader treats absent as
-                  "unknown", never as "no images".
+                description: 'The container images the chart renders at its default
+                  values, for matching running pods to approved charts. It never affects
+                  Ready. Absent means not recorded (the ChartImagesRecorded condition
+                  says why) or an older core-provider: read it as unknown, never as
+                  no images.'
                 properties:
                   capabilities:
-                    description: |-
-                      Capabilities is the cluster API surface the render saw as .Capabilities (core-provider#909): a
-                      template gated on .Capabilities.APIVersions.Has "<group>/<version>" renders only what that surface
-                      served, so the list below is the list FOR that surface. A reader that needs a complete list checks
-                      that capabilities.unavailableGroups is empty.
+                    description: The cluster APIs the render could see. A template
+                      that tests for an API renders only what was served, so check
+                      that unavailableGroups is empty before treating the image list
+                      as complete.
                     properties:
                       apiVersionsDigest:
-                        description: |-
-                          APIVersionsDigest is the sha256 of the sorted set of API versions the render saw as
-                          .Capabilities.APIVersions ("group/version" and "group/version/Kind", as helm builds it, one per
-                          line), so two renders can be told to have seen the same surface without listing it.
+                        description: A sha256 of the sorted API versions the render
+                          saw, so two renders can be compared without listing them.
                         pattern: ^sha256:[a-f0-9]{64}$
                         type: string
                       kubeVersion:
-                        description: |-
-                          KubeVersion is the Kubernetes version the render saw as .Capabilities.KubeVersion (the server's
-                          gitVersion for "cluster").
+                        description: The Kubernetes version the render saw.
                         maxLength: 64
                         type: string
                       source:
-                        description: |-
-                          Source says where the capabilities came from: "cluster" is the discovery of the cluster the
-                          definition deploys to (the remote target's own discovery for a remote definition); "default" is
-                          helm's built-in list, used only when no cluster client was available, so an object gated on a
-                          custom resource is absent from the render.
+                        description: 'Where the capabilities came from: cluster (the
+                          discovery of the cluster the definition deploys to) or default
+                          (helm''s built-in list, used only when no cluster was available,
+                          so objects gated on a custom resource are missing).'
                         enum:
                         - cluster
                         - default
                         type: string
                       unavailableGroups:
-                        description: |-
-                          UnavailableGroups is the group-versions whose discovery FAILED (an aggregated API that is
-                          registered but not answering), sorted. The render used what the rest of the discovery returned, so
-                          an object gated on a capability of one of these groups may be missing from the list: when this is
-                          not empty the list may be incomplete. At most RenderCapabilitiesMaxUnavailable; "..." ends the
-                          list when more failed.
+                        description: The API groups whose discovery failed (an aggregated
+                          API that is registered but not answering), sorted. When
+                          not empty, the image list may be incomplete. A final ...
+                          means more failed than listed.
                         items:
                           type: string
                         maxItems: 256
@@ -821,31 +728,27 @@ spec:
                     - source
                     type: object
                   chartDigest:
-                    description: |-
-                      ChartDigest is the manifest digest (sha256:...) of the OCI chart the images were rendered from,
-                      as the registry returned it for the fetch the render used. OMITTED for a chart that is not
-                      fetched from an OCI registry (a chart repository or a .tgz URL has no manifest digest): such a
-                      chart cannot be indexed by digest, and approval of a chart for billing is by OCI digest.
+                    description: The OCI manifest digest of the chart the images were
+                      read from. Omitted for a chart that is not fetched from an OCI
+                      registry, which has no manifest digest.
                     pattern: ^sha256:[a-f0-9]{64}$
                     type: string
                   images:
-                    description: |-
-                      Images is the distinct image references the render contains, as rendered, deduplicated by
-                      reference and sorted by reference (byte order), so an unchanged chart yields an identical list.
-                      At most ChartImagesMax entries; over it nothing is recorded (see ChartImagesMax).
+                    description: The distinct image references in the render, as rendered,
+                      without duplicates, sorted by reference. At most 256; above
+                      that nothing is recorded.
                     items:
-                      description: ChartImage is one image the chart renders.
+                      description: One image the chart renders.
                       properties:
                         digest:
-                          description: |-
-                            Digest is the sha256 digest the reference itself pins (the part after "@"). OMITTED when the
-                            rendered reference is not pinned: a tag names no content, so no digest is inferred for it.
+                          description: The sha256 digest the reference itself pins
+                            (the part after @). Omitted when the reference is not
+                            pinned, because a tag names no content.
                           pattern: ^sha256:[a-f0-9]{64}$
                           type: string
                         ref:
-                          description: |-
-                            Ref is the image reference exactly as the chart renders it (registry/name:tag, registry/name@digest
-                            or registry/name:tag@digest), not normalised.
+                          description: The image reference exactly as the chart renders
+                            it (registry/name:tag, registry/name@digest or registry/name:tag@digest).
                           maxLength: 512
                           minLength: 1
                           type: string
@@ -856,10 +759,9 @@ spec:
                     type: array
                     x-kubernetes-list-type: atomic
                   renderedWith:
-                    description: |-
-                      RenderedWith says what the render used: "defaults" is the chart's own default values, no
-                      composition's; "defaults+render-values" is those defaults plus the values file the root chart's
-                      Chart.yaml names in the krateo.io/render-values annotation (core-provider#906).
+                    description: 'What the render used: defaults (the chart''s own
+                      default values) or defaults+render-values (those plus the values
+                      file that the chart''s krateo.io/render-values annotation names).'
                     enum:
                     - defaults
                     - defaults+render-values
@@ -905,38 +807,32 @@ spec:
                   type: object
                 type: array
               contents:
-                description: |-
-                  Contents is what the chart renders at its DEFAULT values: the kinds, and how many objects of
-                  each, of the release manifest helm would install (core-provider#599). It is for display (the
-                  portal's blueprint page); it never affects Ready. A composition's own values can change the
-                  counts, which is why Values is "default" (or "default+render-values", see ChartContents.Values).
+                description: 'What the chart installs at its default values: the kinds
+                  of objects and how many of each. It is for display and never affects
+                  Ready. A composition''s own values can change the counts.'
                 properties:
                   chartVersion:
-                    description: |-
-                      ChartVersion is the version of the chart this was rendered from. After a chart version
-                      change it still names the previous version until the new render is written.
+                    description: The chart version this list was rendered from. After
+                      a chart version change it still names the previous version until
+                      the new render is written.
                     type: string
                   kinds:
-                    description: |-
-                      Kinds lists each kind the release manifest contains with its object count, by count
-                      descending, then apiVersion, then kind. At most ChartContentsMaxKinds entries.
+                    description: Each kind the chart installs with its number of objects,
+                      largest count first, at most 50 entries.
                     items:
-                      description: |-
-                        ChartContentsKind is one kind of the rendered release manifest and how many objects of it.
-
-                        The length bounds are ENFORCED HERE, at admission, not only by the writer (installer, reviewing
-                        #605: "a bound that lives in the writer is a bound a different writer does not have"). They are the
-                        Kubernetes name limits, generous on purpose: a cap tighter than a valid name would make the
-                        definition's status write fail. apiVersion: a DNS-1123 subdomain group (253) + "/" + a DNS-1123
-                        label version (63) = 317. kind: 253, an upper bound no valid kind exceeds.
+                      description: One kind in the chart's release and how many objects
+                        of it.
                       properties:
                         apiVersion:
+                          description: The apiVersion of the kind.
                           maxLength: 317
                           type: string
                         count:
+                          description: How many objects of this kind the release contains.
                           minimum: 1
                           type: integer
                         kind:
+                          description: The kind.
                           maxLength: 253
                           type: string
                       required:
@@ -948,24 +844,22 @@ spec:
                     type: array
                     x-kubernetes-list-type: atomic
                   omitted:
-                    description: |-
-                      Omitted is the number of kinds not listed because Kinds is capped. ABSENT (omitempty) when the
-                      list is complete, never a literal 0: a reader treats absent as 0.
+                    description: How many kinds are not listed because the list is
+                      capped. Absent when the list is complete.
                     minimum: 0
                     type: integer
                   unknown:
-                    description: |-
-                      Unknown, when set, says why the chart could not be rendered at its default values; Kinds is
-                      then empty. It is helm's error from an OFFLINE render (no cluster client), so it carries no
-                      apiserver text; its content comes from the chart's own files and default values. At most
-                      ChartContentsUnknownMaxLength bytes, truncated with a " ... (truncated)" mark.
+                    description: Why the chart could not be rendered at its default
+                      values, for example a required value without a default. The
+                      kinds are then empty, which does not mean the chart creates
+                      nothing. Shortened to 1024 characters.
                     maxLength: 1024
                     type: string
                   values:
-                    description: |-
-                      Values says what the render used: "default" is the chart's own default values, no composition's;
-                      "default+render-values" is those defaults plus the values file the root chart's Chart.yaml names
-                      in the krateo.io/render-values annotation (core-provider#906). Never a composition's values.
+                    description: 'What the render used: default (the chart''s own
+                      default values) or default+render-values (those plus the values
+                      file that the chart''s krateo.io/render-values annotation names).
+                      Never a composition''s values.'
                     enum:
                     - default
                     - default+render-values
@@ -975,25 +869,29 @@ spec:
                 - values
                 type: object
               controller:
-                description: 'Controller: the Deployment that runs this definition''s
-                  controller (core-provider#580).'
+                description: The Deployment that runs this definition's controller.
+                  Use it instead of guessing the name, which differs for a pooled
+                  blueprint. A definition that shares its Kind with another one names
+                  the controller of the definition that owns the Kind. It is recorded
+                  when the Deployment is observed up to date; Ready and ControllerActive
+                  say whether it is running.
                 properties:
                   deployment:
-                    description: 'Deployment: the name of the Deployment that runs
-                      the controller.'
+                    description: Name of the Deployment that runs the controller.
                     type: string
                   mode:
-                    description: 'Mode: Dedicated or Pool.'
+                    description: Dedicated (a Deployment of its own) or Pool (a member
+                      of a shared pool).
                     enum:
                     - Dedicated
                     - Pool
                     type: string
                   namespace:
-                    description: 'Namespace: where the Deployment is, on the cluster
-                      status.target names.'
+                    description: Namespace of the Deployment, on the cluster that
+                      status.target names.
                     type: string
                   pool:
-                    description: 'Pool: the pool''s name, for mode Pool.'
+                    description: Name of the pool, when the mode is Pool.
                     type: string
                 required:
                 - deployment
@@ -1001,22 +899,21 @@ spec:
                 - namespace
                 type: object
               controllerAvailability:
-                description: |-
-                  ControllerAvailability is the run of consecutive reconcile passes that found the controller's
-                  Deployment unavailable AFTER a completed rollout (a lost pod, an eviction, a node drain). Ready is
-                  False/Unavailable (transient: converging) for the first passes, and False/ControllerNotRunning
-                  (failed) once the run holds 3 consecutive passes AND 2 minutes have gone by since the first. Kept on
-                  status so a controller restart does not restart the count. ABSENT whenever the Deployment is
-                  available, being rolled out, or gave up its rollout: absent is "no run in progress".
+                description: A run of reconcile passes that found the controller's
+                  Deployment unavailable after its rollout had completed (a lost pod,
+                  an eviction, a node drain). Ready is False/Unavailable at first,
+                  and False/ControllerNotRunning once the run holds 3 passes and 2
+                  minutes. Absent when the Deployment is available, rolling out, or
+                  gave up rolling out.
                 properties:
                   count:
-                    description: 'Count: how many consecutive passes the run holds,
-                      the first included.'
+                    description: How many consecutive passes the run holds, the first
+                      included.
                     minimum: 1
                     type: integer
                   firstAt:
-                    description: 'FirstAt: when the first pass of the run observed
-                      the controller unavailable.'
+                    description: When the first pass of the run found the controller
+                      unavailable.
                     format: date-time
                     type: string
                 required:
@@ -1024,62 +921,48 @@ spec:
                 - firstAt
                 type: object
               digest:
-                description: 'Digest: the digest of the managed resources'
+                description: A fingerprint of the resources core-provider manages
+                  for this definition, used to tell whether anything changed since
+                  the last pass.
                 type: string
               kind:
-                description: 'Kind: the kind of the custom resource - Last applied
-                  kind'
+                description: The kind of the generated composition API, as last applied.
                 type: string
               managed:
-                description: 'Managed: information about the managed resources'
+                description: 'The generated composition API: its group, kind and the
+                  versions it serves.'
                 properties:
                   group:
-                    description: 'Group: the generated custom resource Group'
+                    description: The API group of the generated composition API.
                     type: string
                   kind:
-                    description: 'Kind: the generated custom resource Kind'
+                    description: The kind of the generated composition API.
                     type: string
                   versionInfo:
-                    description: 'VersionInfo: the version information of the chart'
+                    description: The versions of the generated API and the chart each
+                      one was generated from.
                     items:
+                      description: One version of the generated API.
                       properties:
                         chart:
-                          description: 'Chart: the chart information'
+                          description: The chart this version was generated from.
+                            Once a version stops being the current one, this stays
+                            as it was while that version was current.
                           properties:
                             credentials:
-                              description: 'Credentials: credentials for private repos'
+                              description: Login for a private chart source. Set either
+                                username with passwordRef, or pullSecretRef, not both.
+                                Leave out for a public chart.
                               properties:
                                 passwordRef:
-                                  description: |-
-                                    PasswordRef: reference to secret containing password for private repo.
-
-                                    PRIVILEGE BOUNDARY, stated here because this is where someone writing a
-                                    CompositionDefinition will read it. The namespace is caller-supplied and is NOT confined to
-                                    the CompositionDefinition's own namespace: the referenced Secret is read with
-                                    core-provider's ServiceAccount, which can read Secrets cluster-wide, and nothing checks that
-                                    the author of this object was entitled to that Secret.
-
-                                    So the credential named here travels to whatever `spec.chart.url` says. Granting create or
-                                    update on compositiondefinitions is therefore equivalent to granting cluster-wide Secret
-                                    READ, and should be treated as a privileged grant when writing RBAC — scope it the way you
-                                    would scope secrets access, not the way you would scope an application CR.
-
-                                    THIS IS INTENDED AND WAS RULED ON, not an oversight (core-provider#306; Diego,
-                                    2026-11-04). Cross-namespace references are a supported capability — deploy.go detects the
-                                    cross-namespace case and provisions a Role in the Secret's namespace so the fetch works, and
-                                    the equivalent surface in snowplow measured 23 of 26 references as cross-namespace. The
-                                    alternative considered was an RBAC check for a `use` verb against the requesting user, as
-                                    snowplow#1168 rules for its own endpoint Secrets. core-provider has no requesting user on a
-                                    reconcile: there is no SubjectAccessReview, UserInfo, impersonation or admission webhook
-                                    anywhere in this repo, so a reconcile sees this object and nothing about who wrote it. A
-                                    ServiceAccount substituted for the absent user would be a confused deputy with an
-                                    authorization check bolted on, which reads as authorised while being nothing of the kind.
-                                    The control therefore lives on who may write a CompositionDefinition at all.
-
-                                    What is NOT in scope of that decision, and is fixed separately: the DESTINATION. A
-                                    credentialed fetch refuses link-local (including the cloud metadata service at
-                                    169.254.169.254), unspecified and multicast addresses, checked at dial time on the resolved
-                                    address (plumbing dialguard, snowplow#1131).
+                                  description: 'The Secret key that holds the password
+                                    for username. The Secret may be in any namespace
+                                    and core-provider reads it with its own permissions,
+                                    without checking that you may read it; the password
+                                    is sent to whatever url says. So the right to
+                                    create or edit definitions is as powerful as the
+                                    right to read Secrets in the whole cluster: grant
+                                    it accordingly.'
                                   properties:
                                     key:
                                       description: The key to select.
@@ -1096,39 +979,23 @@ spec:
                                   - namespace
                                   type: object
                                 pullSecretRef:
-                                  description: |-
-                                    PullSecretRef: the chart credential is read from a kubernetes.io/dockerconfigjson Secret, so a
-                                    chart and the images it deploys can share the cluster's one pull secret. Mutually exclusive with
-                                    username and passwordRef (refused at admission when mixed within one definition; different
-                                    definitions may use different forms).
-
-                                    MATCHING IS BY HOST ONLY. The registry host of spec.chart.url (oci://HOST/... or https://HOST/...)
-                                    must EXACTLY equal an `auths` key, after the key's scheme and trailing slash are dropped
-                                    (`https://ghcr.io/` and `ghcr.io` both mean `ghcr.io`). There is no wildcard, suffix match,
-                                    default entry or docker.io alias. A key that carries a PATH (`ghcr.io/some-org`) does not match:
-                                    its credential was scoped to a path and is never widened to the whole host. To separate
-                                    repositories on ONE host, use username + passwordRef.
-
-                                    Only oci:// and https:// charts are served, and spec.chart.insecureSkipVerifyTLS must be false:
-                                    the credential is never sent over plain HTTP or to an unverified endpoint. The credential is
-                                    not forwarded across a redirect to another host.
-
-                                    The Secret must be type kubernetes.io/dockerconfigjson. It is read in its own namespace; a
-                                    namespace other than the CompositionDefinition's own works only if the Secret carries
-                                    core.krateo.io/chart-credential-allowed-namespaces: "<ns>[,<ns>...]" naming the definition's
-                                    namespace (no wildcard). For a remote definition (spec.deploy.targetRef) the Secret is copied
-                                    to the target, holding only the auths entry that serves the chart's registry; revoking the opt-in
-                                    annotation removes that copy.
+                                  description: Reads the registry login from a kubernetes.io/dockerconfigjson
+                                    Secret, such as the cluster's image pull secret.
+                                    Its auths entry must name exactly the registry
+                                    host of url (ghcr.io, not ghcr.io/org; no wildcards).
+                                    Only for oci:// and https:// urls, never with
+                                    insecureSkipVerifyTLS. Set it instead of username
+                                    and passwordRef.
                                   properties:
                                     name:
-                                      description: Name of the Secret.
+                                      description: Name of the Secret. Required.
                                       minLength: 1
                                       type: string
                                     namespace:
-                                      description: |-
-                                        Namespace of the Secret. A Secret in the CompositionDefinition's own namespace is usable as is;
-                                        a Secret in another namespace is usable only when it carries the annotation
-                                        core.krateo.io/chart-credential-allowed-namespaces listing the CompositionDefinition's namespace.
+                                      description: Namespace of the Secret. Required.
+                                        A Secret in another namespace than this definition's
+                                        can only be used if its annotation core.krateo.io/chart-credential-allowed-namespaces
+                                        lists this definition's namespace.
                                       minLength: 1
                                       type: string
                                   required:
@@ -1136,8 +1003,8 @@ spec:
                                   - namespace
                                   type: object
                                 username:
-                                  description: 'Username: username for private repo
-                                    (with passwordRef; not with pullSecretRef)'
+                                  description: User name for the private chart source.
+                                    Set it together with passwordRef; not with pullSecretRef.
                                   type: string
                               type: object
                               x-kubernetes-validations:
@@ -1150,83 +1017,97 @@ spec:
                                 rule: has(self.pullSecretRef) || (has(self.username)
                                   && has(self.passwordRef))
                             digest:
-                              description: |-
-                                Digest pins the chart to one build: the sha256 digest of its OCI manifest. With it set, every
-                                fetch of this chart is by digest, never by tag, and the received manifest must hash to it,
-                                so a tag moved in the registry cannot change what is installed. Valid only with an oci:// url.
-                                spec.chart.version stays the chart's declared version and must equal the Chart.yaml version of
-                                the chart the digest names. Optional and mutable: adding, changing or removing it is allowed
-                                (whether a definition must carry one is the approval policy's decision, not the CRD's).
+                              description: 'Pins the chart to one exact build: the
+                                sha256 digest of its OCI manifest, written sha256:
+                                followed by 64 hex characters. The chart is then fetched
+                                by digest only and refused if the registry returns
+                                anything else, so a moved tag cannot change what is
+                                installed. Only for oci:// urls. If version is also
+                                set, it must equal the version declared in the chart.'
                               pattern: ^sha256:[a-f0-9]{64}$
                               type: string
                             insecureSkipVerifyTLS:
-                              description: 'InsecureSkipVerifyTLS: skip tls verification'
+                              description: Skips checking the TLS certificate of the
+                                chart source. Default false. Use it only for a test
+                                registry with a self-signed certificate. It cannot
+                                be combined with credentials.pullSecretRef, because
+                                a pull secret is never sent to an unverified endpoint.
                               type: boolean
                             repo:
-                              description: 'Repo: helm repo name (for helm repo urls
-                                only)'
+                              description: The chart's name inside a Helm repository.
+                                Required when url is a Helm repository address. For
+                                an OCI chart it is added to the end of the url path,
+                                so give either the full path in url and leave this
+                                empty, or the registry path in url and the chart name
+                                here. Ignored for archives.
                               maxLength: 256
                               type: string
                             url:
-                              description: 'Url: oci or tgz full url'
+                              description: 'Where to fetch the chart from: an OCI
+                                reference (oci://host/path/chart), the address of
+                                a Helm repository (https://host/charts, with the chart''s
+                                name in repo), or the address of a chart archive ending
+                                in .tgz or .tar.gz. Required.'
                               type: string
                             version:
-                              description: 'Version: desired chart version, needed
-                                for oci charts and for helm repo urls'
+                              description: The chart version to use, such as 1.2.3.
+                                Empty means the newest stable version (the highest
+                                version tag for an OCI chart, the highest version
+                                in the index for a Helm repository; versions with
+                                a suffix such as -rc1 are skipped), so the definition
+                                follows new releases by itself. For a Helm repository
+                                it may also be a range such as 1.x. Ignored for archives.
+                                Once set it cannot be removed.
                               maxLength: 64
                               type: string
                           required:
                           - url
                           type: object
                         served:
-                          description: 'Served: whether the version is served'
+                          description: Whether this version is served by the API.
                           type: boolean
                         stored:
-                          description: 'Stored: whether the version is stored'
+                          description: Whether this version is the one stored in etcd.
                           type: boolean
                         version:
-                          description: 'Version: the version of the chart that is
-                            served. It is the version of the CRD.'
+                          description: 'The version name, derived from the chart version:
+                            chart 1.2.3 is served as v1-2-3.'
                           type: string
                       type: object
                     type: array
                 type: object
               migratedValues:
-                description: |-
-                  MigratedValues: the instances a version migration left holding values the served version
-                  refuses, as structured data (core-provider#623). It is built from the same check, in the same
-                  call, as the MigratedValuesValid condition, so the two always agree: the instances named here are
-                  the ones its message names, in the same order. Absent while that condition is absent (no
-                  migration has moved an instance yet) and when the instance list itself could not be read (the
-                  condition is Unknown and says why); cleared when the condition becomes True.
+                description: 'The compositions that a version migration left holding
+                  values the new version refuses, as data: the same compositions,
+                  in the same order, as the MigratedValuesValid condition names. Absent
+                  while that condition is absent or when the compositions could not
+                  be listed; cleared when the condition becomes True.'
                 properties:
                   refused:
-                    description: |-
-                      Refused: the first refused instances, at most MigratedValuesMaxInstances, in the order the
-                      condition's message names them.
+                    description: The first refused compositions, at most 10, in the
+                      order the condition's message names them.
                     items:
-                      description: |-
-                        MigratedValuesRefusedInstance is an instance the served version refuses, with the spec fields it
-                        names.
+                      description: A composition that the served version refuses,
+                        with the spec fields it names.
                       properties:
                         fieldCount:
-                          description: 'FieldCount: how many fields the apiserver
-                            refuses. Not capped: it can exceed len(fields).'
+                          description: How many fields are refused. Not capped, so
+                            it can be larger than the fields list.
                           minimum: 1
                           type: integer
                         fields:
-                          description: 'Fields: the spec field paths the apiserver
-                            refuses, sorted, at most MigratedValuesMaxFields.'
+                          description: The spec field paths the API server refuses,
+                            sorted, at most 5.
                           items:
                             type: string
                           maxItems: 5
                           minItems: 1
                           type: array
                         name:
-                          description: 'Name: the instance''s name.'
+                          description: Name of the composition.
                           type: string
                         namespace:
-                          description: 'Namespace: the instance''s namespace.'
+                          description: Namespace of the composition.
                           type: string
                       required:
                       - fieldCount
@@ -1237,22 +1118,21 @@ spec:
                     maxItems: 10
                     type: array
                   refusedCount:
-                    description: 'RefusedCount: how many instances that version refuses.
-                      Not capped: it can exceed len(refused).'
+                    description: How many compositions that version refuses. Not capped,
+                      so it can be larger than the refused list.
                     minimum: 0
                     type: integer
                   unchecked:
-                    description: |-
-                      Unchecked: the first instances that could not be judged, at most MigratedValuesMaxInstances, in
-                      the order the condition's message names them.
+                    description: The first compositions that could not be checked,
+                      at most 10, in the order the condition's message names them.
                     items:
-                      description: MigratedValuesInstance names a composition instance.
+                      description: A composition, by namespace and name.
                       properties:
                         name:
-                          description: 'Name: the instance''s name.'
+                          description: Name of the composition.
                           type: string
                         namespace:
-                          description: 'Namespace: the instance''s namespace.'
+                          description: Namespace of the composition.
                           type: string
                       required:
                       - name
@@ -1261,14 +1141,14 @@ spec:
                     maxItems: 10
                     type: array
                   uncheckedCount:
-                    description: |-
-                      UncheckedCount: how many instances could not be judged (the served version's schema or CEL rules
-                      could not be evaluated for them). Not capped: it can exceed len(unchecked).
+                    description: How many compositions could not be checked because
+                      the version's schema or rules could not be evaluated for them.
+                      Not capped, so it can be larger than the unchecked list.
                     minimum: 0
                     type: integer
                   version:
-                    description: 'Version: the served version the instances were checked
-                      against.'
+                    description: The served version the compositions were checked
+                      against.
                     type: string
                 required:
                 - refusedCount
@@ -1276,132 +1156,105 @@ spec:
                 - version
                 type: object
               observedAnnotationsDigest:
-                description: |-
-                  ObservedAnnotationsDigest: the digest of the judged annotations (krateo.io/paused,
-                  krateo.io/management-policy, krateo.io/deletion-policy and the rest of plumbing's closed list,
-                  conditions.JudgedAnnotationsDigest) the Ready condition beside it was decided with
-                  (core-provider#855, provider-runtime v1.31.0). An annotation edit does not bump
-                  metadata.generation, so observedGeneration cannot tell a reader that Ready postdates it: a
-                  reader compares this field with the digest of the live annotations, and a different one means
-                  the verdict is still to come. ABSENT means the readers' rules from before: an older core-provider,
-                  or a Ready that changed without a verdict (the write cleared it). Written by provider-runtime
-                  only, in the same write as Ready.
+                description: A digest of the annotations (such as krateo.io/paused)
+                  that were taken into account when Ready was decided. Editing an
+                  annotation does not change the generation, so a reader compares
+                  this with the digest of the live annotations; a difference means
+                  Ready does not reflect the edit yet. Absent for an older core-provider.
                 type: string
               observedGeneration:
-                description: |-
-                  ObservedGeneration: the metadata.generation the Ready condition beside it was determined from
-                  (core-provider#644; written by provider-runtime since #855, which Observe tells through
-                  ExternalObservation.GenerationNotObserved: never while the definition is being deleted, never for a
-                  pass built for another target, never where Observe keeps an earlier Ready). Lower than metadata.generation, Ready is about an EARLIER spec: the definition
-                  has not been reconciled since the spec changed, the pass failed before it could determine Ready, its
-                  update is withheld by policy, or an update is in progress and Ready is kept from before it. A PAUSED
-                  definition (krateo.io/paused) whose spec changed after Ready was decided is not behind: the pause is
-                  that spec's verdict, Ready is Unknown/ReconcilePaused and observedGeneration equals the generation
-                  (provider-runtime v1.31.0, the rule decided for compositions in #836); paused with no spec change
-                  pending keeps Ready and the field as they were. Equal to it with Ready=True, the spec is applied: status.apiVersion is the version its
-                  chart yields. ABSENT says nothing: the writer does not report it (an older core-provider), or no
-                  pass has determined Ready yet. It does not advance once the definition is being deleted.
+                description: 'The generation of the definition that the Ready condition
+                  describes. Lower than metadata.generation means Ready still describes
+                  an earlier spec: the change has not been reconciled yet. Absent
+                  when no reconcile has decided Ready yet, or the definition was last
+                  written by an older core-provider.'
                 format: int64
                 type: integer
               owner:
-                description: |-
-                  Owner: the definition that owns this one's Kind x version (core-provider#616). Set only on a
-                  follower: another definition targets the same Kind and version, generated its CRD and runs the
-                  controller that reconciles this definition's instances. Absent on the owner itself and on a
-                  definition with no follower relation, and cleared when this definition becomes the owner.
-                  Recorded each time the definition is observed, from the same election that names the owner in
-                  its conditions' messages. It describes the last successful observation: a definition being
-                  deleted, or one whose observation stopped on an error before the election, keeps the value it
-                  last recorded until its next successful observation.
+                description: 'Set when another definition owns the Kind and version
+                  this one targets: that definition generated the CRD and runs the
+                  controller that reconciles this one''s compositions. Absent on the
+                  owner itself and when nothing is shared. It describes the last successful
+                  observation.'
                 properties:
                   name:
-                    description: 'Name: the referenced definition''s name.'
+                    description: Name of the definition.
                     type: string
                   namespace:
-                    description: 'Namespace: the referenced definition''s namespace.'
+                    description: Namespace of the definition.
                     type: string
                 required:
                 - name
                 - namespace
                 type: object
               packageUrl:
-                description: 'PackageURL: .tgz or oci chart direct url'
+                description: The address the chart package was fetched from (an archive
+                  or an OCI reference).
                 type: string
               resource:
-                description: 'Resource: the resource of the custom resource - Last
-                  applied resource'
+                description: The resource name of the generated composition API, as
+                  last applied.
                 type: string
               scaleToZero:
-                description: |-
-                  ScaleToZero is the scale-to-zero reconciler's state for a definition that opted in (#393).
-                  Absent otherwise. Written ONLY by that reconciler, with a merge patch on this field; the
-                  definition's main reconciler reads it to report Ready and ControllerActive.
+                description: The state of the scale-to-zero decision for a definition
+                  that set scaleToZero. Absent otherwise.
                 properties:
                   heldBy:
-                    description: |-
-                      HeldBy names the live definitions that share this controller and have NOT opted in. While it is
-                      non-empty the shared controller is kept running (Diego, 2026-11-11: every sharing definition
-                      must opt in).
+                    description: The definitions that share this controller and have
+                      not set scaleToZero. While any is listed, the shared controller
+                      keeps running.
                     items:
                       type: string
                     type: array
                   lastSeen:
-                    description: |-
-                      LastSeen is when an instance of the Kind was last seen; the hold-down counts from it. It is the
-                      helper's Result.LastSeen, persisted because the helper keeps no state.
+                    description: When a composition of this blueprint was last seen.
+                      The hold-down counts from it.
                     format: date-time
                     type: string
                   reason:
-                    description: 'Reason is the helper''s reason for that decision:
-                      Active, IdleHoldDown, Idle or Unknown.'
+                    description: 'Why the last decision was taken: Active, IdleHoldDown,
+                      Idle or Unknown.'
                     type: string
                   replicas:
-                    description: 'Replicas is the controller Deployment''s replicas
-                      after the last decision: 0 when idle.'
+                    description: 'How many replicas the controller has after the last
+                      decision: 0 while idle.'
                     format: int32
                     type: integer
                 type: object
               schemaDefaults:
-                description: |-
-                  SchemaDefaults is the machine-readable list behind the SchemaDefaultsMatchValues condition
-                  (core-provider#686): where the chart's values.schema.json declares a default that its values.yaml
-                  disagrees with. The condition's MESSAGE is human text and is not a contract; read this field
-                  instead. Set in the same pass, from the same computed differences and in the same order as the
-                  message, so the two cannot disagree. ABSENT when the condition is Aligned, when it is
-                  OwnedByAnotherDefinition (the owner's status carries it), and from a core-provider older than this
-                  field: absent is never "differences unknown" and never an empty object.
+                description: 'Where the chart''s values.schema.json declares a default
+                  that its values.yaml disagrees with: the data behind the SchemaDefaultsMatchValues
+                  condition, which you should read instead of that condition''s message.
+                  Absent when they agree, when another definition owns the Kind (its
+                  status carries it), and for an older core-provider.'
                 properties:
                   differ:
-                    description: |-
-                      Differ is the listed differences, sorted by path, in the order the condition message names them.
-                      At most 10; Dropped counts the rest.
+                    description: The differences, sorted by path, in the order the
+                      condition message names them. At most 10.
                     items:
-                      description: |-
-                        SchemaDefaultDifference is one path where the chart's values.schema.json and values.yaml disagree.
-                        Schema and Values are JSON values (apiextensionsv1.JSON: a boolean, number, string, array or
-                        object exactly as the chart wrote it, not a string holding JSON), which round-trips through the CRD
-                        as an untyped field.
+                      description: One path where the chart's values.schema.json and
+                        values.yaml disagree.
                       properties:
                         kind:
-                          description: Kind is valueDiffers, schemaDefaultWithoutValuesKey
-                            or valuesValueInvalid.
+                          description: valueDiffers (values.yaml has another value),
+                            schemaDefaultWithoutValuesKey (values.yaml has no value,
+                            so the generated CRD has no default) or valuesValueInvalid
+                            (values.yaml has a value the schema refuses).
                           enum:
                           - valueDiffers
                           - schemaDefaultWithoutValuesKey
                           - valuesValueInvalid
                           type: string
                         path:
-                          description: |-
-                            Path is the dotted values path ("restdefinitions.quota.enabled"), the spelling the condition
-                            message uses; "[]" marks an array's items and ".*" a map's values.
+                          description: The dotted path of the value (such as restdefinitions.quota.enabled).
+                            [] marks the items of a list and .* the values of a map.
                           type: string
                         schema:
-                          description: |-
-                            Schema is the default the schema declares at Path. Absent for valuesValueInvalid, where the
-                            difference is not between two defaults.
+                          description: The default the schema declares at the path.
+                            Absent for valuesValueInvalid.
                           x-kubernetes-preserve-unknown-fields: true
                         values:
-                          description: Values is values.yaml's value at Path. Absent
+                          description: The value values.yaml has at the path. Absent
                             for schemaDefaultWithoutValuesKey.
                           x-kubernetes-preserve-unknown-fields: true
                       required:
@@ -1411,60 +1264,46 @@ spec:
                     type: array
                     x-kubernetes-list-type: atomic
                   dropped:
-                    description: Dropped is how many more differences exist beyond
-                      those listed in Differ; 0 when all are listed.
+                    description: How many more differences exist beyond those listed;
+                      0 when all are listed.
                     type: integer
                 required:
                 - differ
                 - dropped
                 type: object
               schemaWarnings:
-                description: |-
-                  SchemaWarnings is every warning crdgen reported for the CURRENT render of this definition's CRD
-                  (core-provider#919), of every kind: the ones that lose enforcement (ConstraintDropped,
-                  StructureLoosened, the ones SchemaFullyEnforced counts) and the others (AcceptanceNarrowed,
-                  DefaultDropped, ParentDefaulted, DefaultContradictsSchema, ConventionConflict, and whatever kind a
-                  later crdgen adds). The SchemaFullyEnforced condition message and its Event name at most 10 of the
-                  losing ones; this field is the complete list. Read it instead of that message.
-
-                  Recomputed on EVERY Observe, in the same place and from the same warnings as SchemaFullyEnforced,
-                  de-duplicated on the exact (path, kind, message) triple and sorted by path, kind, message.
-                  PRESENT with warnings [] and dropped 0 means the render produced no warning (a clean schema, never
-                  null). ABSENT on a definition that does not generate its CRD (SchemaEnforcedOwnedElsewhere: the
-                  owner's status carries it), and from a core-provider older than this field. For an inferred schema
-                  (SchemaFullyEnforced is Unknown/SchemaInferred) it still lists what crdgen reported.
+                description: Every warning from generating this definition's CRD from
+                  the chart, of every kind. The SchemaFullyEnforced condition counts
+                  only those that lose enforcement and names at most 10; this field
+                  is the complete list. Recomputed on every reconcile. An empty list
+                  means a clean schema. Absent when the definition does not generate
+                  its CRD (the owner's status carries it).
                 properties:
                   dropped:
-                    description: |-
-                      Dropped is how many more warnings exist beyond those listed in Warnings; 0 when all are listed. A
-                      reader that gates on the list being complete must treat Dropped > 0 as incomplete.
+                    description: How many more warnings exist beyond those listed.
+                      A reader that needs the complete list must treat anything above
+                      0 as incomplete.
                     type: integer
                   warnings:
-                    description: |-
-                      Warnings is the listed warnings, de-duplicated on (path, kind, message) and sorted by path, then
-                      kind, then message. At most 256; Dropped counts the rest. Empty (never null) when the render
-                      produced none.
+                    description: The warnings, without duplicates, sorted by path,
+                      kind and message. At most 256.
                     items:
-                      description: SchemaWarning is one thing crdgen could not carry
-                        faithfully, or did on the caller's behalf.
+                      description: One thing the CRD generator could not carry over
+                        from the chart faithfully, or did on the chart's behalf.
                       properties:
                         kind:
-                          description: |-
-                            Kind is crdgen's WarningKind, verbatim. Known values: ConstraintDropped, StructureLoosened (these
-                            two lose enforcement), AcceptanceNarrowed, DefaultDropped, ParentDefaulted,
-                            DefaultContradictsSchema, ConventionConflict. Deliberately not an enum, so a kind a later crdgen
-                            adds never makes a status write fail. A reader that gates on enforcement treats a kind it does not
-                            recognise as losing enforcement until it knows otherwise: LosesEnforcement is true for exactly
-                            ConstraintDropped and StructureLoosened as of plumbing v1.134.0.
+                          description: The kind of warning. ConstraintDropped and
+                            StructureLoosened lose enforcement; AcceptanceNarrowed,
+                            DefaultDropped, ParentDefaulted, DefaultContradictsSchema
+                            and ConventionConflict do not. A kind you do not know
+                            is better treated as losing enforcement.
                           type: string
                         message:
-                          description: 'Message is crdgen''s message WITHOUT the "path:
-                            " prefix (Path carries it).'
+                          description: The warning text, without the path.
                           type: string
                         path:
-                          description: |-
-                            Path is crdgen's location for the warning (e.g. "spec.image.tag"); "" for a warning about the CRD
-                            as a whole.
+                          description: Where the warning applies, such as spec.image.tag;
+                            empty for the CRD as a whole.
                           type: string
                       required:
                       - kind
@@ -1478,26 +1317,21 @@ spec:
                 - warnings
                 type: object
               servedVersionsHeld:
-                description: |-
-                  ServedVersionsHeld lists, per served version of this definition's CRD that is NOT prune-eligible
-                  (other than the current version and the storage version, which are never pruned), why it is
-                  held: another definition references it, instances carry its label, or a helm revision that helm
-                  will read names it (#471). Without it a held version was visible only in a log line, and
-                  servedVersionsPendingPrune read empty while a version stayed served indefinitely. Recomputed on
-                  every Observe; empty when nothing is held. Written by the definition's own reconciler.
+                description: 'The served versions that are kept, and why: another
+                  definition references it, compositions carry its label, or a helm
+                  revision names it. The current and the stored version are never
+                  listed. Empty when nothing is held.'
                 items:
-                  description: HeldVersion is one served version the prune keeps,
-                    with the reason (#471).
+                  description: One served version that is kept, with the reason.
                   properties:
                     reason:
-                      description: |-
-                        Reason is the prune's keep reason, as logged in "served-version prune evaluation", e.g.
-                        "release-revisions=1:[openstack/umbrella(rev 4, ...)]", "instances=3", "referenced".
+                      description: Why the version is kept, such as referenced, instances=3
+                        or the helm revision that names it.
                       type: string
                     version:
-                      description: |-
-                        Version is the served version, e.g. v0-3-49; "*" when every version is held because an instance
-                        carries no usable version label (the prune then refuses to remove anything).
+                      description: The served version, such as v0-3-49; * when every
+                        version is kept because a composition carries no usable version
+                        label.
                       type: string
                   required:
                   - reason
@@ -1505,25 +1339,20 @@ spec:
                   type: object
                 type: array
               servedVersionsPendingPrune:
-                description: |-
-                  ServedVersionsPendingPrune records, per served version of this definition's CRD that has
-                  become prune-eligible (no definition references it, no instance is labelled with it, no stored
-                  helm revision names it), when it first became so (#454). A version is pruned only after it has
-                  stayed eligible for the grace window, so a render that read the CRD before the prune never
-                  looks the version up after it. Each version has its own clock: a batch released at once by a
-                  helm history rotation is N independent windows. A version that stops being eligible is
-                  dropped from the list. Written by the definition's own reconciler, in Observe.
+                description: The served versions of the generated API that nothing
+                  uses any more and that wait out a grace period before being removed,
+                  each with the time it became removable. A version that is used again
+                  is dropped from the list.
                 items:
-                  description: PendingPrune is one served version waiting out the
-                    prune grace window (#454).
+                  description: One served version waiting out the grace period before
+                    it is removed.
                   properties:
                     eligibleSince:
-                      description: EligibleSince is when this reconciler first saw
-                        the version prune-eligible.
+                      description: When the version was first seen as removable.
                       format: date-time
                       type: string
                     version:
-                      description: Version is the served version, e.g. v0-1-42.
+                      description: The served version, such as v0-1-42.
                       type: string
                   required:
                   - eligibleSince
@@ -1531,49 +1360,40 @@ spec:
                   type: object
                 type: array
               target:
-                description: 'Target: information about the cluster the controller
-                  is deployed to.'
+                description: The cluster the controller is deployed to.
                 properties:
                   connectionStatus:
-                    description: 'ConnectionStatus: Healthy when the target cluster
-                      is reachable, Down otherwise.'
+                    description: Healthy when the target cluster is reachable, Down
+                      otherwise.
                     type: string
                   kubeconfigSecretResourceVersion:
-                    description: |-
-                      KubeconfigSecretResourceVersion: the resourceVersion of the kubeconfig Secret last
-                      used to reach a remote target, for credential-rotation traceability.
+                    description: The resourceVersion of the kubeconfig Secret last
+                      used to reach a remote target, to trace credential rotation.
                     type: string
                   mode:
-                    description: 'Mode: where the controller is deployed (Local or
-                      Remote).'
+                    description: 'Where the controller is deployed: Local or Remote.'
                     type: string
                   version:
-                    description: 'Version: the Kubernetes version reported by the
-                      target cluster.'
+                    description: The Kubernetes version the target cluster reported.
                     type: string
                 type: object
               writtenBy:
-                description: |-
-                  WrittenBy: the binary that made this definition's last status write (core-provider#669). Its
-                  name is "core-provider", whose conditions are listed in docs/cd-ready-reasons.json, and its
-                  version is the core-provider repository tag to read that table at. It names the LAST status
-                  write only: a condition that write did not rewrite (a type a newer version no longer writes) can
-                  still carry an earlier binary's text. Set on the object the pass is about to write anyway, never
-                  a reason for a write, so a pass that changes nothing else writes nothing; a pass that ends before
-                  core-provider's own code runs (a paused definition) leaves it as it was. ABSENT: the last status
-                  write came from a core-provider older than this field.
+                description: The core-provider build that made the last status write;
+                  its version is the release to read the documentation of. A condition
+                  that write did not rewrite can still carry the text of an earlier
+                  build. Absent when an older core-provider wrote the status.
                 properties:
                   commit:
-                    description: Commit is the commit the binary was built from, "unknown"
-                      on a build that was not stamped.
+                    description: The commit the build was made from, or unknown for
+                      a build that was not stamped.
                     type: string
                   name:
-                    description: 'Name is the binary: "core-provider" on a CompositionDefinition.'
+                    description: 'The program that wrote the status: core-provider
+                      on a CompositionDefinition.'
                     type: string
                   version:
-                    description: |-
-                      Version is the binary's build version: the bare core-provider repository tag on a release
-                      build (e.g. 2.13.135), "dev" on a build that was not stamped. Written as the build carries it.
+                    description: The build's release version (such as 2.13.135), or
+                      dev for a build that was not stamped.
                     type: string
                 required:
                 - commit
