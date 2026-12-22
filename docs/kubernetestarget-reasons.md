@@ -66,11 +66,18 @@ a target's `Ready` carries exactly one of these.
   resource, for example a ClusterRole rule `apiGroups: [''], resources: [namespaces], verbs: [get]`.
   On the hub, core-provider reads its own `kube-system` Namespace with the `get` on `namespaces` that its ClusterRole
   already carries (helm/core-provider/templates/clusterrole.yaml).
+- **Accepted target credentials (`CredentialsNotExplicit`).** The Secret must hold the credential itself, in one of
+  these forms: a kubeconfig whose user has an inline `token`; a kubeconfig whose user has inline
+  `client-certificate-data` and `client-key-data`; or the keys `token` and `server`, with an optional `ca.crt`, for
+  example minted and rotated by External Secrets Operator. `exec`, `auth-provider`, `tokenFile`,
+  `client-certificate` and `client-key` are refused, even beside an inline value. See
+  [remote target credentials](how-to/remote-target-credentials.md).
 
 | type | status | reason | connectionStatus | meaning |
 |---|---|---|---|---|
 | Ready | True | `Available` | Healthy | The target's API answered and its version meets the floor, or its version could not be parsed and is not judged. |
 | Ready | False | `CredentialsUnreadable` | Down | core-provider cannot build a client for the target, so it never called the target: the credential Secret cannot be read (not found, or the read failed), the referenced key is missing, the kubeconfig does not parse, or the Secret carries neither a kubeconfig nor token+server. The message names which. |
+| Ready | False | `CredentialsNotExplicit` | Down | core-provider refused the target's kubeconfig before building any client, so it never called the target: the user of its current-context does not carry its credential in the Secret. It obtains it from an `exec` plugin or an `auth-provider`, or points at a file (`tokenFile`, `client-certificate`, `client-key`) instead of holding the value inline. Credentials must be explicit, carried in the Secret: nothing relies on a cloud metadata server, node identity or a file on the pod. The message names the field. |
 | Ready | False | `AuthFailed` | Down | The target's API answered 401 or 403: the credential was read and sent, and the target refused it (an expired or revoked token, or an identity that may not read /version). |
 | Ready | False | `Unreachable` | Down | The call to the target's API failed for a reason other than 401 or 403: connection refused, DNS, timeout, TLS, or a 5xx answer. The message carries the underlying error. |
 | Ready | False | `VersionTooOld` | Healthy | The target is reachable and authenticated, but runs a Kubernetes version below 1.36, the floor for a target (the composition-version MutatingAdmissionPolicy is GA from 1.36 and cannot be served below it). status.version carries the version. The connection is Healthy: only the version is wrong. |

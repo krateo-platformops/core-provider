@@ -89,6 +89,12 @@ a target's ` + "`Ready`" + ` carries exactly one of these.
   resource, for example a ClusterRole rule ` + "`apiGroups: [''], resources: [namespaces], verbs: [get]`" + `.
   On the hub, core-provider reads its own ` + "`kube-system`" + ` Namespace with the ` + "`get`" + ` on ` + "`namespaces`" + ` that its ClusterRole
   already carries (helm/core-provider/templates/clusterrole.yaml).
+- **Accepted target credentials (` + "`CredentialsNotExplicit`" + `).** The Secret must hold the credential itself, in one of
+  these forms: a kubeconfig whose user has an inline ` + "`token`" + `; a kubeconfig whose user has inline
+  ` + "`client-certificate-data`" + ` and ` + "`client-key-data`" + `; or the keys ` + "`token`" + ` and ` + "`server`" + `, with an optional ` + "`ca.crt`" + `, for
+  example minted and rotated by External Secrets Operator. ` + "`exec`" + `, ` + "`auth-provider`" + `, ` + "`tokenFile`" + `,
+  ` + "`client-certificate`" + ` and ` + "`client-key`" + ` are refused, even beside an inline value. See
+  [remote target credentials](how-to/remote-target-credentials.md).
 
 | type | status | reason | connectionStatus | meaning |
 |---|---|---|---|---|
@@ -172,7 +178,7 @@ func TestKubernetesTargetReasonTableIsCurrent(t *testing.T) {
 }
 
 func TestTableIsWellFormed(t *testing.T) {
-	want := []string{"Available", "CredentialsUnreadable", "AuthFailed", "Unreachable", "VersionTooOld", "TargetIsHub",
+	want := []string{"Available", "CredentialsUnreadable", "CredentialsNotExplicit", "AuthFailed", "Unreachable", "VersionTooOld", "TargetIsHub",
 		"NoProjectedCredentials", "ProjectedCredentialsLive", "ProjectedCredentialsUnknown", "ProjectedCredentialsAbandoned",
 		"SeedObjectsOwned", "SeedObjectsNotOwned", "SeedOwnershipUnknown"}
 	seen := map[string]bool{}
@@ -211,7 +217,7 @@ func TestTableIsWellFormed(t *testing.T) {
 	if TargetIsHub.Connection != ConnectionHealthy || TargetIsHub.Status != "False" {
 		t.Errorf("TargetIsHub = %s/%s, want Healthy and False", TargetIsHub.Connection, TargetIsHub.Status)
 	}
-	for _, r := range []Reason{CredentialsUnreadable, AuthFailed, Unreachable} {
+	for _, r := range []Reason{CredentialsUnreadable, CredentialsNotExplicit, AuthFailed, Unreachable} {
 		if r.Connection != ConnectionDown {
 			t.Errorf("%s must be Down", r.Name)
 		}
