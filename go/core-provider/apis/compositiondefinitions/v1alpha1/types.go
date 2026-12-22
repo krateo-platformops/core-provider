@@ -1482,14 +1482,14 @@ type ApiRefClusterWideRow struct {
 //+kubebuilder:printcolumn:name="GENERATION",type="integer",JSONPath=".metadata.generation",priority=10
 //+kubebuilder:printcolumn:name="OBSERVED",type="integer",JSONPath=".status.observedGeneration",priority=10
 
-// Publishes a Helm chart as a blueprint that people can order. core-provider turns the chart into a Kubernetes API and runs a controller that installs each order as a Helm release.
+// Publishes a Helm chart as a blueprint. core-provider turns the chart into a Kubernetes API and runs a controller that installs each composition created from it as a Helm release.
 // ---
 // CompositionDefinition is a definition type with a spec and a status.
 type CompositionDefinition struct {
 	metav1.TypeMeta   `json:",inline"`
 	metav1.ObjectMeta `json:"metadata,omitempty"`
 
-	// Publishes a Helm chart as a blueprint that people can order. The chart's values become the fields of an order, and each order is installed as a Helm release.
+	// Publishes a Helm chart as a blueprint. The chart's values become the fields of its form, and each composition created from it is installed as a Helm release.
 	Spec CompositionDefinitionSpec `json:"spec,omitempty"`
 	// What core-provider observed and did for this definition: whether it is ready, the API it generated from the chart and the controller that serves it.
 	Status CompositionDefinitionStatus `json:"status,omitempty"`

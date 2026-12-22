@@ -59,9 +59,9 @@ spec:
     name: v1alpha1
     schema:
       openAPIV3Schema:
-        description: Publishes a Helm chart as a blueprint that people can order.
-          core-provider turns the chart into a Kubernetes API and runs a controller
-          that installs each order as a Helm release.
+        description: Publishes a Helm chart as a blueprint. core-provider turns the
+          chart into a Kubernetes API and runs a controller that installs each composition
+          created from it as a Helm release.
         properties:
           apiVersion:
             description: |-
@@ -81,9 +81,9 @@ spec:
           metadata:
             type: object
           spec:
-            description: Publishes a Helm chart as a blueprint that people can order.
-              The chart's values become the fields of an order, and each order is
-              installed as a Helm release.
+            description: Publishes a Helm chart as a blueprint. The chart's values
+              become the fields of its form, and each composition created from it
+              is installed as a Helm release.
             properties:
               apiRef:
                 description: A RESTAction that is resolved on every reconcile. Its
