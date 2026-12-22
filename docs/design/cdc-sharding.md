@@ -86,7 +86,7 @@ form of sharding — **by Kind, across separate Deployments** — and it scales 
 load is spread across many Kinds. It does **not** help a *single* hot Kind: that Kind's one CDC is a
 single process, single-active, tuned only by `--workers` against one shared work queue.
 
-The concrete trigger is the GKE scale test (`krateo-installer-test`): Kind `benchapps`
+The concrete trigger is a GKE scale test: Kind `benchapps`
 (`composition.krateo.io/v0-1-0`), **60,000 instances in one namespace**, one
 `benchapps-v0-1-0-controller` at `--workers=1` (image `1.2.1`, `resources: {}`). Measured facts that
 shape this design:

@@ -1,7 +1,7 @@
 ---
 type: Architecture
 title: core-provider — log lines the engine pins as a contract
-description: The structured log lines the core-provider engine emits that a consumer (an alert, a dashboard) may depend on, with their exact message, keys and values. Today: "definition refused", logged once per refused CompositionDefinition reconcile, carrying the reconcileID controller-runtime logs on its "Reconciler error" line.
+description: "The structured log lines the core-provider engine emits that a consumer (an alert, a dashboard) may depend on, with their exact message, keys and values. Today: \"definition refused\", logged once per refused CompositionDefinition reconcile, carrying the reconcileID controller-runtime logs on its \"Reconciler error\" line."
 resource: oci://ghcr.io/krateo-platformops/charts/core-provider
 tags: [internals, logs, observability, alerting, compositiondefinition]
 timestamp: 2026-11-29T00:00:00Z
