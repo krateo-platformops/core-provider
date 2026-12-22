@@ -55,6 +55,69 @@ func (e *external) ownSchemaSharer(ctx context.Context, cr *compositiondefinitio
 	return schemaSharer(cr, all.Items, gvk, chartRefOf(cr.Spec.Chart)), nil
 }
 
+// WHO PUBLISHES THE SCHEMA IN A NAMESPACE (#991). Definitions of one Kind and version in one namespace share
+// ONE ConfigMap, and the schema the API server validates against is the CRD's, which comes from the owner's
+// chart. So the ConfigMap carries the schema of the definition that publishes in that namespace, chosen by a
+// rule every definition computes the same way from the objects alone:
+//
+//   - the definition that is not a follower (the owner, or a remote definition, which neither owns nor
+//     follows), the oldest if there are several;
+//   - otherwise, the oldest follower: followers whose owner is in another namespace keep publishing their own
+//     copy there, as before, and two of them in one namespace do not fight over it.
+//
+// A follower in the owner's namespace therefore neither writes a differing schema nor reports itself out
+// of date because of it, and the owner compares the content too (it only checked the object was there), so
+// a ConfigMap that already holds the wrong schema is put right by the next pass after an upgrade.
+
+// publishesSchema reports whether cr publishes the schema ConfigMap of its namespace for gvk, given the
+// definitions cds of that namespace. follower is cr's role in THIS pass (cr.Status.Owner may still name a
+// previous owner); every other definition's role is the one its status records.
+func publishesSchema(cr *compositiondefinitionsv1alpha1.CompositionDefinition, follower bool, cds []compositiondefinitionsv1alpha1.CompositionDefinition, gvk schema.GroupVersionKind) bool {
+	chart := chartRefOf(cr.Spec.Chart)
+	best, bestFollower := cr, follower
+	for i := range cds {
+		cd := &cds[i]
+		if cd.Namespace != cr.Namespace || cd.Name == cr.Name || cd.GetDeletionTimestamp() != nil || !targetsVersion(cd, gvk, chart) {
+			continue
+		}
+		f := cd.Status.Owner != nil
+		if f == bestFollower && olderDefinition(cd, best) || bestFollower && !f {
+			best, bestFollower = cd, f
+		}
+	}
+	return best == cr
+}
+
+// publishes is publishesSchema over the live definitions in cr's namespace. A failed list is an error:
+// "could not determine" is never "I publish" nor "someone else does".
+func (e *external) publishes(ctx context.Context, cr *compositiondefinitionsv1alpha1.CompositionDefinition, follower bool, gvk schema.GroupVersionKind) (bool, error) {
+	var all compositiondefinitionsv1alpha1.CompositionDefinitionList
+	if err := e.mgmt.List(ctx, &all, client.InNamespace(cr.Namespace)); err != nil {
+		return false, fmt.Errorf("error listing CompositionDefinitions in %s: %w", cr.Namespace, err)
+	}
+	return publishesSchema(cr, follower, all.Items, gvk), nil
+}
+
+// publishSchemaIfMine is a follower's Update step: it writes cr's copy of the schema only when cr is the
+// one that publishes it in its namespace.
+func (e *external) publishSchemaIfMine(ctx context.Context, cr *compositiondefinitionsv1alpha1.CompositionDefinition, gvk schema.GroupVersionKind, gvr schema.GroupVersionResource, specSchemaBytes []byte) error {
+	mine, err := e.publishes(ctx, cr, true, gvk)
+	if err != nil || !mine {
+		return err
+	}
+	return e.publishOwnSchema(ctx, cr, gvr, specSchemaBytes)
+}
+
+// schemaCurrentForPublisher is Observe's question about the schema ConfigMap: current when cr is not the one
+// that publishes it (nothing of cr's to keep current), else whether it holds exactly cr's schema.
+func (e *external) schemaCurrentForPublisher(ctx context.Context, cr *compositiondefinitionsv1alpha1.CompositionDefinition, follower bool, gvk schema.GroupVersionKind, gvr schema.GroupVersionResource, specSchemaBytes []byte) (bool, string, error) {
+	mine, err := e.publishes(ctx, cr, follower, gvk)
+	if err != nil || !mine {
+		return true, "", err
+	}
+	return e.ownSchemaCurrent(ctx, cr, gvr, specSchemaBytes)
+}
+
 // removeOwnSchema removes cr's own copy on a delete that hands the controller over, a path that
 // returns before Undeploy and so used to leave the copy behind. A failed list removes nothing and
 // is returned, so the delete retries.
