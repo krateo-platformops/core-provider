@@ -19,7 +19,7 @@ import (
 // apply while the uninstall is running, and the self-heal's documented job is "creates children
 // deleted out-of-band" — which is exactly what a concurrent uninstall looks like from inside it.
 //
-// Observed on the a0 GKE cluster: six keystone Jobs re-created 16 SECONDS AFTER the composition
+// Observed on a GKE cluster: six keystone Jobs re-created 16 SECONDS AFTER the composition
 // was deleted, carrying the OLD release's version labels and no helm annotations, so nothing would
 // ever clean them up. Their creating field manager was "controller", not "helm", at the creation
 // instant, which is what attributed them to this path rather than to a helm install.

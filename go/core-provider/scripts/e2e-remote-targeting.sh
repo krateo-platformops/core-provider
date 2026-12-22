@@ -2,11 +2,12 @@
 #
 # End-to-end validation of remote (multi-cluster) deployment targeting.
 #
-# Provisions a local kind cluster (management) and a disposable single-node GKE
-# cluster (remote target), mints a self-contained ServiceAccount-token kubeconfig for
-# the target (the recipe documented in docs/how-to/remote-target-credentials.md), then
-# runs the build-tagged e2e test in internal/tools/clusterkube. Both clusters are torn
-# down on exit (success or failure).
+# Uses a local kind cluster as the management cluster and ANY other cluster as the remote
+# target (the "spoke"), then runs the build-tagged e2e test in internal/tools/clusterkube.
+#
+# The spoke is whatever SPOKE_KUBECONFIG points at (any distribution, any provider).
+# Without it, a second local kind cluster is created and deleted on exit. A cluster that
+# was supplied is never created, modified or deleted by this script.
 #
 # What it proves against real clusters:
 #   * clusterkube.Remote builds working clients from a kubeconfig Secret in the
@@ -15,70 +16,72 @@
 #     CORE_PROVIDER_WEBHOOK_URL) is accepted and established by the real apiserver.
 #   * resources land in the target and NOT in the management cluster (isolation).
 #
-# Requirements: gcloud (authenticated, project set, GKE API enabled), kubectl, kind, go.
+# Requirements: kubectl, kind, go, python3 (+ docker for kind).
+#
 # Usage: scripts/e2e-remote-targeting.sh
+#   SPOKE_KUBECONFIG  kubeconfig of the spoke cluster. It must carry its credential inline
+#                     (a `token`, or `client-certificate-data` + `client-key-data`, and
+#                     `certificate-authority-data`): the controller refuses `exec`,
+#                     `auth-provider` and file-path credentials. Optional.
+#   SPOKE_CONTEXT     context to use inside SPOKE_KUBECONFIG (default: its current-context).
+#   KIND_NODE_IMAGE   optional kind node image for the clusters this script creates.
+#
+# TARGET_KUBECONFIG is reachable from THIS host, because the e2e test runs here (not in a
+# hub pod) and builds its clients from that file, which it also stores in the hub Secret.
+# A controller running INSIDE the hub would instead need an address reachable from its
+# pods; for a kind spoke that is `kind get kubeconfig --internal --name <spoke>`, since
+# the host's 127.0.0.1 address is not reachable from there.
+#
+# No kubeconfig outside a throwaway directory is read or written, and no current context
+# is switched: every kubectl and kind call carries an explicit --kubeconfig.
 set -euo pipefail
 
-ZONE="${GKE_ZONE:-us-central1-a}"
-MACHINE="${GKE_MACHINE:-e2-medium}"
-CLUSTER="cp-e2e-$(date +%s)"
-KIND_NAME="cp-e2e-mgmt"
+cd "$(dirname "$0")/.."
+# shellcheck source=scripts/e2e-spoke-lib.sh
+source scripts/e2e-spoke-lib.sh
+
+HUB_KIND_NAME="cp-e2e-mgmt"
+SPOKE_KIND_NAME="cp-e2e-spoke"
+SPOKE_KUBECONFIG="${SPOKE_KUBECONFIG:-}"
+SPOKE_CONTEXT="${SPOKE_CONTEXT:-}"
+
+# Validate the supplied spoke before anything is created.
+if [ -n "$SPOKE_KUBECONFIG" ]; then
+  e2e_require_inline_credential "$SPOKE_KUBECONFIG" "$SPOKE_CONTEXT"
+fi
+
 WORK="$(mktemp -d)"
 MGMT_KUBECONFIG="$WORK/mgmt.kubeconfig"
 TARGET_KUBECONFIG="$WORK/target.kubeconfig"
-ADMIN_KUBECONFIG="$WORK/gke-admin.kubeconfig"
+SPOKE_ADMIN_KUBECONFIG="$WORK/spoke-admin.kubeconfig"
+HUB_CREATED=0
+SPOKE_CREATED=0
 
 cleanup() {
   echo "==> Cleanup"
-  kind delete cluster --name "$KIND_NAME" >/dev/null 2>&1 || true
-  # KUBECONFIG override: gcloud clusters delete otherwise prunes the cluster's context from the
-  # caller's active ~/.kube/config. Keep it pinned to the throwaway admin kubeconfig.
-  KUBECONFIG="$ADMIN_KUBECONFIG" gcloud container clusters delete "$CLUSTER" --zone "$ZONE" --quiet >/dev/null 2>&1 || true
+  # Only clusters this run created are deleted.
+  if [ "$HUB_CREATED" = 1 ]; then e2e_kind_delete "$HUB_KIND_NAME" "$MGMT_KUBECONFIG"; fi
+  if [ "$SPOKE_CREATED" = 1 ]; then e2e_kind_delete "$SPOKE_KIND_NAME" "$SPOKE_ADMIN_KUBECONFIG"; fi
   rm -rf "$WORK"
 }
 trap cleanup EXIT
 
-echo "==> Creating GKE target cluster $CLUSTER ($ZONE) in the background"
-# KUBECONFIG override is REQUIRED: gcloud clusters create implicitly runs get-credentials on
-# success, writing the new cluster into the caller's active ~/.kube/config and switching
-# current-context to it. Pin KUBECONFIG to the throwaway admin file so the real context is untouched.
-KUBECONFIG="$ADMIN_KUBECONFIG" gcloud container clusters create "$CLUSTER" --zone "$ZONE" \
-  --num-nodes 1 --machine-type "$MACHINE" --disk-size 30 \
-  --no-enable-autoupgrade --no-enable-autorepair --quiet &
-GKE_PID=$!
+echo "==> Creating kind management cluster $HUB_KIND_NAME"
+e2e_kind_refuse_existing "$HUB_KIND_NAME"
+HUB_CREATED=1   # from here on this run owns the cluster
+e2e_kind_create "$HUB_KIND_NAME" "$MGMT_KUBECONFIG"
 
-echo "==> Creating kind management cluster $KIND_NAME"
-kind delete cluster --name "$KIND_NAME" >/dev/null 2>&1 || true
-kind create cluster --name "$KIND_NAME" --kubeconfig "$MGMT_KUBECONFIG"
-
-echo "==> Waiting for GKE creation to finish"
-wait "$GKE_PID"
-
-echo "==> Minting self-contained SA-token kubeconfig for the target"
-KUBECONFIG="$ADMIN_KUBECONFIG" gcloud container clusters get-credentials "$CLUSTER" --zone "$ZONE"
-KUBECONFIG="$ADMIN_KUBECONFIG" kubectl create serviceaccount core-provider-remote -n kube-system
-KUBECONFIG="$ADMIN_KUBECONFIG" kubectl create clusterrolebinding core-provider-remote \
-  --clusterrole=cluster-admin --serviceaccount=kube-system:core-provider-remote
-TOKEN="$(KUBECONFIG="$ADMIN_KUBECONFIG" kubectl create token core-provider-remote -n kube-system --duration=2h)"
-ENDPOINT="$(gcloud container clusters describe "$CLUSTER" --zone "$ZONE" --format='value(endpoint)')"
-CADATA="$(gcloud container clusters describe "$CLUSTER" --zone "$ZONE" --format='value(masterAuth.clusterCaCertificate)')"
-cat > "$TARGET_KUBECONFIG" <<EOF
-apiVersion: v1
-kind: Config
-clusters:
-- name: target
-  cluster:
-    server: https://${ENDPOINT}
-    certificate-authority-data: ${CADATA}
-contexts:
-- name: target
-  context: { cluster: target, user: core-provider-remote }
-current-context: target
-users:
-- name: core-provider-remote
-  user:
-    token: ${TOKEN}
-EOF
+if [ -n "$SPOKE_KUBECONFIG" ]; then
+  echo "==> Spoke: supplied kubeconfig $SPOKE_KUBECONFIG${SPOKE_CONTEXT:+ (context $SPOKE_CONTEXT)}"
+  e2e_extract_context "$SPOKE_KUBECONFIG" "$SPOKE_CONTEXT" "$TARGET_KUBECONFIG"
+else
+  echo "==> Spoke: creating a second kind cluster $SPOKE_KIND_NAME"
+  e2e_kind_refuse_existing "$SPOKE_KIND_NAME"
+  SPOKE_CREATED=1   # from here on this run owns the cluster
+  e2e_kind_create "$SPOKE_KIND_NAME" "$SPOKE_ADMIN_KUBECONFIG"
+  # Host-reachable kubeconfig (client-certificate-data inline) for the test running here.
+  e2e_extract_context "$SPOKE_ADMIN_KUBECONFIG" "" "$TARGET_KUBECONFIG"
+fi
 
 echo "==> Running e2e test"
 MGMT_KUBECONFIG="$MGMT_KUBECONFIG" TARGET_KUBECONFIG="$TARGET_KUBECONFIG" \

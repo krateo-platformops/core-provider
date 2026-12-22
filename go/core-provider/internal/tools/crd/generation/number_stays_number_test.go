@@ -12,7 +12,7 @@ import (
 // helm's own values.schema.json refuses.
 
 // AcmpCredits is acmp's exact shape: a draft-6 numeric exclusiveMinimum with a number default, as
-// on krateo-demo.
+// on the demo cluster.
 const AcmpCredits = `{"type":"object","properties":{"credits":{"type":"object","properties":{
   "trialUsd":{"type":"number","exclusiveMinimum":0,"default":7.5},
   "standardMonthlyUsd":{"type":"number","exclusiveMinimum":0,"default":40}}}}}`

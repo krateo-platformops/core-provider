@@ -2,7 +2,7 @@
   "run": 3,
   "arm": "on",
   "pod": "satcharts-v0-1-0-controller-565d7b4cb5-2z5l6",
-  "node": "gke-sat-bench-5355f6-default-pool-26bfcf9d-zk7m",
+  "node": "gke-bench-default-pool-26bfcf9d-zk7m",
   "image_id": "ghcr.io/krateo-platformops/composition-dynamic-controller@sha256:ae54ea35441a1613917d3b9c6da79db67e26b8876f37d7f2eb33a7bcb9392477",
   "chart": "2.13.135",
   "n": 150,

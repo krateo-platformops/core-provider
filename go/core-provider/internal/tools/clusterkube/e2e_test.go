@@ -4,8 +4,8 @@
 // clusters via env vars:
 //
 //	MGMT_KUBECONFIG   - path to the management cluster kubeconfig (e.g. a local kind)
-//	TARGET_KUBECONFIG - path to a self-contained (bearer-token) kubeconfig for the remote
-//	                    target cluster (e.g. a GKE ServiceAccount-token kubeconfig)
+//	TARGET_KUBECONFIG - path to a self-contained (inline-credential) kubeconfig for the remote
+//	                    target cluster (any cluster; the script defaults to a second local kind)
 //
 // It validates the cross-cluster targeting that unit tests cannot: that clusterkube
 // builds working clients for a remote cluster from a kubeconfig Secret living in the
@@ -32,7 +32,28 @@ import (
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	"k8s.io/client-go/tools/clientcmd"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/yaml"
 )
+
+// installKubernetesTargetCRD applies the shipped KubernetesTarget CRD to the management cluster, which
+// is a bare cluster: core-provider is not installed in it.
+func installKubernetesTargetCRD(ctx context.Context, t *testing.T, cl client.Client) {
+	t.Helper()
+	raw, err := os.ReadFile("../../../crds/core.krateo.io_kubernetestargets.yaml")
+	if err != nil {
+		t.Fatalf("reading the KubernetesTarget CRD: %v", err)
+	}
+	crd := &apiextensionsv1.CustomResourceDefinition{}
+	if err := yaml.UnmarshalStrict(raw, crd); err != nil {
+		t.Fatalf("parsing the KubernetesTarget CRD: %v", err)
+	}
+	if err := cl.Create(ctx, crd); err != nil && !apierrors.IsAlreadyExists(err) {
+		t.Fatalf("creating the KubernetesTarget CRD: %v", err)
+	}
+	if err := waitEstablished(ctx, cl, crd.Name, 90*time.Second); err != nil {
+		t.Fatalf("KubernetesTarget CRD not established: %v", err)
+	}
+}
 
 func mgmtClient(t *testing.T) client.Client {
 	t.Helper()
@@ -61,6 +82,7 @@ func TestE2E_RemoteTargeting(t *testing.T) {
 	}
 	ctx := context.Background()
 	mgmt := mgmtClient(t)
+	installKubernetesTargetCRD(ctx, t, mgmt)
 
 	targetKubeconfig, err := os.ReadFile(os.Getenv("TARGET_KUBECONFIG"))
 	if err != nil {
