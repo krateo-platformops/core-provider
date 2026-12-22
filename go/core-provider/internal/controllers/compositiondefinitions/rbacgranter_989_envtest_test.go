@@ -564,7 +564,8 @@ func TestEverySetupSurvivesADeployedDefinitionAtStart(t *testing.T) {
 	if err := SetupApiRefRoles(h.mgr, h.dyn, logging.NewNopLogger()); err != nil {
 		t.Fatal(err)
 	}
-	e.definition(t, "d", nil, "", nil) // deployed, Ready
+	yes := true
+	e.definition(t, "d", &yes, "10m", nil) // deployed, Ready, opted in to scale-to-zero (an opted-out definition starts no wake watch)
 	h.insp.answers = map[string][]rbacgrant.Resource{"existing": nodesGLW989}
 	plainComposition(t, e, stzGVK, "existing", map[string]string{ReleaseNameLabel: granterRelease + "existing"})
 	h.start(t)
