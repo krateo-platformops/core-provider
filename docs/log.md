@@ -174,6 +174,24 @@ the upstream roadmap and set the direction for everything below.
 
 - **A KubernetesTarget kubeconfig whose current-context user does not carry its credential in the Secret (`exec`, `auth-provider`, or a file: `tokenFile`, `client-certificate`, `client-key`) is refused** with the new `Ready=False` reason `CredentialsNotExplicit` (connectionStatus `Down`), before any client is built; the same refusal applies to every consumer of `clusterkube.Remote`. Inline token / client-certificate-data kubeconfigs and the token+server shape are unchanged. Managed clusters are reached keylessly through a minted and rotated token Secret (for example by External Secrets Operator). See [kubernetestarget-reasons.md](kubernetestarget-reasons.md).
 
+## crdcheck reports schema defaults that do not reach the CRD; ParentDefaulted only where true (#983, 2026-12-22)
+
+- **`crdcheck` lists every schema default that is dropped (no `values.yaml` key) or replaced (another value), and every `values.yaml` value the schema refuses,** with the function that fills `status.schemaDefaults` (now shared in the generation package), so the two are the same list. Text: a count line per kind, then the paths, both values for replaced ones. JSON: a `schemaDefaults` object with the status's field names and kinds, the full list. Exit code unchanged (0). See [usage.md](usage.md#schema-defaults-that-do-not-reach-the-crd).
+- **`ParentDefaulted` is reported only for an object that still has `default: {}` in the final CRD.** crdgen warned before the `values.yaml` rule removed the default, so objects whose nested defaults were removed were reported as defaulted. The warnings are corrected at `GeneratedFromChart`, which the controller and crdcheck both call. On a cluster: `status.schemaWarnings` (and the Normal note Event listing non-losing warnings) lose those entries on the next reconcile; the generated CRD is byte-identical, so no CRD is written, and `SchemaFullyEnforced` does not read `ParentDefaulted`.
+
+## A leftover controller is retired once its version leaves the CRD (#977, 2026-12-21)
+
+- **The leaked-controller reclaim (#327) now reads the CRD live, and Observe drives it to completion.** After
+  `upgradePolicy: Manual` -> `Automatic`, the old version's controller can only be retired by the reclaim, which ran once, right
+  after the served-version prune, against the manager's cache. A cached CRD that still listed the pruned version gave
+  `version-still-on-crd`, the controller was kept, and nothing re-ran it. A local definition's reclaim now reads the CRD from the
+  apiserver (a failed read retires nothing, as before), and Observe reports `ResourceUpToDate=false` when, and only when, the
+  predicate Update runs would retire something. It asks the cache first (a controller Deployment for a version the CRD does not
+  carry), so a definition with nothing left over makes no extra API call. `Ready` and its reason are not touched by a leftover
+  controller. Not driven from Observe: a remote definition (its Deployment list is a call to the target) and a leftover that
+  only a pool member has (its list is live); both wait for the next Update, as before. A pass that pruned a version now logs the
+  reclaim's outcome, `kept` and any check error included, at Info.
+
 ## The docs bundle in CI: feature report, groups and diagram (2026-12-22)
 
 - **Every feature of `docs/features.yaml` has a `group:`** (the six section comments), and `remote-targets` and `composition-mirror` also declare `kind`: the two `e2e-remote` tests (`TestE2E_RemoteTargeting`, `TestE2E_RemoteCompositionMirror` and its teardown) now carry `t.Attr("okf-feature", ...)`, and `e2e-remote-*.sh` write `go test -json` to `$E2E_JSON_OUT` when it is set.
