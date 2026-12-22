@@ -348,11 +348,27 @@ func writeSchemaDefaults(w io.Writer, sd *v1alpha1.SchemaDefaultsStatus) {
 	}{
 		{v1alpha1.SchemaDefaultWithoutValuesKey, "%d schema defaults do not reach the CRD (values.yaml has no such key)"},
 		{v1alpha1.SchemaDefaultValueDiffers, "%d schema defaults are replaced in the CRD by the value in values.yaml"},
-		{v1alpha1.SchemaDefaultValuesInvalid, "%d values.yaml values are refused by the CRD schema, so they are not made defaults"},
+		{v1alpha1.SchemaDefaultValuesInvalid, "%d values.yaml values are refused by the CRD schema, so the CRD has no default for them"},
+	}
+	// A path whose values.yaml value is refused also carries a valueDiffers entry (as in the status). The
+	// text lists it once, under the refused heading with both values: nothing replaced the schema's default.
+	refused := map[string]*apiextensionsv1.JSON{}
+	for _, d := range sd.Differ {
+		if d.Kind == v1alpha1.SchemaDefaultValuesInvalid {
+			refused[d.Path] = nil
+		}
+	}
+	for _, d := range sd.Differ {
+		if _, ok := refused[d.Path]; ok && d.Kind == v1alpha1.SchemaDefaultValueDiffers {
+			refused[d.Path] = d.Schema
+		}
 	}
 	for _, h := range heads {
 		var of []v1alpha1.SchemaDefaultDifference
 		for _, d := range sd.Differ {
+			if _, isRefused := refused[d.Path]; isRefused && d.Kind == v1alpha1.SchemaDefaultValueDiffers {
+				continue
+			}
 			if d.Kind == h.kind {
 				of = append(of, d)
 			}
@@ -366,7 +382,11 @@ func writeSchemaDefaults(w io.Writer, sd *v1alpha1.SchemaDefaultsStatus) {
 			case v1alpha1.SchemaDefaultValueDiffers:
 				fmt.Fprintf(w, "  %s: schema=%s values.yaml=%s\n", d.Path, rawJSON(d.Schema), rawJSON(d.Values))
 			case v1alpha1.SchemaDefaultValuesInvalid:
-				fmt.Fprintf(w, "  %s: values.yaml=%s\n", d.Path, rawJSON(d.Values))
+				if sc := refused[d.Path]; sc != nil {
+					fmt.Fprintf(w, "  %s: schema=%s values.yaml=%s\n", d.Path, rawJSON(sc), rawJSON(d.Values))
+				} else {
+					fmt.Fprintf(w, "  %s: values.yaml=%s\n", d.Path, rawJSON(d.Values))
+				}
 			default:
 				fmt.Fprintf(w, "  %s (schema default %s)\n", d.Path, rawJSON(d.Schema))
 			}

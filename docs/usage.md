@@ -227,10 +227,10 @@ list. It is a warning only: the exit code stays 0. A chart with no differences p
 The text has a count line per kind, then the paths: `schemaDefaultWithoutValuesKey` (dropped: the schema
 declares a default and `values.yaml` has no key, which includes every default inside `items` and
 `additionalProperties`), `valueDiffers` (replaced: both have a value and they differ; both are printed) and
-`valuesValueInvalid` (a `values.yaml` value the CRD schema refuses, so it is not made a default). A default
+`valuesValueInvalid` (a `values.yaml` value the CRD schema refuses: the CRD has no default for the field). A default
 equal to its `values.yaml` value is not reported. In JSON, `schemaDefaults` is `{differ, dropped}` with the
 status's field names and kinds (`path`, `schema`, `values`, `kind`), but the list is complete, not cut at 10, so
-`dropped` is always 0. It is always present: `differ: []` when nothing differs, and on a failed check.
+`dropped` is always 0. A path whose `values.yaml` value is refused can carry both a `valueDiffers` and a `valuesValueInvalid` entry, as in the status; the text lists it once, under the refused heading, with both values (the CRD has no default there: the refused value is not used and the schema's is removed). It is always present: `differ: []` when nothing differs, and on a failed check.
 
 A `ParentDefaulted` warning ("given default {} so its nested defaults apply when it is omitted") is printed
 only for an object that still has `default: {}` in the final CRD. An object whose nested defaults the

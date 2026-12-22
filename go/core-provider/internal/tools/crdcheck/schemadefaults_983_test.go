@@ -138,8 +138,14 @@ func TestCrdcheck_SchemaDefaults_InvalidValue(t *testing.T) {
 		t.Errorf("count = %+v\n%s", d, raw)
 	}
 	_, text, _ := run(t, "--chart", dir)
-	if !strings.Contains(text, "1 values.yaml values are refused by the CRD schema") || !strings.Contains(text, `  count: values.yaml="notanumber"`) {
+	// Exact: the path is listed once, under the refused heading, never as "replaced".
+	const want = "1 values.yaml values are refused by the CRD schema, so the CRD has no default for them:\n" +
+		"  count: schema=1 values.yaml=\"notanumber\"\n"
+	if !strings.Contains(text, want) || strings.Contains(text, "replaced") || strings.Count(text, "count") != 1 {
 		t.Errorf("text:\n%s", text)
+	}
+	if strings.Contains(text, "do not reach the CRD") {
+		t.Errorf("a path with a values.yaml key is listed as dropped:\n%s", text)
 	}
 }
 
