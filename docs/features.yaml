@@ -307,7 +307,7 @@ features:
     notCovered: data arriving at a collector; the tests check the settings that switch the export on and off
   - id: audit-records
     name: Record what a controller changes as audit records
-    description: Controllers emit an audit record for each change they make (Helm releases from the composition controller; RBAC, Secrets, authn mappings and composition mirroring from core-provider), and with otel.auditLogs export only those records.
+    description: Controllers emit an audit record for each change they make (Helm releases from the composition controller; RBAC, Secrets, authn mappings and composition mirroring from core-provider), and with otel.auditLogs (on by default under otel.enabled) export only those records over OTLP, say once when the export does not arrive, and count the records written.
     group: Telemetry
     capability: "4.4"
     doc: configuration.md#opentelemetry-otel--engine-and-every-cdc

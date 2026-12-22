@@ -38,10 +38,47 @@ are byte-identical (no churn). `otel.enabled=true` streams metrics+traces
 (`otel.tracing`) to `otel.endpoint` — empty endpoint defaults to the node-local
 daemonset collector in the release namespace. Logs are always-on structured JSON on
 stderr regardless; `otel.logs=true` (default false, needs `otel.enabled`) also exports them over
-OTLP, for core-provider and every CDC alike (`OTEL_LOGS_ENABLED`). Controller **audit records**
-travel only as OTLP logs, so with `otel.logs` off no audit record reaches `krateo_audit` (#469). An
+OTLP, for core-provider and every CDC alike (`OTEL_LOGS_ENABLED`). An
 explicit `OTEL_LOGS_ENABLED` under `env` or `cdc.env` still wins for that one process. Metric catalog:
 [`go/core-provider/telemetry/metrics-reference.md`](../go/core-provider/telemetry/metrics-reference.md).
+
+**Switching `otel.enabled` on for a platform that already has compositions** writes one Helm revision, with the pre- and
+post-upgrade hooks, for each composition that has `*.krateo.io` children, all within one pass: with `otel.tracing` (default
+`true`) the composition controller renders a `krateo.io/traceparent` marker onto every such child, and a child that does not carry
+one yet is written ([#999](https://github.com/krateo-platformops/core-provider/issues/999)). The children's content does not change.
+Set `otel.tracing=false` to avoid it.
+
+### Audit records (`otel.auditLogs`)
+
+Controller **audit records** are exported over OTLP, as log records with `event.name` = `audit`, by core-provider and by every
+composition controller, **on their own**: they do not need `otel.logs`. `otel.auditLogs` (`OTEL_AUDIT_LOGS_ENABLED`) gives
+them a dedicated OTLP logger provider, so the log stream stays on stderr. (Since `otel.auditLogs` exists, 2.13.97, no audit record
+depends on `otel.logs`.) **It is `true` by default (#998) and rendered only under
+`otel.enabled`**: with telemetry off the chart renders exactly what it did before. An explicit `OTEL_AUDIT_LOGS_ENABLED` under
+`env` or `cdc.env` still wins for that process; set `otel.auditLogs=false` to keep them off.
+
+- **The endpoint must accept OTLP logs.** A collector with pipelines for metrics and traces only refuses them (404 or 400), and each
+  process then says so (below). Volume: one record per object changed, none for unchanged ones.
+- **How to check that it works.** Each process writes to stderr, through its normal logger:
+  - at start, INFO `audit records are exported over OTLP`, with `endpoint` (no credentials, no headers);
+  - when an export fails, ERROR `audit records are not reaching the OTLP endpoint` with `endpoint`, `error` and `since`: once when
+    it starts, then at most once an hour while it lasts, never per record. `error` is the exporter's message with the credentials
+    and query of any URL in it, and every configured header value, removed. A partial success that the receiver reports (some
+    records rejected) is a failure too: the exporter returns it as an error;
+  - when it works again, INFO `audit records reach the OTLP endpoint again` with `endpoint`, `since` (when it began to fail) and
+    `failedExports` (the failed exports in between).
+  The messages are fixed text, the same in core-provider and in the composition controller (alert on them). Records of a
+  failed export are **not retried**: the SDK drops that batch (the exporter itself retries a request the receiver answers with 429, 502, 503 or 504 before it gives up; any other refusal, such as the 404 of a collector without a logs pipeline, fails at once).
+- **Counters.** `core_provider_audit_records_total` and `composition_audit_records_total`: audit records **written**, per process,
+  by `action` and `outcome`. Compare them with the audit records the receiver counts (`event.name` = `audit`): a gap is a loss
+  anywhere on the way, also one that raised no error.
+- **A full queue loses records without a word.** The SDK's batch processor (queue of 2048 records, `OTEL_BLRP_MAX_QUEUE_SIZE`)
+  drops the oldest records when it is full and reports no count to the process (`otel/sdk/log` v1.47.0: only the
+  OpenTelemetry-internal logger and an experimental self-observability metric, both off by default). The processes do not count
+  them; the gap against the counter above shows them.
+- **Shutdown.** The final flush is bounded at 5 seconds, so a collector that cannot be reached does not use up the pod's grace
+  period. If records were not delivered by then, ERROR `audit records were not delivered before the process exited` says how many
+  (`notDelivered`: those no successful export carried; an upper bound when a receiver reported a partial success).
 
 ## `apiRefRBAC.*` — authorization for `apiRef` status projection
 

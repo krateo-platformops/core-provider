@@ -87,6 +87,7 @@ The count goes to `composition_children_not_attempted_total{action}`.
 `metadata_only` | `unchanged` | `hook`; `composition_children_not_attempted_total{action}`;
 `composition_audit_incomplete_operations_total{action}` (an operation whose verdicts may not name every
 child). `unchanged` is counted only when the release the operation left is known.
+`composition_audit_records_total{action,outcome}` counts the records WRITTEN (#998), where each is emitted.
 
 ## core-provider: one record per write it sent
 
@@ -122,7 +123,7 @@ and labels as content):
 | nothing sent | nothing |
 | dry run (any `DryRun` request, by op) | nothing |
 
-Counter: `core_provider_audit_excluded_total{action,reason}`. **The migration exception:** its read
+Counters: `core_provider_audit_excluded_total{action,reason}`, and `core_provider_audit_records_total{action,outcome}` for the records written (#998). **The migration exception:** its read
 goes through the narrower target version, which already prunes the fields it discards, so the
 fieldloss report (not the objects it holds) decides that content changed, and a pruning rewrite is
 always recorded. The recorder and cause are put on the context (`auditrec.WithScope`) at the top of the

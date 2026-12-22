@@ -34,6 +34,7 @@ For average duration, use the generated `_sum` and `_count` series instead of `_
 | `core_provider_rbac_granter_write_total` | Counter | count | RBAC granter write-mode passes (#812), by `result`: `granted` (marker `Granted` written or already in place), `refused` (the clamp, chart-inspector 400/422, or an object the granter must not touch: only the `Refused` marker is written), `namespace_pending` (a Role's namespace does not exist yet; no marker), `error`. | `internal/controllers/compositiondefinitions/rbacgranter_reconciler.go` | `sum by (result) (increase(core_provider_rbac_granter_write_total[1h]))` |
 | `core_provider_rbac_granter_objects_written_total` | Counter | count | RBAC objects the granter persisted, by `kind` (ClusterRole, ClusterRoleBinding, Role, RoleBinding) and `verb` (`create`, `update`, `marker`, `release`, `delete`). A resync that changes nothing adds nothing. | `internal/controllers/compositiondefinitions/rbacgranter_reconciler.go` | `sum by (kind, verb) (increase(core_provider_rbac_granter_objects_written_total[1h]))` |
 | `core_provider_rbac_granter_revoke_total` | Counter | count | Revocations after a composition was deleted (write mode), by `result`: `done`, `still_exists` (the live read found the composition; nothing revoked), `error`, `skipped_foreign` (an object carrying the owner key under a name the platform does not generate; never touched). | `internal/controllers/compositiondefinitions/rbacgranter_reconciler.go` | `sum by (result) (increase(core_provider_rbac_granter_revoke_total[1h]))` |
+| `core_provider_audit_records_total` | Counter | count | Audit records core-provider WROTE (#998), by `action` and `outcome` (`success`, `failure`, `denied`), and nothing else: no names, no namespaces. Incremented where the record is emitted, so a write that gets no record (counted in `core_provider_audit_excluded_total`) adds nothing. It counts records written, not delivered: against the log records a receiver counts (`event.name` = `audit`), the difference is what was lost on the way. Per process: it restarts from 0 with the pod. | `internal/tools/auditrec/auditrec.go` | `sum by (action, outcome) (increase(core_provider_audit_records_total[1h]))` |
 
 ## Notes
 
@@ -43,3 +44,13 @@ For average duration, use the generated `_sum` and `_count` series instead of `_
   metrics: generated CRDs use `None` conversion and the composition-version label is stamped
   in-apiserver by a `MutatingAdmissionPolicy`, neither of which emits provider metrics.
 - Avoid high-cardinality labels for queue metrics.
+- **Is the audit export working?** (`otel.auditLogs`, #998) Three things say so, none of them a metric of the exporter (the OTLP
+  log exporter has none). (1) stderr at start: INFO `audit records are exported over OTLP` with the `endpoint` (no credentials).
+  (2) stderr when it fails: ERROR `audit records are not reaching the OTLP endpoint` (`endpoint`, `error`, `since`), once when
+  it starts and then at most once an hour while it lasts; INFO `audit records reach the OTLP endpoint again` (`endpoint`,
+  `since`, `failedExports`) when it recovers. (3) `core_provider_audit_records_total` against the audit records the receiver
+  counts: a gap is a loss anywhere on the way, also one that raised no error. The SDK's batch processor drops the OLDEST
+  records when its queue (2048, `OTEL_BLRP_MAX_QUEUE_SIZE`) is full and reports no count to the process (v1.47.0: only the
+  OpenTelemetry-internal logger and an experimental self-observability metric, off by default); a drop shows only as that gap,
+  and as `notDelivered` in the ERROR line `audit records were not delivered before the process exited` at shutdown.
+

@@ -159,10 +159,24 @@ func TestOtelAuditLogsGovernsBothProcesses(t *testing.T) {
 		want(t, "core-provider (OTEL_LOGS_ENABLED unaffected)", trimKey(lcore, "OTEL_LOGS_ENABLED"), "")
 		want(t, "cdc (OTEL_LOGS_ENABLED unaffected)", trimKey(lcdc, "OTEL_LOGS_ENABLED"), "")
 	})
-	t.Run("default: rendered false in both", func(t *testing.T) {
+	t.Run("default: rendered true in both (#998)", func(t *testing.T) {
 		core, cdc := otelKeyLines(t, map[string]any{"otel": map[string]any{"enabled": true}}, k)
+		want(t, "core-provider", core, k+`: "true"`)
+		want(t, "cdc", cdc, k+`: "true"`)
+		// ... without turning the whole log stream, or anything else, on.
+		lcore, lcdc := otelKeyLines(t, map[string]any{"otel": map[string]any{"enabled": true}}, "OTEL_LOGS_ENABLED")
+		want(t, "core-provider (OTEL_LOGS_ENABLED stays off)", trimKey(lcore, "OTEL_LOGS_ENABLED"), "")
+		want(t, "cdc (OTEL_LOGS_ENABLED stays off)", trimKey(lcdc, "OTEL_LOGS_ENABLED"), "")
+	})
+	t.Run("an explicit false stays false", func(t *testing.T) {
+		core, cdc := otelKeyLines(t, map[string]any{"otel": map[string]any{"enabled": true, "auditLogs": false}}, k)
 		want(t, "core-provider", core, k+`: "false"`)
 		want(t, "cdc", cdc, k+`: "false"`)
+	})
+	t.Run("telemetry off, defaults: neither (the chart is unchanged where telemetry is off)", func(t *testing.T) {
+		core, cdc := otelKeyLines(t, map[string]any{}, k)
+		want(t, "core-provider", core, "")
+		want(t, "cdc", cdc, "")
 	})
 	t.Run("otel off: neither", func(t *testing.T) {
 		core, cdc := otelKeyLines(t, map[string]any{"otel": map[string]any{"enabled": false, "auditLogs": true}}, k)
