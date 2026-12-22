@@ -74,7 +74,7 @@ func TestEnvtest_PruneWaitsTheGraceWindow(t *testing.T) {
 	}
 
 	// First pass: eligible, but the window has not run. Still served, clock recorded.
-	if err := e.pruneStaleServedVersions(ctx, self, curGVK, gvrV1); err != nil {
+	if _, err := e.pruneStaleServedVersions(ctx, self, curGVK, gvrV1); err != nil {
 		t.Fatal(err)
 	}
 	if !served() {
@@ -87,7 +87,7 @@ func TestEnvtest_PruneWaitsTheGraceWindow(t *testing.T) {
 	first := rec[0].EligibleSince
 
 	// A second pass inside the window: still served, and the clock is NOT restarted.
-	if err := e.pruneStaleServedVersions(ctx, self, curGVK, gvrV1); err != nil {
+	if _, err := e.pruneStaleServedVersions(ctx, self, curGVK, gvrV1); err != nil {
 		t.Fatal(err)
 	}
 	if !served() || !self.Status.ServedVersionsPendingPrune[0].EligibleSince.Equal(&first) {
@@ -96,7 +96,7 @@ func TestEnvtest_PruneWaitsTheGraceWindow(t *testing.T) {
 
 	// The window has elapsed (as after servedVersionPruneGrace): now it is pruned.
 	self.Status.ServedVersionsPendingPrune[0].EligibleSince = metav1.NewTime(time.Now().Add(-servedVersionPruneGrace - time.Second))
-	if err := e.pruneStaleServedVersions(ctx, self, curGVK, gvrV1); err != nil {
+	if _, err := e.pruneStaleServedVersions(ctx, self, curGVK, gvrV1); err != nil {
 		t.Fatal(err)
 	}
 	if served() {

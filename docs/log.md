@@ -178,3 +178,16 @@ the upstream roadmap and set the direction for everything below.
 
 - **`crdcheck` lists every schema default that is dropped (no `values.yaml` key) or replaced (another value), and every `values.yaml` value the schema refuses,** with the function that fills `status.schemaDefaults` (now shared in the generation package), so the two are the same list. Text: a count line per kind, then the paths, both values for replaced ones. JSON: a `schemaDefaults` object with the status's field names and kinds, the full list. Exit code unchanged (0). See [usage.md](usage.md#schema-defaults-that-do-not-reach-the-crd).
 - **`ParentDefaulted` is reported only for an object that still has `default: {}` in the final CRD.** crdgen warned before the `values.yaml` rule removed the default, so objects whose nested defaults were removed were reported as defaulted. The warnings are corrected at `GeneratedFromChart`, which the controller and crdcheck both call. On a cluster: `status.schemaWarnings` (and the Normal note Event listing non-losing warnings) lose those entries on the next reconcile; the generated CRD is byte-identical, so no CRD is written, and `SchemaFullyEnforced` does not read `ParentDefaulted`.
+
+## A leftover controller is retired once its version leaves the CRD (#977, 2026-12-21)
+
+- **The leaked-controller reclaim (#327) now reads the CRD live, and Observe drives it to completion.** After
+  `upgradePolicy: Manual` -> `Automatic`, the old version's controller can only be retired by the reclaim, which ran once, right
+  after the served-version prune, against the manager's cache. A cached CRD that still listed the pruned version gave
+  `version-still-on-crd`, the controller was kept, and nothing re-ran it. A local definition's reclaim now reads the CRD from the
+  apiserver (a failed read retires nothing, as before), and Observe reports `ResourceUpToDate=false` when, and only when, the
+  predicate Update runs would retire something. It asks the cache first (a controller Deployment for a version the CRD does not
+  carry), so a definition with nothing left over makes no extra API call. `Ready` and its reason are not touched by a leftover
+  controller. Not driven from Observe: a remote definition (its Deployment list is a call to the target) and a leftover that
+  only a pool member has (its list is live); both wait for the next Update, as before. A pass that pruned a version now logs the
+  reclaim's outcome, `kept` and any check error included, at Info.

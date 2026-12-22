@@ -917,11 +917,12 @@ func (e *external) prunableServedVersions(ctx context.Context, gvk schema.GroupV
 // kube.Apply (get-fresh-resourceVersion + retry-on-conflict), not a bare client Update, because
 // right after a new version is appended the apiserver churns the CRD status (acceptedNames /
 // per-version established conditions) and a non-retrying Update would lose the resourceVersion race.
-// Driven to completion by the matching check in Observe.
-func (e *external) pruneStaleServedVersions(ctx context.Context, cr *compositiondefinitionsv1alpha1.CompositionDefinition, gvk schema.GroupVersionKind, gvr schema.GroupVersionResource) error {
+// Driven to completion by the matching check in Observe. Returns the versions it removed from the CRD
+// (none when nothing was due, or nothing was left to remove).
+func (e *external) pruneStaleServedVersions(ctx context.Context, cr *compositiondefinitionsv1alpha1.CompositionDefinition, gvk schema.GroupVersionKind, gvr schema.GroupVersionResource) (pruned []string, err error) {
 	prunable, kept, err := e.prunableServedVersions(ctx, gvk, gvr, cr.Name, cr.Namespace)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	cr.Status.ServedVersionsHeld = heldVersions(kept) // #471, as Observe records it
 	// #454: only a version that has stayed eligible for the grace window is pruned; the rest wait in
@@ -931,12 +932,12 @@ func (e *external) pruneStaleServedVersions(ctx context.Context, cr *composition
 	e.log.Info("served-version prune evaluation", "gvr", gvr.String(), "current", gvk.Version,
 		"prunable", prunable, "due", due, "grace", servedVersionPruneGrace.String(), "kept", kept)
 	if len(due) == 0 {
-		return nil
+		return nil, nil
 	}
 	prunable = due
 	crd, err := crdclient.Get(ctx, e.kube, gvr.GroupResource())
 	if err != nil {
-		return fmt.Errorf("fetching CRD for prune: %w", err)
+		return nil, fmt.Errorf("fetching CRD for prune: %w", err)
 	}
 	pruneSet := map[string]bool{}
 	for _, v := range prunable {
@@ -945,10 +946,10 @@ func (e *external) pruneStaleServedVersions(ctx context.Context, cr *composition
 	// storedVersions first, then spec.versions: the one removal shared with the add (#484).
 	removed, err := crdclient.DropVersions(ctx, e.kube, crd, pruneSet)
 	if err != nil {
-		return fmt.Errorf("prune: %w", err)
+		return nil, fmt.Errorf("prune: %w", err)
 	}
 	if !removed {
-		return nil
+		return nil, nil
 	}
 	// #633: the prune is applied to the CRD as the apiserver holds it on this attempt, not to the
 	// (possibly cached) copy read above, so another writer's change made in between survives.
@@ -956,7 +957,7 @@ func (e *external) pruneStaleServedVersions(ctx context.Context, cr *composition
 		crdutils.RemoveStaleVersions(current, pruneSet)
 		return current, nil
 	}); err != nil {
-		return fmt.Errorf("applying pruned CRD: %w", err)
+		return nil, fmt.Errorf("applying pruned CRD: %w", err)
 	}
 	e.log.Info("Pruned stale served versions from CRD", "gvr", gvr.String(), "pruned", prunable)
 	// #885 d: a version that left the CRD has nothing to watch. The retirement of its controller ran
@@ -976,7 +977,7 @@ func (e *external) pruneStaleServedVersions(ctx context.Context, cr *composition
 			e.log.Info("Could not delete the number|string admission policy of a pruned version", "version", v, "error", err.Error())
 		}
 	}
-	return nil
+	return prunable, nil
 }
 
 // encodeStatusDataTemplate serializes the CompositionDefinition's statusDataTemplate to the
@@ -1864,8 +1865,11 @@ func (e *external) Observe(ctx context.Context, mg resource.Managed) (obs reconc
 	// conversion webhook, a slow apiserver, or names that fail NamesAccepted — where Established may
 	// never arrive at all and the old code would have reported Available indefinitely.
 	//
-	// crdclient.Get above is a live read (kube.Get against the apiserver), so Status.Conditions is
-	// populated here. Gating on a GENERATED crd would wedge every definition at Creating forever.
+	// crdclient.Get above reads through e.kube, which for a local definition is the manager's CACHE, not the
+	// apiserver (#977; it was described here as a live read). Status.Conditions is populated all the same,
+	// because the cache holds the whole object, and that is all this gate needs: it asks whether the CRD
+	// was Established, and a copy a moment behind says "not yet", which this path treats as converging.
+	// Gating on a GENERATED crd would wedge every definition at Creating forever.
 	if !crdclient.IsReady(crd) {
 		log.Debug("CRD accepted but not yet Established", "gvr", gvr.String())
 		cr.SetConditions(cdreason.Creating.
@@ -1889,7 +1893,74 @@ func (e *external) Observe(ctx context.Context, mg resource.Managed) (obs reconc
 	recordAppliedControllerProfile(cr, profile)
 	placement := controllerPlacement(cr, gvr)
 	cr.Status.Controller = &placement // #580: recorded where the deployment is observed up to date
-	return e.observeController(ctx, cr, gvr, placement)
+	return e.observeControllerAndLeftover(ctx, cr, chartGVK, gvr, crd, placement)
+}
+
+// observeControllerAndLeftover is observeController, plus the drive of the leaked-controller reclaim (#977):
+// a definition whose Ready this pass judged up to date is still not up to date while Update would retire a
+// controller (observeLeftoverController). It only ever turns an up-to-date answer into a not-up-to-date
+// one. Ready, its reason and its message are observeController's, untouched: a leftover controller is debris
+// to remove, not a failure of what the definition serves.
+func (e *external) observeControllerAndLeftover(ctx context.Context, cr *compositiondefinitionsv1alpha1.CompositionDefinition,
+	gvk schema.GroupVersionKind, gvr schema.GroupVersionResource, crd *apiextensionsv1.CustomResourceDefinition,
+	placement compositiondefinitionsv1alpha1.ControllerStatus) (reconciler.ExternalObservation, error) {
+	obs, err := e.observeController(ctx, cr, gvr, placement)
+	if err != nil || !obs.ResourceUpToDate {
+		return obs, err
+	}
+	if e.observeLeftoverController(ctx, cr, gvk, gvr, crd) {
+		obs.ResourceUpToDate = false
+	}
+	return obs, nil
+}
+
+// observeLeftoverController drives the leaked-controller reclaim to completion (#977), as the served-version
+// prune is (Observe, above): it reports true when, and only when, findLeakedControllers, the predicate
+// Update's reclaim runs, returns something to retire. Update's reclaim runs once, right after the prune; a
+// pass that missed (a read that was late, an error) otherwise waits for an unrelated Update of the definition.
+//
+// SAME GATES AS UPDATE, so the two cannot ping-pong. Observe reaches here only as an owner (a follower
+// returns earlier, observeFollower), not deleted, and with the CRD version served; Update's reclaim, which
+// no upgradePolicy gates (only the migration and the old-version retirement before it are), runs for every
+// pass the runtime hands it. What stops the runtime handing it one is a pause and a management policy that
+// withholds update: both are checked here, with the one helper the self-mapping uses (observeMayWriteSelfMapping).
+// A remote definition is not driven: its Deployment list is a call to the target, not a cache read, and its
+// leftovers wait for the next Update, as before. The predicate is the same function with the same arguments
+// (chart gvk, gvr, name, namespace, controllerPlacements), so what Observe sees as retirable Update retires.
+//
+// CHEAP FIRST. Without a candidate (leftoverControllerCandidate: cache only) this makes no API call. Only
+// then does the predicate run, with its live CRD read and instance list. A refusal (an unaccounted instance,
+// a version still on the CRD, another definition's, a foreign Deployment) returns nothing to retire, so the
+// definition stays up to date and nothing is re-driven.
+//
+// A check that fails changes nothing: it is logged, the answer is "up to date", and the next pass asks
+// again. It never fails the pass, as Update's reclaim never fails the Update.
+func (e *external) observeLeftoverController(ctx context.Context, cr *compositiondefinitionsv1alpha1.CompositionDefinition,
+	gvk schema.GroupVersionKind, gvr schema.GroupVersionResource, crd *apiextensionsv1.CustomResourceDefinition) bool {
+	if e.remote || !observeMayWriteSelfMapping(cr) {
+		return false
+	}
+	log := contexttools.LoggerFromCtx(ctx, logging.NewNopLogger())
+	placements := controllerPlacements(cr)
+	candidate, err := e.leftoverControllerCandidate(ctx, gvk, gvr, crd, placements)
+	if err != nil {
+		log.Info("could not look for a leaked controller", "error", err.Error())
+		return false
+	}
+	if !candidate {
+		return false
+	}
+	leaked, kept, err := e.findLeakedControllers(ctx, gvk, gvr, cr.Name, cr.Namespace, placements)
+	if err != nil {
+		log.Info("could not check for leaked controllers", "error", err.Error())
+		return false
+	}
+	if len(leaked) == 0 {
+		log.Debug("a controller for a version the CRD does not carry is kept", "reasons", kept)
+		return false
+	}
+	log.Info("Leaked per-version controllers pending retirement (#977)", "leaked", leaked)
+	return true
 }
 
 // observeController is Observe's last step: Ready and ControllerActive from the controller (including the
@@ -2674,8 +2745,9 @@ func (e *external) Update(ctx context.Context, mg resource.Managed) error {
 	// instance carries its label is dead weight in the CRD's spec.versions (#103) — and a stale
 	// served endpoint a client can pick that silently prunes fields written through it. Best-effort:
 	// a failure is logged and retried on the next reconcile; it never blocks the reconcile.
-	if err := e.pruneStaleServedVersions(ctx, cr, gvk, gvr); err != nil {
-		log.Info("served-version prune failed (Observe will re-drive)", "error", err.Error())
+	pruned, perr := e.pruneStaleServedVersions(ctx, cr, gvk, gvr)
+	if perr != nil {
+		log.Info("served-version prune failed (Observe will re-drive)", "error", perr.Error())
 	}
 
 	// #270 / #327. Retire per-version controllers that LEAKED: created by core-provider and never
@@ -2692,28 +2764,12 @@ func (e *external) Update(ctx context.Context, mg resource.Managed) error {
 	// A FAILED RECLAIM NEVER FAILS THE UPDATE. It is logged and tried again on the next Update. A
 	// retirement able to wedge the definition is how these leaks were made in the first place.
 	//
-	// Called from Update rather than Observe because Update runs only when something changed, so
-	// the Deployment LIST this costs is not paid per reconcile across 68 controllers.
-	reclaimed, failed, kept, lerr := e.reclaimLeakedControllers(ctx, gvk, gvr, cr.Name, cr.Namespace, controllerPlacements(cr),
-		func(ctx context.Context, retired schema.GroupVersionResource) error {
-			return e.retireController(ctx, cr, cr.Spec.Chart.DeepCopy(), retired, gvr, owner, log)
-		})
-	switch {
-	case lerr != nil:
-		log.Debug("could not check for leaked controllers", "error", lerr.Error())
-	default:
-		if len(reclaimed) > 0 {
-			log.Info("retired leaked per-version controllers nothing claims (#327)",
-				"deployments", reclaimed, "namespace", cr.Namespace)
-		}
-		for name, ferr := range failed {
-			log.Info("could not retire a leaked per-version controller; will retry on the next update (#327)",
-				"deployment", name, "namespace", cr.Namespace, "error", ferr.Error())
-		}
-		if len(kept) > 0 {
-			log.Debug("leaked-controller check kept candidates", "reasons", kept)
-		}
-	}
+	// Called from Update, and DRIVEN by Observe (#977): the reclaim runs right after the prune, and a
+	// pass that misses a controller (the predicate's refusals are real, and a read can be late) would
+	// otherwise wait for the next unrelated Update. Observe asks leftoverControllerCandidate first, a
+	// cache-only check, so a definition with nothing left over pays no extra API call per reconcile
+	// across 68 controllers.
+	e.reclaimAfterPrune(ctx, cr, gvk, gvr, owner, pruned, log)
 
 	// #414. Bindings that name ONLY a retired controller version's ServiceAccount, which is absent,
 	// for a version no longer on the CRD. Derived RBAC was renamed twice and ResubjectDerivedRBAC
@@ -2757,6 +2813,46 @@ func (e *external) Update(ctx context.Context, mg resource.Managed) error {
 	readyOnVersionSwitch(cr, servedBefore)
 
 	return nil
+}
+
+// reclaimAfterPrune is Update's leaked-controller reclaim (#327): it retires every controller
+// findLeakedControllers reports, through retireController. A failure never fails the Update; it is logged
+// and the next pass retries (Observe re-drives it, observeLeftoverController).
+//
+// pruned is what this pass's served-version prune removed. A pass that pruned a version is the one whose
+// reclaim has something to say (#977: it is the moment a controller's version leaves the CRD), so its
+// outcome, what was kept and why included, is logged at Info; any other pass keeps today's levels.
+func (e *external) reclaimAfterPrune(ctx context.Context, cr *compositiondefinitionsv1alpha1.CompositionDefinition,
+	gvk schema.GroupVersionKind, gvr schema.GroupVersionResource, owner *compositiondefinitionsv1alpha1.CompositionDefinition,
+	pruned []string, log logging.Logger) {
+	reclaimed, failed, kept, lerr := e.reclaimLeakedControllers(ctx, gvk, gvr, cr.Name, cr.Namespace, controllerPlacements(cr),
+		func(ctx context.Context, retired schema.GroupVersionResource) error {
+			return e.retireController(ctx, cr, cr.Spec.Chart.DeepCopy(), retired, gvr, owner, log)
+		})
+	justPruned := len(pruned) > 0
+	switch {
+	case lerr != nil:
+		if justPruned {
+			log.Info("could not check for leaked controllers after pruning served versions", "pruned", pruned, "error", lerr.Error())
+		} else {
+			log.Debug("could not check for leaked controllers", "error", lerr.Error())
+		}
+	default:
+		if len(reclaimed) > 0 {
+			log.Info("retired leaked per-version controllers nothing claims (#327)",
+				"deployments", reclaimed, "namespace", cr.Namespace)
+		}
+		for name, ferr := range failed {
+			log.Info("could not retire a leaked per-version controller; will retry on the next update (#327)",
+				"deployment", name, "namespace", cr.Namespace, "error", ferr.Error())
+		}
+		if justPruned {
+			log.Info("leaked-controller reclaim after pruning served versions (#977)",
+				"pruned", pruned, "reclaimed", reclaimed, "kept", kept, "failed", len(failed))
+		} else if len(kept) > 0 {
+			log.Debug("leaked-controller check kept candidates", "reasons", kept)
+		}
+	}
 }
 
 // readyOnVersionSwitch keeps Ready about what status names (openstack's catch, Diego 2026-11-16).

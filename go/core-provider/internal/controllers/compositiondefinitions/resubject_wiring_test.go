@@ -153,24 +153,39 @@ func TestResubjectRunsInTheRetirementBranch(t *testing.T) {
 			"necessary.")
 	}
 
-	update := findMethod(t, parseController(t), "Update")
-	for _, name := range []string{"Undeploy", "ResubjectDerivedRBAC"} {
-		if _, at := innermostBlockContaining(update, deployCallTo(name)); at != token.NoPos {
-			t.Errorf("Update calls deploy.%s directly. Retirement must go through retireController, "+
-				"or it can delete an identity without moving the bindings that name it (#166).", name)
+	// Update retires a controller in two places: the version change, in Update itself, and the
+	// leaked-controller reclaim (#327), in reclaimAfterPrune (#977). Each must go through retireController,
+	// exactly once.
+	src := parseController(t)
+	for _, method := range []string{"Update", "reclaimAfterPrune"} {
+		body := findMethod(t, src, method)
+		for _, name := range []string{"Undeploy", "ResubjectDerivedRBAC"} {
+			if _, at := innermostBlockContaining(body, deployCallTo(name)); at != token.NoPos {
+				t.Errorf("%s calls deploy.%s directly. Retirement must go through retireController, "+
+					"or it can delete an identity without moving the bindings that name it (#166).", method, name)
+			}
+		}
+		if retires := callsTo(body, "retireController"); retires != 1 {
+			t.Errorf("%s calls retireController %d times, want 1. Another call is a new retirement path this "+
+				"guard has not been told about.", method, retires)
 		}
 	}
-	retires := 0
-	ast.Inspect(update, func(n ast.Node) bool {
-		if call, ok := n.(*ast.CallExpr); ok {
-			if sel, ok := call.Fun.(*ast.SelectorExpr); ok && sel.Sel.Name == "retireController" {
-				retires++
+	// And Update reaches the helper.
+	if n := callsTo(findMethod(t, src, "Update"), "reclaimAfterPrune"); n != 1 {
+		t.Errorf("Update calls reclaimAfterPrune %d times, want 1 (#327, #977)", n)
+	}
+}
+
+// callsTo counts the method calls named name inside fn.
+func callsTo(fn ast.Node, name string) int {
+	n := 0
+	ast.Inspect(fn, func(x ast.Node) bool {
+		if call, ok := x.(*ast.CallExpr); ok {
+			if sel, ok := call.Fun.(*ast.SelectorExpr); ok && sel.Sel.Name == name {
+				n++
 			}
 		}
 		return true
 	})
-	if retires != 2 {
-		t.Errorf("Update calls retireController %d times, want 2: the version change and the leaked-controller "+
-			"reclaim (#327). A third is a new retirement path this guard has not been told about.", retires)
-	}
+	return n
 }

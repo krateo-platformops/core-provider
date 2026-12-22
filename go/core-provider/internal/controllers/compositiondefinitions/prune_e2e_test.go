@@ -97,7 +97,7 @@ func TestE2E_Prune_S3_UnlabeledInstance(t *testing.T) {
 	self.Status.ServedVersionsPendingPrune = []compositiondefinitionsv1alpha1.PendingPrune{{
 		Version: "v1-0-0", EligibleSince: metav1.NewTime(time.Now().Add(-servedVersionPruneGrace - time.Second)),
 	}}
-	if err := e.pruneStaleServedVersions(ctx, self, curGVK, gvrV1); err != nil {
+	if _, err := e.pruneStaleServedVersions(ctx, self, curGVK, gvrV1); err != nil {
 		t.Fatalf("pruneStaleServedVersions: %v", err)
 	}
 

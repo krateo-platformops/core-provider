@@ -121,6 +121,12 @@ are for the current version, and a retired version's chart isn't always recorded
 is and retires in place. `retireController` and the leaked-controller reclaim look in **both**
 placements, so it can't leak when it does retire.
 
+A controller left for a version that has since left the CRD (an old version kept under `upgradePolicy: Manual`,
+then pruned) is retired by that reclaim. Its CRD read is live for a local definition, so it sees the prune it
+follows, and Observe re-drives it until nothing is left to retire (#977): it reports not up to date only when
+the same predicate returns a controller, and asks the manager's cache first, so a definition with nothing left
+over costs no extra API call. A remote definition and a pool member's leftover wait for the next Update.
+
 **Residual, stated:** while a version migration is unfinished (which can be long under
 `upgradePolicy: Manual` or `Paused`), that old-version controller still lives in the definition's
 namespace, and deleting that namespace can still deadlock on its compositions. Every current-version
