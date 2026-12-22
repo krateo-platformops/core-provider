@@ -2959,7 +2959,7 @@
       "cases": [
         {
           "writer": "core-provider",
-          "meaning": "an older definition produces the same Kind at the same chart version, from chart files that differ: the two share one CRD, so the API server checks compositions of this definition against the CRD generated from the other chart's schema. The message names the older definition, the version and both sources. Ready is not changed and nothing is refused",
+          "meaning": "an older definition produces the same Kind at the same chart version, from chart files that differ: the two share one CRD version, so the API server checks the compositions of both against one schema, which may not be this chart's (a served version keeps its schema). The message names the older definition, the version and both sources. Ready is not changed and nothing is refused",
           "clearance": {
             "kind": "indefinite",
             "detail": "until the two definitions read the same chart files, one of them is deleted, or one of them reads a chart with another name"
