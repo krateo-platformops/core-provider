@@ -41,6 +41,7 @@ control for the exercise itself. With --control the run is green only when exact
 those reasons, and the others PASS. An arm that did not run, or ended in ERROR, is red in both modes.
 """
 import argparse, datetime, json, os, re, shutil, subprocess, sys, tempfile, time
+from xml.sax.saxutils import quoteattr
 
 NS, CP_NS, REL = "exercise", "krateo-system", "core-provider"
 STEM = "hookprobes-v0-1-0"  # the probe definition's controller objects: <plural>-<version>
@@ -49,6 +50,9 @@ POLL = 30  # core-provider's drift poll here, seconds (CORE_PROVIDER_POLL_INTERV
 HOLD, SHORT_HOLD = 120, 75  # both > kubelet sync (10s, jittered to 15s) + POLL; the control shows it is enough
 VOLUMES = ("cdc-deployment", "cdc-configmap", "cdc-rbac", "jsonschema-configmap", "cdc-service")
 results = []  # (arm, verdict, detail)
+FEATURE = "stuck-roll-keeps-templates"
+JUNIT = None  # the --junit path, once parsed
+WROTE_JUNIT = False
 REQUIRED = {
     "main": ["quota-full", "container-killed", "quota-lifted", "image-pull", "old-pod-deleted",
              "old-pod-no-cache", "image-fixed",
@@ -61,6 +65,28 @@ FAIL_BEFORE_651 = {  # arm -> what its failure must say
     "container-killed": "FILES CHANGED", "old-pod-deleted": "OLD POD STARTED",
     "old-pod-no-cache": "OLD POD STARTED", "unknown-key": "APPLIED",
 }
+
+
+def write_junit(path, cases):
+    """The small JUnit file the docs feature report reads (krateo-docs CONTRIBUTING.md, "Features and tests").
+    cases: [(name, failure text or "")]; each test name carries [feature:<id>], a failing one a <failure/>."""
+    out = ['<testsuite name=%s>' % quoteattr(FEATURE)]
+    for name, failure in cases:
+        tag = quoteattr("%s [feature:%s]" % (name, FEATURE))
+        out.append("  <testcase name=%s>" % tag + ("<failure message=%s/></testcase>" % quoteattr(failure[:2000]) if failure else "</testcase>"))
+    out.append("</testsuite>")
+    with open(path, "w", encoding="utf-8") as f:
+        f.write("\n".join(out) + "\n")
+
+
+def write_junit_for(path, suite, bad):
+    """One test per required arm, failing with the problems() lines that name it; a problem naming no required
+    arm (the setup) is a test of its own, so a run that broke early is never all-green."""
+    global WROTE_JUNIT
+    cases = [(arm, "; ".join(p for p in bad if p.startswith(arm + ":"))) for arm in REQUIRED[suite]]
+    cases += [(p.split(":")[0], p) for p in bad if p.split(":")[0] not in REQUIRED[suite]]
+    write_junit(path, cases)
+    WROTE_JUNIT = True
 
 
 def problems(suite, control):
@@ -687,6 +713,16 @@ def diagnostics():
 
 
 def main():
+    try:
+        run()
+    except BaseException as e:  # SystemExit included: the file is written on every way out
+        if JUNIT and not WROTE_JUNIT:
+            write_junit(JUNIT, [("exercise did not finish", repr(e))])
+        raise
+
+
+def run():
+    global JUNIT
     ap = argparse.ArgumentParser()
     ap.add_argument("--suite", choices=sorted(REQUIRED), default="main")
     ap.add_argument("--node", required=True, help="the kind node's container name")
@@ -698,7 +734,9 @@ def main():
     ap.add_argument("--image-tag", help="core-provider and the composition controller run this tag, loaded on the node")
     ap.add_argument("--chart-inspector-tag", help="with --image-tag: the released chart-inspector to run")
     ap.add_argument("--control", action="store_true", help="a target before #651: exactly its known arms must FAIL")
+    ap.add_argument("--junit", help="also write a JUnit file with one test per arm, for the docs feature report")
     o = ap.parse_args()
+    JUNIT = o.junit
     if bool(o.target_version) == bool(o.target_chart) or bool(o.target_chart) != bool(o.crds_chart and o.image_tag and o.chart_inspector_tag):
         ap.error("give --target-version, or --target-chart with --crds-chart, --image-tag and --chart-inspector-tag")
     start = time.time()
@@ -714,6 +752,8 @@ def main():
     print(f"  {len([r for r in results if r[0] in REQUIRED[o.suite]])} of {len(REQUIRED[o.suite])} arms ran")
     for p in bad:
         print("  " + p)
+    if o.junit:
+        write_junit_for(o.junit, o.suite, bad)
     if bad:
         diagnostics()
     print("upgrade-templates exercise" + (" CONTROL" if o.control else ""), "FAILED" if bad else "passed")

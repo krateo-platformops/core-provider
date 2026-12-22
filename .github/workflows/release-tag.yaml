@@ -5,6 +5,7 @@
 #
 #   tests -> build (3 images) --+
 #            release-oci (3 charts) --+--> verify-artifacts --> release-notes (publishes the release)
+#                                                                   --> attach-test-report (the feature report of THIS commit)
 #
 #   • build  — ONE multi-platform image (linux/amd64 + linux/arm64) via the shared reusable
 #              workflow, tagged from the pushed git tag. Image = ghcr.io/<owner>/<mod>.
@@ -166,3 +167,54 @@ jobs:
     secrets: inherit
     with:
       tag: ${{ github.ref_name }}
+
+  # The feature test report (feature-report.yaml) of exactly this commit, attached to the release so that
+  # docs.krateo.io shows which features were tested for this version. It runs AFTER release-notes, which is the job
+  # that creates the release: the two never race to create it, and this job only ever adds a file to a release
+  # that exists. Nothing here can delay or endanger publishing: the images, the charts and the release are
+  # already out, no other job needs this one, and every path ends in success. Without a report FOR THIS COMMIT
+  # (no successful feature-report run on it, an expired artifact, a report whose `commit` is another) it says so
+  # in a warning and attaches nothing: never the report of another commit. Not in check-release-gate.py's sense a
+  # publishing job (it calls no publishing reusable), and its id does not start with `test-`, which would make it
+  # a gate job.
+  attach-test-report:
+    needs: [verify-artifacts, release-notes]
+    if: ${{ !cancelled() && needs.verify-artifacts.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write # add one file to the release
+      actions: read   # find the feature-report run and download its artifact
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ github.ref_name }}
+    steps:
+      - name: Attach okf-test-report.json
+        run: |
+          set -uo pipefail
+          run="$(gh run list --workflow feature-report.yaml --commit "$GITHUB_SHA" --status success --limit 20 \
+                   --json databaseId,headSha --jq "[.[] | select(.headSha == \"$GITHUB_SHA\")] | first | .databaseId // empty")"
+          if [ -z "$run" ]; then
+            echo "::warning::no successful feature-report run for commit $GITHUB_SHA: $TAG gets no test report"
+            exit 0
+          fi
+          dir="$(mktemp -d)"
+          if ! gh run download "$run" --name okf-test-report --dir "$dir"; then
+            echo "::warning::feature-report run $run has no downloadable okf-test-report artifact (expired?): $TAG gets no test report"
+            exit 0
+          fi
+          commit="$(jq -r '.commit // empty' "$dir/okf-test-report.json")"
+          if [ "$commit" != "$GITHUB_SHA" ]; then
+            echo "::warning::the report of feature-report run $run is for commit '$commit', not $GITHUB_SHA: not attached"
+            exit 0
+          fi
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            echo "::warning::release $TAG does not exist (release-notes did not create it): the report is not attached"
+            exit 0
+          fi
+          if gh release upload "$TAG" "$dir/okf-test-report.json" --clobber; then
+            echo "attached the report of feature-report run $run to $TAG"
+          else
+            echo "::warning::could not attach the report to $TAG"
+          fi

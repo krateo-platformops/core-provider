@@ -77,6 +77,7 @@ func uniqueSuffix() string {
 }
 
 func TestE2E_RemoteTargeting(t *testing.T) {
+	t.Attr("okf-feature", "remote-targets")
 	if os.Getenv("MGMT_KUBECONFIG") == "" || os.Getenv("TARGET_KUBECONFIG") == "" {
 		t.Skip("MGMT_KUBECONFIG and TARGET_KUBECONFIG must be set")
 	}

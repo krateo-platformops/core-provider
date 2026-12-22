@@ -178,6 +178,20 @@ see the history note in `helm/core-provider/values.yaml`).
    succeeds with every value intact — so `-o yaml` is hygiene plus a guard for the strict
    charts, not a defence against value loss.)
 
+## The feature test report
+
+Each commit of `main` gets one feature test report: `feature-report.yaml` runs only the tests that declare a feature
+of [features.yaml](features.yaml) with `t.Attr("okf-feature", ...)` (the names are read from the source by
+`.github/scripts/okf-tests.py`, never listed), at the level their build tag gives (unit, envtest, kind), plus the two
+kind exercises that write a JUnit file, and uploads `okf-test-report.json` as the artifact `okf-test-report`. When a
+tag is pushed, the `attach-test-report` job of `release-tag.yaml` runs after the release exists and attaches that
+file to the release **only if** a successful `feature-report` run exists for exactly the tagged commit and the
+report's `commit` is that commit; otherwise it warns and attaches nothing, and the release is unaffected. So tag a
+commit of `main` whose `feature-report` run has finished and is green (it takes about an hour), and within 90 days
+of that run, the artifact's retention; a tag cut earlier or later simply has no report. A run can be started by hand
+(`workflow_dispatch`) for a commit that is not on `main`'s tip. The report says "not run" for a feature level that
+was declared and had no test result; it is not a gate.
+
 ## CRD changes
 
 The two owned CRDs are generated from the Go types (`make generate` in
