@@ -291,3 +291,33 @@ func TestHandedOverWaitsForItsOwnSchemaConfigMap(t *testing.T) {
 		}
 	})
 }
+
+// A follower in the OWNER's namespace is not out of date because the ConfigMap holds another schema: the
+// owner's is the published one (#991), and the follower must not call itself out of date over it, which
+// would send it to Update to write a schema the owner then writes back.
+func TestObserveFollowerInTheOwnersNamespaceIgnoresADifferingConfigMap(t *testing.T) {
+	t.Attr("okf-feature", feature991)
+	useTestSchemaTemplate(t)
+	owner := onKind991("krateo-bp-fw", "owner", 0, nil)
+	follower := onKind991("krateo-bp-fw", "fw", 1, &owner)
+	follower.Spec.Chart = &compositiondefinitionsv1alpha1.ChartInfo{Url: "oci://example/fireworks", Version: "2.0.0"}
+	crd := &apiextensionsv1.CustomResourceDefinition{}
+	crd.Spec.Group = followerGVR.Group
+	crd.Spec.Names = apiextensionsv1.CustomResourceDefinitionNames{Kind: "FireworksApp", Plural: followerGVR.Resource}
+	crd.Spec.Versions = []apiextensionsv1.CustomResourceDefinitionVersion{{Name: followerGVR.Version, Served: true, Storage: true}}
+	ctx := contexttools.CtxWithLogger(context.Background(), logging.NewNopLogger())
+	for _, held := range []string{otherSchema, followerSchema, ""} {
+		hub := hubDyn()
+		if held != "" {
+			if err := deploy.ApplyDefinitionSchemaConfigMap(ctx, hub, followerGVR, "krateo-bp-fw", JSONSchemaTemplateConfigmapPath, []byte(held)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		mgmt := clientfake.NewClientBuilder().WithScheme(mgmtScheme991(t)).WithObjects(owner.DeepCopy(), follower.DeepCopy()).Build()
+		e := &external{kube: clientfake.NewClientBuilder().Build(), mgmt: mgmt, dynamic: hubDyn(), mgmtDynamic: hub}
+		obs, err := e.observeFollower(ctx, follower.DeepCopy(), crd, followerGVR, gvk991, "", &owner, []byte(followerSchema))
+		if err != nil || !obs.ResourceUpToDate {
+			t.Fatalf("held %q: upToDate=%v err=%v: a follower in the owner's namespace must leave the ConfigMap to the owner", held, obs.ResourceUpToDate, err)
+		}
+	}
+}
