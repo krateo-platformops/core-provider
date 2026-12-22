@@ -197,3 +197,14 @@ the upstream roadmap and set the direction for everything below.
   controller. Not driven from Observe: a remote definition (its Deployment list is a call to the target) and a leftover that
   only a pool member has (its list is live); both wait for the next Update, as before. A pass that pruned a version now logs the
   reclaim's outcome, `kept` and any check error included, at Info.
+
+## Two definitions that share a Kind from different charts say so (#984, 2026-12-22)
+
+- **A `KindFromOneChart` condition on every definition** names the older definition that produces the same Kind and says whether it is the same chart (`True/SameChart`), a different one (`False/DifferentChart`, same chart version, chart files differ), probably not comparable by content (`Unknown/SourcesDiffer`, another version from another source) or not comparable at all (`Unknown/ChartsNotComparable`); the oldest reads `True/NoEarlierDefinition`. `Ready` is unchanged and nothing is refused.
+- **`status.chart` records `contentDigest` (sha256 over every file of the chart that was read) and `sourceDigest` (of the chart reference),** so one definition compares itself with another without fetching the other's chart. This changes the CompositionDefinition CRD: ship the `core-provider-crds` chart with or before core-provider; on an older CRD every pair reads `ChartsNotComparable`. A definition now also wakes the others of its Kind when its recorded digests change. See [api.md](api.md#statuschartcontentdigest-and-sourcedigest-and-the-kindfromonechart-condition-984).
+
+## `display` on every reason of a condition other than Ready (#996, 2026-12-22)
+
+- **`docs/cd-ready-reasons.json` says how to show each reason of a condition other than `Ready`:** a new entry-level field `display` (`none`, `info`, `warning`, `error`), next to `verdict`, declared with the reason in `internal/cdreason` (`Doc.Display`) and required by a test on every non-Ready row and refused on a Ready row. The rule: `error` only if something does not work for people now, `warning` if somebody should do something, `info` if it is good to know, `none` otherwise. The value belongs to the reason, not to the condition's type (`ApiRefRBACComplete` is left out of some pages as a whole, yet `RESTActionForbidden` is a warning).
+- **Additive:** `schemaVersion` stays 1, `verdict` stays `null` on these entries, a consumer that does not know the field behaves as before, and `docs/cd-ready-reasons.registry.json` (the Ready-only registry-schema-v1 file) is unchanged.
+

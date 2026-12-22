@@ -1306,9 +1306,16 @@ func (e *external) Observe(ctx context.Context, mg resource.Managed) (obs reconc
 		// be read leaves status.chart as it was; it is never a reason to fail the pass.
 		if info, err := chart.Info(pkgInfo, dir); err != nil {
 			log.Debug("reading the chart's Chart.yaml for status.chart", "error", err)
+			clearChartDigests(cr) // #984: digests of a chart this pass could not describe would be stale
 		} else {
+			// #984: the digests of the files this pass read, from the same loaded chart. Never a reason to
+			// fail the pass, and never computed here without a successful fetch (both fetches returned above).
+			stampChartDigests(info, pkgInfo, dir, cr.Spec.Chart, log)
 			recordChartInfo(cr, info)
 		}
+		// #984: whether this definition's Kind is produced by one chart. A condition and nothing else: it is
+		// not an input to Ready, to the up-to-date answer or to Update.
+		e.observeKindFromOneChart(ctx, cr, chartGVK.Kind, chartGVK.GroupKind(), log)
 	}
 	// #568 child 6: the one seam for the spec schema. An authored values.schema.json wins; without
 	// one, it is inferred only when the definition opted in (krateo.io/values-schema: infer), and

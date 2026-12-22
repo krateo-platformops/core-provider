@@ -765,8 +765,9 @@ func (e *external) yieldController(ctx context.Context, cr *compositiondefinitio
 }
 
 // siblingHandoverPredicate passes the CompositionDefinition events after which another definition
-// on the same Kind may have to take a controller over: a deletion starting or completing, and a
-// definition moving to another version. Everything else is left to the definition's own watch, so
+// on the same Kind may have to take a controller over or judge its chart again: a deletion starting or
+// completing, a definition moving to another version, and a definition whose recorded chart digests
+// changed (KindFromOneChart, #984). Everything else is left to the definition's own watch, so
 // sibling status writes do not ping-pong.
 func siblingHandoverPredicate() predicate.Predicate {
 	return predicate.Funcs{
@@ -782,7 +783,11 @@ func siblingHandoverPredicate() predicate.Predicate {
 			if oldCD.GetDeletionTimestamp() == nil && newCD.GetDeletionTimestamp() != nil {
 				return true
 			}
-			return oldCD.Status.ApiVersion != newCD.Status.ApiVersion
+			// #984: a definition that read a different chart (or whose chart changed source) changes what the
+			// definitions of its Kind compare themselves with. The digests are written only by the definition's
+			// own Observe, from its own spec and fetch, never from a sibling, and the condition they feed is not
+			// among the fields compared: a sibling's condition write wakes no one.
+			return oldCD.Status.ApiVersion != newCD.Status.ApiVersion || chartDigestsOf(oldCD) != chartDigestsOf(newCD)
 		},
 	}
 }

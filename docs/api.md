@@ -350,6 +350,59 @@ status:
 - **Never a write of its own.** It is set on the object the pass writes anyway and only when it differs
   from what is stored: a pass that changes nothing else leaves `resourceVersion` unchanged.
 
+### `status.chart.contentDigest` and `sourceDigest`, and the `KindFromOneChart` condition (#984)
+
+The generated Kind comes from the chart's `Chart.yaml` **name** alone, so two definitions whose charts come from
+different sources but carry one name share one Kind and one CRD. Nothing refuses it and `Ready` does not change.
+The `KindFromOneChart` condition says what is there:
+
+```yaml
+status:
+  chart:
+    version: 1.0.0
+    contentDigest: sha256:3b1f...   # every file of the chart this definition read, whatever the archive
+    sourceDigest: sha256:9d02...    # the chart reference (url, repo, version, digest) it was read from
+  conditions:
+    - type: KindFromOneChart
+      status: "False"
+      reason: DifferentChart
+      message: krateo-system/a also defines Kind Foo 1.0.0, from a different chart: both share one CRD version, so the API server checks the compositions of both against one schema, which may not be this chart's; the chart files differ (oci://registry-b.example/charts/foo / oci://registry-a.example/charts/foo)
+```
+
+- **Only the older definitions are compared** (the order that elects the controller's owner: creation time, then
+  namespace, then name), local and remote alike, never one being deleted. Every pair is judged once, by its younger
+  member: the oldest definition of a Kind reads `True/NoEarlierDefinition` however many follow it. With several older
+  definitions the worst verdict wins (`DifferentChart`, then `ChartsNotComparable` or `SourcesDiffer`, then
+  `SameChart`), the oldest one at that rank is named, and the message counts the others.
+- **Same chart version: the files are compared.** `contentDigest` is the sha256 over every file of the chart, path by
+  path, so a mirror, a re-packaged archive or an `oci://` and an `https://` source of one chart give one value, and a
+  chart from a source with no manifest digest has one. Equal: `True/SameChart`. Different: `False/DifferentChart`,
+  and the message names the other definition and both sources (the other's source only when it is in the same namespace: a reader of one namespace must not learn a registry address from a definition of another, so across namespaces the message reads `(this definition: <source>; the other's source is in its own spec.chart)`); it says the chart files differ, never that the
+  charts behave differently.
+- **Another chart version: only the source is compared,** because the content always differs. Equal sources (the
+  URL without credentials, query, trailing slash, digest or, for a `.tgz`, the file name; a path segment or OCI tag that is the definition's own chart version, `v` plus it, or ends in `-` plus it, counts as "the version"; and the repo): `True/SameChart`.
+  Different sources: `Unknown/SourcesDiffer`, which is a hint that they may be two charts sharing a name, not proof.
+- **"Cannot tell" is never "same" or "different".** `Unknown/ChartsNotComparable` when either definition has not
+  recorded its digests (not read yet, read by an older core-provider, or its files could not be hashed), or the older
+  one has changed `spec.chart` since it recorded them (`sourceDigest` no longer matches its spec). It clears on the
+  next pass after the other definition has read its chart.
+- **Nothing is fetched for the comparison:** each definition compares what the other recorded. A chart that cannot be
+  read on a pass keeps the condition and the digests it had; a definition being deleted writes neither.
+- **What a shared Kind means.** For the same version the two definitions share one CRD version: the apiserver checks
+  compositions of both against the one schema it holds, which is normally the one served first, not necessarily the
+  older definition's (a version already served keeps its schema, changed only when the generated one is provably
+  looser), and the younger definition follows the older one's controller. A composition
+  labelled with its definition is rendered with that definition's own chart. For another version each version has its
+  own schema in the one CRD. A remote definition never follows: it has its own controller on its target, and the CRD
+  on the management cluster (where its compositions are authored) is shared per Kind in the same way.
+- **Never a write of its own, never a loop.** The digests are written by the definition's own pass, from its own spec
+  and fetch. The condition is not an input to `Ready`, to the up-to-date answer or to Update, and a write of it wakes
+  nobody: a definition wakes the others of its Kind when its recorded digests change, when it moves to another version
+  and when it is deleted. On a cluster whose CRD does not yet declare the two fields the apiserver drops them: every
+  pair then reads `ChartsNotComparable`, never `SameChart` or `DifferentChart`. Upgrade the `core-provider-crds` chart
+  before, or together with, core-provider.
+- The rows are in [cd-ready-reasons.md](cd-ready-reasons.md) (`KindFromOneChart`).
+
 ### `status.chartImages`: the images the chart renders (#534)
 
 The images a definition's chart runs, so a host can map a running pod's `containerStatuses.imageID` to
