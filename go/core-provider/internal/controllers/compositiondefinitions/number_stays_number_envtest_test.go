@@ -165,7 +165,7 @@ func TestEnvtest_NumberStaysNumber_FormatsOnANumber(t *testing.T) {
 	}
 }
 
-// Compatibility: an already-served version is NOT rewritten in place. The CRD served on krateo-demo
+// Compatibility: an already-served version is NOT rewritten in place. The CRD served on the demo cluster
 // has `{type: string, minimum: 0, exclusiveMinimum: true}` and no default for each credits field;
 // string -> number is not provably looser, so it is kept (GeneratedSchemaNotLooser). The next chart
 // version, a new CRD version, gets the number and its default.

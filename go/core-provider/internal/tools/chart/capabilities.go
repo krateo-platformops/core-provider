@@ -112,7 +112,7 @@ type DiscoverySource interface {
 // discovery is returned, as helm's getCapabilities does.
 //
 // A partial discovery (discovery.ErrGroupDiscoveryFailed: an aggregated API registered but not
-// answering, as v1beta1.metrics.k8s.io on the demo cluster) is NOT an error: the render uses what was
+// answering, as v1beta1.metrics.k8s.io when metrics-server is down) is NOT an error: the render uses what was
 // discovered, as helm does with a warning, and the failed group-versions are returned in
 // UnavailableGroups so the record says the list may be missing objects gated on them.
 //
