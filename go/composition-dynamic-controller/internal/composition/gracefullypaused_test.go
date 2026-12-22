@@ -57,6 +57,7 @@ func pausedTestOpts(ct ConditionType) *statusManagerOpts {
 // directions. The control arm matters as much as the subject — a "fix" that skipped the projection
 // unconditionally, or stamped the paused reason unconditionally, would satisfy the paused arm alone.
 func TestSetStatus_PausedStampsThePausedConditionAndSkipsProjection(t *testing.T) {
+	t.Attr("okf-feature", "pause-composition")
 	for _, c := range []struct {
 		name            string
 		ct              ConditionType

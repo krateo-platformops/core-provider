@@ -221,6 +221,7 @@ func TestSeed_UnusableForeignCRDIsANamedRefusal_766(t *testing.T) {
 // Control: the seed creates the CRD with the ownership label, a second seed refreshes it (it is ours),
 // and tearing down the last shadow deletes it.
 func TestSeed_CreatedCRDIsLabelled_AndTeardownDeletesIt_766(t *testing.T) {
+	t.Attr("okf-feature", "remote-targets")
 	dyn, kube := spokeOf(t, nil, kubeSystem("target-uid"))
 
 	for i := 0; i < 2; i++ {

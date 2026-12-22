@@ -249,6 +249,7 @@ func TestRenderChartAssets(t *testing.T) {
 // ships: the chart into the asset, then the asset into the Deployment core-provider applies, so the
 // $(HOST_IP) ordering is checked on the object, not on a template. An explicit endpoint must win.
 func TestCdcOTLPEndpointIsNodeLocalByDefault(t *testing.T) {
+	t.Attr("okf-feature", "otel-telemetry")
 	render := func(otel map[string]any) appsv1.Deployment {
 		t.Helper()
 		root := t.TempDir()

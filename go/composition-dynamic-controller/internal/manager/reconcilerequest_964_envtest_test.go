@@ -151,6 +151,7 @@ func start964(t *testing.T, stub *tokenStub, name string, annotations map[string
 const reqLine964 = "annotation change annotation=" + cdcmeta.AnnotationKeyReconcileRequestedAt
 
 func TestEnvtest_964_ARequestWrittenDuringAPassIsHandledByALaterPass(t *testing.T) {
+	t.Attr("okf-feature", "reconcile-on-demand")
 	stub := &tokenStub{started: make(chan struct{}), release: make(chan struct{})}
 	e := start964(t, stub, "a", nil)
 	defer e.stop()
@@ -188,6 +189,8 @@ func TestEnvtest_964_ARequestWrittenDuringAPassIsHandledByALaterPass(t *testing.
 }
 
 func TestEnvtest_964_APausedCompositionRunsNoPass(t *testing.T) {
+	t.Attr("okf-feature", "pause-composition")
+	t.Attr("okf-feature", "reconcile-on-demand")
 	stub := &tokenStub{}
 	e := start964(t, stub, "p", map[string]any{urmeta.AnnotationKeyReconciliationPaused: "true"})
 	defer e.stop()

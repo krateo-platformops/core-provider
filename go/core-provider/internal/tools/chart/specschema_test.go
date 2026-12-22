@@ -18,6 +18,7 @@ func schemalessChart(values string) fstest.MapFS {
 }
 
 func TestOptIn(t *testing.T) {
+	t.Attr("okf-feature", "values-schema-inference")
 	for _, tc := range []struct {
 		ann         map[string]string
 		wantInfer   bool

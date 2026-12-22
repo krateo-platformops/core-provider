@@ -82,6 +82,7 @@ func withTarget(u *unstructured.Unstructured, target string) *unstructured.Unstr
 // onto a drifted spoke mirror (hub wins), read the spoke status back onto the hub instance, delete a
 // managed spoke mirror with no hub counterpart, and leave an unmanaged spoke instance untouched.
 func TestReflectInstances(t *testing.T) {
+	t.Attr("okf-feature", "composition-mirror")
 	ctx := context.Background()
 
 	// Hub: portal-a is new; portal-b's desired spec is replicas=5.
@@ -162,6 +163,7 @@ func TestReflectInstances(t *testing.T) {
 // the instances bound to IT — so a managed orphan on the annotated spoke is removed, and neither
 // instance leaks onto the other's spoke.
 func TestReflectInstances_FanOut(t *testing.T) {
+	t.Attr("okf-feature", "composition-mirror")
 	ctx := context.Background()
 
 	// Hub: portal-default has no annotation (-> default spoke); portal-tenant targets "spoke-b".

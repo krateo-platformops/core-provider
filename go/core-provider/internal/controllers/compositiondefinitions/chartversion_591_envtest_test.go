@@ -50,6 +50,7 @@ import (
 // 2026-11-22: preserve served names): no definition is re-pointed at a new CRD version. The served
 // column is literal, so the row fails if the derivation and crdgen move together.
 func TestEnvtest_591_StatusNamesServedVersion(t *testing.T) {
+	t.Attr("okf-feature", "chart-to-crd")
 	ctx := context.Background()
 	servedName := map[string]string{
 		"1.0.0": "v1-0-0", "1.0.0-RC1": "v1-0-0-rc1", "1.0.0+build.5": "v1-0-0-build-5",

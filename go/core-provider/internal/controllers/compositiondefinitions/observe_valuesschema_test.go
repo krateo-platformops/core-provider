@@ -55,6 +55,7 @@ func observeSchemaless(t *testing.T, annotations map[string]string, deleting boo
 
 // #568 child 6 (D1: opt-in, annotation krateo.io/values-schema: infer), through Observe.
 func TestObserve_ValuesSchemaOptIn(t *testing.T) {
+	t.Attr("okf-feature", "values-schema-inference")
 	t.Run("control: no file and no opt-in is ValuesSchemaMissing, and its message names the opt-in", func(t *testing.T) {
 		cd, _, err := observeSchemaless(t, nil, false)
 		got := cd.GetCondition(rtv1.TypeReady)
@@ -104,6 +105,7 @@ func TestObserve_ValuesSchemaOptIn(t *testing.T) {
 // The inferred schema becomes a CRD through core-provider's OWN generator (which normalises on top of
 // crdgen), with no constraint-losing warning: what Create would apply for an opted-in definition.
 func TestInferredSchemaGeneratesACRD(t *testing.T) {
+	t.Attr("okf-feature", "values-schema-inference")
 	pkg, err := chartfs.FromReader(bytes.NewReader(chartTGZ(t, noRootSchema)), "test://contradicting-0.1.0.tgz")
 	if err != nil {
 		t.Fatal(err)

@@ -13,6 +13,7 @@ import (
 // application log stream uses captures the global one, so installing it would export the whole stream),
 // and disabled it is nil, so the recorder keeps today's global provider.
 func TestAuditLoggerProviderIsNotGlobal(t *testing.T) {
+	t.Attr("okf-feature", "audit-records")
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusOK) }))
 	defer srv.Close()
 	t.Setenv("OTEL_EXPORTER_OTLP_ENDPOINT", srv.URL)

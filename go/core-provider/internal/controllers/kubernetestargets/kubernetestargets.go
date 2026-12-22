@@ -6,6 +6,7 @@ package kubernetestargets
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sort"
 	"time"
@@ -202,7 +203,11 @@ func (r *Reconciler) Reconcile(ctx context.Context, req reconcile.Request) (reco
 		// shape present, client construction refused); none involves a call to the target.
 		r.credentialsUnknown(kt, fmt.Sprintf("cannot build target clients: %v", err))
 		r.ownershipUnknown(kt, "cannot build target clients", err)
-		return r.record(ctx, kt, targetreason.CredentialsUnreadable, fmt.Sprintf("cannot build target clients: %v", err), nil, "")
+		reason := targetreason.CredentialsUnreadable
+		if errors.Is(err, clusterkube.ErrCredentialsNotExplicit) {
+			reason = targetreason.CredentialsNotExplicit
+		}
+		return r.record(ctx, kt, reason, fmt.Sprintf("cannot build target clients: %v", err), nil, "")
 	}
 	ver, err := clients.Clientset.Discovery().ServerVersion()
 	if err != nil {

@@ -81,6 +81,7 @@ func writeAndVerifyStatus(t *testing.T, ctx context.Context, dyn dynamic.Interfa
 // CRD (v1 + v2, with the vacuum storage version) and proves the apiserver accepts the
 // injected schema and the declared status round-trips on BOTH served versions.
 func TestE2E_StatusProjectionMultiVersion(t *testing.T) {
+	t.Attr("okf-feature", "status-projection")
 	if os.Getenv("KUBECONFIG") == "" {
 		t.Skip("KUBECONFIG must be set")
 	}
@@ -151,6 +152,7 @@ func TestE2E_StatusProjectionMultiVersion(t *testing.T) {
 // CRD propagates through ApplyOrUpdateCRD's !statusEqual -> UpdateStatus path: the new
 // field becomes writable on the live (already-served) version.
 func TestE2E_StatusProjectionFieldsChange(t *testing.T) {
+	t.Attr("okf-feature", "status-projection")
 	if os.Getenv("KUBECONFIG") == "" {
 		t.Skip("KUBECONFIG must be set")
 	}

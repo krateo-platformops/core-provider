@@ -122,6 +122,7 @@ const replaceSchema = `{"type":"object","properties":{
 
 // A schema default of every shape is REPLACED by values.yaml's value.
 func TestApplyValuesDefaults_ReplacesADeclaredDefault(t *testing.T) {
+	t.Attr("okf-feature", "schema-defaults-from-values")
 	spec, invalid := genWith(t, replaceSchema, `{"replicas":3,"labels":{"a":"b"},"tags":["x","y"],"flag":true}`)
 	if len(invalid) != 0 {
 		t.Fatalf("invalid = %v", invalid)
@@ -135,6 +136,7 @@ func TestApplyValuesDefaults_ReplacesADeclaredDefault(t *testing.T) {
 
 // No schema default, values.yaml true: NO default, at any depth (the selfservice vcluster / global case).
 func TestApplyValuesDefaults_NeverAddsADefault(t *testing.T) {
+	t.Attr("okf-feature", "schema-defaults-from-values")
 	const s = `{"type":"object","properties":{"flag":{"type":"boolean"},"free":{"type":"object"},"vcluster":{"type":"object","properties":{"enabled":{"type":"boolean"},"sync":{"type":"object","properties":{"nodes":{"type":"boolean"}}}}}}}`
 	spec, invalid := genWith(t, s, `{"flag":true,"free":{"a":1},"vcluster":{"enabled":true,"sync":{"nodes":true}}}`)
 	if len(invalid) != 0 {
@@ -149,6 +151,7 @@ func TestApplyValuesDefaults_NeverAddsADefault(t *testing.T) {
 
 // A schema default with no values.yaml key, and one whose values.yaml key is null: dropped.
 func TestApplyValuesDefaults_SchemaDefaultWithoutValuesKeyIsDropped(t *testing.T) {
+	t.Attr("okf-feature", "schema-defaults-from-values")
 	const s = `{"type":"object","properties":{"a":{"type":"boolean","default":true},"b":{"type":"boolean","default":true}}}`
 	spec, _ := genWith(t, s, `{"b":null}`)
 	for _, p := range []string{"a", "b"} {

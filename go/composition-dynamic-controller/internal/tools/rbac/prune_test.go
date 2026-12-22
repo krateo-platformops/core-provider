@@ -179,6 +179,7 @@ func TestApplyWritesProvenanceOnlyInModeOn(t *testing.T) {
 }
 
 func TestApplyIsMonotoneUntilSettledThenExact(t *testing.T) {
+	t.Attr("okf-feature", "derived-rbac-prune")
 	dyn := fakeRBACClient()
 	i := NewRBACInstaller(dyn)
 	i.Prune = pcfg(PruneOn, ownerA, refA, nil, &outcomes{})
@@ -222,6 +223,7 @@ func TestSettleOnAPreSeededObjectWithoutProvenanceConvergesToTheComputedSet(t *t
 }
 
 func TestSettleSharedObjectKeepsTheOtherOwnersRules(t *testing.T) {
+	t.Attr("okf-feature", "derived-rbac-prune")
 	ann := mergeAnn(provAnn(ownerA, refA, "", ruleOld, ruleWeb), provAnn(ownerB, refB, "x", ruleSec))
 	dyn := fakeRBACClient(
 		mkRole("Role", "ns", "rel-krateo-rbac", owned(ownerA, ownerB), ann, ruleOld, ruleWeb, ruleSec),
@@ -239,6 +241,7 @@ func TestSettleSharedObjectKeepsTheOtherOwnersRules(t *testing.T) {
 }
 
 func TestSettleReapsADeadOwnerAndOnlyThen(t *testing.T) {
+	t.Attr("okf-feature", "derived-rbac-prune")
 	ann := mergeAnn(provAnn(ownerA, refA, "", ruleWeb), provAnn(ownerB, refB, "", ruleSec))
 	seed := func() *RBACInstaller {
 		i := NewRBACInstaller(fakeRBACClient(mkRole("Role", "ns", "rel-krateo-rbac", owned(ownerA, ownerB), ann, ruleWeb, ruleSec)))

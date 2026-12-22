@@ -49,6 +49,7 @@ func TestBuild_RefusesNoMemberAndADuplicate(t *testing.T) {
 
 // Two members build two controllers, one per Kind x version (control for the duplicate arm above).
 func TestBuild_OneControllerPerMember(t *testing.T) {
+	t.Attr("okf-feature", "controller-pools")
 	built, err := Build(context.Background(), testProcess(), []Member{{GVR: fireworks}, {GVR: portals}})
 	if err != nil {
 		t.Fatal(err)

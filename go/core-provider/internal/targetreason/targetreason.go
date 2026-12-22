@@ -71,6 +71,12 @@ var (
 		Action:  "Fix the credential the message names: the Secret, its key, or a kubeconfig or token+server that parses.",
 		Since:   "2.13.155",
 	}
+	CredentialsNotExplicit = Reason{
+		Name: "CredentialsNotExplicit", Status: metav1.ConditionFalse, Connection: ConnectionDown,
+		Meaning: "core-provider refused the target's kubeconfig before building any client, so it never called the target: the user of its current-context does not carry its credential in the Secret. It obtains it from an `exec` plugin or an `auth-provider`, or points at a file (`tokenFile`, `client-certificate`, `client-key`) instead of holding the value inline. Credentials must be explicit, carried in the Secret: nothing relies on a cloud metadata server, node identity or a file on the pod. The message names the field.",
+		Action:  "Store the credential in the Secret itself (a token, or a client certificate and its key) and remove the field the message names.",
+		Since:   "2.13.183",
+	}
 	AuthFailed = Reason{
 		Name: "AuthFailed", Status: metav1.ConditionFalse, Connection: ConnectionDown,
 		Meaning: "The target's API answered 401 or 403: the credential was read and sent, and the target refused it (an expired or revoked token, or an identity that may not read /version).",
@@ -154,7 +160,7 @@ var SeedOwnershipUnknown = Reason{
 // Table is every reason, in the order the docs list them: the Ready reasons, then the
 // ProjectedCredentials reasons.
 func Table() []Reason {
-	return []Reason{Available, CredentialsUnreadable, AuthFailed, Unreachable, VersionTooOld, TargetIsHub,
+	return []Reason{Available, CredentialsUnreadable, CredentialsNotExplicit, AuthFailed, Unreachable, VersionTooOld, TargetIsHub,
 		NoProjectedCredentials, ProjectedCredentialsLive, ProjectedCredentialsUnknown, ProjectedCredentialsAbandoned,
 		SeedObjectsOwned, SeedObjectsNotOwned, SeedOwnershipUnknown}
 }

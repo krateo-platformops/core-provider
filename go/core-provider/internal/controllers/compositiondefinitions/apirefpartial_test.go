@@ -141,6 +141,7 @@ func TestPartial_A200IsUnchanged(t *testing.T) {
 // A 422 with rows and one stage of its own fault: the resolved rows are granted, the plan is add-only,
 // and the stage is named by its token.
 func TestPartial_ARowsAnd422OneStageIsGrantedAddOnlyAndNamed(t *testing.T) {
+	t.Attr("okf-feature", "apiref-rbac-generation")
 	sp := newPartialSnowplow(t)
 	sp.answer([2]string{"detail", "unrenderedTemplate"})
 	p := partialPlanner(t, sp, "a/c1", "b/c2")

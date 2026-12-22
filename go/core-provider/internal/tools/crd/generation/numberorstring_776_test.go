@@ -41,6 +41,7 @@ func TestNumberOrString776_ValuesYamlNumbersAreNotInvalid(t *testing.T) {
 // Below an array's items and a map's values the field is the same untyped field (the apiserver
 // refuses a CEL rule there for its cost, so there is none to differ).
 func TestNumberOrString776_UnionInACollectionIsUntyped(t *testing.T) {
+	t.Attr("okf-feature", "number-or-string-policy")
 	const s = `{"type":"object","properties":{
 	  "list":{"type":"array","items":{"oneOf":[{"type":"number"},{"type":"string"}]}},
 	  "map":{"type":"object","additionalProperties":{"anyOf":[{"type":"number"},{"type":"string"}]}}}}`

@@ -36,6 +36,7 @@ import (
 )
 
 func TestPoolLifecycleEnvtest(t *testing.T) {
+	t.Attr("okf-feature", "controller-pools")
 	if os.Getenv("KUBEBUILDER_ASSETS") == "" {
 		t.Fatal("KUBEBUILDER_ASSETS is not set: this test exists to run against a real apiserver, and a skip would read as a pass")
 	}

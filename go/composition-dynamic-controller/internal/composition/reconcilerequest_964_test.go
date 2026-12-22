@@ -71,6 +71,7 @@ func writePass964(t *testing.T, stored, handed *unstructured.Unstructured, captu
 
 // The pass echoes the token it read, and the time of its write.
 func TestReconcileRequest964_PassEchoesTheTokenItRead(t *testing.T) {
+	t.Attr("okf-feature", "reconcile-on-demand")
 	before := time.Now().UTC().Add(-time.Second)
 	st := writePass964(t, requested964("T1"), requested964("T1"), true)
 	if st[echoKey964] != "T1" {
@@ -94,6 +95,7 @@ func TestReconcileRequest964_UnchangedTokenSendsTheStoredEchoAndTime(t *testing.
 
 // A new token is echoed, and the time moves with it.
 func TestReconcileRequest964_NewTokenReplacesTheEcho(t *testing.T) {
+	t.Attr("okf-feature", "reconcile-on-demand")
 	stored := withEcho964(requested964("T1"), "T1")
 	st := writePass964(t, stored, requested964("T2"), true)
 	if st[echoKey964] != "T2" {
@@ -115,6 +117,7 @@ func TestReconcileRequest964_EchoIsTheTokenReadAtTheStartNotAtTheWrite(t *testin
 
 // No annotation on the pass's object: a stored echo is cleared with its time; nothing stored stays nothing.
 func TestReconcileRequest964_AbsentAnnotationClearsTheEcho(t *testing.T) {
+	t.Attr("okf-feature", "reconcile-on-demand")
 	st := writePass964(t, withEcho964(requested964(""), "T1"), requested964(""), true)
 	if _, ok := st[echoKey964]; ok {
 		t.Errorf("status.lastReconcileRequest = %v, want it cleared", st[echoKey964])
@@ -181,6 +184,7 @@ func handlerAgainst964(srv *httptest.Server) *handler {
 // pause carries no echo. The control is the same write with the token captured, which does echo, so a silent
 // recorder cannot read as "no echo".
 func TestReconcileRequest964_GracefullyPausedObserveEchoesNothing(t *testing.T) {
+	t.Attr("okf-feature", "reconcile-on-demand")
 	rec := &putRecorder{}
 	srv := httptest.NewServer(rec)
 	defer srv.Close()

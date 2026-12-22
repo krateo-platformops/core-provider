@@ -150,6 +150,7 @@ func (h *graceHarness) wantHeld(cd *compositiondefinitionsv1alpha1.CompositionDe
 }
 
 func TestChartFetchGrace_773_SingleTimeoutKeepsReady(t *testing.T) {
+	t.Attr("okf-feature", "chart-fetch-grace")
 	h := newGraceHarness(t)
 	exists, upToDate, err := h.fail(h.cd, deadline)
 	if err != nil || !exists || !upToDate {
@@ -166,6 +167,7 @@ func TestChartFetchGrace_773_SingleTimeoutKeepsReady(t *testing.T) {
 }
 
 func TestChartFetchGrace_773_ThreeConsecutiveTimeoutsGoUnavailable(t *testing.T) {
+	t.Attr("okf-feature", "chart-fetch-grace")
 	h := newGraceHarness(t)
 	for i := 1; i <= 2; i++ {
 		h.fail(h.cd, deadline)
@@ -204,6 +206,7 @@ func TestChartFetchGrace_773_TwoMinutesGoUnavailableBeforeThreeFailures(t *testi
 }
 
 func TestChartFetchGrace_773_NonRetryableIsChartUnreadableAtOnce(t *testing.T) {
+	t.Attr("okf-feature", "chart-fetch-grace")
 	for _, tc := range []struct {
 		name string
 		err  error
@@ -321,6 +324,7 @@ func TestChartFetchGrace_773_SuccessClearsTheStreak(t *testing.T) {
 // Through Observe: a fetch that ends in a deadline holds Ready; the same Observe with the chart gone
 // (404) does not.
 func TestChartFetchGrace_773_ObserveWiring(t *testing.T) {
+	t.Attr("okf-feature", "chart-fetch-grace")
 	run := func(t *testing.T, status int, ctx context.Context) *compositiondefinitionsv1alpha1.CompositionDefinition {
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(status) }))
 		t.Cleanup(srv.Close)

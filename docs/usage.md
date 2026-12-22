@@ -208,7 +208,34 @@ the chart version where the reference needs one). A local directory or `.tgz` ne
 charts are fetched anonymously: credentials are not supported. The chart is only read, never run.
 `--output text` (default) prints the GVK and CRD name, every crdgen warning (`path`, `kind`, `message`),
 every `x-kubernetes-validations` rule (`path`, `rule`, `message`) and the error if any. `--output json`
-prints one object on stdout: `crd`, `gvk` (`group`, `version`, `kind`), `warnings`, `rules`, `error`.
+prints one object on stdout: `crd`, `gvk` (`group`, `version`, `kind`), `warnings`, `schemaDefaults`, `rules`, `error`.
+
+### Schema defaults that do not reach the CRD
+
+A `default` in `values.schema.json` reaches the CRD only where `values.yaml` has the same path, and then with
+the value from `values.yaml` (see the #686 rule in [Requirements](#requirements)). crdcheck says so before the
+install, with the function that fills `status.schemaDefaults` on a cluster, so the two lists are the same
+list. It is a warning only: the exit code stays 0. A chart with no differences prints nothing here.
+
+```
+1 schema defaults do not reach the CRD (values.yaml has no such key):
+  rules[].verb (schema default "get")
+1 schema defaults are replaced in the CRD by the value in values.yaml:
+  replicas: schema=1 values.yaml=2
+```
+
+The text has a count line per kind, then the paths: `schemaDefaultWithoutValuesKey` (dropped: the schema
+declares a default and `values.yaml` has no key, which includes every default inside `items` and
+`additionalProperties`), `valueDiffers` (replaced: both have a value and they differ; both are printed) and
+`valuesValueInvalid` (a `values.yaml` value the CRD schema refuses: the CRD has no default for the field). A default
+equal to its `values.yaml` value is not reported. In JSON, `schemaDefaults` is `{differ, dropped}` with the
+status's field names and kinds (`path`, `schema`, `values`, `kind`), but the list is complete, not cut at 10, so
+`dropped` is always 0. A path whose `values.yaml` value is refused can carry both a `valueDiffers` and a `valuesValueInvalid` entry, as in the status; the text lists it once, under the refused heading, with both values (the CRD has no default there: the refused value is not used and the schema's is removed). It is always present: `differ: []` when nothing differs, and on a failed check.
+
+A `ParentDefaulted` warning ("given default {} so its nested defaults apply when it is omitted") is printed
+only for an object that still has `default: {}` in the final CRD. An object whose nested defaults the
+`values.yaml` rule removed has no such default, so it gets no warning (before this, crdcheck and the
+definition's `status.schemaWarnings` listed it).
 
 | Exit code | Meaning |
 |---|---|
@@ -242,6 +269,7 @@ One object on stdout, nothing else (usage and errors of the command line go to s
 | `gvk` | `{group, version, kind}` derived from the chart |
 | `definition` | `{applied, statusFields}`: always present; `{false, 0}` without `--definition`, otherwise whether it was applied and how many `statusDataTemplate` entries were injected |
 | `warnings` | crdgen warnings, `[{path, kind, message}]` |
+| `schemaDefaults` | `{differ, dropped}`: every schema default dropped or replaced, and every `values.yaml` value the schema refuses; the full list, `dropped` 0, always present |
 | `rules` | every `x-kubernetes-validations` rule of the CRD, `[{path, rule, message}]` |
 | `error` | the error, absent on success |
 

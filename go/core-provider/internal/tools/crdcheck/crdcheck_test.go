@@ -35,6 +35,7 @@ func chartDir(name string) string { return filepath.Join("testdata", name) }
 
 // (a) a valid chart: exit 0, the crdgen warnings and the CRD are listed.
 func TestCrdcheck_ValidChart(t *testing.T) {
+	t.Attr("okf-feature", "crdcheck")
 	code, out, _ := run(t, "--chart", chartDir("valid"))
 	if code != ExitOK {
 		t.Fatalf("exit = %d, out:\n%s", code, out)
@@ -48,6 +49,7 @@ func TestCrdcheck_ValidChart(t *testing.T) {
 
 // (b) an if/then under an unbounded map of unbounded arrays is over the apiserver's CEL cost budget.
 func TestCrdcheck_OverBudgetChartFails(t *testing.T) {
+	t.Attr("okf-feature", "crdcheck")
 	code, out, _ := run(t, "--chart", chartDir("unbounded"))
 	if code != ExitInvalid {
 		t.Fatalf("exit = %d, want %d; out:\n%s", code, ExitInvalid, out)
@@ -153,6 +155,7 @@ func tgzOf(t *testing.T, dir string) string {
 
 // A local .tgz works with no network: the same verdicts as the unpacked directory.
 func TestCrdcheck_LocalTgzNeedsNoNetwork(t *testing.T) {
+	t.Attr("okf-feature", "crdcheck")
 	// A getter reaching for the network would fail on this proxy; a local read never dials.
 	t.Setenv("HTTP_PROXY", "http://127.0.0.1:1")
 	t.Setenv("HTTPS_PROXY", "http://127.0.0.1:1")
@@ -180,11 +183,18 @@ func TestCrdcheck_JSON(t *testing.T) {
 			Applied      bool
 			StatusFields int
 		}
-		CRD      string `json:"crd"`
-		GVK      struct{ Group, Version, Kind string }
-		Warnings []struct{ Path, Kind, Message string }
-		Rules    []struct{ Path, Rule, Message string }
-		Error    string
+		CRD            string `json:"crd"`
+		GVK            struct{ Group, Version, Kind string }
+		Warnings       []struct{ Path, Kind, Message string }
+		Rules          []struct{ Path, Rule, Message string }
+		SchemaDefaults struct {
+			Differ []struct {
+				Path, Kind     string
+				Schema, Values any
+			}
+			Dropped int
+		} `json:"schemaDefaults"`
+		Error string
 	}
 	dec := json.NewDecoder(strings.NewReader(out))
 	dec.DisallowUnknownFields()
@@ -219,6 +229,7 @@ func TestCrdcheck_JSON(t *testing.T) {
 
 // crdcheck reaches the CRD through the controller's chart-to-CRD function and no other.
 func TestCrdcheck_UsesTheControllersFunction(t *testing.T) {
+	t.Attr("okf-feature", "crdcheck")
 	orig := Generate
 	t.Cleanup(func() { Generate = orig })
 	called := 0
@@ -235,6 +246,7 @@ func defn(name string) string { return filepath.Join("testdata", "definitions", 
 
 // --definition: the statusDataTemplate entries are injected and counted; always reported.
 func TestCrdcheck_DefinitionApplied(t *testing.T) {
+	t.Attr("okf-feature", "crdcheck")
 	code, out, _ := run(t, "--chart", chartDir("bounded"), "--definition", defn("ok"), "--output", "json")
 	var got struct {
 		CoreProviderVersion string

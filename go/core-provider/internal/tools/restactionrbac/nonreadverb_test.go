@@ -37,6 +37,7 @@ func containsVerb(vs []string, want string) bool {
 // snowplow flags those rows with nonReadVerb: true (snowplow#179); the flag was dropped at decode
 // because Resource had no field for it.
 func TestGenerate_NonReadVerbRowGrantsNothing(t *testing.T) {
+	t.Attr("okf-feature", "apiref-rbac-generation")
 	readSet := []Resource{
 		{Group: "", Version: "v1", Resource: "secrets", Verb: "create", NonReadVerb: true},
 	}

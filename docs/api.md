@@ -221,7 +221,7 @@ against the CRDs (the installer umbrella lists them, then `lookup`s each served 
 never looks up a version pruned mid-render: before this, a prune landing in that gap failed the
 whole render, and through chart-inspector's same render left `RBACComplete` unevaluated. While a
 version waits, the definition stays up to date; it is pruned on the first reconcile after its
-window. The window is 4x the slowest Installer reconcile pass measured on krateo-057 (74.5s).
+window. The window is 4x the slowest Installer reconcile pass measured on a live cluster (74.5s).
 
 | Reason | Meaning |
 |---|---|
@@ -353,7 +353,7 @@ status:
 ### `status.chartImages`: the images the chart renders (#534)
 
 The images a definition's chart runs, so a host can map a running pod's `containerStatuses.imageID` to
-the approved chart that renders that image (acmp's billing input):
+the approved chart that renders that image (an input for billing):
 
 ```yaml
 status:

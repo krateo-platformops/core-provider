@@ -42,6 +42,7 @@ func runMain(t *testing.T, args ...string) (int, string, string) {
 }
 
 func TestMainDispatchesCrdcheckWithoutTheManager(t *testing.T) {
+	t.Attr("okf-feature", "crdcheck")
 	chart := filepath.Join("internal", "tools", "crdcheck", "testdata")
 	for name, tc := range map[string]struct {
 		args []string

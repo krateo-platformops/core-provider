@@ -2,9 +2,11 @@ package generation
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/krateo-platformops/core-provider/apis/compositiondefinitions/v1alpha1"
 	"github.com/krateo-platformops/core-provider/internal/tools/chart"
+	"github.com/krateo-platformops/plumbing/crdgen"
 	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 )
@@ -32,7 +34,54 @@ func GeneratedFromChart(spec chart.SpecSchemaResult, gvk schema.GroupVersionKind
 	if err != nil {
 		return Generated{}, nil, err
 	}
-	return g, ApplyValuesDefaults(g.CRD, spec.Values, spec.Bytes), nil
+	invalid := ApplyValuesDefaults(g.CRD, spec.Values, spec.Bytes)
+	g.Warnings = withoutStaleParentDefaulted(g.Warnings, g.CRD)
+	return g, invalid, nil
+}
+
+// withoutStaleParentDefaulted drops the ParentDefaulted warnings that are no longer true. crdgen reports
+// "given default {} so its nested defaults apply when it is omitted" while it renders, before the
+// values.yaml rule (ApplyValuesDefaults) runs, and that rule removes the `default: {}` of every object
+// whose nested defaults it removes (#983). A warning stays only for an object that still has
+// `default: {}` in the FINAL CRD. Every other kind is kept as crdgen reported it. It returns a new
+// slice: warnings may be shared with the generation cache.
+func withoutStaleParentDefaulted(warnings []crdgen.Warning, crd *apiextensionsv1.CustomResourceDefinition) []crdgen.Warning {
+	final := map[string]bool{}
+	for i := range crd.Spec.Versions {
+		v := &crd.Spec.Versions[i]
+		if v.Schema == nil || v.Schema.OpenAPIV3Schema == nil {
+			continue
+		}
+		if spec, ok := v.Schema.OpenAPIV3Schema.Properties["spec"]; ok {
+			collectDefaultedObjects(&spec, "spec", final)
+		}
+	}
+	out := make([]crdgen.Warning, 0, len(warnings))
+	for _, w := range warnings {
+		if w.Kind == crdgen.KindParentDefaulted && !final[w.Path] {
+			continue
+		}
+		out = append(out, w)
+	}
+	return out
+}
+
+// collectDefaultedObjects records the path (crdgen's spelling: ".name", "[*]" for items) of every object
+// schema under n that has a `default: {}`.
+func collectDefaultedObjects(n *apiextensionsv1.JSONSchemaProps, path string, out map[string]bool) {
+	if n == nil {
+		return
+	}
+	if n.Default != nil && strings.TrimSpace(string(n.Default.Raw)) == "{}" {
+		out[path] = true
+	}
+	for name, p := range n.Properties {
+		p := p
+		collectDefaultedObjects(&p, path+"."+name, out)
+	}
+	if n.Items != nil {
+		collectDefaultedObjects(n.Items.Schema, path+"[*]", out)
+	}
 }
 
 // StatusFieldsFromSpec maps a CompositionDefinition's statusDataTemplate declarations to this package's

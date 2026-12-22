@@ -17,6 +17,7 @@ const gvrKey = attribute.Key("krateo.composition.gvr")
 // (FromContext), so a helm install is attributed to the controller whose pass ran it. The process
 // identity (service.instance.id) stays on every point.
 func TestViews_HelmTimersRecordTheControllerInCtx(t *testing.T) {
+	t.Attr("okf-feature", "otel-telemetry")
 	reader := sdkmetric.NewManualReader()
 	root, err := newMetrics(sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader)).Meter("test"), logging.NewNopLogger(), "fireworksapps-v1-0-0-controller")
 	if err != nil {

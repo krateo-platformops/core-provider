@@ -118,6 +118,7 @@ func observeChartDeleting(t *testing.T, valuesSchema string, deleting bool) (*co
 // (the message only that return writes), so a pass on the first case cannot be an earlier failure,
 // say an unreadable chart, that happens to leave some other Ready.
 func TestObserveReportsASchemaDefaultContradiction(t *testing.T) {
+	t.Attr("okf-feature", "definition-ready-reasons")
 	t.Run("contradicting default: Ready=False/SchemaDefaultContradiction", func(t *testing.T) {
 		cd, _, err := observeChart(t, contradictingSchema)
 		got := cd.GetCondition(rtv1.TypeReady)
@@ -166,6 +167,7 @@ func TestObserveReportsASchemaDefaultContradiction(t *testing.T) {
 // being deleted is not stopped (teardown must not depend on the chart). Control: the same chart WITH
 // a schema reaches the CRD-not-found return.
 func TestObserveReportsAMissingValuesSchema(t *testing.T) {
+	t.Attr("okf-feature", "definition-ready-reasons")
 	t.Run("no root schema: Ready=False/ValuesSchemaMissing", func(t *testing.T) {
 		cd, _, err := observeChart(t, noRootSchema)
 		got := cd.GetCondition(rtv1.TypeReady)

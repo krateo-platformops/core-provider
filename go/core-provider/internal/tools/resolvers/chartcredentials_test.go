@@ -58,6 +58,7 @@ func pullChart(url string) *v1alpha1.ChartInfo {
 // A pull secret becomes the getter's basic credential; username+passwordRef keeps working; both
 // forms at once and neither are refused rather than one winning.
 func TestChartCredentialOptions_Forms(t *testing.T) {
+	t.Attr("okf-feature", "chart-credentials")
 	ctx := context.Background()
 	dyn := dynWith(pullSecret("cd-ns", "pull", nil, map[string]map[string]any{"r.example": authOf("alice", "pw")}))
 

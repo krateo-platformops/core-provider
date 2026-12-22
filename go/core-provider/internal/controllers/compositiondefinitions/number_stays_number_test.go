@@ -2,7 +2,7 @@ package compositiondefinitions
 
 import "testing"
 
-// acmp's chart on krateo-demo: a values.schema.json number with a draft-6 exclusiveMinimum and a
+// acmp's chart on the demo cluster: a values.schema.json number with a draft-6 exclusiveMinimum and a
 // default, and the same default in values.yaml.
 const (
 	numberChartSchema = `{"type":"object","properties":{"credits":{"type":"object","properties":{

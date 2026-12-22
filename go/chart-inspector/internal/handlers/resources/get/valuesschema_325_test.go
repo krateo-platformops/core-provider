@@ -259,6 +259,7 @@ func TestHandler_TopLevelSchemaRejectingKrateosGlobalIs400AndSaysKrateoAddedIt(t
 
 // A schema violation that has nothing to do with `global`: still the author's, still 400.
 func TestHandler_ValueTypeSchemaViolationIs400(t *testing.T) {
+	t.Attr("okf-feature", "chart-inspector-render")
 	spec := map[string]any{"replicas": "two"}
 	rec := doRequest(t, realChainFixture(t, serveChart(t, topLevel(t, strictSchemaDeclaringGlobal)), spec))
 	require400WithHelmsMessage(t, rec, "/replicas")

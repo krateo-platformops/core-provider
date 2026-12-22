@@ -134,6 +134,7 @@ func TestClassifyChild_Workloads(t *testing.T) {
 // workload, while a projected ready=false is still honored and a no-projection case is the plain
 // rollup.
 func TestResolveReady(t *testing.T) {
+	t.Attr("okf-feature", "composition-ready")
 	unavail := healthVerdict{ready: false, reason: "Unavailable", message: "managed children not healthy: Deployment/ns/x"}
 	creating := healthVerdict{ready: false, reason: "Creating", message: "1 of 2 managed children are not ready"}
 	available := healthVerdict{ready: true, reason: "Available", message: "Composition is up-to-date"}

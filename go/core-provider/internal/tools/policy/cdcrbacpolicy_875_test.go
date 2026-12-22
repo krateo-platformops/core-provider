@@ -103,6 +103,7 @@ func cdcPolicyUsernamePatterns(t *testing.T) []string {
 // verbatim (the discriminator danglingrbac.go uses), and, compiled, matches the rendered controller
 // ServiceAccount and not the lookalikes. CEL's matches() is RE2, as is Go's regexp.
 func TestCDCPolicyUsernamePatternMatchesRenderedServiceAccount_875(t *testing.T) {
+	t.Attr("okf-feature", "cdc-rbac-bound")
 	user := func(ns, sa string) string { return "system:serviceaccount:" + ns + ":" + sa }
 	for _, pat := range cdcPolicyUsernamePatterns(t) {
 		if !strings.Contains(pat, "-"+deploy.CompositionVersionExpr+"|") {

@@ -9,6 +9,8 @@ docs/values-schema-inference.md: charts with no values.schema.json — the krate
 docs/configuration.md: the whole config surface — engine/chart-inspector/cdc values, apiRefRBAC, otel, env ConfigMap, CDC asset templates
 docs/api.md: the CompositionDefinition + KubernetesTarget CRDs, generated composition CRDs, chart-inspector HTTP API, metrics endpoint
 docs/examples.md: index of the runnable examples
+docs/features.yaml: every feature a user or operator can rely on, each with its doc page and the test levels that check it ([] = no test yet)
+docs/architecture.yaml: what core-provider runs (engine, chart-inspector, per-Kind composition controllers, pools), its resources, peers and flows
 docs/release.md: how a release ships — one plain-semver tag drives three images + the OCI chart
 docs/log.md: curated history
 examples/basic-composition/README.md: the smallest CompositionDefinition — a chart becomes a Kubernetes API (self-hosting pattern)

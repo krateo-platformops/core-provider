@@ -180,6 +180,7 @@ func TestPausedConditionDoesNotChurnOnRepeat(t *testing.T) {
 // So this drives the real h.Observe. The paused branch sits before the helm client is built, and
 // dynamic client construction is lazy, so no apiserver is contacted.
 func TestObserve_PausedBranchMakesThePauseObservable(t *testing.T) {
+	t.Attr("okf-feature", "pause-composition")
 
 	mg := pausedObj(t, "fireworks-sample", metav1.Condition{
 		Type: "Ready", Status: metav1.ConditionFalse, Reason: "Unavailable",

@@ -172,6 +172,9 @@ func TestMain(m *testing.M) {
 type stopKey struct{} // key for storing stop func in ctx
 
 func TestController(t *testing.T) {
+	t.Attr("okf-feature", "per-version-controller")
+	t.Attr("okf-feature", "chart-to-crd")
+	t.Attr("okf-feature", "apiref-rbac-generation")
 	os.Setenv("DEBUG", "1")
 	restoreStderr := captureStderr(t)
 	defer func() {

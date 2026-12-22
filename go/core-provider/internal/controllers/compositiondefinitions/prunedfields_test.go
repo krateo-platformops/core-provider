@@ -22,6 +22,7 @@ func TestPrunedFieldsDetail_DoesNotPromiseWhatWasNotKept(t *testing.T) {
 }
 
 func TestPrunedFieldsDetail_NamesTheAnnotationWhenRecorded(t *testing.T) {
+	t.Attr("okf-feature", "pruned-fields-record")
 	if got := prunedFieldsDetail(true); !strings.Contains(got, "krateo.io/pruned-fields") {
 		t.Errorf("it must name where the values are: %q", got)
 	}

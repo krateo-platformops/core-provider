@@ -101,6 +101,7 @@ func fixtureSpecSchema(t *testing.T, infer bool) (chart.SpecSchemaResult, *chart
 }
 
 func TestFixtureSchemaless_ObserveWithoutAndWithTheOptIn(t *testing.T) {
+	t.Attr("okf-feature", "values-schema-inference")
 	observe := func(annotations map[string]string) *compositiondefinitionsv1alpha1.CompositionDefinition {
 		tgz := fixtureChartTGZ(t)
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write(tgz) }))
@@ -140,6 +141,7 @@ func TestFixtureSchemaless_ObserveWithoutAndWithTheOptIn(t *testing.T) {
 }
 
 func TestFixtureSchemaless_InferredSchemaMarkerPathsAndEnforcement(t *testing.T) {
+	t.Attr("okf-feature", "values-schema-inference")
 	// Control: the same chart without the opt-in has no schema to read.
 	if _, _, err := fixtureSpecSchema(t, false); err == nil || !strings.Contains(err.Error(), fs.ErrNotExist.Error()) {
 		t.Fatalf("no opt-in: err = %v, want a file-does-not-exist error (the chart ships no values.schema.json)", err)

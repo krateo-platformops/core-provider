@@ -106,6 +106,7 @@ func TestProfileGoMemLimitReachesTheDeployment(t *testing.T) {
 }
 
 func TestProfileHelmSettingsReachTheConfigMap(t *testing.T) {
+	t.Attr("okf-feature", "controller-profile")
 	p := definitionsv1alpha1.ControllerProfileApplied{HelmTimeout: "45m", HelmMaxHistory: 7}
 	for name, chart := range map[string]map[string]any{
 		"cdc.env does not set HELM_MAX_HISTORY": nil,
@@ -135,6 +136,7 @@ func TestProfileHelmSettingsReachTheConfigMap(t *testing.T) {
 
 // A field set on the definition beats the profile, which beats the chart.
 func TestProfilePrecedence(t *testing.T) {
+	t.Attr("okf-feature", "controller-profile")
 	chart := map[string]any{"cdc": map[string]any{"resyncInterval": "30m"}}
 	profile := &definitionsv1alpha1.ControllerProfileApplied{ResyncInterval: "10m"}
 	cd := &definitionsv1alpha1.ControllerConfig{ResyncInterval: str("2m")}

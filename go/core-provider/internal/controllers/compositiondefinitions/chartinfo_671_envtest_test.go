@@ -21,6 +21,7 @@ import (
 const twoMaintainers671 = "maintainers:\n  - name: Ada\n    email: ada@example.com\n    url: https://example.com/ada\n  - name: Bob\n    email: bob@example.com\n"
 
 func TestEnvtest_671_ChartMaintainers(t *testing.T) {
+	t.Attr("okf-feature", "definition-contents")
 	e := start644(t)
 	e.charts.addChart(t, "owned", "1.0.0", `{"type":"object"}`, twoMaintainers671)
 	d := e.define(t, "owned", "owned", nil)

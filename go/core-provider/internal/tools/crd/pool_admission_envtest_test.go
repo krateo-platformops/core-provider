@@ -20,6 +20,7 @@ import (
 // rules are the only gate. A real kube-apiserver (envtest) evaluates them over the CRD as GENERATED,
 // so a lost marker or a broken rule fails here, not on a cluster.
 func TestPoolAdmissionEnvtest(t *testing.T) {
+	t.Attr("okf-feature", "controller-pools")
 	env := &envtest.Environment{CRDDirectoryPaths: []string{filepath.Join("..", "..", "..", "crds")}, ErrorIfCRDPathMissing: true}
 	cfg, err := envtestreap.Start(env)
 	if err != nil {

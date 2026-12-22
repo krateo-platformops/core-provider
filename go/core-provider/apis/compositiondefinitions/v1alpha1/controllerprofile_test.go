@@ -55,6 +55,7 @@ func TestGoMemLimitValidation(t *testing.T) {
 }
 
 func TestProfileValidation(t *testing.T) {
+	t.Attr("okf-feature", "controller-profile")
 	for _, c := range []struct {
 		name string
 		spec ControllerProfileSpec

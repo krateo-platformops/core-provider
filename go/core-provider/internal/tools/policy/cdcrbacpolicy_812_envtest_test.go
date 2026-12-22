@@ -56,6 +56,7 @@ func (w *warnings) all() string {
 }
 
 func TestCDCRBACPolicyOnARealApiserverEnvtest_812(t *testing.T) {
+	t.Attr("okf-feature", "cdc-rbac-bound")
 	if os.Getenv("KUBEBUILDER_ASSETS") == "" {
 		t.Fatal("KUBEBUILDER_ASSETS is not set: this test exists to run against a real apiserver, and a skip would read as a pass")
 	}

@@ -576,6 +576,8 @@ func (a *arm636) installedWithHooks(appUID, oldJob string) {
 }
 
 func TestEnvtest_636_FailedFirstInstall(t *testing.T) {
+	t.Attr("okf-feature", "composition-helm-release")
+	t.Attr("okf-feature", "interrupted-install-recovery")
 	e := start636(t)
 	known := func() getter636 { return getter636{ann: map[string]string{}} }
 	sw := compositionMeta.AnnotationKeyInterruptedInstallRecovery

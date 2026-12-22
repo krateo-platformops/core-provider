@@ -37,6 +37,7 @@ func fiGate(dyn *dynamicfake.FakeDynamicClient) failedInstallGate {
 // core-provider#636: what a pass does about a failed release. Each row that does not install again
 // differs from the first one by what its name says.
 func TestDecideFailedInstall(t *testing.T) {
+	t.Attr("okf-feature", "interrupted-install-recovery")
 	sw := compositionMeta.AnnotationKeyInterruptedInstallRecovery
 	for _, tc := range []struct {
 		name    string

@@ -138,6 +138,7 @@ func TestJsonSchemaFromOCI(t *testing.T) {
 }
 
 func TestCRDGenFromOCI(t *testing.T) {
+	t.Attr("okf-feature", "chart-to-crd")
 	nfo := v1alpha1.ChartInfo{
 		Url:     "oci://registry-1.docker.io/bitnamicharts/redis",
 		Version: "18.0.1",

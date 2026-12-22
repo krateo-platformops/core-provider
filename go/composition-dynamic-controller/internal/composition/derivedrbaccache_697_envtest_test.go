@@ -21,6 +21,7 @@ import (
 )
 
 func TestEnvtest_DerivedRBACCache_RestoresADeletedGrantWithoutACall(t *testing.T) {
+	t.Attr("okf-feature", "derived-rbac")
 	if os.Getenv("KUBEBUILDER_ASSETS") == "" {
 		t.Skip("KUBEBUILDER_ASSETS unset")
 	}

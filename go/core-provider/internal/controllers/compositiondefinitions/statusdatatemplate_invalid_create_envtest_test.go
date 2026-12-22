@@ -13,6 +13,7 @@ import (
 // statusDataTemplate and no CRD yet is refused by Observe, and no CRD is ever written. A control with a valid
 // template is created.
 func TestEnvtest_InvalidStatusDataTemplateFirstCreateWritesNothing(t *testing.T) {
+	t.Attr("okf-feature", "status-projection")
 	e := start644(t)
 	e.charts.add(t, "badtemplate", "1.0.0", `{"type":"object"}`)
 	d := e.define(t, "badtemplate", "badtemplate", func(cd *compositiondefinitionsv1alpha1.CompositionDefinition) {

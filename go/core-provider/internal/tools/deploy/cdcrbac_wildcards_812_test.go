@@ -112,6 +112,7 @@ func unscopedWildcards(t *testing.T) []string {
 func list(s []string) string { return "[" + strings.Join(s, " ") + "]" }
 
 func TestCDCStaticRolesUnscopedWildcardRatchet_812(t *testing.T) {
+	t.Attr("okf-feature", "cdc-rbac-bound")
 	got := unscopedWildcards(t)
 	want := slices.Clone(knownUnscopedWildcards)
 	slices.Sort(want)

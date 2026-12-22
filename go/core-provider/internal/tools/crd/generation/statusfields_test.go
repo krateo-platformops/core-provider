@@ -75,6 +75,7 @@ func TestInjectStatusFields(t *testing.T) {
 }
 
 func TestInjectStatusFields_AllVersions(t *testing.T) {
+	t.Attr("okf-feature", "status-projection")
 	crd := crdWithStatus()
 	// add a second version sharing the same status shape
 	crd.Spec.Versions = append(crd.Spec.Versions, apiextensionsv1.CustomResourceDefinitionVersion{
@@ -94,6 +95,7 @@ func TestInjectStatusFields_AllVersions(t *testing.T) {
 }
 
 func TestValidateStatusFields(t *testing.T) {
+	t.Attr("okf-feature", "status-projection")
 	cases := []struct {
 		name    string
 		fields  []StatusField

@@ -81,6 +81,7 @@ func indexKeys(t *testing.T, dyn *fake.FakeDynamicClient, pool string) []string 
 // another pool's, not a ConfigMap that does not configure the Kind x version it is named for, not the
 // pool's own ConfigMaps.
 func TestPoolMembership_IsTheLiveEnvConfigMaps(t *testing.T) {
+	t.Attr("okf-feature", "controller-pools")
 	stray := envCM("web", page("v9-0-0"), func(u *unstructured.Unstructured) { u.SetName("someone-elses") })
 	noKind := envCM("web", page("v8-0-0"), func(u *unstructured.Unstructured) {
 		unstructured.RemoveNestedField(u.Object, "data", memberKeyVersion)

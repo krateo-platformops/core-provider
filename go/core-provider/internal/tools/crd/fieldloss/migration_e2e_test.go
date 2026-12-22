@@ -185,6 +185,7 @@ func narrowingCRD() *apiextensionsv1.CustomResourceDefinition {
 }
 
 func TestE2E_NarrowingMigrationRecordsWhatItDrops(t *testing.T) {
+	t.Attr("okf-feature", "pruned-fields-record")
 	cl, dyn := e2eClients(t)
 	ctx := context.Background()
 
@@ -309,6 +310,7 @@ func TestE2E_NarrowingMigrationRecordsWhatItDrops(t *testing.T) {
 // A widening migration must stay completely silent: no annotation, no event, no noise on the
 // overwhelmingly common path. Without this, the feature would tag every ordinary upgrade.
 func TestE2E_WideningMigrationReportsNothing(t *testing.T) {
+	t.Attr("okf-feature", "pruned-fields-record")
 	cl, dyn := e2eClients(t)
 	ctx := context.Background()
 

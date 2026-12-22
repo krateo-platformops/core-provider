@@ -38,6 +38,7 @@ func TestChartRenderableFailure_InspectorWithoutTheDigestCapability(t *testing.T
 // the pin, which proves the option reached the getter: without it this url would be fetched by version
 // (and fail for another reason, or succeed).
 func TestScanArchive_APinnedChartIsFetchedByDigestOrRefused(t *testing.T) {
+	t.Attr("okf-feature", "chart-digest-pin")
 	t.Setenv("HELM_CHART_CACHE_DIR", t.TempDir())
 	s := newChartLookupScanner()
 	_, err := s.scanArchive(context.Background(), chartIdent{URL: "https://127.0.0.1:9/x.tgz", Version: "1.0.0", Digest: pinned846}, nil, false)

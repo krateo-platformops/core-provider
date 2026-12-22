@@ -1,27 +1,29 @@
 #!/usr/bin/env bash
 #
 # Off-vs-on benchmark of the composition-dynamic-controller's CPU-saturation gate
-# (COMPOSITION_CONTROLLER_SATURATION_ENABLED) on a DISPOSABLE GKE cluster this script creates and
-# deletes. See README.md for the question, the design and the cost.
+# (COMPOSITION_CONTROLLER_SATURATION_ENABLED) on a cluster YOU supply. See README.md for the
+# question, the design and the cost.
 #
-#   ./run.sh                 create the cluster, run the sequence, tear the cluster down (trap on EXIT)
-#   ./run.sh teardown NAME   delete a leftover sat-bench-* cluster in the benchmark project
+#   BENCH_KUBECONFIG=/path/to/kubeconfig ./run.sh
 #
-# Never touches ~/.kube/config or the active kubectl context: every kubectl/helm/gcloud call uses the
-# KUBECONFIG file below, which is exported before anything runs.
+# The target is any Kubernetes cluster reachable through that kubeconfig (BENCH_CONTEXT picks a
+# context other than its current-context). The script never creates or deletes a cluster. It
+# installs core-provider and the benchmark fixtures into it and leaves them there: use a
+# disposable cluster, and delete it yourself. It refuses a cluster that already has a
+# krateo-system, otel, chartrepo or bench namespace.
+#
+# Never touches ~/.kube/config or the active kubectl context: the selected context is copied into
+# a throwaway file under .bench/, and every kubectl/helm call uses that file via KUBECONFIG, which
+# is exported before anything runs.
 #
 # Dev knobs (the published results used none of them but N/IDLE_SECS defaults):
-#   REUSE_CLUSTER=sat-bench-xxxxxx  use that cluster, do not create or delete it (SKIP_INSTALL=1 ASSUME_ARM=off|on: also skip the install)
+#   SKIP_INSTALL=1 ASSUME_ARM=off|on   reuse a stack a previous run installed (skips the install and the namespace check)
 #   SEQUENCE="off on on off off on" N=150 IDLE_SECS=300 LIMIT=250m WORKERS=16
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-readonly PROJECT="integration-test-431120"
-ZONE="${GKE_ZONE:-us-central1-a}"
-MACHINE="${GKE_MACHINE:-e2-standard-4}"
-NODES="${GKE_NODES:-3}"
-GKE_VERSION="${GKE_VERSION:-1.36.4-gke.2377000}"
-GKE_CHANNEL="${GKE_CHANNEL:-extended}"
+BENCH_KUBECONFIG="${BENCH_KUBECONFIG:-}"
+BENCH_CONTEXT="${BENCH_CONTEXT:-}"
 CHART_VERSION="${CHART_VERSION:-2.13.135}"
 N="${N:-150}"
 LIMIT="${LIMIT:-250m}"
@@ -34,7 +36,6 @@ LIGHT_SETTLE="${LIGHT_SETTLE:-60}"
 READY_TIMEOUT="${READY_TIMEOUT:-1800}"
 DELETE_TIMEOUT="${DELETE_TIMEOUT:-1800}"
 SEQUENCE="${SEQUENCE:-off on on off off on}"
-REUSE_CLUSTER="${REUSE_CLUSTER:-}"
 
 STAMP="$(date -u +%Y%m%dT%H%M%SZ)"
 OUT="$HERE/results/$STAMP"
@@ -48,9 +49,9 @@ CDC="satcharts-v0-1-0-controller"
 ENV_CM="satcharts-v0-1-0-configmap"
 OCI="oci://ghcr.io/krateo-platformops/charts"
 
-CLUSTER=""
-CREATED=0
 SAMPLER_PIDS=""
+CTX=""
+INSTALLED=0
 
 log() { echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) $*"; }
 die() { log "FATAL: $*"; exit 1; }
@@ -68,13 +69,7 @@ cleanup() {
   local rc=$?
   trap - EXIT INT TERM
   stop_samplers
-  if [ "$CREATED" = 1 ] && [ -z "$REUSE_CLUSTER" ]; then
-    log "teardown: deleting cluster $CLUSTER"
-    # KUBECONFIG stays pinned to the throwaway file, so gcloud prunes the context from it, not from ~/.kube/config.
-    gcloud container clusters delete "$CLUSTER" --project "$PROJECT" --zone "$ZONE" --quiet || log "WARNING: delete of $CLUSTER failed; run ./run.sh teardown $CLUSTER"
-  fi
-  log "clusters in $PROJECT now:"
-  gcloud container clusters list --project "$PROJECT" || true
+  if [ "$INSTALLED" = 1 ]; then log "the cluster and what this run installed in it are left in place; delete the cluster yourself when done"; fi
   if [ -n "${KUBE_SUM_BEFORE:-}" ]; then
     local after
     after="$(shasum -a 256 "$HOME/.kube/config" | cut -d' ' -f1)"
@@ -83,50 +78,43 @@ cleanup() {
   exit "$rc"
 }
 
-if [ "${1:-}" = "teardown" ]; then
-  name="${2:-}"
-  case "$name" in sat-bench-*) ;; *) die "teardown takes a sat-bench-* cluster name" ;; esac
-  gcloud container clusters delete "$name" --project "$PROJECT" --zone "$ZONE" --quiet
-  gcloud container clusters list --project "$PROJECT"
-  exit 0
+for tool in kubectl helm jq awk python3; do command -v "$tool" >/dev/null || die "$tool is required"; done
+
+[ -n "$BENCH_KUBECONFIG" ] || die "BENCH_KUBECONFIG is required: the kubeconfig of the cluster to benchmark (a disposable one; see README.md)"
+[ -f "$BENCH_KUBECONFIG" ] || die "BENCH_KUBECONFIG=$BENCH_KUBECONFIG: no such file"
+KUBE_SUM_BEFORE=""
+if [ -f "$HOME/.kube/config" ]; then
+  KUBE_SUM_BEFORE="$(shasum -a 256 "$HOME/.kube/config" | cut -d' ' -f1)"
+  log "$HOME/.kube/config sha256 before: $KUBE_SUM_BEFORE"
 fi
-
-for tool in gcloud kubectl helm jq awk python3; do command -v "$tool" >/dev/null || die "$tool is required"; done
-
-KUBE_SUM_BEFORE="$(shasum -a 256 "$HOME/.kube/config" | cut -d' ' -f1)"
-log "$HOME/.kube/config sha256 before: $KUBE_SUM_BEFORE"
 mkdir -p "$BENCH" "$OUT"
 rm -f "$KC"
+(umask 077; : >"$KC")
 trap cleanup EXIT INT TERM
 
 # ---------------------------------------------------------------------------------------------- cluster
 
-create_cluster() {
-  if [ -n "$REUSE_CLUSTER" ]; then
-    case "$REUSE_CLUSTER" in sat-bench-*) ;; *) die "REUSE_CLUSTER must be a sat-bench-* cluster" ;; esac
-    CLUSTER="$REUSE_CLUSTER"
-    log "reusing $CLUSTER (dev mode: it is not deleted by this run)"
-  else
-    CLUSTER="sat-bench-$(printf '%04x%02x' "$RANDOM" $((RANDOM % 256)))"
-    CREATED=1
-    log "creating GKE cluster $CLUSTER in $PROJECT/$ZONE: $NODES x $MACHINE, $GKE_VERSION"
-    # KUBECONFIG is the throwaway file: `create` runs get-credentials implicitly and would otherwise
-    # switch the caller's context.
-    gcloud container clusters create "$CLUSTER" --project "$PROJECT" --zone "$ZONE" \
-      --num-nodes "$NODES" --machine-type "$MACHINE" --disk-size 50 \
-      --cluster-version "$GKE_VERSION" --release-channel "$GKE_CHANNEL" \
-      --quiet
+select_cluster() {
+  local args=(--kubeconfig "$BENCH_KUBECONFIG" config view --raw --minify)
+  if [ -n "$BENCH_CONTEXT" ]; then args+=(--context "$BENCH_CONTEXT"); fi
+  # A private copy of the one selected context: nothing below can follow the caller's current-context.
+  kubectl "${args[@]}" >"$KC" || die "cannot read the selected context from $BENCH_KUBECONFIG"
+  CTX="$(kube config current-context)"
+  log "target: context $CTX, server $(kube config view --minify -o jsonpath='{.clusters[0].cluster.server}')"
+  kube version -o json | jq -e '.serverVersion.gitVersion' >/dev/null || die "the cluster behind context $CTX is not reachable"
+  if [ -z "${SKIP_INSTALL:-}" ]; then
+    local ns
+    for ns in "$NS_SYS" otel chartrepo bench; do
+      if kube get ns "$ns" >/dev/null 2>&1; then die "namespace $ns already exists in $CTX: this is not a disposable cluster; use a fresh one"; fi
+    done
   fi
-  gcloud container clusters get-credentials "$CLUSTER" --project "$PROJECT" --zone "$ZONE"
   guard_context
 }
 
 guard_context() {
-  local ctx want
+  local ctx
   ctx="$(kube config current-context)"
-  want="gke_${PROJECT}_${ZONE}_${CLUSTER}"
-  [ "$ctx" = "$want" ] || die "context is $ctx, want $want"
-  case "$CLUSTER" in sat-bench-*) ;; *) die "cluster $CLUSTER is not a sat-bench-* cluster" ;; esac
+  [ "$ctx" = "$CTX" ] || die "context is $ctx, want $CTX"
 }
 
 # ---------------------------------------------------------------------------------------------- helpers
@@ -216,6 +204,7 @@ sampler_loop() { # file, function, args...
 # ---------------------------------------------------------------------------------------------- install
 
 install_stack() {
+  INSTALLED=1
   log "installing core-provider $CHART_VERSION (crds first) into $NS_SYS"
   helm install core-provider-crds "$OCI/core-provider-crds" --version "$CHART_VERSION" -n "$NS_SYS" --create-namespace --wait --timeout 5m >/dev/null
   kube apply -f "$HERE/otel-collector.yaml"
@@ -408,7 +397,7 @@ run_one() { # index arm
 
 # ---------------------------------------------------------------------------------------------- main
 
-create_cluster
+select_cluster
 if [ -z "${SKIP_INSTALL:-}" ]; then install_stack; else log "SKIP_INSTALL set (dev): reusing the installed stack"; CURRENT_ARM="${ASSUME_ARM:-}"; fi
 log "sequence: $SEQUENCE (N=$N, cpu limit $LIMIT, workers $WORKERS, idle ${IDLE_SECS}s)"
 idx=0

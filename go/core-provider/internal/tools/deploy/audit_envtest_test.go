@@ -34,6 +34,7 @@ import (
 // unmoved); a rule change records one update, of the Role alone; the uninstall records one delete per
 // object. Every successful row is checked against the cluster.
 func TestAuditRecordsDeployRBACEnvtest(t *testing.T) {
+	t.Attr("okf-feature", "audit-records")
 	if os.Getenv("KUBEBUILDER_ASSETS") == "" {
 		t.Fatal("KUBEBUILDER_ASSETS is not set: this test exists to run against a real apiserver, and a skip would read as a pass")
 	}

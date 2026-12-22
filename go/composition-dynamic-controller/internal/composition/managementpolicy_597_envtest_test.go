@@ -134,6 +134,7 @@ func (p597Pluralizer) GVKtoGVR(gvk schema.GroupVersionKind) (schema.GroupVersion
 }
 
 func TestEnvtest_597_ObserveWritesUnderAWithheldUpdate(t *testing.T) {
+	t.Attr("okf-feature", "management-policy")
 	if os.Getenv("KUBEBUILDER_ASSETS") == "" {
 		t.Skip("KUBEBUILDER_ASSETS not set; run via setup-envtest")
 	}
@@ -551,6 +552,7 @@ func TestEnvtest_597_ObserveWritesUnderAWithheldUpdate(t *testing.T) {
 // not installed, and Ready says why as a refusal. CONTROL: the default policy reports the same absence
 // with no condition, so the runtime queues the Create.
 func TestEnvtest_597_CreateWithheld(t *testing.T) {
+	t.Attr("okf-feature", "management-policy")
 	if os.Getenv("KUBEBUILDER_ASSETS") == "" {
 		t.Skip("KUBEBUILDER_ASSETS not set; run via setup-envtest")
 	}
@@ -626,6 +628,7 @@ func TestEnvtest_597_CreateWithheld(t *testing.T) {
 // needs the stored-manifest repair, which is a write: plumbing returns ErrStoredManifestRepairWithheld.
 // Observe must report it, not fail on it, and write nothing.
 func TestEnvtest_597_DriftUnassessable(t *testing.T) {
+	t.Attr("okf-feature", "management-policy")
 	if os.Getenv("KUBEBUILDER_ASSETS") == "" {
 		t.Skip("KUBEBUILDER_ASSETS not set; run via setup-envtest")
 	}

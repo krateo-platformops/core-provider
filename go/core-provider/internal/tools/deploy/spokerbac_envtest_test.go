@@ -53,6 +53,7 @@ import (
 // table test TestEverySpokeCallIsGranted, which maps each enumerated call to a rule and is WEAKER: it
 // proves the role names the verb, not that the code sends it.
 func TestDocumentedRoleLetsTheSeedAndProjectionsRun(t *testing.T) {
+	t.Attr("okf-feature", "remote-targets")
 	if os.Getenv("KUBEBUILDER_ASSETS") == "" {
 		t.Fatal("KUBEBUILDER_ASSETS is not set: this test exists to run against a real apiserver, and a skip would read as a pass")
 	}

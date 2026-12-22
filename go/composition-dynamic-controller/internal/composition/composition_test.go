@@ -143,6 +143,8 @@ func TestMain(m *testing.M) {
 }
 
 func TestController(t *testing.T) {
+	t.Attr("okf-feature", "composition-helm-release")
+	t.Attr("okf-feature", "resource-policy-keep")
 	var handler controller.ExternalClient
 	// #423: every audit record the handler writes, for the whole test. Steps read the rows whose
 	// cause_ref is their composition.

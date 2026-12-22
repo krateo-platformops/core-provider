@@ -84,6 +84,7 @@ func observeContents(t *testing.T, tgz []byte, version string, prev *composition
 }
 
 func TestObserve_RecordsChartContents(t *testing.T) {
+	t.Attr("okf-feature", "definition-contents")
 	cd := observeContents(t, contentsChartTGZ(t, "0.2.0", twoConfigMaps), "0.2.0", nil, false)
 	c := cd.Status.Contents
 	if c == nil {
@@ -119,6 +120,7 @@ func TestObserve_ChartContentsNotWrittenWhileDeleting(t *testing.T) {
 // Contents never affect Ready. CONTROL arm of the comparison: a chart that renders and the same chart
 // whose template cannot render at its defaults give the same Ready, while their contents differ.
 func TestObserve_ChartContentsNeverAffectReady(t *testing.T) {
+	t.Attr("okf-feature", "definition-contents")
 	ok := observeContents(t, contentsChartTGZ(t, "0.2.0", twoConfigMaps), "0.2.0", nil, false)
 	bad := observeContents(t, contentsChartTGZ(t, "0.2.0", "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: {{ required \"n\" .Values.n }}\n"), "0.2.0", nil, false)
 	if bad.Status.Contents == nil || bad.Status.Contents.Unknown == "" || ok.Status.Contents == nil || ok.Status.Contents.Unknown != "" {

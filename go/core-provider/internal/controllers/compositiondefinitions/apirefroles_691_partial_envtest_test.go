@@ -40,6 +40,7 @@ import (
 )
 
 func TestApiRefPartialReadSet691Envtest(t *testing.T) {
+	t.Attr("okf-feature", "apiref-rbac-generation")
 	oldNS := ManagementNamespace
 	t.Cleanup(func() { ManagementNamespace = oldNS })
 	e := startStzEnv(t)

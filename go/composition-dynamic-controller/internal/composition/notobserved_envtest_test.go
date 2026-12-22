@@ -492,6 +492,7 @@ func (h *harness) rollup(t *testing.T, mg *unstructured.Unstructured) (status, r
 // POSITIVE CONTROL, and it runs first on purpose. If this arm fails, every other arm's result is
 // uninterpretable: an instrument that cannot report a healthy parent is not measuring health.
 func TestNotObservedEnvtest_AllHealthyIsAvailable(t *testing.T) {
+	t.Attr("okf-feature", "composition-ready")
 	h := getHarness(t)
 	h.createChild(t, "ok-a", false, false)
 	h.createChild(t, "ok-b", false, false)
@@ -511,6 +512,7 @@ func TestNotObservedEnvtest_AllHealthyIsAvailable(t *testing.T) {
 // restarting mid-rollout did not turn every composition using its kind Ready=False. NotObserved is "no current
 // verdict", which is not settled, so it now holds the parent at Creating until a pass judges the child.
 func TestNotObservedEnvtest_OneNotObservedSiblingHealthyHoldsTheParentAtCreating(t *testing.T) {
+	t.Attr("okf-feature", "composition-ready")
 	h := getHarness(t)
 	h.createChild(t, "bad", true, false)
 	h.createChild(t, "good", false, false)

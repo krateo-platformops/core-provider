@@ -40,6 +40,7 @@ const schema784 = `{
 }`
 
 func TestTypeArrayUnionOnARealApiserverEnvtest(t *testing.T) {
+	t.Attr("okf-feature", "number-or-string-policy")
 	if os.Getenv("KUBEBUILDER_ASSETS") == "" {
 		t.Fatal("KUBEBUILDER_ASSETS is not set: this test exists to run against a real apiserver, and a skip would read as a pass")
 	}

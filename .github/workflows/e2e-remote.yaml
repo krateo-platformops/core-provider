@@ -1,0 +1,52 @@
+name: e2e-remote
+# The two remote-target e2e scripts (go/core-provider/scripts/e2e-remote-*.sh), each on two disposable kind
+# clusters: a hub and a spoke. They are build-tagged Go tests that no other workflow runs. The scripts create
+# and delete the clusters themselves, so this job installs only the kind CLI.
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - .github/workflows/e2e-remote.yaml
+      - go/core-provider/scripts/**
+      - go/core-provider/internal/tools/clusterkube/**
+      - go/core-provider/internal/controllers/compositionmirror/**
+
+permissions:
+  contents: read
+
+concurrency:
+  group: e2e-remote-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  e2e-remote:
+    name: ${{ matrix.script }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        script: [e2e-remote-targeting, e2e-remote-composition-mirror]
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        with:
+          go-version: 'stable'
+      - name: Install kind
+        uses: helm/kind-action@ef37e7f390d99f746eb8b610417061a60e82a6cc # v1.14.0
+        with:
+          # The CLI and the node image go together (integration.yaml says why).
+          version: v0.33.0
+          install_only: true
+      - name: Run the script
+        env:
+          SCRIPT: ${{ matrix.script }}
+          KIND_NODE_IMAGE: kindest/node:v1.36.4
+        run: |
+          set -euo pipefail
+          "go/core-provider/scripts/$SCRIPT.sh" 2>&1 | tee "$RUNNER_TEMP/out.log"
+          # A skipped test also exits 0: require that a test passed and that none was skipped.
+          grep -q -- '^--- PASS: TestE2E_' "$RUNNER_TEMP/out.log"
+          if grep -- '^--- SKIP' "$RUNNER_TEMP/out.log"; then echo "::error::a test was skipped"; exit 1; fi
+          # The script deletes the clusters it created.
+          test -z "$(kind get clusters 2>/dev/null)"

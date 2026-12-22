@@ -21,6 +21,7 @@ import (
 // would then own a ServiceAccount the survivor's ClusterRoleBinding points at. If this test fails,
 // revisit handedOver's same-namespace case before changing the expectation.
 func TestControllerObjectNamesCarryNoDefinitionIdentity(t *testing.T) {
+	t.Attr("okf-feature", "per-version-controller")
 	gvr := schema.GroupVersionResource{Group: "composition.krateo.io", Version: "v1-0-0", Resource: "fireworksapps"}
 	const ns = "krateo-system"
 

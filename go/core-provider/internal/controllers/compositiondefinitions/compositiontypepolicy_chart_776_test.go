@@ -38,6 +38,7 @@ func renderCoreConfigMap(t *testing.T, extra map[string]any) (string, error) {
 // the chart's schema, and so is a mistyped key (the root and the object are additionalProperties
 // false), which the open `env` map would have accepted and ignored.
 func TestCompositionTypePolicyChartValue(t *testing.T) {
+	t.Attr("okf-feature", "number-or-string-policy")
 	for _, tc := range []struct{ value, want string }{
 		{"", `COMPOSITION_TYPE_POLICY_ACTIONS: "Deny"`},
 		{"Deny", `COMPOSITION_TYPE_POLICY_ACTIONS: "Deny"`},
