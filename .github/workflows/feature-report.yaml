@@ -15,10 +15,13 @@ name: feature-report
 # is what the docs read, not what gates a merge or a release.
 on:
   push:
-    branches:
-      - main
-      - ci/okf-docs-report # TEMPORARY: removed before the PR is ready
-  workflow_dispatch: {}
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      exercises:
+        description: "Also run the two exercises that write a JUnit file (interrupted-install-recovery, stuck-roll-keeps-templates): ~37 more runner minutes"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -254,9 +257,10 @@ jobs:
           if-no-files-found: warn
 
   kind-interrupted-install:
-    # exercise-interrupted-install.yaml in its pull-request mode: this commit's three images and charts on a
+    # Opt-in (workflow_dispatch, `exercises`): ~16 runner minutes. exercise-interrupted-install.yaml in its pull-request mode: this commit's three images and charts on a
     # kind cluster, the controller killed mid-hook. The script writes a JUnit file.
     name: kind interrupted-install-recovery
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.exercises }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -305,9 +309,10 @@ jobs:
           if-no-files-found: warn
 
   kind-stuck-roll:
-    # exercise-upgrade-templates.yaml's main suite in its pull-request mode: an upgrade FROM the last release
+    # Opt-in (workflow_dispatch, `exercises`): ~21 runner minutes. exercise-upgrade-templates.yaml's main suite in its pull-request mode: an upgrade FROM the last release
     # before #651 TO this commit's images and charts, the new pod kept from starting.
     name: kind stuck-roll-keeps-templates
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.exercises }}
     runs-on: ubuntu-latest
     timeout-minutes: 40
     env:
