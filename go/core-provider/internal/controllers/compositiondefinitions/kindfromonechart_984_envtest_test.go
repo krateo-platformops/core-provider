@@ -105,7 +105,7 @@ func TestEnvtest_984_SameVersionDifferentChart(t *testing.T) {
 	if got := b.cond("KindFromOneChart"); got != "False/DifferentChart" {
 		t.Fatalf("clash-b KindFromOneChart = %s (%q), want False/DifferentChart", got, b.message("KindFromOneChart"))
 	}
-	if m := b.message("KindFromOneChart"); !strings.Contains(m, "/clash-a already defines Kind Clash 1.0.0 with a different chart") {
+	if m := b.message("KindFromOneChart"); !strings.Contains(m, "/clash-a also defines Kind Clash 1.0.0, from a different chart") {
 		t.Errorf("message = %q", m)
 	}
 	if got := a.cond("KindFromOneChart"); got != "True/NoEarlierDefinition" {

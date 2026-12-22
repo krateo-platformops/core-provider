@@ -59,12 +59,63 @@ func chartSourceDigest(c *compositiondefinitionsv1alpha1.ChartInfo) string {
 // chartSourceKey is the identity of where a chart comes from, without its version: the URL with its
 // scheme and host in lower case, no credentials, query or fragment and no trailing slash, and the
 // repo. For a .tgz URL the file name is dropped, because it names the version (foo-1.0.0.tgz) and the
-// chart's name is the Kind both definitions already share.
-func chartSourceKey(c *compositiondefinitionsv1alpha1.ChartInfo) string {
+// chart's name is the Kind both definitions already share. versions are the definition's OWN chart
+// versions (status.chart.version, spec.chart.version): a path segment that is one of them, or v+one of
+// them, or ends in "-"+one of them (a release folder 1.0.0, v1.0.0, foo-1.0.0), counts as "the version",
+// and so does a tag (:1.0.0) at the end of an OCI reference; a digest (@sha256:...) names content, not a
+// source, and is dropped. A segment that merely starts with a version (1.0.5 against 1.0) is not one.
+func chartSourceKey(c *compositiondefinitionsv1alpha1.ChartInfo, versions ...string) string {
 	if c == nil {
 		return ""
 	}
-	return cleanChartURL(c.Url, true) + "\x00" + c.Repo
+	return neutraliseVersion(cleanChartURL(c.Url, true), versions) + "\x00" + c.Repo
+}
+
+const versionPlaceholder = "{version}"
+
+func neutraliseVersion(u string, versions []string) string {
+	i := strings.Index(u, "://")
+	if i < 0 {
+		return u
+	}
+	rest := u[i+3:]
+	j := strings.Index(rest, "/")
+	if j < 0 {
+		return u
+	}
+	head, p := u[:i+3]+rest[:j], rest[j:]
+	segs := strings.Split(p, "/")
+	for n, seg := range segs {
+		if n == 0 || seg == "" {
+			continue
+		}
+		if n == len(segs)-1 {
+			if at := strings.Index(seg, "@"); at >= 0 {
+				seg = seg[:at]
+			}
+			for _, v := range versions {
+				if v != "" && strings.HasSuffix(seg, ":"+v) {
+					seg = strings.TrimSuffix(seg, ":"+v)
+					break
+				}
+			}
+		}
+		for _, v := range versions {
+			if v == "" {
+				continue
+			}
+			if seg == v || seg == "v"+v {
+				seg = versionPlaceholder
+				break
+			}
+			if strings.HasSuffix(seg, "-"+v) {
+				seg = strings.TrimSuffix(seg, v) + versionPlaceholder
+				break
+			}
+		}
+		segs[n] = seg
+	}
+	return head + strings.Join(segs, "/")
 }
 
 func cleanChartURL(raw string, dropArchiveName bool) string {
@@ -184,10 +235,10 @@ func compareWithOlder(self, other *compositiondefinitionsv1alpha1.CompositionDef
 			return kindComparison{verdictSame, other, fmt.Sprintf("%s also defines Kind %s %s from the same chart files", name, kind, sc.Version)}
 		}
 		return kindComparison{verdictDifferent, other, fmt.Sprintf(
-			"%s already defines Kind %s %s with a different chart: the API server checks compositions of this definition against the CRD generated from that chart's schema; the chart files differ (%s / %s)",
+			"%s also defines Kind %s %s, from a different chart: both share one CRD version, so the API server checks the compositions of both against one schema, which may not be this chart's; the chart files differ (%s / %s)",
 			name, kind, sc.Version, describeChartSource(self.Spec.Chart), describeChartSource(other.Spec.Chart))}
 	}
-	if chartSourceKey(self.Spec.Chart) == chartSourceKey(other.Spec.Chart) {
+	if chartSourceKey(self.Spec.Chart, ownVersions(self)...) == chartSourceKey(other.Spec.Chart, ownVersions(other)...) {
 		return kindComparison{verdictSame, other, fmt.Sprintf("%s also defines Kind %s, at chart version %s, from the same source", name, kind, oc.Version)}
 	}
 	return kindComparison{verdictSourcesDiffer, other, fmt.Sprintf(
@@ -248,4 +299,17 @@ func (e *external) observeKindFromOneChart(ctx context.Context, cr *compositiond
 		return
 	}
 	cr.SetConditions(kindFromOneChartCondition(cr, kind, cds))
+}
+
+// ownVersions are the chart versions a definition names for itself: the one it recorded and the one in
+// its spec.
+func ownVersions(cd *compositiondefinitionsv1alpha1.CompositionDefinition) []string {
+	var v []string
+	if cd.Status.Chart != nil {
+		v = append(v, cd.Status.Chart.Version)
+	}
+	if cd.Spec.Chart != nil {
+		v = append(v, cd.Spec.Chart.Version)
+	}
+	return v
 }

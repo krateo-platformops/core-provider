@@ -80,7 +80,7 @@ disappear from the CRD without any Delete.
 
 The generated Kind is the chart's `Chart.yaml` name and the CRD version is its `version`, so two charts from
 different sources with the same name and version land on **one CRD version**: the younger definition becomes a
-follower of the older (`status.owner`), and the schema the apiserver holds is the older chart's. Another version of
+follower of the older (`status.owner`), and the schema the apiserver holds is normally the one served first (a served version keeps its schema unless the generated one is provably looser), which is not necessarily the older chart's. Another version of
 the same name adds its own version to the same CRD, each served from its own chart. A remote definition never
 follows; its CRD on the management cluster is shared per Kind the same way. None of this is refused: moving a live
 definition to another namespace, or mirroring a chart, is the same shape. What changed in #984 is that it is visible:

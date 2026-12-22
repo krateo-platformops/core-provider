@@ -366,7 +366,7 @@ status:
     - type: KindFromOneChart
       status: "False"
       reason: DifferentChart
-      message: krateo-system/a already defines Kind Foo 1.0.0 with a different chart: the API server checks compositions of this definition against the CRD generated from that chart's schema; the chart files differ (oci://registry-b.example/charts/foo / oci://registry-a.example/charts/foo)
+      message: krateo-system/a also defines Kind Foo 1.0.0, from a different chart: both share one CRD version, so the API server checks the compositions of both against one schema, which may not be this chart's; the chart files differ (oci://registry-b.example/charts/foo / oci://registry-a.example/charts/foo)
 ```
 
 - **Only the older definitions are compared** (the order that elects the controller's owner: creation time, then
@@ -380,7 +380,7 @@ status:
   and the message names the other definition and both sources; it says the chart files differ, never that the
   charts behave differently.
 - **Another chart version: only the source is compared,** because the content always differs. Equal sources (the
-  URL without credentials, query, trailing slash or, for a `.tgz`, the file name, and the repo): `True/SameChart`.
+  URL without credentials, query, trailing slash, digest or, for a `.tgz`, the file name; a path segment or OCI tag that is the definition's own chart version, `v` plus it, or ends in `-` plus it, counts as "the version"; and the repo): `True/SameChart`.
   Different sources: `Unknown/SourcesDiffer`, which is a hint that they may be two charts sharing a name, not proof.
 - **"Cannot tell" is never "same" or "different".** `Unknown/ChartsNotComparable` when either definition has not
   recorded its digests (not read yet, read by an older core-provider, or its files could not be hashed), or the older
@@ -389,8 +389,9 @@ status:
 - **Nothing is fetched for the comparison:** each definition compares what the other recorded. A chart that cannot be
   read on a pass keeps the condition and the digests it had; a definition being deleted writes neither.
 - **What a shared Kind means.** For the same version the two definitions share one CRD version: the apiserver checks
-  compositions of both against the schema it holds (a version already served keeps its schema, changed only when the
-  generated one is provably looser), and the younger definition follows the older one's controller. A composition
+  compositions of both against the one schema it holds, which is normally the one served first, not necessarily the
+  older definition's (a version already served keeps its schema, changed only when the generated one is provably
+  looser), and the younger definition follows the older one's controller. A composition
   labelled with its definition is rendered with that definition's own chart. For another version each version has its
   own schema in the one CRD. A remote definition never follows: it has its own controller on its target, and the CRD
   on the management cluster (where its compositions are authored) is shared per Kind in the same way.

@@ -103,13 +103,21 @@ func TestKindFromOneChart_ReasonsAndMessages(t *testing.T) {
 		s := self(srcB, rec984("1.0.0", dgB984, srcB))
 		want984(t, kindFromOneChartCondition(s, "Foo", []compositiondefinitionsv1alpha1.CompositionDefinition{o, *s}),
 			cdreason.KindDifferentChart,
-			"krateo-system/a already defines Kind Foo 1.0.0 with a different chart: the API server checks compositions of this definition against the CRD generated from that chart's schema; the chart files differ (oci://registry-b.example/charts/foo / oci://registry-a.example/charts/foo)")
+			"krateo-system/a also defines Kind Foo 1.0.0, from a different chart: both share one CRD version, so the API server checks the compositions of both against one schema, which may not be this chart's; the chart files differ (oci://registry-b.example/charts/foo / oci://registry-a.example/charts/foo)")
 	})
 	t.Run("another version, same source", func(t *testing.T) {
 		o := older(chartRef984("oci://registry-a.example/charts/foo/", "1.0.0"), nil)
 		o.Status.Chart = rec984("1.0.0", dgA984, o.Spec.Chart)
 		s := self(chartRef984("OCI://Registry-A.example/charts/foo", "2.0.0"), nil)
 		s.Status.Chart = rec984("2.0.0", dgB984, s.Spec.Chart)
+		want984(t, kindFromOneChartCondition(s, "Foo", []compositiondefinitionsv1alpha1.CompositionDefinition{o, *s}),
+			cdreason.KindSameChart, "krateo-system/a also defines Kind Foo, at chart version 1.0.0, from the same source")
+	})
+	t.Run("another version, release folder and file name carry each definition's own version", func(t *testing.T) {
+		o := older(chartRef984("https://github.com/org/repo/releases/download/1.0.0/foo-1.0.0.tgz", "1.0.0"), nil)
+		o.Status.Chart = rec984("1.0.0", dgA984, o.Spec.Chart)
+		s := self(chartRef984("https://github.com/org/repo/releases/download/1.1.0/foo-1.1.0.tgz", "1.1.0"), nil)
+		s.Status.Chart = rec984("1.1.0", dgB984, s.Spec.Chart)
 		want984(t, kindFromOneChartCondition(s, "Foo", []compositiondefinitionsv1alpha1.CompositionDefinition{o, *s}),
 			cdreason.KindSameChart, "krateo-system/a also defines Kind Foo, at chart version 1.0.0, from the same source")
 	})
@@ -230,27 +238,44 @@ func TestKindFromOneChart_MessageIsBoundedAndKeepsNoCredentials(t *testing.T) {
 // What "the same source" means across versions.
 func TestChartSourceKey(t *testing.T) {
 	t.Attr("okf-feature", kindFeature984)
-	k := func(url, repo string) string {
-		return chartSourceKey(&compositiondefinitionsv1alpha1.ChartInfo{Url: url, Repo: repo})
+	k := func(url, repo string, versions ...string) string {
+		return chartSourceKey(&compositiondefinitionsv1alpha1.ChartInfo{Url: url, Repo: repo}, versions...)
 	}
-	same := [][2]string{
-		{"oci://r.example/charts/foo", "oci://R.example/charts/foo/"},
-		{"https://c.example/repo/foo-1.0.0.tgz", "https://c.example/repo/foo-2.0.0.tgz"},
-		{"https://c.example/foo", "https://u:p@c.example/foo?x=1"},
+	// each case: two URLs, the own version of the first, the own version of the second.
+	type c struct{ a, b, va, vb string }
+	same := []c{
+		{"oci://r.example/charts/foo", "oci://R.example/charts/foo/", "", ""},
+		{"https://c.example/repo/foo-1.0.0.tgz", "https://c.example/repo/foo-2.0.0.tgz", "1.0.0", "2.0.0"},
+		{"https://c.example/foo", "https://u:p@c.example/foo?x=1", "", ""},
+		{"https://github.com/org/repo/releases/download/1.0.0/foo-1.0.0.tgz", "https://github.com/org/repo/releases/download/1.1.0/foo-1.1.0.tgz", "1.0.0", "1.1.0"},
+		{"https://github.com/org/repo/releases/download/v1.0.0/foo-1.0.0.tgz", "https://github.com/org/repo/releases/download/v1.1.0/foo-1.1.0.tgz", "1.0.0", "1.1.0"},
+		{"https://c.example/foo-1.0.0/chart", "https://c.example/foo-2.0.0/chart", "1.0.0", "2.0.0"},
+		{"oci://r.example/charts/foo:1.0.0", "oci://r.example/charts/foo:2.0.0", "1.0.0", "2.0.0"},
+		{"oci://r.example/charts/foo:1.0.0", "oci://r.example/charts/foo", "1.0.0", "2.0.0"},
+		{"oci://r.example/charts/foo@sha256:" + strings.Repeat("a", 64), "oci://r.example/charts/foo@sha256:" + strings.Repeat("b", 64), "1.0.0", "2.0.0"},
+		{"https://c.example/1.0/foo.tgz", "https://c.example/1.1/foo.tgz", "1.0", "1.1"},
 	}
 	for _, p := range same {
-		if k(p[0], "") != k(p[1], "") {
-			t.Errorf("%s and %s must be one source", p[0], p[1])
+		if k(p.a, "", p.va) != k(p.b, "", p.vb) {
+			t.Errorf("%s (%s) and %s (%s) must be one source", p.a, p.va, p.b, p.vb)
 		}
 	}
-	diff := [][2]string{
-		{"oci://r.example/charts/foo", "oci://r.example/other/foo"},
-		{"https://c.example/repo-a/foo-1.0.0.tgz", "https://c.example/repo-b/foo-1.0.0.tgz"},
-		{"oci://r.example/charts", "oci://s.example/charts"},
+	diff := []c{
+		{"oci://r.example/charts/foo", "oci://r.example/other/foo", "", ""},
+		{"https://c.example/repo-a/foo-1.0.0.tgz", "https://c.example/repo-b/foo-1.0.0.tgz", "1.0.0", "1.0.0"},
+		{"oci://r.example/charts", "oci://s.example/charts", "", ""},
+		// a segment is the version only when it carries the definition's OWN version
+		{"https://c.example/releases/1.0.5/foo.tgz", "https://c.example/releases/1.0/foo.tgz", "1.0", "1.0"},
+		{"https://c.example/releases/1.0.5/foo.tgz", "https://c.example/releases/1.0.6/foo.tgz", "1.0", "1.0"},
+		{"https://c.example/releases/1.0.5/foo.tgz", "https://c.example/releases/1.0.6/foo.tgz", "", ""},
+		{"https://c.example/a-1.0.5/foo.tgz", "https://c.example/b-1.0.5/foo.tgz", "1.0.5", "1.0.5"},
+		{"https://c.example/team-a/foo.tgz", "https://c.example/team-b/foo.tgz", "1.0.0", "1.0.0"},
+		{"oci://r.example/charts/foo:1.0.5", "oci://r.example/charts/foo:1.0.6", "1.0", "1.0"},
+		{"oci://r.example/a/foo:1.0.0", "oci://r.example/b/foo:1.0.0", "1.0.0", "1.0.0"},
 	}
 	for _, p := range diff {
-		if k(p[0], "") == k(p[1], "") {
-			t.Errorf("%s and %s must be two sources", p[0], p[1])
+		if k(p.a, "", p.va) == k(p.b, "", p.vb) {
+			t.Errorf("%s (%s) and %s (%s) must be two sources", p.a, p.va, p.b, p.vb)
 		}
 	}
 	if k("https://c.example/foo", "a") == k("https://c.example/foo", "b") {
@@ -465,7 +490,7 @@ func TestObserve_SameVersionDifferentChartIsReported(t *testing.T) {
 	self := observe984(t, fooSelf984("b", 20, "/foo-1.0.0.tgz", "1.0.0"), b, older)
 	got := self.GetCondition(cdreason.TypeKindFromOneChart)
 	want984(t, got, cdreason.KindDifferentChart, "")
-	for _, s := range []string{"krateo-system/a already defines Kind Foo 1.0.0 with a different chart", "the chart files differ", "https://charts-a.example/foo-1.0.0.tgz"} {
+	for _, s := range []string{"krateo-system/a also defines Kind Foo 1.0.0, from a different chart", "the chart files differ", "https://charts-a.example/foo-1.0.0.tgz"} {
 		if !strings.Contains(got.Message, s) {
 			t.Errorf("message lacks %q: %s", s, got.Message)
 		}
