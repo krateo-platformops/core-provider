@@ -76,6 +76,21 @@ another definition still uses. Separately, Observe **prunes served versions** no
 definition references anymore (`pruneStaleServedVersions`) — a version can
 disappear from the CRD without any Delete.
 
+## Two charts with one name share one Kind, and `KindFromOneChart` says so
+
+The generated Kind is the chart's `Chart.yaml` name and the CRD version is its `version`, so two charts from
+different sources with the same name and version land on **one CRD version**: the younger definition becomes a
+follower of the older (`status.owner`), and the schema the apiserver holds is the older chart's. Another version of
+the same name adds its own version to the same CRD, each served from its own chart. A remote definition never
+follows; its CRD on the management cluster is shared per Kind the same way. None of this is refused: moving a live
+definition to another namespace, or mirroring a chart, is the same shape. What changed in #984 is that it is visible:
+every definition carries a `KindFromOneChart` condition (`True/NoEarlierDefinition`, `True/SameChart`,
+`False/DifferentChart`, `Unknown/SourcesDiffer`, `Unknown/ChartsNotComparable`), set only from what each definition
+recorded about the chart it read (`status.chart.contentDigest` and `sourceDigest`, never a fetch of the other's chart),
+and never an input to `Ready`. Read [api.md](../api.md#statuschartcontentdigest-and-sourcedigest-and-the-kindfromonechart-condition-984) for the rules.
+Two things to remember: "can't tell" is its own `Unknown`, and a CRD that does not declare the two digest fields makes
+every pair `ChartsNotComparable`, so ship the CRDs chart first.
+
 ## Delete blocks until Compositions are gone (by design)
 
 If Compositions of the version still exist, Delete returns an error to requeue
