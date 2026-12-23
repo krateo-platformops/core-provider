@@ -61,7 +61,8 @@ rollback and Uninstall. Action literals (`internal/auditrec`): `helm.install`, `
 | `ObjectVerdict.Change` | Record? | verb | outcome | excluded-counter reason |
 |---|---|---|---|---|
 | `created` | yes | `create` | success | |
-| `deleted` | yes | `delete` | success | |
+| `deleted` | yes, with the uid this pass read (#1016) | `delete` | success | |
+| `deleted`, but this pass's read found the child already gone (#1016) | **no** | | | `already_gone` |
 | `specChanged` | yes | `Verb` (`patch`, or `update` under Force) | success | |
 | `metadataOnly` | **no** | | | `metadata_only` |
 | `compareFailed` | yes (Q1) | `Verb` | success | |
@@ -83,8 +84,40 @@ cdc declares both on every helm upgrade, reconcile and rollback, through single 
 helm never sent a request for is not a write, and the failed create that stopped helm is the record.
 The count goes to `composition_children_not_attempted_total{action}`.
 
+**The deletion of a composition (#1016).** Before `helm uninstall` the controller itself deletes the children
+that carry a provider's finalizer, and waits up to 5 minutes until they are gone: their provider has to
+clean up outside the cluster while its credentials still exist. The records follow the requests:
+
+- That early DELETE is recorded **when it is sent**, as `helm.uninstall`, verb `delete`. So the record stands
+  before what the provider does because of it. Success means the apiserver accepted the request, not that
+  the object is gone. A refusal is a failure with its status code, no answer a failure without one.
+- It names the uid of the object the controller read, and the request carries that uid as a precondition.
+  A 404 is somebody else's delete: nothing.
+- A 409 has two meanings, so the controller reads the child again. Another object has the name, or none:
+  nothing was deleted, it is counted `conflict_retried`, and the next pass asks for what is there then. The same
+  object, or one that cannot be read: an admission webhook refused with that code. That is a failure record
+  with 409, and the child is left to helm, like after any other refusal.
+- The uninstall leaves out the children it found already gone (helm counts a 404 as deleted), so each object has
+  **one** record per deletion. This is read, not remembered, so a restart between two passes changes nothing. If the wait
+  runs out and helm deletes a child again, that is a second request and a second record.
+- The other children's records carry the uid read before the uninstall. A child that is not in `status.managed`, or
+  could not be read, has no uid.
+
+**Limits of a deletion's records:**
+
+- **Between the read and helm's DELETE** the chart's pre-delete hooks run, so this can take minutes. helm sends its
+  DELETE without a precondition. For a child recreated in that time the record names the old object, and for one
+  found gone and then created again there is no record. Both need helm's own delete to read first (plumbing).
+- **A controller that is killed.** Between the answer to an early DELETE and its record, this one deletion stays
+  without a record: the next pass sees a child that is already being deleted. In the middle of `helm uninstall`,
+  what helm had deleted by then has none, because the records are written when the call returns.
+
+**Limit (#1010).** During an update, the outgoing controller can record failures that nobody caused. While the new
+version's controller takes over, the old one may be in the middle of a pass and lose its derived rights. Its refused writes are recorded as
+failures in the same second; the new controller writes the same objects right after.
+
 **Counters** (scope above): `composition_audit_excluded_total{action,reason}` with reason
-`metadata_only` | `unchanged` | `hook`; `composition_children_not_attempted_total{action}`;
+`metadata_only` | `unchanged` | `hook` | `already_gone` | `conflict_retried`; `composition_children_not_attempted_total{action}`;
 `composition_audit_incomplete_operations_total{action}` (an operation whose verdicts may not name every
 child). `unchanged` is counted only when the release the operation left is known.
 `composition_audit_records_total{action,outcome}` counts the records WRITTEN (#998), where each is emitted.
@@ -118,12 +151,23 @@ and labels as content):
 | updated, metadata only | counted (`metadata_only`), no record |
 | unchanged: an Update the apiserver persisted nothing for (resourceVersion unmoved) | counted (`unchanged`), no record |
 | refused | a failure record with the apiserver's status code |
+| refused with 409, and another write follows, or there is nothing left to do (#1014) | counted (`conflict_retried`), no record |
+| refused with 409, and the operation ends with an error: the last attempt, or the next attempt's read failed | one failure record |
+| no answer (timeout, broken connection) | a failure record each time, also when the write is repeated: it may have taken effect |
+| an update refused with 404: the object is gone (#1014) | counted (`gone`), no record |
 | deleted | a record |
 | absent or NotFound: someone else's delete | nothing |
 | nothing sent | nothing |
 | dry run (any `DryRun` request, by op) | nothing |
 
-Counters: `core_provider_audit_excluded_total{action,reason}`, and `core_provider_audit_records_total{action,outcome}` for the records written (#998). **The migration exception:** its read
+**A conflict that is repeated is counted, not recorded.** Somebody else was faster, the write had no effect, and the
+next attempt reads again. This holds for the writes core-provider repeats in a loop: `composition.migrate`, the
+projected pull Secret (projecting and releasing it) and the marker on the credentials Role. A write whose
+conflict ends the reconcile is recorded, also when a later reconcile repeats it. The composition
+controller's helm writes carry no error in their verdicts, so the rule cannot be applied there.
+
+Counters: `core_provider_audit_excluded_total{action,reason}` with reason `metadata_only` | `unchanged` |
+`conflict_retried` | `gone`, and `core_provider_audit_records_total{action,outcome}` for the records written (#998). **The migration exception:** its read
 goes through the narrower target version, which already prunes the fields it discards, so the
 fieldloss report (not the objects it holds) decides that content changed, and a pruning rewrite is
 always recorded. The recorder and cause are put on the context (`auditrec.WithScope`) at the top of the
@@ -175,3 +219,5 @@ against audit v0.15.0. Every outcome #423 listed is now proven on a real path.
 - 2026-11-14: the cdc uninstall row's failure outcome proven on kind, with #497's fix (#499).
 - 2026-11-14: the kept deletion proven on kind; one decision, one record (plumbing v1.74.0, #172).
 - 2026-11-14: the authorization-label-only change proven on kind, with a plain-label control.
+- 2026-12-23: a deletion is recorded when it is sent, with the uid, once per object (#1016); a repeated conflict
+  is counted, not recorded (#1014).

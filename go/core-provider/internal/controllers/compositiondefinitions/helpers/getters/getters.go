@@ -339,6 +339,7 @@ func getCompositionsWithRetry(ctx context.Context, dyn dynamic.Interface, gvr sc
 
 func updateCompositionWithRetry(ctx context.Context, dyn dynamic.Interface, gvr schema.GroupVersionResource, namespace, name, newVersion string, rep fieldloss.Report, opts MigrationOptions, log logging.Logger) error {
 	compositionName := compositionKey(namespace, name)
+	ctx, tries := auditrec.WithAttempts(ctx) // #1014: a conflict that is repeated is no failure record
 	_, err := retry.Do[struct{}](ctx, retry.Config[struct{}]{
 		Attempts:     compositionRetryAttempts,
 		InitialDelay: compositionRetryInitialDelay,
@@ -406,7 +407,7 @@ func updateCompositionWithRetry(ctx context.Context, dyn dynamic.Interface, gvr 
 
 		return struct{}{}, nil
 	})
-	if err != nil {
+	if err := tries.End(err); err != nil {
 		return fmt.Errorf("composition %s update failed after %d attempts: %w", compositionName, compositionRetryAttempts, err)
 	}
 

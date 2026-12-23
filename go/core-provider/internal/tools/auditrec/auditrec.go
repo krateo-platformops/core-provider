@@ -75,6 +75,11 @@ const (
 	ExcludedUnchanged = "unchanged"
 	// ExcludedMetadataOnly: a persisted Update whose content (content.Differs) did not change.
 	ExcludedMetadataOnly = "metadata_only"
+	// ExcludedConflictRetried: a write refused with 409 that was repeated (#1014). A conflict that is
+	// repeated is counted, not recorded.
+	ExcludedConflictRetried = "conflict_retried"
+	// ExcludedGone: an update of an object that no longer exists (404).
+	ExcludedGone = "gone"
 )
 
 // Target names the object a write was for.
@@ -126,7 +131,7 @@ type Recorder struct {
 // leaves preview unknown (marked).
 func NewRecorder(emitter *audit.Emitter, mp metric.MeterProvider, namespaces NamespaceLabels) (*Recorder, error) {
 	excluded, err := mp.Meter(Scope).Int64Counter(MetricExcluded,
-		metric.WithDescription("Writes core-provider sent that get no audit record, by action and reason: unchanged, metadata_only."))
+		metric.WithDescription("Writes core-provider sent that get no audit record, by action and reason: unchanged, metadata_only, conflict_retried, gone."))
 	if err != nil {
 		return nil, err
 	}
@@ -146,6 +151,8 @@ func NewRecorder(emitter *audit.Emitter, mp metric.MeterProvider, namespaces Nam
 //	updated, metadata only           counted metadata_only
 //	unchanged                        counted unchanged
 //	refused (error, Op created|updated)  create|update / failure, with the apiserver's status code
+//	409, and another write follows       counted conflict_retried (see Attempts)
+//	404 on an update                     counted gone: the object no longer exists
 func (r *Recorder) Apply(ctx context.Context, action string, t Target, res objectclient.ApplyResult, err error, cause audit.CauseRef) {
 	r.apply(ctx, action, t, res, err, cause, false)
 }
@@ -158,12 +165,32 @@ func (r *Recorder) apply(ctx context.Context, action string, t Target, res objec
 	if r == nil || res.Op == "" || res.Op == objectclient.ApplyDryRun {
 		return
 	}
+	attempts := attemptsFrom(ctx)
+	attempts.settle(true) // this write follows a conflict held back: it was repeated
 	verb := "update"
 	if res.Op == objectclient.ApplyCreated {
 		verb = "create"
 	}
 	if err != nil {
-		r.emit(ctx, action, verb, t, objectOf(res.Before), audit.OutcomeFailure, statusOf(err), cause)
+		fail := func() {
+			r.emit(ctx, action, verb, t, objectOf(res.Before), audit.OutcomeFailure, statusOf(err), cause)
+		}
+		switch {
+		case apierrors.IsNotFound(err) && res.Op == objectclient.ApplyUpdated:
+			// #1014: the object this would have changed is gone, so nothing was changed and nothing failed. A
+			// 404 on a create is another thing, a missing namespace, and stays a failure.
+			r.count(ctx, action, ExcludedGone)
+		case apierrors.IsConflict(err) && attempts != nil:
+			attempts.pending = func(repeated bool) {
+				if repeated {
+					r.count(ctx, action, ExcludedConflictRetried)
+					return
+				}
+				fail()
+			}
+		default:
+			fail()
+		}
 		return
 	}
 	switch res.Op {
@@ -191,6 +218,7 @@ func (r *Recorder) Delete(ctx context.Context, action string, t Target, res obje
 	if r == nil || res.Op != objectclient.UninstallDeleted {
 		return
 	}
+	attemptsFrom(ctx).settle(true) // a delete that follows a conflict held back: see Attempts
 	outcome, code := audit.OutcomeSuccess, 0
 	if err != nil {
 		outcome, code = audit.OutcomeFailure, statusOf(err)
