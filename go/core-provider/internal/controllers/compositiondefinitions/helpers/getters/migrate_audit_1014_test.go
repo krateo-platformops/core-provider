@@ -8,7 +8,7 @@ import (
 	"github.com/krateo-platformops/audit"
 	"github.com/krateo-platformops/audit/audittest"
 	"github.com/krateo-platformops/core-provider/internal/tools/auditrec"
-	"github.com/krateo-platformops/plumbing/retry"
+	"github.com/krateo-platformops/core-provider/internal/tools/retry"
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/runtime"
