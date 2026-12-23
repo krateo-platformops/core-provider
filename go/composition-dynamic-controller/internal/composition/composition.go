@@ -712,6 +712,16 @@ func (h *handler) Observe(ctx context.Context, mg *unstructured.Unstructured) (o
 		// revision with only rollback hooks, and post-upgrade hooks that never ran never ran. The
 		// target comes from the stored history (helm keeps the last deployed revision at any distance,
 		// so no window would do); a history that cannot be read or trusted stops the recovery.
+		//
+		// #1029: only while the composition is still this controller's. Two of the recovery's paths write an
+		// annotation first, after which no later write of this pass conflicts any more (overtaken). An error is
+		// "could not determine", which must not roll back: not recovering costs one pass.
+		if end, derr := overtaken(ctx, mg, updateOpts); derr != nil {
+			return controller.ExternalObservation{}, fmt.Errorf("not recovering release %s: re-reading its composition first: %w", releaseName, derr)
+		} else if end != "" {
+			log.Info("Not recovering the release: this pass was overtaken while it was in flight", "why", string(end), "status", string(rel.Status))
+			return controller.ExternalObservation{ResourceExists: true, ResourceUpToDate: true}, nil
+		}
 		log.Debug("Composition stuck in an incomplete helm operation past the grace period; rolling back to clear it.",
 			"status", string(rel.Status), "pendingFor", pendingFor.String(), "grace", pendingOperationGrace.String())
 		gate := interruptedGate{

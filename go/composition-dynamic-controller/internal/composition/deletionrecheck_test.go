@@ -187,7 +187,8 @@ func TestDeletionRecheckSitsAdjacentToTheSelfHealApply(t *testing.T) {
 		line := fset.Position(call.Pos()).Line
 		switch fn := call.Fun.(type) {
 		case *ast.Ident:
-			if fn.Name == "overtaken" && recheckLine == 0 {
+			// The LAST one before the apply: the recovery of a stuck operation has one of its own further up.
+			if fn.Name == "overtaken" && reconcileLine == 0 {
 				recheckLine = line
 			}
 		case *ast.SelectorExpr:

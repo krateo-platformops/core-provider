@@ -48,10 +48,18 @@ const (
 // longer this controller's (#1029)?
 //
 // The version. A controller of a version the definition holds serves its compositions in full, so its pass may
-// write. The approval can arrive in the middle of that pass: the label moves, the new version's controller
-// upgrades the release, and this pass, slow in chart-inspector, would then find a difference and put its OLD
-// chart back, hooks included. helm's lock does not help, the two operations run one after the other. Nor does
-// the retirement: it happens only when the version is pruned, 5 minutes later at the earliest.
+// write. The approval can arrive in the middle of that pass: the label moves and the new version's controller
+// has the release. A revision is safe without this check: right before it the pass records the operation in the
+// composition's status, the moved label has changed the resourceVersion, and the conflict stops it
+// (operationRecorder, #526). This check is for what that does not cover:
+//   - drift repair: Reconcile merges first and records only afterwards, so it would put this version's objects
+//     back over the new ones;
+//   - a status write that fails for another reason than a conflict, which is only logged;
+//   - a pass that has patched an annotation: the patch has no precondition and returns the new resourceVersion,
+//     so nothing conflicts after it. The recovery of a stuck operation does that.
+//
+// It makes the window short, it does not close it: between Reconcile's own read of the release and its merge
+// nothing looks again (#1032).
 //
 // The label is what the controllers select by. An object without one says nothing about its version.
 func overtaken(ctx context.Context, mg *unstructured.Unstructured, opts tools.UpdateOptions) (passEnd, error) {

@@ -416,6 +416,8 @@ controller. On definitions whose instances must not move yet, set
 definition moves its compositions away: it repairs drift and leaves every change to the other controller
 (#519). Under `Paused`, or `Manual` without an approval, nobody else will come: the controller serves its
 compositions in full (#1029). The approval can arrive in the middle of such a pass, so every pass reads the version
-label again right before it writes to the release and stops when the composition has moved (`overtaken`). Both sides read the same three literals (`archive.holdsInstances` and
+label again right before it writes to the release and stops when the composition has moved (`overtaken`). A new
+revision would stop on its status conflict anyway (#526); drift repair, and a pass that has patched an annotation,
+would not. Both sides read the same three literals (`archive.holdsInstances` and
 `MigrationApproved`); a test compares them. One gap stays: a controller of a version that is not the
 definition's is not redeployed when core-provider is updated, unless it runs in a pool.
