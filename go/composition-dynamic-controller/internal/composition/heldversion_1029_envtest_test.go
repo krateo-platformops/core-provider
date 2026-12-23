@@ -5,6 +5,7 @@ package composition
 import (
 	"net/http"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	compositionMeta "github.com/krateo-platformops/composition-dynamic-controller/pkg/meta"
@@ -77,12 +78,11 @@ func TestEnvtest_HeldPassStopsWhenTheCompositionMoved_1029(t *testing.T) {
 				a.getter(func(g *getter636) { g.definitionVersion, g.holds = "0.2.0", true })
 				// Both phases write the composition's labels first and read the release after that. The move comes
 				// with that read: late enough for this pass's own write to have gone through.
-				moved := false
+				var moved atomic.Bool
 				a.h.kubeconfig = rest.CopyConfig(e.cfg)
 				a.h.kubeconfig.Wrap(func(next http.RoundTripper) http.RoundTripper {
 					return roundTripper1029(func(r *http.Request) (*http.Response, error) {
-						if moves && !moved && r.Method == http.MethodGet && strings.Contains(r.URL.Path, "/secrets") {
-							moved = true
+						if moves && r.Method == http.MethodGet && strings.Contains(r.URL.Path, "/secrets") && moved.CompareAndSwap(false, true) {
 							a.edit(func(u *unstructured.Unstructured) {
 								l := u.GetLabels()
 								if l == nil {
@@ -105,8 +105,8 @@ func TestEnvtest_HeldPassStopsWhenTheCompositionMoved_1029(t *testing.T) {
 				if wrote == moves {
 					t.Errorf("the composition moved during the pass: %v; the pass wrote: %v (history %s, err %v)", moves, wrote, a.history(), err)
 				}
-				if err != nil || moved != moves {
-					t.Errorf("control: moved %v, want %v; the pass returned %v", moved, moves, err)
+				if err != nil || moved.Load() != moves {
+					t.Errorf("control: moved %v, want %v; the pass returned %v", moved.Load(), moves, err)
 				}
 			})
 		}
