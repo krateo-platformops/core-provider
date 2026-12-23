@@ -93,7 +93,7 @@ func replace(method, resource, ns, name string, resp *http.Response) *http.Respo
 		st.Code = int32(resp.StatusCode)
 	}
 	if st.Details == nil || st.Details.RetryAfterSeconds == 0 {
-		if n, err := strconv.Atoi(strings.TrimSpace(resp.Header.Get("Retry-After"))); err == nil && n > 0 {
+		if n, err := strconv.ParseInt(strings.TrimSpace(resp.Header.Get("Retry-After")), 10, 32); err == nil && n > 0 {
 			d := &metav1.StatusDetails{}
 			if st.Details != nil {
 				*d = *st.Details

@@ -292,6 +292,14 @@ func TestTransportKeepsRetryAfter(t *testing.T) {
 	if resp.Header.Get("Retry-After") != "9" || got.Details == nil || got.Details.RetryAfterSeconds != 9 {
 		t.Fatalf("retry-after: header %q details %+v", resp.Header.Get("Retry-After"), got.Details)
 	}
+	// A number the Status field cannot hold is left out of it, never cut to another number (4294967301 would read 5).
+	for _, v := range []string{"4294967301", "2147483648", "-3", "soon"} {
+		_, body := do(t, "PATCH", "/api/v1/namespaces/ns1/secrets/s1", answer{code: 429, contentType: "text/plain", body: []byte(wrong), header: http.Header{"Retry-After": {v}}})
+		var got metav1.Status
+		if err := json.Unmarshal([]byte(body), &got); err != nil || got.Details == nil || got.Details.RetryAfterSeconds != 0 {
+			t.Errorf("Retry-After %q: %v, details %+v, want no delay", v, err, got.Details)
+		}
+	}
 }
 
 func TestTransportGzip(t *testing.T) {
