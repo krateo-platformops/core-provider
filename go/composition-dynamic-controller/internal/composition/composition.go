@@ -2016,7 +2016,8 @@ func (h *handler) Delete(ctx context.Context, mg *unstructured.Unstructured) err
 	// UninstallOrder BEFORE the custom resources that need those credentials to delete their remote
 	// state — stranding them with held finalizers and no parent left to repair them. Drain the
 	// finalizer-bearing children first, while their dependencies still exist.
-	if pending := h.drainFinalizerBoundChildren(ctx, dyn, mg); len(pending) > 0 {
+	pending, reads := h.drainFinalizerBoundChildren(ctx, dyn, mg)
+	if len(pending) > 0 {
 		waited := drainedFor(pending, time.Now())
 		if waited < childTeardownGrace {
 			// Requeue: the composition keeps its finalizer and Delete is re-invoked. This is a
@@ -2068,7 +2069,10 @@ func (h *handler) Delete(ctx context.Context, mg *unstructured.Unstructured) err
 				Timeout:        helmOperationTimeout,
 			})
 			// An uninstall leaves no release, so no child is counted unchanged (-1).
-			h.audit.Record(ctx, auditrec.FromOperation(auditrec.ActionUninstall, op, -1), mg)
+			// #1016: with the uids this pass read, and without the children it found already gone.
+			audited, alreadyGone := reads.correct(op)
+			h.audit.Record(ctx, auditrec.FromOperation(auditrec.ActionUninstall, audited, -1), mg)
+			h.audit.CountExcluded(ctx, auditrec.ActionUninstall, auditrec.ExcludedAlreadyGone, alreadyGone)
 			return err
 		})
 	})

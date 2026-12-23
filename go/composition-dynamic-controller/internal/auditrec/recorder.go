@@ -2,12 +2,15 @@ package auditrec
 
 import (
 	"context"
+	"errors"
 
 	"github.com/krateo-platformops/audit"
 	helmconfig "github.com/krateo-platformops/plumbing/helm"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/metric"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 )
 
 // PreviewLabel is the Namespace label that makes a child a preview-sandbox object (audit schema
@@ -21,7 +24,7 @@ const (
 // or never attempted (counted on its own), so an absent record is never ambiguous.
 const (
 	// MetricExcluded counts the children of an operation the audit deliberately records no row
-	// for, by reason: metadata_only, unchanged, hook.
+	// for, by reason: metadata_only, unchanged, hook, already_gone, conflict_retried.
 	MetricExcluded = "composition_audit_excluded_total"
 	// MetricChildrenNotAttempted counts the children an operation never reached: helm stopped at a
 	// failed create, so no request was sent. They are not writes, so the audit records none
@@ -44,6 +47,12 @@ const (
 	ExcludedUnchanged = "unchanged"
 	// ExcludedHook: a hook write (helm.sh/hook). Hooks are not release children.
 	ExcludedHook = "hook"
+	// ExcludedAlreadyGone: a child an uninstall found already deleted (#1016). helm counts it as deleted;
+	// this operation deleted nothing there.
+	ExcludedAlreadyGone = "already_gone"
+	// ExcludedConflictRetried: a write the apiserver refused with 409 and the controller repeats (#1014).
+	// A conflict that is repeated is counted, not recorded: it had no effect.
+	ExcludedConflictRetried = "conflict_retried"
 )
 
 // Operation is what one helm operation reported, in the shape plumbing's two result types share.
@@ -98,7 +107,7 @@ type Recorder struct {
 func NewRecorder(resource string, emitter *audit.Emitter, mp metric.MeterProvider, namespaces NamespaceLabels) (*Recorder, error) {
 	m := mp.Meter(Scope)
 	excluded, err := m.Int64Counter(MetricExcluded,
-		metric.WithDescription("Children of a helm operation the audit deliberately records no row for, by reason: metadata_only, unchanged, hook."))
+		metric.WithDescription("Children of a helm operation the audit deliberately records no row for, by reason: metadata_only, unchanged, hook, already_gone, conflict_retried."))
 	if err != nil {
 		return nil, err
 	}
@@ -154,6 +163,47 @@ func (r *Recorder) Record(ctx context.Context, op Operation, mg *unstructured.Un
 	if !op.Complete {
 		r.incomplete.Add(ctx, 1, metric.WithAttributes(attribute.String("action", op.Action)))
 	}
+}
+
+// RecordChildDelete records one DELETE the controller sent itself for a child of mg, outside helm, with
+// the uid of the object it read and named in the request's precondition (#1016).
+//
+//	accepted      delete / DELETE / success: the apiserver accepted the request, not "the object is gone"
+//	404           no record: somebody else deleted it first
+//	409           counted conflict_retried: another object holds the name, nothing was deleted, and the
+//	              next pass asks again
+//	other errors  delete / DELETE / failure, with the apiserver's status code
+func (r *Recorder) RecordChildDelete(ctx context.Context, action string, gvr schema.GroupVersionResource, obj *unstructured.Unstructured, err error, mg *unstructured.Unstructured) {
+	if r == nil || apierrors.IsNotFound(err) {
+		return
+	}
+	if apierrors.IsConflict(err) {
+		r.count(ctx, action, ExcludedConflictRetried, 1)
+		return
+	}
+	ev := audit.Event{
+		Action: action, Verb: "delete", HTTPMethod: httpMethod("delete"), Outcome: audit.OutcomeSuccess,
+		Group: gvr.Group, Version: gvr.Version, Resource: gvr.Resource, Kind: obj.GetKind(),
+		Namespace: obj.GetNamespace(), ObjectName: obj.GetName(), ObjectUID: string(obj.GetUID()),
+		Preview: r.preview(ctx, map[string]audit.Preview{}, obj.GetNamespace()), Cause: CauseOf(mg, r.resource),
+	}
+	if err != nil {
+		ev.Outcome = audit.OutcomeFailure
+		var st apierrors.APIStatus
+		if errors.As(err, &st) {
+			ev.StatusCode = int(st.Status().Code)
+		}
+	}
+	r.emitter.Emit(ctx, ev)
+	r.written.Add(ctx, 1, metric.WithAttributes(attribute.String("action", ev.Action), attribute.String("outcome", ev.Outcome)))
+}
+
+// CountExcluded counts n children the audit records no row for, by reason.
+func (r *Recorder) CountExcluded(ctx context.Context, action, reason string, n int) {
+	if r == nil {
+		return
+	}
+	r.count(ctx, action, reason, n)
 }
 
 func (r *Recorder) count(ctx context.Context, action, reason string, n int) {

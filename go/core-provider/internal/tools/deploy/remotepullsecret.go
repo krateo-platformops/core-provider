@@ -161,7 +161,10 @@ func ProjectPullSecret(ctx context.Context, hubDynamic, spokeDynamic dynamic.Int
 	forKey, forVal := projectedForLabel(cdNamespace, cdName)
 	t := auditrec.Target{GVR: secretGVR, Kind: "Secret", Namespace: ns, Name: name, Namespaces: auditrec.LabelsFrom(spokeDynamic)}
 
+	ctx, tries := auditrec.WithAttempts(ctx) // #1014: a conflict that is repeated is no failure record
+	defer tries.End()
 	return retry.RetryOnConflict(retry.DefaultRetry, func() error {
+		tries.Begin()
 		live, err := spokeDynamic.Resource(secretGVR).Namespace(ns).Get(ctx, name, metav1.GetOptions{})
 		switch {
 		case apierrors.IsNotFound(err):
@@ -303,7 +306,10 @@ func DeleteProjectedPullSecret(ctx context.Context, spokeDynamic dynamic.Interfa
 func releasePullSecret(ctx context.Context, spoke dynamic.Interface, cdNamespace, cdName, ns, name string) error {
 	forKey, _ := projectedForLabel(cdNamespace, cdName)
 	t := auditrec.Target{GVR: secretGVR, Kind: "Secret", Namespace: ns, Name: name, Namespaces: auditrec.LabelsFrom(spoke)}
+	ctx, tries := auditrec.WithAttempts(ctx) // #1014: a conflict that is repeated is no failure record
+	defer tries.End()
 	return retry.RetryOnConflict(retry.DefaultRetry, func() error {
+		tries.Begin()
 		live, err := spoke.Resource(secretGVR).Namespace(ns).Get(ctx, name, metav1.GetOptions{})
 		if apierrors.IsNotFound(err) {
 			return nil

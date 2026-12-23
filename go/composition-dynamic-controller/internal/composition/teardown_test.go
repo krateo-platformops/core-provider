@@ -73,7 +73,7 @@ func TestDrain_DeletesOnlyFinalizerBearingChildren(t *testing.T) {
 	)
 
 	h := &handler{}
-	pending := h.drainFinalizerBoundChildren(context.Background(), dyn, mg)
+	pending, _ := h.drainFinalizerBoundChildren(context.Background(), dyn, mg)
 
 	if len(pending) != 2 {
 		t.Fatalf("expected the 2 finalizer-bearing children to be drained, got %d: %s", len(pending), pendingIDs(pending))
@@ -101,7 +101,7 @@ func TestDrain_UsesChildDeletionTimestamp(t *testing.T) {
 	dyn := teardownDyn(local)
 	mg := compositionWithManaged(managedRef("git.krateo.io/v1alpha1", "localresources", "publish-pet-000"))
 
-	pending := (&handler{}).drainFinalizerBoundChildren(context.Background(), dyn, mg)
+	pending, _ := (&handler{}).drainFinalizerBoundChildren(context.Background(), dyn, mg)
 	if len(pending) != 1 {
 		t.Fatalf("expected 1 pending child, got %d", len(pending))
 	}
@@ -132,7 +132,7 @@ func TestDrain_FailSafeWhenNothingToDrain(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			if pending := (&handler{}).drainFinalizerBoundChildren(context.Background(), c.dyn, c.mg); len(pending) != 0 {
+			if pending, _ := (&handler{}).drainFinalizerBoundChildren(context.Background(), c.dyn, c.mg); len(pending) != 0 {
 				t.Errorf("expected nothing pending, got %s", pendingIDs(pending))
 			}
 		})
@@ -180,7 +180,7 @@ func TestDrain_SkipsWithReleaseChildrenAndBuiltinOnlyFinalizers(t *testing.T) {
 		managedRef("git.krateo.io/v1alpha1", "localresources", "mixed"),
 		managedRef("external-secrets.io/v1", "externalsecrets", "other-annotation"),
 	)
-	pending := (&handler{}).drainFinalizerBoundChildren(context.Background(), dyn, mg)
+	pending, _ := (&handler{}).drainFinalizerBoundChildren(context.Background(), dyn, mg)
 	got := map[string]bool{}
 	for _, p := range pending {
 		got[p.id] = true
@@ -237,7 +237,7 @@ func TestDrain_NeverPreDeletesAKeptChild(t *testing.T) {
 	gvr := schema.GroupVersionResource{Group: "external-secrets.io", Version: "v1", Resource: "externalsecrets"}
 	dyn := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{gvr: "ExternalSecretList"}, kept)
 	mg := compositionWithManaged(managedRef("external-secrets.io/v1", "externalsecrets", "openstack-credential-identity-admin"))
-	if pending := (&handler{}).drainFinalizerBoundChildren(context.Background(), dyn, mg); len(pending) != 0 {
+	if pending, _ := (&handler{}).drainFinalizerBoundChildren(context.Background(), dyn, mg); len(pending) != 0 {
 		t.Fatalf("drained %s; a kept child must be left alone", pendingIDs(pending))
 	}
 	if _, err := dyn.Resource(gvr).Namespace("krateo-system").Get(context.Background(), "openstack-credential-identity-admin", metav1.GetOptions{}); err != nil {

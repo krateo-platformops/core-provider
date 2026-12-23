@@ -6,7 +6,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/krateo-platformops/composition-dynamic-controller/internal/auditrec"
 	compositionMeta "github.com/krateo-platformops/composition-dynamic-controller/pkg/meta"
+	helmconfig "github.com/krateo-platformops/plumbing/helm"
 
 	xcontext "github.com/krateo-platformops/unstructured-runtime/pkg/context"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -51,12 +53,19 @@ type pendingChild struct {
 // FAIL-SAFE: every uncertainty degrades to today's behaviour. An unreadable status.managed, a failed
 // GET, a Forbidden, a missing REST mapping — all are skipped, so the caller falls through to a plain
 // uninstall. This can only ever ADD successful cleanups, never block a deletion that works today.
-func (h *handler) drainFinalizerBoundChildren(ctx context.Context, dyn dynamic.Interface, mg *unstructured.Unstructured) []pendingChild {
+//
+// AUDIT (#1016). The DELETE this sends is the controller's own write, so it is recorded here, when it is
+// sent, under the action of the operation it belongs to (helm.uninstall): the provider's external call
+// comes after it. The uid is the one of the object that was read, and the request carries it as a
+// precondition, so the record can only name the object that was deleted. The second return value is what
+// every read of this pass showed; the uninstall's own records are corrected with it (childReads).
+func (h *handler) drainFinalizerBoundChildren(ctx context.Context, dyn dynamic.Interface, mg *unstructured.Unstructured) ([]pendingChild, childReads) {
 	log := xcontext.Logger(ctx)
+	reads := childReads{}
 
 	managed, found, _ := unstructured.NestedSlice(mg.Object, "status", "managed")
 	if !found || len(managed) == 0 {
-		return nil
+		return nil, reads
 	}
 
 	var pending []pendingChild
@@ -85,8 +94,12 @@ func (h *handler) drainFinalizerBoundChildren(ctx context.Context, dyn dynamic.I
 		obj, err := ri.Get(ctx, name, metav1.GetOptions{})
 		if err != nil {
 			// Already gone (NotFound) or unreadable (Forbidden / no mapping): nothing to drain.
+			if apierrors.IsNotFound(err) {
+				reads.gone(gv.Group, resource, namespace, name)
+			}
 			continue
 		}
+		reads.live(gv.Group, resource, namespace, name, string(obj.GetUID()))
 		if obj.GetAnnotations()["helm.sh/resource-policy"] == "keep" {
 			// #482: helm never deletes a kept resource, so the drain must not either. Pre-deleting it
 			// would destroy exactly what the chart asked to keep beyond the release (openstack's root
@@ -113,7 +126,16 @@ func (h *handler) drainFinalizerBoundChildren(ctx context.Context, dyn dynamic.I
 			p.since, p.hasSince = ts.Time, true
 		} else {
 			// Not yet asked to delete — ask now, while its dependencies still exist.
-			if err := ri.Delete(ctx, name, metav1.DeleteOptions{}); err != nil && !apierrors.IsNotFound(err) {
+			uid := obj.GetUID()
+			err := ri.Delete(ctx, name, metav1.DeleteOptions{Preconditions: &metav1.Preconditions{UID: &uid}})
+			h.audit.RecordChildDelete(ctx, auditrec.ActionUninstall, gv.WithResource(resource), obj, err, mg)
+			switch {
+			case err == nil || apierrors.IsNotFound(err):
+			case apierrors.IsConflict(err):
+				// Another object took the name between the read and the request. Nothing was deleted; it
+				// stays pending, so the next pass reads the new one and asks for that.
+				log.Debug("child teardown: the child was recreated under the same name, reading it again", "child", p.id)
+			default:
 				log.Debug("child teardown: delete failed, leaving it to helm", "child", p.id, "error", err.Error())
 				continue
 			}
@@ -121,7 +143,53 @@ func (h *handler) drainFinalizerBoundChildren(ctx context.Context, dyn dynamic.I
 		}
 		pending = append(pending, p)
 	}
-	return pending
+	return pending, reads
+}
+
+// childReads is what this pass's reads of the managed children showed, by group/resource/namespace/name:
+// the uid of a live child, "" for one that was already gone. A child that could not be read is absent.
+type childReads map[string]string
+
+func childReadKey(group, resource, namespace, name string) string {
+	return group + "/" + resource + "/" + namespace + "/" + name
+}
+
+func (c childReads) live(group, resource, namespace, name, uid string) {
+	c[childReadKey(group, resource, namespace, name)] = uid
+}
+
+func (c childReads) gone(group, resource, namespace, name string) {
+	c[childReadKey(group, resource, namespace, name)] = ""
+}
+
+// correct returns an uninstall's result with the verdicts the audit may record (#1016), and how many it
+// left out. helm knows its children from the release manifest only: a deleted child's verdict has no uid,
+// and a child that was already gone counts as deleted, because helm tolerates the 404.
+//   - A child this pass's read found gone is left out: this uninstall deleted nothing there. One the drain
+//     deleted has its record already, from the pass that sent the DELETE. This needs no memory, so it
+//     also holds when the controller restarted in between.
+//   - A child the read found live gets that uid. helm sends its DELETE without a precondition, so for a
+//     child recreated within those moments the record would name the old one.
+func (c childReads) correct(op *helmconfig.OperationResult) (*helmconfig.OperationResult, int) {
+	if op == nil || len(c) == 0 {
+		return op, 0
+	}
+	out, left := *op, 0
+	out.Objects = make([]helmconfig.ObjectVerdict, 0, len(op.Objects))
+	for _, v := range op.Objects {
+		uid, read := c[childReadKey(v.Group, v.Resource, v.Namespace, v.Name)]
+		if read && v.Change == helmconfig.ChangeDeleted {
+			if uid == "" {
+				left++
+				continue
+			}
+			if v.UID == "" {
+				v.UID = uid
+			}
+		}
+		out.Objects = append(out.Objects, v)
+	}
+	return &out, left
 }
 
 // drainedFor returns how long the longest-waiting pending child has been deleting. Elapsed time
