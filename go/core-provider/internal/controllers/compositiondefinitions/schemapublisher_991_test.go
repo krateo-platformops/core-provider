@@ -23,8 +23,6 @@ import (
 // core-provider#991: the schema ConfigMap of a namespace carries the schema of the definition that
 // publishes there (definitionschema.go): the owner's, when the owner is in that namespace.
 
-const feature991 = "one-controller-per-kind"
-
 func mgmtScheme991(t *testing.T) *runtime.Scheme {
 	t.Helper()
 	sc := runtime.NewScheme()
@@ -49,7 +47,7 @@ func onKind991(ns, name string, age int, owner *compositiondefinitionsv1alpha1.C
 
 // Who publishes the ConfigMap of a namespace: the non-follower, else the oldest follower.
 func TestPublishesSchema_WhoPublishesInANamespace(t *testing.T) {
-	t.Attr("okf-feature", feature991)
+	t.Attr("okf-feature", "one-controller-per-kind")
 	own := onKind991("team-a", "owner", 0, nil)
 	cases := []struct {
 		name     string
@@ -119,7 +117,7 @@ func cmData991(t *testing.T, hub *dynfake.FakeDynamicClient, ns string) string {
 
 // A follower publishes in Update only when it is the publisher of its namespace.
 func TestPublishSchemaIfMine(t *testing.T) {
-	t.Attr("okf-feature", feature991)
+	t.Attr("okf-feature", "one-controller-per-kind")
 	useTestSchemaTemplate(t)
 	own := onKind991("team-a", "owner", 0, nil)
 	sc := mgmtScheme991(t)
@@ -175,7 +173,7 @@ func TestPublishSchemaIfMine(t *testing.T) {
 // Observe's question: a follower that does not publish is not out of date because of the ConfigMap, a
 // publisher is when it differs, and the OWNER compares the content too.
 func TestSchemaCurrentForPublisher(t *testing.T) {
-	t.Attr("okf-feature", feature991)
+	t.Attr("okf-feature", "one-controller-per-kind")
 	useTestSchemaTemplate(t)
 	own := onKind991("team-a", "owner", 0, nil)
 	sc := mgmtScheme991(t)
@@ -247,7 +245,7 @@ func TestSchemaCurrentForPublisher(t *testing.T) {
 // A definition leaving keeps the ConfigMap while another definition of its namespace publishes it, and
 // ownSchemaRemains agrees with removeOwnSchema.
 func TestOwnSchemaRemainsAgreesWithRemoveOwnSchema(t *testing.T) {
-	t.Attr("okf-feature", feature991)
+	t.Attr("okf-feature", "one-controller-per-kind")
 	useTestSchemaTemplate(t)
 	sc := mgmtScheme991(t)
 	ctx := context.Background()

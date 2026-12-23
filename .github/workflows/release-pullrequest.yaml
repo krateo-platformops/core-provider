@@ -567,6 +567,10 @@ jobs:
         run: PYTHONDONTWRITEBYTECODE=1 python3 -I .github/scripts/check-pinned-uses.py .
       - name: Every publishing job in release-tag.yaml waits for every gate job (#680)
         run: PYTHONDONTWRITEBYTECODE=1 python3 -I .github/scripts/check-release-gate.py .
+      # feature-report.yaml runs once per release and reads every test's feature from the source; a tag it cannot
+      # read fails that report only then. Reading them takes a second, so every pull request does it.
+      - name: Every test's feature can be read by the feature report
+        run: PYTHONDONTWRITEBYTECODE=1 python3 -I .github/scripts/okf-tests.py plan >/dev/null
 
   docs-bundle:
     # The docs bundle of krateo-docs (docs/features.yaml, docs/architecture.yaml and the SVG drawn from it)
