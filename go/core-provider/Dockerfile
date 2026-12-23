@@ -35,7 +35,7 @@ ARG VERSION
 ARG COMMIT_HASH
 # TARGETOS and TARGETARCH come from the builder, one pair per platform.
 ARG TARGETOS TARGETARCH
-RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH GO111MODULE=on go build -a \
+RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH GO111MODULE=on go build \
       -ldflags "-s -w -X main.buildVersion=${VERSION:-dev} -X main.buildCommit=${COMMIT_HASH:-unknown}" \
       -o /bin/manager main.go
 
