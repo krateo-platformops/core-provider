@@ -1,6 +1,9 @@
 # Build environment
 # -----------------
-FROM golang:1.26.10-bookworm AS builder
+# Built on the runner's own platform for the target one: Go cross-compiles (CGO is off), so no compiler runs under
+# emulation. Nothing below may run the compiled binary, and no tool of this platform may edit it: that is
+# why the symbols go with -s -w and not with strip, which knows only its own architecture.
+FROM --platform=$BUILDPLATFORM golang:1.26.10-bookworm AS builder
 LABEL stage=builder
 
 ARG DEBIAN_FRONTEND=noninteractive
@@ -30,10 +33,11 @@ COPY main.go main.go
 # than claiming to be a release.
 ARG VERSION
 ARG COMMIT_HASH
-RUN CGO_ENABLED=0 GO111MODULE=on go build -a \
-      -ldflags "-X main.buildVersion=${VERSION:-dev} -X main.buildCommit=${COMMIT_HASH:-unknown}" \
-      -o /bin/controller ./main.go && \
-    strip /bin/controller
+# TARGETOS and TARGETARCH come from the builder, one pair per platform.
+ARG TARGETOS TARGETARCH
+RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH GO111MODULE=on go build -a \
+      -ldflags "-s -w -X main.buildVersion=${VERSION:-dev} -X main.buildCommit=${COMMIT_HASH:-unknown}" \
+      -o /bin/controller ./main.go
 
 # Deployment environment
 # ----------------------
