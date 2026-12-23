@@ -390,7 +390,7 @@ Anything else keeps the behaviour from before: an upgrade for a failed release; 
 Not retried either:
 
 - a **deleting** composition: its release is uninstalled by the delete;
-- by a controller that is **retiring** (the definition moved to another chart version): the current version's controller does it;
+- by a controller that is **retiring** (the definition moved to another chart version and moves its compositions there: `upgradePolicy` `Automatic`, or `Manual` with the approval): the current version's controller does it;
 - when the management policy withholds **update**: nothing is written to the release, and `Ready` reads `False/HooksMayNotHaveRun` (failed) or `False/RecoveryWithheldByPolicy` (interrupted);
 - on the **manual path**: the annotation below, the cap, or a policy that withholds **create**.
 

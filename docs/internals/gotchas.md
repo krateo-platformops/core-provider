@@ -411,3 +411,10 @@ controller. On definitions whose instances must not move yet, set
 `upgradePolicy: Manual` (approve per-version with the
 `krateo.io/upgrade-to-version` annotation) or `Paused`
 ([design](../design/composition-version-management.md)).
+
+**Retiring or held?** A controller whose chart version is not the definition's is *retiring* only while the
+definition moves its compositions away: it repairs drift and leaves every change to the other controller
+(#519). Under `Paused`, or `Manual` without an approval, nobody else will come: the controller serves its
+compositions in full (#1029). Both sides read the same three literals (`archive.holdsInstances` and
+`MigrationApproved`); a test compares them. One gap stays: a controller of a version that is not the
+definition's is not redeployed when core-provider is updated, unless it runs in a pool.
