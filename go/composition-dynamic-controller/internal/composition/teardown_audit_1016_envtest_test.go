@@ -40,7 +40,8 @@ func TestEnvtest_DeletionRecords_1016(t *testing.T) {
 	if err := e.dyn.Resource(gvr636).Namespace(a.ns).Delete(e.ctx, "fw", metav1.DeleteOptions{}); err != nil {
 		t.Fatal(err)
 	}
-	err := a.h.Delete(e.ctx, a.get())
+	mg := a.get()
+	err := a.h.Delete(e.ctx, mg)
 	if err == nil || !strings.Contains(err.Error(), "to finalize before uninstalling") {
 		t.Fatalf("first pass: %v, want it to wait for the child", err)
 	}
@@ -79,6 +80,13 @@ func TestEnvtest_DeletionRecords_1016(t *testing.T) {
 	}
 	if i := slices.IndexFunc(got, func(r string) bool { return strings.HasPrefix(r, "configmaps/app ") }); i < 1 {
 		t.Errorf("the drained child comes first: %q", got)
+	}
+	// Every record names the composition whose deletion caused it, by uid and generation: that joins it to
+	// the request a person sent.
+	for _, r := range got {
+		if !strings.Contains(r, " cause="+string(mg.GetUID())+"@") || strings.HasSuffix(r, "@") || strings.HasSuffix(r, "@0") {
+			t.Errorf("the record does not name its cause by uid %s and generation: %q", mg.GetUID(), r)
+		}
 	}
 	if n := h.excluded(t, "already_gone"); n != 1 {
 		t.Errorf("already_gone %d, want 1", n)

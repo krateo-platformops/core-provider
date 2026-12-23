@@ -45,7 +45,7 @@ func (h *auditHarness) deletions() []string {
 		if m[audit.KeyVerb] != "delete" {
 			continue
 		}
-		out = append(out, m[audit.KeyObjectResource]+"/"+m[audit.KeyObjectName]+" "+m[audit.KeyObjectUID]+" "+m[audit.KeyOutcome]+" "+m["http.response.status_code"]+" "+m[audit.KeyAction]+" cause="+m[audit.KeyCauseUID])
+		out = append(out, m[audit.KeyObjectResource]+"/"+m[audit.KeyObjectName]+" "+m[audit.KeyObjectUID]+" "+m[audit.KeyOutcome]+" "+m["http.response.status_code"]+" "+m[audit.KeyAction]+" cause="+m[audit.KeyCauseUID]+"@"+m[audit.KeyCauseGeneration])
 	}
 	return out
 }

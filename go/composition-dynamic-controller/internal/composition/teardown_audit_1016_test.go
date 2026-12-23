@@ -39,11 +39,11 @@ func TestDrain_RecordsItsOwnDelete(t *testing.T) {
 		pending  int
 		conflict int64
 	}{
-		{"accepted", nil, []string{rec + " success  helm.uninstall cause=mg-uid"}, 1, 0},
+		{"accepted", nil, []string{rec + " success  helm.uninstall cause=mg-uid@2"}, 1, 0},
 		{"already gone", apierrors.NewNotFound(gr, "lr"), nil, 1, 0},
 		{"recreated under the same name", apierrors.NewConflict(gr, "lr", nil), nil, 1, 1},
-		{"refused", apierrors.NewForbidden(gr, "lr", nil), []string{rec + " failure 403 helm.uninstall cause=mg-uid"}, 0, 0},
-		{"no answer", context.DeadlineExceeded, []string{rec + " failure  helm.uninstall cause=mg-uid"}, 0, 0},
+		{"refused", apierrors.NewForbidden(gr, "lr", nil), []string{rec + " failure 403 helm.uninstall cause=mg-uid@2"}, 0, 0},
+		{"no answer", context.DeadlineExceeded, []string{rec + " failure  helm.uninstall cause=mg-uid@2"}, 0, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			lr := child("git.krateo.io/v1alpha1", "LocalResource", "lr", []string{"managedresource.krateo.io/finalizer"}, nil)

@@ -101,8 +101,8 @@ clean up outside the cluster while its credentials still exist. The records foll
   precondition, so for a child recreated within those moments the record names the old one. A child that
   is not in `status.managed`, or could not be read, has no uid.
 
-**Limit: an update can leave failures nobody caused (#1010).** While a new version's controller takes over, the
-old one may be in the middle of a pass and lose its derived rights. Its refused writes are recorded as
+**Limit (#1010).** During an update, the outgoing controller can record failures that nobody caused. While the new
+version's controller takes over, the old one may be in the middle of a pass and lose its derived rights. Its refused writes are recorded as
 failures in the same second; the new controller writes the same objects right after.
 
 **Counters** (scope above): `composition_audit_excluded_total{action,reason}` with reason
