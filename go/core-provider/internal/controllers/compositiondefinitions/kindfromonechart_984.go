@@ -68,7 +68,8 @@ func chartSourceKey(c *compositiondefinitionsv1alpha1.ChartInfo, versions ...str
 	if c == nil {
 		return ""
 	}
-	return neutraliseVersion(cleanChartURL(c.Url, true), versions) + "\x00" + c.Repo
+	src := chartSourceOf(cleanChartURL(c.Url, false), c.Repo) // one identity for both ways to write it (#1035)
+	return neutraliseVersion(cleanChartURL(src.url, true), versions) + "\x00" + src.repo
 }
 
 const versionPlaceholder = "{version}"

@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"sort"
+	"strings"
 
 	compositiondefinitionsv1alpha1 "github.com/krateo-platformops/core-provider/apis/compositiondefinitions/v1alpha1"
 	"github.com/krateo-platformops/core-provider/internal/tools/clusterkube"
@@ -55,7 +57,7 @@ func keyOf(cd *compositiondefinitionsv1alpha1.CompositionDefinition) definitionK
 // gathered from the status of every definition that has served it. With them a definition that
 // has not reconciled yet is recognised from its spec alone: the generated Kind is a function of
 // the chart, and the generated version a function of the chart's version (crdVersion).
-type kindCharts map[chartRef]bool
+type kindCharts map[chartSource]bool
 
 func chartsOfKind(cds []compositiondefinitionsv1alpha1.CompositionDefinition, gk schema.GroupKind) kindCharts {
 	out := kindCharts{}
@@ -66,7 +68,7 @@ func chartsOfKind(cds []compositiondefinitionsv1alpha1.CompositionDefinition, gk
 		}
 		for _, vi := range m.VersionInfo {
 			if vi.Chart != nil {
-				out[chartRef{url: vi.Chart.Url, repo: vi.Chart.Repo}] = true
+				out[chartSourceOf(vi.Chart.Url, vi.Chart.Repo)] = true
 			}
 		}
 	}
@@ -85,7 +87,7 @@ func chartsOfKind(cds []compositiondefinitionsv1alpha1.CompositionDefinition, gk
 // the same chart under another url or repo (a mirror) is not recognised.
 func specOfKind(cd *compositiondefinitionsv1alpha1.CompositionDefinition, known kindCharts) bool {
 	c := cd.Spec.Chart
-	return c != nil && c.Url != "" && known[chartRef{url: c.Url, repo: c.Repo}]
+	return c != nil && c.Url != "" && known[chartSourceOf(c.Url, c.Repo)]
 }
 
 // targetsOrServed reports whether cd is, or has been, on gk at version: its status says so, its
@@ -202,6 +204,24 @@ func (e *external) liveDefinitions(ctx context.Context) ([]compositiondefinition
 	return out, nil
 }
 
+// servedVersions is the set of versions the Kind's CRD serves, empty when there is no CRD.
+func (e *external) servedVersions(ctx context.Context, gvr schema.GroupVersionResource) (map[string]bool, error) {
+	crd, err := crdclient.Get(ctx, e.kube, gvr.GroupResource())
+	if err != nil {
+		return nil, fmt.Errorf("fetching CRD: %w", err)
+	}
+	served := map[string]bool{}
+	if crd == nil {
+		return served, nil
+	}
+	for _, v := range crd.Spec.Versions {
+		if v.Served {
+			served[v.Name] = true
+		}
+	}
+	return served, nil
+}
+
 // adoptableOrphans returns the orphaned instances of gvr's Kind that cr adopts. It is the single
 // predicate behind both Observe's drive and Update's write, so Observe never asks for an adoption
 // Update would decline (no Observe<->Update ping-pong).
@@ -209,18 +229,9 @@ func (e *external) adoptableOrphans(ctx context.Context, cr *compositiondefiniti
 	if clusterkube.IsRemote(cr.Spec.Deploy) {
 		return nil, nil // a remote definition's instances live on its spoke, with a dedicated controller
 	}
-	crd, err := crdclient.Get(ctx, e.kube, gvr.GroupResource())
-	if err != nil {
-		return nil, fmt.Errorf("fetching CRD: %w", err)
-	}
-	if crd == nil {
-		return nil, nil
-	}
-	served := map[string]bool{}
-	for _, v := range crd.Spec.Versions {
-		if v.Served {
-			served[v.Name] = true
-		}
+	served, err := e.servedVersions(ctx, gvr)
+	if err != nil || len(served) == 0 {
+		return nil, err
 	}
 	cds, err := e.liveDefinitions(ctx)
 	if err != nil {
@@ -264,24 +275,29 @@ func (e *external) instancesWillBeAdopted(ctx context.Context, cr *compositionde
 	if clusterkube.IsRemote(cr.Spec.Deploy) {
 		return nil, nil
 	}
-	crd, err := crdclient.Get(ctx, e.kube, gvr.GroupResource())
-	if err != nil {
-		return nil, fmt.Errorf("fetching CRD: %w", err)
-	}
-	if crd == nil {
-		return nil, nil
-	}
-	served := map[string]bool{}
-	for _, v := range crd.Spec.Versions {
-		if v.Served {
-			served[v.Name] = true
-		}
+	served, err := e.servedVersions(ctx, gvr)
+	if err != nil || len(served) == 0 {
+		return nil, err
 	}
 	cds, err := e.liveDefinitions(ctx)
 	if err != nil {
 		return nil, err
 	}
 	return adopterOfServed(cds, gvk.GroupKind(), gvr.Version, served), nil
+}
+
+// adopterFromCharts is unreadAdopter over the live definitions, for a version that is still served.
+func (e *external) adopterFromCharts(ctx context.Context, gvk schema.GroupVersionKind, gvr schema.GroupVersionResource) (*compositiondefinitionsv1alpha1.CompositionDefinition, []string, error) {
+	served, err := e.servedVersions(ctx, gvr)
+	if err != nil || !served[gvr.Version] {
+		return nil, nil, err
+	}
+	cds, err := e.liveDefinitions(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	adopter, unread := unreadAdopter(ctx, cds, gvk.GroupKind(), e.chartGroupKind)
+	return adopter, unread, nil
 }
 
 // adopterOfServed is the decision behind instancesWillBeAdopted, separated from the listing the
@@ -299,6 +315,64 @@ func adopterOfServed(cds []compositiondefinitionsv1alpha1.CompositionDefinition,
 		return nil
 	}
 	return adopterFor(cds, gk, version)
+}
+
+// unreadAdopter looks for an adopter among the definitions that have not reconciled yet and whose chart is
+// not known to generate gk, by reading their charts (#1035). adopterFor cannot see them: it knows a definition
+// without a status only by a chart the status of another one names. kindReferencedElsewhere has always
+// read them, so the delete kept the CRD for such a definition and uninstalled the compositions it was
+// about to take over.
+//
+// unread names the definitions whose chart could not be read. Each may generate gk, so the caller must
+// not uninstall while there is one: "could not be read" is not "another Kind". The CRD gate answers
+// that case the other way (see referencesKind) because holding there would keep every Kind's CRD; here only
+// compositions that would be uninstalled right now are at stake.
+func unreadAdopter(ctx context.Context, cds []compositiondefinitionsv1alpha1.CompositionDefinition, gk schema.GroupKind, resolve kindResolver) (adopter *compositiondefinitionsv1alpha1.CompositionDefinition, unread []string) {
+	var generate []compositiondefinitionsv1alpha1.CompositionDefinition
+	for i := range cds {
+		cd := &cds[i]
+		// A definition being deleted takes nothing over, and that includes the one whose delete asks.
+		if cd.GetDeletionTimestamp() != nil || clusterkube.IsRemote(cd.Spec.Deploy) || cd.Spec.Chart == nil {
+			continue
+		}
+		if cd.Status.CurrentGVK().Kind != "" || cd.Status.Managed.Kind != "" {
+			continue // it says itself what it generates, and adopterFor has read that
+		}
+		got, err := resolve(ctx, cd.Spec.Chart, cd.GetNamespace())
+		if err != nil {
+			who := cd.GetNamespace() + "/" + cd.GetName()
+			unread = append(unread, who)
+			contexttools.LoggerFromCtx(ctx, logging.NewNopLogger()).Info(
+				"The chart of a definition without a status cannot be read; it may generate the Kind being deleted",
+				"definition", who, "kind", gk.String(), "error", err.Error())
+			continue
+		}
+		if got == gk {
+			generate = append(generate, *cd)
+		}
+	}
+	sort.Strings(unread)
+	return oldestLiveLocal(generate, func(*compositiondefinitionsv1alpha1.CompositionDefinition) bool { return true }), unread
+}
+
+// waitForUnread is the error of a delete that must not uninstall yet, nil when nothing is at stake: no chart
+// is unread, or every composition is already being deleted.
+func waitForUnread(unread []string, instances []unstructured.Unstructured, gk schema.GroupKind) error {
+	if len(unread) == 0 {
+		return nil
+	}
+	left := 0
+	for i := range instances {
+		if instances[i].GetDeletionTimestamp() == nil {
+			left++
+		}
+	}
+	if left == 0 {
+		return nil
+	}
+	return fmt.Errorf("waiting: the chart of CompositionDefinition %s cannot be read, and it may define %s too; "+
+		"the %d composition(s) of this definition are not uninstalled until that chart can be read or that CompositionDefinition is deleted",
+		strings.Join(unread, ", "), gk.Kind, left)
 }
 
 // deletesInstances is the decision to UNINSTALL this version's composition instances as part of a
