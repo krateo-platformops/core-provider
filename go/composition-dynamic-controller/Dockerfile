@@ -33,11 +33,16 @@ COPY main.go main.go
 # than claiming to be a release.
 ARG VERSION
 ARG COMMIT_HASH
-# TARGETOS and TARGETARCH come from the builder, one pair per platform.
+# TARGETOS and TARGETARCH come from the builder, one pair per platform. Declared above FROM they would be empty
+# here, go would build for the runner, and the arm64 image would hold an amd64 program with every check green.
+# So the build reads back what it made; go version only reads the file. (Not grep -q: under pipefail it
+# can end the build by closing the pipe early.)
 ARG TARGETOS TARGETARCH
 RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH GO111MODULE=on go build \
       -ldflags "-s -w -X main.buildVersion=${VERSION:-dev} -X main.buildCommit=${COMMIT_HASH:-unknown}" \
-      -o /bin/controller ./main.go
+      -o /bin/controller ./main.go && \
+    : "${TARGETARCH:?is not set in this stage}" && \
+    go version -m /bin/controller | grep "GOARCH=$TARGETARCH\$" >/dev/null
 
 # Deployment environment
 # ----------------------
