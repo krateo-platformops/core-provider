@@ -3,6 +3,7 @@ package rbacgen
 import (
 	"context"
 	"fmt"
+	"slices"
 
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/runtime/schema"
@@ -116,10 +117,13 @@ func (r *RBACGen) Generate(ctx context.Context, params Parameters) (*rbac.RBAC, 
 	// (this one and core-provider's stage-2 granter) run the same derivation.
 	obs := make([]observation, 0, len(resources))
 	for _, resource := range resources {
-		// A NAMED namespace object needs its Namespace created; a collection lookup of namespaces
-		// (Name=="") must NOT — it would create a Namespace named "".
+		// A NAMED namespace object needs its Namespace created only if the chart RENDERS it, that is if the
+		// observation carries the verbs that create it (#1013). A collection lookup of namespaces
+		// (Name=="") must NOT — it would create a Namespace named "". A Namespace that is only looked up
+		// arrives narrowed to get, list, watch: it yields its read rule below and nothing else, so a chart
+		// asking "does this Namespace exist?" neither creates it nor writes this release's name into it.
 		if resource.Namespace == "" && resource.Group == "" && resource.Version == "v1" &&
-			resource.Resource == "namespaces" && resource.Name != "" {
+			resource.Resource == "namespaces" && resource.Name != "" && mayCreate(resource.Verbs) {
 			policy.Namespaces = append(policy.Namespaces, rbac.CreateNamespace(resource.Name, r.baseName, params.CompositionNamespace))
 		}
 		obs = append(obs, observation{group: resource.Group, resource: resource.Resource, namespace: resource.Namespace, name: resource.Name, verbs: resource.Verbs})
@@ -139,4 +143,11 @@ func (r *RBACGen) Generate(ctx context.Context, params Parameters) (*rbac.RBAC, 
 		policy.Namespaced[d.key.namespace].Role.Rules = append(policy.Namespaced[d.key.namespace].Role.Rules, d.rule)
 	}
 	return ptr.To(policy), nil
+}
+
+// mayCreate reports whether an observation carries the verbs that create the object: none at all (an
+// older chart-inspector, which could not tell a lookup from a rendered object), "*" (the tracer's answer
+// for an object the chart renders) or "create".
+func mayCreate(verbs []string) bool {
+	return len(verbs) == 0 || slices.Contains(verbs, "*") || slices.Contains(verbs, "create")
 }
