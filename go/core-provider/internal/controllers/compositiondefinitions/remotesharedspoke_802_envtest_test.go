@@ -71,7 +71,7 @@ func (e *env644) target802(t *testing.T, ns, name string, cfg *rest.Config, clus
 		t.Fatal(err)
 	}
 	kt := &compositiondefinitionsv1alpha1.KubernetesTarget{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: ns}}
-	kt.Spec.KubeconfigRef = rtv1.SecretKeySelector{Reference: rtv1.Reference{Name: name, Namespace: ns}, Key: "kubeconfig"}
+	kt.Spec.KubeconfigRef = rtv1.SecretKeySelector{Name: name, Namespace: ns, Key: "kubeconfig"}
 	if err := e.c.cl.Create(ctx, kt); err != nil {
 		t.Fatal(err)
 	}

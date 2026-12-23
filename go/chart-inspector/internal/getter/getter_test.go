@@ -255,11 +255,9 @@ func TestGetSecret(t *testing.T) {
 			cli := NewClient(dynamic)
 
 			retr, err := cli.GetSecret(rtv1.SecretKeySelector{
-				Key: "token",
-				Reference: rtv1.Reference{
-					Name:      sec.GetName(),
-					Namespace: sec.GetNamespace(),
-				},
+				Key:       "token",
+				Name:      sec.GetName(),
+				Namespace: sec.GetNamespace(),
 			})
 			if err != nil {
 				t.Log("Error getting secret by key: ", err)

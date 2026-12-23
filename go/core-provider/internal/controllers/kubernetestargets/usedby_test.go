@@ -35,7 +35,7 @@ func target(name string) *compositiondefinitionsv1alpha1.KubernetesTarget {
 	return &compositiondefinitionsv1alpha1.KubernetesTarget{
 		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: ns},
 		Spec: compositiondefinitionsv1alpha1.KubernetesTargetSpec{
-			KubeconfigRef: rtv1.SecretKeySelector{Reference: rtv1.Reference{Name: name + "-kc", Namespace: ns}, Key: "kubeconfig"},
+			KubeconfigRef: rtv1.SecretKeySelector{Name: name + "-kc", Namespace: ns, Key: "kubeconfig"},
 		},
 	}
 }

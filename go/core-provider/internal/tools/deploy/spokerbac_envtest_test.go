@@ -165,7 +165,7 @@ func exerciseSeedAndProjections(ctx context.Context, spokeCfg *rest.Config, sche
 		Url: "oci://example/chart", Version: "1.0.0",
 		Credentials: &compositiondefinitionsv1alpha1.Credentials{
 			Username:    "u",
-			PasswordRef: &rtv1.SecretKeySelector{Reference: rtv1.Reference{Namespace: secNS, Name: "chart-cred"}, Key: "password"},
+			PasswordRef: &rtv1.SecretKeySelector{Namespace: secNS, Name: "chart-cred", Key: "password"},
 		},
 	}
 	pullChart := &compositiondefinitionsv1alpha1.ChartInfo{

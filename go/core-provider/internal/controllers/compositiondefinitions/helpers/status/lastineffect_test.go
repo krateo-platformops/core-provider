@@ -21,7 +21,7 @@ func TestUpdateVersionInfo_609_LastInEffect(t *testing.T) {
 		return schema.GroupVersionResource{Group: "composition.krateo.io", Version: v, Resource: "widgets"}
 	}
 	creds := &v1alpha1.Credentials{Username: "u",
-		PasswordRef: &rtv1.SecretKeySelector{Key: "k", Reference: rtv1.Reference{Name: "s", Namespace: "n"}}}
+		PasswordRef: &rtv1.SecretKeySelector{Key: "k", Name: "s", Namespace: "n"}}
 	cd := func(url string, c *v1alpha1.Credentials, entries ...v1alpha1.VersionDetail) *v1alpha1.CompositionDefinition {
 		return &v1alpha1.CompositionDefinition{
 			Spec: v1alpha1.CompositionDefinitionSpec{Chart: &v1alpha1.ChartInfo{

@@ -35,7 +35,7 @@ func connectorForUnreadableKubeconfig(t *testing.T) (*connector, *record.FakeRec
 	kt := &compositiondefinitionsv1alpha1.KubernetesTarget{
 		ObjectMeta: metav1.ObjectMeta{Namespace: "team", Name: "spoke"},
 		Spec: compositiondefinitionsv1alpha1.KubernetesTargetSpec{
-			KubeconfigRef: rtv1.SecretKeySelector{Reference: rtv1.Reference{Namespace: "team", Name: "spoke-kubeconfig"}, Key: "kubeconfig"},
+			KubeconfigRef: rtv1.SecretKeySelector{Namespace: "team", Name: "spoke-kubeconfig", Key: "kubeconfig"},
 		},
 	}
 	kube := fake.NewClientBuilder().WithScheme(sc).WithObjects(kt).Build()
