@@ -32,29 +32,45 @@ func TestDrain_RecordsItsOwnDelete(t *testing.T) {
 	t.Attr("okf-feature", "audit-records")
 	gr := schema.GroupResource{Group: "git.krateo.io", Resource: "localresources"}
 	rec := "localresources/lr lr-uid"
+	conflict := apierrors.NewConflict(gr, "lr", nil)
+	same := child("git.krateo.io/v1alpha1", "LocalResource", "lr", []string{"managedresource.krateo.io/finalizer"}, nil)
+	same.SetUID("lr-uid")
+	recreated := same.DeepCopy()
+	recreated.SetUID("new-uid")
 	for _, tc := range []struct {
 		name     string
 		answer   error
-		want     []string // delete records
+		after    *unstructured.Unstructured // what a read after the DELETE finds; nil: gone
+		want     []string                   // delete records
 		pending  int
 		conflict int64
 	}{
-		{"accepted", nil, []string{rec + " success  helm.uninstall cause=mg-uid@2"}, 1, 0},
-		{"already gone", apierrors.NewNotFound(gr, "lr"), nil, 1, 0},
-		{"recreated under the same name", apierrors.NewConflict(gr, "lr", nil), nil, 1, 1},
-		{"refused", apierrors.NewForbidden(gr, "lr", nil), []string{rec + " failure 403 helm.uninstall cause=mg-uid@2"}, 0, 0},
-		{"no answer", context.DeadlineExceeded, []string{rec + " failure  helm.uninstall cause=mg-uid@2"}, 0, 0},
+		{"accepted", nil, same, []string{rec + " success  helm.uninstall cause=mg-uid@2"}, 1, 0},
+		{"already gone", apierrors.NewNotFound(gr, "lr"), nil, nil, 1, 0},
+		{"409, recreated under the same name", conflict, recreated, nil, 1, 1},
+		{"409, gone meanwhile", conflict, nil, nil, 1, 1},
+		// An admission webhook may refuse with 409 too. It would do so on every pass: a failure, and helm's.
+		{"409, but the object is still the one named", conflict, same, []string{rec + " failure 409 helm.uninstall cause=mg-uid@2"}, 0, 0},
+		{"refused", apierrors.NewForbidden(gr, "lr", nil), same, []string{rec + " failure 403 helm.uninstall cause=mg-uid@2"}, 0, 0},
+		{"no answer", context.DeadlineExceeded, same, []string{rec + " failure  helm.uninstall cause=mg-uid@2"}, 0, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			lr := child("git.krateo.io/v1alpha1", "LocalResource", "lr", []string{"managedresource.krateo.io/finalizer"}, nil)
-			lr.SetUID("lr-uid")
-			dyn := teardownDyn(lr)
+			dyn := teardownDyn(same.DeepCopy())
 			var preconditions []types.UID
 			dyn.PrependReactor("delete", "*", func(a k8stesting.Action) (bool, runtime.Object, error) {
 				if p := a.(k8stesting.DeleteActionImpl).DeleteOptions.Preconditions; p != nil && p.UID != nil {
 					preconditions = append(preconditions, *p.UID)
 				}
 				return true, nil, tc.answer
+			})
+			dyn.PrependReactor("get", "localresources", func(k8stesting.Action) (bool, runtime.Object, error) {
+				if len(preconditions) == 0 {
+					return false, nil, nil // before the DELETE: the object the test starts with
+				}
+				if tc.after == nil {
+					return true, nil, apierrors.NewNotFound(gr, "lr")
+				}
+				return true, tc.after.DeepCopy(), nil
 			})
 			h := newAuditHarness(t)
 			pending, _ := (&handler{audit: h.r}).drainFinalizerBoundChildren(context.Background(), dyn, auditedComposition(managedRef("git.krateo.io/v1alpha1", "localresources", "lr")))
@@ -71,6 +87,28 @@ func TestDrain_RecordsItsOwnDelete(t *testing.T) {
 				t.Errorf("the DELETE named uids %v in its precondition, want exactly the one read", preconditions)
 			}
 		})
+	}
+}
+
+// When the object cannot be read after a 409, the refusal is recorded and the child is helm's: waiting for
+// something nobody can see would have no end.
+func TestDrain_RecordsA409ItCannotExplain(t *testing.T) {
+	t.Attr("okf-feature", "audit-records")
+	gr := schema.GroupResource{Group: "git.krateo.io", Resource: "localresources"}
+	lr := child("git.krateo.io/v1alpha1", "LocalResource", "lr", []string{"managedresource.krateo.io/finalizer"}, nil)
+	lr.SetUID("lr-uid")
+	dyn, sent := teardownDyn(lr), false
+	dyn.PrependReactor("delete", "*", func(k8stesting.Action) (bool, runtime.Object, error) {
+		sent = true
+		return true, nil, apierrors.NewConflict(gr, "lr", nil)
+	})
+	dyn.PrependReactor("get", "localresources", func(k8stesting.Action) (bool, runtime.Object, error) {
+		return sent, nil, apierrors.NewForbidden(gr, "lr", nil)
+	})
+	h := newAuditHarness(t)
+	pending, _ := (&handler{audit: h.r}).drainFinalizerBoundChildren(context.Background(), dyn, auditedComposition(managedRef("git.krateo.io/v1alpha1", "localresources", "lr")))
+	if got := h.deletions(); len(pending) != 0 || len(got) != 1 || !strings.Contains(got[0], "failure 409") || h.excluded(t, "conflict_retried") != 0 {
+		t.Errorf("%d pending, records %q; want none pending and one failure 409", len(pending), got)
 	}
 }
 

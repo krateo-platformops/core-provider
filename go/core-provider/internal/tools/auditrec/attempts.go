@@ -6,14 +6,19 @@ import (
 
 // Attempts is the audit's view of one write that is repeated when the apiserver answers 409 Conflict
 // (#1014). A conflict that is repeated is counted (conflict_retried), not recorded: it had no effect and is
-// not an act of its own. Only the last one, when nothing follows it, is a failure record.
+// not an act of its own. A conflict that ended the operation is a failure record.
 //
 //	ctx, tries := auditrec.WithAttempts(ctx)
-//	defer tries.End()
-//	retry.RetryOnConflict(retry.DefaultRetry, func() error {
-//		tries.Begin()
+//	return tries.End(retry.RetryOnConflict(retry.DefaultRetry, func() error {
 //		... read, change, write, RecordUpdate(ctx, ...) ...
-//	})
+//	}))
+//
+// What a conflict was is decided by what happened after it, never by the start of another attempt: that
+// attempt reads first, and when the read fails nothing was repeated.
+//
+//	another write is recorded          the conflict was repeated: counted
+//	the operation ends without error   somebody else had already done it, or the object is gone: counted
+//	the operation ends with an error   nothing repeated it: one failure record, 409
 //
 // Everything else a repeated write meets keeps its own record each time: a refusal for another reason
 // says something about rights or state, and an attempt with no answer may have taken effect. An Attempts is
@@ -35,21 +40,18 @@ func attemptsFrom(ctx context.Context) *Attempts {
 	return a
 }
 
-// Begin starts an attempt: a conflict of the one before is now known to have been repeated.
-func (a *Attempts) Begin() { a.settle(true) }
-
-// End closes the write: a conflict nothing followed is its result.
-func (a *Attempts) End() { a.settle(false) }
-
-func (a *Attempts) settle(repeated bool) {
-	if p := a.pending; p != nil {
-		a.pending = nil
-		p(repeated)
-	}
+// End closes the operation with its error and returns that error.
+func (a *Attempts) End(err error) error {
+	a.settle(err == nil)
+	return err
 }
 
-// hold keeps a conflict back until it is known whether another attempt follows.
-func (a *Attempts) hold(p func(repeated bool)) {
-	a.settle(true) // two writes in one attempt: the first one's conflict did not end it
-	a.pending = p
+// settle decides the conflict held back, if there is one. A nil Attempts holds none.
+func (a *Attempts) settle(repeated bool) {
+	if a == nil || a.pending == nil {
+		return
+	}
+	p := a.pending
+	a.pending = nil
+	p(repeated)
 }

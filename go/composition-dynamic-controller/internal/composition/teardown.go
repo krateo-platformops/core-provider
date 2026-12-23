@@ -15,6 +15,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/dynamic"
 )
 
@@ -128,22 +129,35 @@ func (h *handler) drainFinalizerBoundChildren(ctx context.Context, dyn dynamic.I
 			// Not yet asked to delete — ask now, while its dependencies still exist.
 			uid := obj.GetUID()
 			err := ri.Delete(ctx, name, metav1.DeleteOptions{Preconditions: &metav1.Preconditions{UID: &uid}})
-			h.audit.RecordChildDelete(ctx, auditrec.ActionUninstall, gv.WithResource(resource), obj, err, mg)
-			switch {
-			case err == nil || apierrors.IsNotFound(err):
-			case apierrors.IsConflict(err):
-				// Another object took the name between the read and the request. Nothing was deleted; it
-				// stays pending, so the next pass reads the new one and asks for that.
-				log.Debug("child teardown: the child was recreated under the same name, reading it again", "child", p.id)
-			default:
-				log.Debug("child teardown: delete failed, leaving it to helm", "child", p.id, "error", err.Error())
-				continue
+			if apierrors.IsConflict(err) && replaced(ctx, ri, name, uid) {
+				// Another object took the name between the read and the request, or the child went away.
+				// Nothing was deleted; it stays pending, so the next pass reads what is there now.
+				h.audit.CountExcluded(ctx, auditrec.ActionUninstall, auditrec.ExcludedConflictRetried, 1)
+				log.Debug("child teardown: the child was replaced under the same name, reading it again", "child", p.id)
+			} else {
+				h.audit.RecordChildDelete(ctx, auditrec.ActionUninstall, gv.WithResource(resource), obj, err, mg)
+				if err != nil && !apierrors.IsNotFound(err) {
+					log.Debug("child teardown: delete failed, leaving it to helm", "child", p.id, "error", err.Error())
+					continue
+				}
 			}
 			p.since, p.hasSince = time.Now(), true
 		}
 		pending = append(pending, p)
 	}
 	return pending, reads
+}
+
+// replaced reports whether the object the DELETE named by uid is no longer the one under that name. It
+// tells the two meanings of a 409 apart: a failed precondition, and an admission webhook that refuses with
+// that code, which would be refused again on every pass and keep the teardown waiting for ever. When the
+// object cannot be read the answer is no: the refusal is recorded and helm asks for the child.
+func replaced(ctx context.Context, ri dynamic.ResourceInterface, name string, uid types.UID) bool {
+	now, err := ri.Get(ctx, name, metav1.GetOptions{})
+	if err != nil {
+		return apierrors.IsNotFound(err)
+	}
+	return now.GetUID() != uid
 }
 
 // teardownReads is what this pass's reads of the managed children showed, by group/resource/namespace/name:
@@ -166,8 +180,8 @@ func (c teardownReads) gone(group, resource, namespace, name string) {
 // left out. helm knows its children from the release manifest only: a deleted child's verdict has no uid,
 // and a child that was already gone counts as deleted, because helm tolerates the 404.
 //   - A child this pass's read found gone is left out: this uninstall deleted nothing there. One the drain
-//     deleted has its record already, from the pass that sent the DELETE. This needs no memory, so it
-//     also holds when the controller restarted in between.
+//     deleted has its record already, from the pass that sent the DELETE. This needs no memory, so a
+//     restart between two passes changes nothing.
 //   - A child the read found live gets that uid. helm sends its DELETE without a precondition, so for a
 //     child recreated within those moments the record would name the old one.
 func (c teardownReads) correct(op *helmconfig.OperationResult) (*helmconfig.OperationResult, int) {

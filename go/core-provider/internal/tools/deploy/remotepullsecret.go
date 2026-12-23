@@ -162,9 +162,7 @@ func ProjectPullSecret(ctx context.Context, hubDynamic, spokeDynamic dynamic.Int
 	t := auditrec.Target{GVR: secretGVR, Kind: "Secret", Namespace: ns, Name: name, Namespaces: auditrec.LabelsFrom(spokeDynamic)}
 
 	ctx, tries := auditrec.WithAttempts(ctx) // #1014: a conflict that is repeated is no failure record
-	defer tries.End()
-	return retry.RetryOnConflict(retry.DefaultRetry, func() error {
-		tries.Begin()
+	return tries.End(retry.RetryOnConflict(retry.DefaultRetry, func() error {
 		live, err := spokeDynamic.Resource(secretGVR).Namespace(ns).Get(ctx, name, metav1.GetOptions{})
 		switch {
 		case apierrors.IsNotFound(err):
@@ -205,7 +203,7 @@ func ProjectPullSecret(ctx context.Context, hubDynamic, spokeDynamic dynamic.Int
 			return fmt.Errorf("projecting pull secret %s/%s to target: %w", ns, name, err)
 		}
 		return nil
-	})
+	}))
 }
 
 // projectedPullSecretObject is the copy: the hub Secret's type and data as is, its allowed-namespaces
@@ -307,9 +305,7 @@ func releasePullSecret(ctx context.Context, spoke dynamic.Interface, cdNamespace
 	forKey, _ := projectedForLabel(cdNamespace, cdName)
 	t := auditrec.Target{GVR: secretGVR, Kind: "Secret", Namespace: ns, Name: name, Namespaces: auditrec.LabelsFrom(spoke)}
 	ctx, tries := auditrec.WithAttempts(ctx) // #1014: a conflict that is repeated is no failure record
-	defer tries.End()
-	return retry.RetryOnConflict(retry.DefaultRetry, func() error {
-		tries.Begin()
+	return tries.End(retry.RetryOnConflict(retry.DefaultRetry, func() error {
 		live, err := spoke.Resource(secretGVR).Namespace(ns).Get(ctx, name, metav1.GetOptions{})
 		if apierrors.IsNotFound(err) {
 			return nil
@@ -356,7 +352,7 @@ func releasePullSecret(ctx context.Context, spoke dynamic.Interface, cdNamespace
 			return fmt.Errorf("releasing projected pull secret %s/%s on target: %w", ns, name, err)
 		}
 		return nil
-	})
+	}))
 }
 
 // shadowsOnTarget lists the shadow CompositionDefinitions on the target. A missing CRD means there are

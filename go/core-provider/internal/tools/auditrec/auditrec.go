@@ -151,7 +151,7 @@ func NewRecorder(emitter *audit.Emitter, mp metric.MeterProvider, namespaces Nam
 //	updated, metadata only           counted metadata_only
 //	unchanged                        counted unchanged
 //	refused (error, Op created|updated)  create|update / failure, with the apiserver's status code
-//	409, and another attempt follows     counted conflict_retried (see Attempts)
+//	409, and another write follows       counted conflict_retried (see Attempts)
 //	404 on an update                     counted gone: the object no longer exists
 func (r *Recorder) Apply(ctx context.Context, action string, t Target, res objectclient.ApplyResult, err error, cause audit.CauseRef) {
 	r.apply(ctx, action, t, res, err, cause, false)
@@ -165,6 +165,8 @@ func (r *Recorder) apply(ctx context.Context, action string, t Target, res objec
 	if r == nil || res.Op == "" || res.Op == objectclient.ApplyDryRun {
 		return
 	}
+	attempts := attemptsFrom(ctx)
+	attempts.settle(true) // this write follows a conflict held back: it was repeated
 	verb := "update"
 	if res.Op == objectclient.ApplyCreated {
 		verb = "create"
@@ -173,19 +175,19 @@ func (r *Recorder) apply(ctx context.Context, action string, t Target, res objec
 		fail := func() {
 			r.emit(ctx, action, verb, t, objectOf(res.Before), audit.OutcomeFailure, statusOf(err), cause)
 		}
-		switch a := attemptsFrom(ctx); {
+		switch {
 		case apierrors.IsNotFound(err) && res.Op == objectclient.ApplyUpdated:
 			// #1014: the object this would have changed is gone, so nothing was changed and nothing failed. A
 			// 404 on a create is another thing, a missing namespace, and stays a failure.
 			r.count(ctx, action, ExcludedGone)
-		case apierrors.IsConflict(err) && a != nil:
-			a.hold(func(repeated bool) {
+		case apierrors.IsConflict(err) && attempts != nil:
+			attempts.pending = func(repeated bool) {
 				if repeated {
 					r.count(ctx, action, ExcludedConflictRetried)
 					return
 				}
 				fail()
-			})
+			}
 		default:
 			fail()
 		}
@@ -216,6 +218,7 @@ func (r *Recorder) Delete(ctx context.Context, action string, t Target, res obje
 	if r == nil || res.Op != objectclient.UninstallDeleted {
 		return
 	}
+	attemptsFrom(ctx).settle(true) // a delete that follows a conflict held back: see Attempts
 	outcome, code := audit.OutcomeSuccess, 0
 	if err != nil {
 		outcome, code = audit.OutcomeFailure, statusOf(err)

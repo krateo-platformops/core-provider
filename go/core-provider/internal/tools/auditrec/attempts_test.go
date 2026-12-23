@@ -19,21 +19,26 @@ func TestAttempts(t *testing.T) {
 	t.Attr("okf-feature", "audit-records")
 	gr := schema.GroupResource{Group: "composition.krateo.io", Resource: "fireworks"}
 	conflict := apierrors.NewConflict(gr, "a", errors.New("the object has been modified"))
+	forbidden := apierrors.NewForbidden(gr, "a", nil)
 	for _, tc := range []struct {
 		name    string
-		answers []error // one per attempt
+		answers []error // what the apiserver answers to each write that is sent
+		end     error   // what the operation returns
 		scoped  bool
 		want    []string // outcome and status of each record, in order
 		counts  map[string]int64
 	}{
-		{"conflict, then success", []error{conflict, nil}, true, []string{"success 0"}, map[string]int64{"conflict_retried": 1}},
-		{"two conflicts, then success", []error{conflict, conflict, nil}, true, []string{"success 0"}, map[string]int64{"conflict_retried": 2}},
-		{"conflict to the end", []error{conflict, conflict, conflict}, true, []string{"failure 409"}, map[string]int64{"conflict_retried": 2}},
-		{"no answer, then success", []error{context.DeadlineExceeded, nil}, true, []string{"failure 0", "success 0"}, nil},
-		{"conflict, then no answer", []error{conflict, context.DeadlineExceeded}, true, []string{"failure 0"}, map[string]int64{"conflict_retried": 1}},
-		{"forbidden", []error{apierrors.NewForbidden(gr, "a", nil)}, true, []string{"failure 403"}, nil},
-		{"conflict, then gone", []error{conflict, apierrors.NewNotFound(gr, "a")}, true, nil, map[string]int64{"conflict_retried": 1, "gone": 1}},
-		{"a write nobody repeats", []error{conflict}, false, []string{"failure 409"}, nil},
+		{"conflict, then success", []error{conflict, nil}, nil, true, []string{"success 0"}, map[string]int64{"conflict_retried": 1}},
+		{"two conflicts, then success", []error{conflict, conflict, nil}, nil, true, []string{"success 0"}, map[string]int64{"conflict_retried": 2}},
+		{"conflict to the end", []error{conflict, conflict, conflict}, conflict, true, []string{"failure 409"}, map[string]int64{"conflict_retried": 2}},
+		{"no answer, then success", []error{context.DeadlineExceeded, nil}, nil, true, []string{"failure 0", "success 0"}, nil},
+		{"conflict, then no answer", []error{conflict, context.DeadlineExceeded}, context.DeadlineExceeded, true, []string{"failure 0"}, map[string]int64{"conflict_retried": 1}},
+		{"forbidden", []error{forbidden}, forbidden, true, []string{"failure 403"}, nil},
+		{"conflict, then gone", []error{conflict, apierrors.NewNotFound(gr, "a")}, nil, true, nil, map[string]int64{"conflict_retried": 1, "gone": 1}},
+		// The next attempt starts with a read. When that ends it, no write followed the conflict.
+		{"conflict, then the read fails", []error{conflict}, forbidden, true, []string{"failure 409"}, nil},
+		{"conflict, then nothing left to do", []error{conflict}, nil, true, nil, map[string]int64{"conflict_retried": 1}},
+		{"a write nobody repeats", []error{conflict}, conflict, false, []string{"failure 409"}, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h := newHarness(t)
@@ -44,15 +49,17 @@ func TestAttempts(t *testing.T) {
 			}
 			target := Target{GVR: gr.WithVersion("v1-0-0"), Kind: "Firework", Name: "a"}
 			for _, err := range tc.answers {
-				tries.Begin()
 				var after *unstructured.Unstructured
 				if err == nil {
 					after = role("r", "2", "get")
 				}
 				RecordUpdate(ctx, ActionCompositionMigrate, target, role("r", "1", "get"), after, err, true)
 			}
-			tries.End()
-			tries.End() // closing twice changes nothing
+			for range 2 { // closing twice changes nothing
+				if err := tries.End(tc.end); err != tc.end {
+					t.Errorf("End returned %v, want the operation's own %v", err, tc.end)
+				}
+			}
 			var got []string
 			for _, r := range h.rec.Records() {
 				code, _ := val(r, "http.response.status_code")
@@ -84,14 +91,12 @@ func TestAttemptsWithRetryOnConflict(t *testing.T) {
 	n := 0
 	err := func() error {
 		ctx, tries := WithAttempts(ctx)
-		defer tries.End()
-		return retry.RetryOnConflict(retry.DefaultRetry, func() error {
-			tries.Begin()
+		return tries.End(retry.RetryOnConflict(retry.DefaultRetry, func() error {
 			n++
 			err := apierrors.NewConflict(schema.GroupResource{Resource: "roles"}, "r", nil)
 			RecordUpdate(ctx, ActionRBACApply, Target{GVR: schema.GroupVersionResource{Version: "v1", Resource: "roles"}, Kind: "Role", Name: "r"}, nil, nil, err, true)
 			return err
-		})
+		}))
 	}()
 	if err == nil || n != retry.DefaultRetry.Steps {
 		t.Fatalf("control: %d attempts, %v", n, err)
@@ -101,6 +106,22 @@ func TestAttemptsWithRetryOnConflict(t *testing.T) {
 	}
 	if ex := h.excluded(t); ex["conflict_retried"] != int64(n-1) {
 		t.Errorf("conflict_retried %d, want %d", ex["conflict_retried"], n-1)
+	}
+}
+
+// A delete that follows a conflict is a write too: the last user of a shared copy gone in between.
+func TestAttemptsConflictThenDelete(t *testing.T) {
+	t.Attr("okf-feature", "audit-records")
+	h := newHarness(t)
+	ctx, tries := WithAttempts(WithScope(context.Background(), h.r, audit.CauseRef{Resource: "compositiondefinitions", Name: "cd", UID: "u"}))
+	target := Target{GVR: schema.GroupVersionResource{Version: "v1", Resource: "secrets"}, Kind: "Secret", Name: "s"}
+	RecordUpdate(ctx, ActionSecretApply, target, nil, nil, apierrors.NewConflict(schema.GroupResource{Resource: "secrets"}, "s", nil), true)
+	refused := apierrors.NewForbidden(schema.GroupResource{Resource: "secrets"}, "s", nil)
+	RecordDelete(ctx, ActionSecretDelete, target, objectclient.UninstallResult{Op: objectclient.UninstallDeleted}, refused)
+	_ = tries.End(refused)
+	recs := h.rec.Records()
+	if len(recs) != 1 || str(recs[0], audit.KeyVerb) != "delete" || h.excluded(t)["conflict_retried"] != 1 {
+		t.Errorf("%d records, counts %v; want the delete's failure only, and the conflict counted", len(recs), h.excluded(t))
 	}
 }
 

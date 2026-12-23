@@ -237,9 +237,7 @@ func dropGrantMarker(ctx context.Context, dyn dynamic.Interface, ns, name, cdNam
 	}
 	key, _, _ := credentialGrantMarker(cdNamespace, cdName)
 	ctx, tries := auditrec.WithAttempts(ctx) // #1014: a conflict that is repeated is no failure record
-	defer tries.End()
-	return retry.RetryOnConflict(retry.DefaultRetry, func() error {
-		tries.Begin()
+	return tries.End(retry.RetryOnConflict(retry.DefaultRetry, func() error {
 		live, err := dyn.Resource(roleGVR).Namespace(ns).Get(ctx, name, metav1.GetOptions{})
 		if apierrors.IsNotFound(err) {
 			return nil
@@ -266,5 +264,5 @@ func dropGrantMarker(ctx context.Context, dyn dynamic.Interface, ns, name, cdNam
 			return fmt.Errorf("dropping this definition's marker from the credentials role: %w", err)
 		}
 		return nil
-	})
+	}))
 }

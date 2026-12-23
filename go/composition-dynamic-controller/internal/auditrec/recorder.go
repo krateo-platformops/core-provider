@@ -170,15 +170,13 @@ func (r *Recorder) Record(ctx context.Context, op Operation, mg *unstructured.Un
 //
 //	accepted      delete / DELETE / success: the apiserver accepted the request, not "the object is gone"
 //	404           no record: somebody else deleted it first
-//	409           counted conflict_retried: another object holds the name, nothing was deleted, and the
-//	              next pass asks again
 //	other errors  delete / DELETE / failure, with the apiserver's status code
+//
+// A 409 has two meanings, and only the caller can tell them apart: the precondition failed because another
+// object holds the name (counted ExcludedConflictRetried by the caller, nothing recorded here), or an
+// admission webhook refused with that code, which is a failure like any other.
 func (r *Recorder) RecordChildDelete(ctx context.Context, action string, gvr schema.GroupVersionResource, obj *unstructured.Unstructured, err error, mg *unstructured.Unstructured) {
 	if r == nil || apierrors.IsNotFound(err) {
-		return
-	}
-	if apierrors.IsConflict(err) {
-		r.count(ctx, action, ExcludedConflictRetried, 1)
 		return
 	}
 	ev := audit.Event{

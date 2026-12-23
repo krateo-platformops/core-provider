@@ -92,14 +92,25 @@ clean up outside the cluster while its credentials still exist. The records foll
   before what the provider does because of it. Success means the apiserver accepted the request, not that
   the object is gone. A refusal is a failure with its status code, no answer a failure without one.
 - It names the uid of the object the controller read, and the request carries that uid as a precondition.
-  If another object has taken the name (409), nothing was deleted: counted `conflict_retried`, and the next pass
-  reads again. A 404 is somebody else's delete: nothing.
+  A 404 is somebody else's delete: nothing.
+- A 409 has two meanings, so the controller reads the child again. Another object has the name, or none:
+  nothing was deleted, it is counted `conflict_retried`, and the next pass asks for what is there then. The same
+  object, or one that cannot be read: an admission webhook refused with that code. That is a failure record
+  with 409, and the child is left to helm, like after any other refusal.
 - The uninstall leaves out the children it found already gone (helm counts a 404 as deleted), so each object has
-  **one** record per deletion. This is read, not remembered, so it also holds across a restart. If the wait
+  **one** record per deletion. This is read, not remembered, so a restart between two passes changes nothing. If the wait
   runs out and helm deletes a child again, that is a second request and a second record.
-- The other children's records carry the uid read moments before. **Limit:** helm sends its DELETE without a
-  precondition, so for a child recreated within those moments the record names the old one. A child that
-  is not in `status.managed`, or could not be read, has no uid.
+- The other children's records carry the uid read before the uninstall. A child that is not in `status.managed`, or
+  could not be read, has no uid.
+
+**Limits of a deletion's records:**
+
+- **Between the read and helm's DELETE** the chart's pre-delete hooks run, so this can take minutes. helm sends its
+  DELETE without a precondition. For a child recreated in that time the record names the old object, and for one
+  found gone and then created again there is no record. Both need helm's own delete to read first (plumbing).
+- **A controller that is killed.** Between the answer to an early DELETE and its record, this one deletion stays
+  without a record: the next pass sees a child that is already being deleted. In the middle of `helm uninstall`,
+  what helm had deleted by then has none, because the records are written when the call returns.
 
 **Limit (#1010).** During an update, the outgoing controller can record failures that nobody caused. While the new
 version's controller takes over, the old one may be in the middle of a pass and lose its derived rights. Its refused writes are recorded as
@@ -140,8 +151,8 @@ and labels as content):
 | updated, metadata only | counted (`metadata_only`), no record |
 | unchanged: an Update the apiserver persisted nothing for (resourceVersion unmoved) | counted (`unchanged`), no record |
 | refused | a failure record with the apiserver's status code |
-| refused with 409, and the same write is repeated at once (#1014) | counted (`conflict_retried`), no record |
-| refused with 409 on the last attempt | one failure record |
+| refused with 409, and another write follows, or there is nothing left to do (#1014) | counted (`conflict_retried`), no record |
+| refused with 409, and the operation ends with an error: the last attempt, or the next attempt's read failed | one failure record |
 | no answer (timeout, broken connection) | a failure record each time, also when the write is repeated: it may have taken effect |
 | an update refused with 404: the object is gone (#1014) | counted (`gone`), no record |
 | deleted | a record |
