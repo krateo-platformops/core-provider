@@ -34,6 +34,7 @@ import (
 	"github.com/krateo-platformops/composition-dynamic-controller/internal/tools/archive"
 	"github.com/krateo-platformops/composition-dynamic-controller/internal/tools/dynamic"
 	"github.com/krateo-platformops/composition-dynamic-controller/internal/tools/rbac"
+	"github.com/krateo-platformops/composition-dynamic-controller/internal/tools/secretstatus"
 	"github.com/krateo-platformops/composition-dynamic-controller/internal/writtenby"
 	"github.com/krateo-platformops/plumbing/env"
 	"github.com/krateo-platformops/plumbing/kubeutil/event"
@@ -305,6 +306,8 @@ func main() {
 		log.Error(err, "Building kubeconfig.")
 		os.Exit(1)
 	}
+	// Errors on Secrets and ConfigMaps no longer include details, whichever client sent the request.
+	secretstatus.Install(cfg)
 
 	ctx, cancel := signal.NotifyContext(context.Background(), []os.Signal{
 		os.Interrupt,

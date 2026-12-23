@@ -733,9 +733,10 @@ func (h *handler) Observe(ctx context.Context, mg *unstructured.Unstructured) (o
 
 	tracer := tracer.NewTracer(ctx, meta.IsVerbose(mg))
 	cfg := rest.CopyConfig(h.kubeconfig)
-	cfg.WrapTransport = func(rt http.RoundTripper) http.RoundTripper {
+	// Wrap, not assignment: an assignment would drop the transport already on the config (secretstatus).
+	cfg.Wrap(func(rt http.RoundTripper) http.RoundTripper {
 		return tracer.WithRoundTripper(rt)
-	}
+	})
 	// cfg is a COPY of h.kubeconfig with a traced transport, so it is the same cluster and the
 	// shared discovery cache is correct here. One consequence worth knowing: that cache was built
 	// from the untraced config, so discovery requests do not appear in the trace -- which keeps

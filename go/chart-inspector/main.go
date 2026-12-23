@@ -21,6 +21,7 @@ import (
 	"github.com/krateo-platformops/chart-inspector/internal/handlers/health"
 	getresources "github.com/krateo-platformops/chart-inspector/internal/handlers/resources/get"
 	"github.com/krateo-platformops/chart-inspector/internal/telemetry"
+	"github.com/krateo-platformops/chart-inspector/internal/tools/secretstatus"
 	"github.com/krateo-platformops/chart-inspector/internal/useragent"
 	"github.com/krateo-platformops/plumbing/env"
 	"github.com/krateo-platformops/plumbing/helm/getter/cache"
@@ -146,6 +147,8 @@ func main() {
 		log.Error("Building kubeconfig.", "error", err)
 		os.Exit(1)
 	}
+	// Errors on Secrets and ConfigMaps no longer include details, whichever client sent the request.
+	secretstatus.Install(cfg)
 
 	cfg.QPS = -1 // rely on k8s api server rate limiting
 

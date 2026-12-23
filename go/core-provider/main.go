@@ -21,6 +21,7 @@ import (
 	"github.com/krateo-platformops/core-provider/internal/tools/crdcheck"
 	"github.com/krateo-platformops/core-provider/internal/tools/deploy"
 	"github.com/krateo-platformops/core-provider/internal/tools/pluralizer"
+	"github.com/krateo-platformops/core-provider/internal/tools/secretstatus"
 	"github.com/krateo-platformops/plumbing/env"
 	"github.com/krateo-platformops/plumbing/ptr"
 	coordinationv1 "k8s.io/api/coordination/v1"
@@ -294,6 +295,8 @@ func run() int {
 		log.Error(err, "Cannot get API server rest config")
 		return 1
 	}
+	// Errors on Secrets and ConfigMaps no longer include details, whichever client sent the request.
+	secretstatus.Install(cfg)
 
 	// "0" is controller-runtime's value for "no probe server".
 	healthProbeBindAddress := "0"
