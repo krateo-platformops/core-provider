@@ -2,9 +2,9 @@ package tracer
 
 import (
 	"context"
-	"io"
 	"net/http"
 	"strings"
+	"time"
 
 	xcontext "github.com/krateo-platformops/unstructured-runtime/pkg/context"
 )
@@ -17,9 +17,9 @@ type Resource struct {
 	Namespace string `json:"namespace"`
 }
 
-// Tracer implements http.RoundTripper.  It prints each request and
-// response/error to t.OutFile.  WARNING: this may output sensitive information
-// including bearer tokens.
+// Tracer implements http.RoundTripper. With verbose on it logs each write (method, path without the
+// query string, status, duration, content type) and records the resources it touched. It logs no
+// request or response body.
 type Tracer struct {
 	http.RoundTripper
 	resources []Resource
@@ -47,15 +47,7 @@ func (t *Tracer) GetResources() []Resource {
 // It dumps each request different from GET and its response using the context logger provided.
 func (t *Tracer) RoundTrip(req *http.Request) (resp *http.Response, err error) {
 
-	reqBody := ""
-	if t.verbose && req.Body != nil { // We need to read the body to log it because t.RoundTripper.RoundTrip may consume it.
-		b, err := io.ReadAll(req.Body)
-		if err == nil {
-			reqBody = string(b)
-			// Reconstruct the Body since it was read.
-			req.Body = io.NopCloser(strings.NewReader(reqBody))
-		}
-	}
+	start := time.Now()
 
 	// Call the nested RoundTripper.
 	resp, err = t.RoundTripper.RoundTrip(req)
@@ -104,25 +96,13 @@ func (t *Tracer) RoundTrip(req *http.Request) (resp *http.Response, err error) {
 
 		if t.verbose && t.context != nil {
 			log := xcontext.Logger(t.context).WithValues("op", "http-tracer")
-			respBody := ""
-			if resp.Body != nil {
-				b, err := io.ReadAll(resp.Body)
-				if err == nil {
-					respBody = string(b)
-					// Reconstruct the Body since it was read.
-					resp.Body = io.NopCloser(strings.NewReader(respBody))
-				}
-			}
-
+			// No request or response body goes into the log line: a body can be the object itself (a
+			// Secret, a ConfigMap, helm's release record), and the line is for finding which call it was.
 			log.WithValues("method", req.Method).
-				WithValues("url", req.URL.String()).
-				WithValues("content-type", req.Header.Get("Content-Type")).
-				WithValues("content-length", req.Header.Get("Content-Length")).
-				WithValues("accept-encoding", req.Header.Get("Accept")).
-				WithValues("authorization", "redacted").
-				WithValues("requestBody", reqBody).
+				WithValues("path", req.URL.Path).
 				WithValues("responseStatus", resp.Status).
-				WithValues("responseBody", respBody).
+				WithValues("duration", time.Since(start).String()).
+				WithValues("content-type", req.Header.Get("Content-Type")).
 				Debug("HTTP Request traced")
 		}
 	}

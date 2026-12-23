@@ -8,9 +8,8 @@ import (
 	"github.com/krateo-platformops/chart-inspector/internal/handlers/resources"
 )
 
-// Tracer implements http.RoundTripper.  It prints each request and
-// response/error to t.OutFile.  WARNING: this may output sensitive information
-// including bearer tokens.
+// Tracer implements http.RoundTripper. It records the resources each write touched and logs nothing:
+// no request or response body, and no header, leaves it.
 type Tracer struct {
 	http.RoundTripper
 	mu        sync.Mutex
@@ -93,9 +92,8 @@ func parsePath(path string) (*resources.Resource, bool) {
 	}, true
 }
 
-// RoundTrip calls the nested RoundTripper while printing each request and
-// response/error to t.OutFile on either side of the nested call.  WARNING: this
-// may output sensitive information including bearer tokens.
+// RoundTrip calls the nested RoundTripper and records the resources a write touched. It prints and
+// logs nothing.
 func (t *Tracer) RoundTrip(req *http.Request) (*http.Response, error) {
 	// Capture resource metadata under mutex protection.
 	if resource, ok := parsePath(req.URL.Path); ok {
