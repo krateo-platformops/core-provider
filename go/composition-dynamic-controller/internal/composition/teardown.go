@@ -58,10 +58,10 @@ type pendingChild struct {
 // sent, under the action of the operation it belongs to (helm.uninstall): the provider's external call
 // comes after it. The uid is the one of the object that was read, and the request carries it as a
 // precondition, so the record can only name the object that was deleted. The second return value is what
-// every read of this pass showed; the uninstall's own records are corrected with it (childReads).
-func (h *handler) drainFinalizerBoundChildren(ctx context.Context, dyn dynamic.Interface, mg *unstructured.Unstructured) ([]pendingChild, childReads) {
+// every read of this pass showed; the uninstall's own records are corrected with it (teardownReads).
+func (h *handler) drainFinalizerBoundChildren(ctx context.Context, dyn dynamic.Interface, mg *unstructured.Unstructured) ([]pendingChild, teardownReads) {
 	log := xcontext.Logger(ctx)
-	reads := childReads{}
+	reads := teardownReads{}
 
 	managed, found, _ := unstructured.NestedSlice(mg.Object, "status", "managed")
 	if !found || len(managed) == 0 {
@@ -146,20 +146,20 @@ func (h *handler) drainFinalizerBoundChildren(ctx context.Context, dyn dynamic.I
 	return pending, reads
 }
 
-// childReads is what this pass's reads of the managed children showed, by group/resource/namespace/name:
+// teardownReads is what this pass's reads of the managed children showed, by group/resource/namespace/name:
 // the uid of a live child, "" for one that was already gone. A child that could not be read is absent.
-type childReads map[string]string
+type teardownReads map[string]string
 
-func childReadKey(group, resource, namespace, name string) string {
+func teardownReadKey(group, resource, namespace, name string) string {
 	return group + "/" + resource + "/" + namespace + "/" + name
 }
 
-func (c childReads) live(group, resource, namespace, name, uid string) {
-	c[childReadKey(group, resource, namespace, name)] = uid
+func (c teardownReads) live(group, resource, namespace, name, uid string) {
+	c[teardownReadKey(group, resource, namespace, name)] = uid
 }
 
-func (c childReads) gone(group, resource, namespace, name string) {
-	c[childReadKey(group, resource, namespace, name)] = ""
+func (c teardownReads) gone(group, resource, namespace, name string) {
+	c[teardownReadKey(group, resource, namespace, name)] = ""
 }
 
 // correct returns an uninstall's result with the verdicts the audit may record (#1016), and how many it
@@ -170,14 +170,14 @@ func (c childReads) gone(group, resource, namespace, name string) {
 //     also holds when the controller restarted in between.
 //   - A child the read found live gets that uid. helm sends its DELETE without a precondition, so for a
 //     child recreated within those moments the record would name the old one.
-func (c childReads) correct(op *helmconfig.OperationResult) (*helmconfig.OperationResult, int) {
+func (c teardownReads) correct(op *helmconfig.OperationResult) (*helmconfig.OperationResult, int) {
 	if op == nil || len(c) == 0 {
 		return op, 0
 	}
 	out, left := *op, 0
 	out.Objects = make([]helmconfig.ObjectVerdict, 0, len(op.Objects))
 	for _, v := range op.Objects {
-		uid, read := c[childReadKey(v.Group, v.Resource, v.Namespace, v.Name)]
+		uid, read := c[teardownReadKey(v.Group, v.Resource, v.Namespace, v.Name)]
 		if read && v.Change == helmconfig.ChangeDeleted {
 			if uid == "" {
 				left++

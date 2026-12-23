@@ -87,12 +87,12 @@ func TestDrain_DoesNotRecordAChildAlreadyDeleting(t *testing.T) {
 }
 
 // The uninstall's own records: the uid of what this pass read, and nothing for what it found gone.
-func TestChildReadsCorrectTheUninstall(t *testing.T) {
+func TestTeardownReadsCorrectTheUninstall(t *testing.T) {
 	t.Attr("okf-feature", "audit-records")
 	v := func(res, name, uid string, c helmconfig.ObjectChange) helmconfig.ObjectVerdict {
 		return helmconfig.ObjectVerdict{Version: "v1", Resource: res, Namespace: "n", Name: name, UID: uid, Verb: "delete", Change: c}
 	}
-	r := childReads{}
+	r := teardownReads{}
 	r.live("", "configmaps", "n", "plain", "u1")
 	r.gone("", "configmaps", "n", "drained")
 	r.gone("", "configmaps", "n", "stuck")
@@ -120,7 +120,7 @@ func TestChildReadsCorrectTheUninstall(t *testing.T) {
 	if o, n := r.correct(nil); o != nil || n != 0 {
 		t.Error("nil in, nil out")
 	}
-	if o, n := (childReads{}).correct(in); o != in || n != 0 {
+	if o, n := (teardownReads{}).correct(in); o != in || n != 0 {
 		t.Error("with no reads nothing is corrected")
 	}
 }
