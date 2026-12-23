@@ -88,3 +88,8 @@ ControllerProfileResolved/False/NotApplicableInPool/core-provider	2.13.171
 ControllerProfileResolved/False/NotFound/core-provider	2.13.171
 ControllerProfileResolved/True/Resolved/core-provider	2.13.171
 Ready/False/CompositionCRDTooLarge/core-provider	2.13.178
+KindFromOneChart/False/DifferentChart/core-provider	2.13.185
+KindFromOneChart/True/NoEarlierDefinition/core-provider	2.13.185
+KindFromOneChart/True/SameChart/core-provider	2.13.185
+KindFromOneChart/Unknown/ChartsNotComparable/core-provider	2.13.185
+KindFromOneChart/Unknown/SourcesDiffer/core-provider	2.13.185

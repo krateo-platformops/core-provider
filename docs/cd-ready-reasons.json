@@ -2936,7 +2936,7 @@
         "kind": "steady",
         "detail": "the healthy end state"
       },
-      "sinceVersion": "unreleased",
+      "sinceVersion": "2.13.185",
       "action": "Nothing to do: no older blueprint produces this Kind.",
       "detailFields": [],
       "cases": [
@@ -2947,7 +2947,7 @@
             "kind": "steady",
             "detail": "the healthy end state"
           },
-          "sinceVersion": "unreleased",
+          "sinceVersion": "2.13.185",
           "action": "Nothing to do: no older blueprint produces this Kind.",
           "detailFields": []
         }
@@ -2966,7 +2966,7 @@
         "kind": "steady",
         "detail": "while the two definitions read the same chart"
       },
-      "sinceVersion": "unreleased",
+      "sinceVersion": "2.13.185",
       "action": "Nothing to do: the older blueprint the message names produces this Kind from the same chart.",
       "detailFields": [
         "status.owner",
@@ -2981,7 +2981,7 @@
             "kind": "steady",
             "detail": "while the two definitions read the same chart"
           },
-          "sinceVersion": "unreleased",
+          "sinceVersion": "2.13.185",
           "action": "Nothing to do: the older blueprint the message names produces this Kind from the same chart.",
           "detailFields": [
             "status.owner",
@@ -3004,7 +3004,7 @@
         "kind": "indefinite",
         "detail": "until the two definitions read the same chart files, one of them is deleted, or one of them reads a chart with another name"
       },
-      "sinceVersion": "unreleased",
+      "sinceVersion": "2.13.185",
       "action": "Two different charts share one Kind: give one of them another chart name, or point both blueprints at the same chart. The message names the other blueprint.",
       "actors": [
         "admin",
@@ -3023,7 +3023,7 @@
             "kind": "indefinite",
             "detail": "until the two definitions read the same chart files, one of them is deleted, or one of them reads a chart with another name"
           },
-          "sinceVersion": "unreleased",
+          "sinceVersion": "2.13.185",
           "action": "Two different charts share one Kind: give one of them another chart name, or point both blueprints at the same chart. The message names the other blueprint.",
           "actors": [
             "admin",
@@ -3050,7 +3050,7 @@
         "kind": "indefinite",
         "detail": "while the two sources differ; recomputed on every Observe"
       },
-      "sinceVersion": "unreleased",
+      "sinceVersion": "2.13.185",
       "action": "Check that the two sources are the same chart (a mirror) and not two different charts that share a name.",
       "actors": [
         "admin",
@@ -3065,7 +3065,7 @@
             "kind": "indefinite",
             "detail": "while the two sources differ; recomputed on every Observe"
           },
-          "sinceVersion": "unreleased",
+          "sinceVersion": "2.13.185",
           "action": "Check that the two sources are the same chart (a mirror) and not two different charts that share a name.",
           "actors": [
             "admin",
@@ -3088,7 +3088,7 @@
         "kind": "next pass",
         "detail": "when the definition that has not recorded its chart reads it again"
       },
-      "sinceVersion": "unreleased",
+      "sinceVersion": "2.13.185",
       "action": "Wait: it is retried when the other blueprint has read its chart. If it lasts, the message names which blueprint has no recorded chart.",
       "detailFields": [],
       "cases": [
@@ -3099,7 +3099,7 @@
             "kind": "next pass",
             "detail": "when the definition that has not recorded its chart reads it again"
           },
-          "sinceVersion": "unreleased",
+          "sinceVersion": "2.13.185",
           "action": "Wait: it is retried when the other blueprint has read its chart. If it lasts, the message names which blueprint has no recorded chart.",
           "detailFields": []
         }
