@@ -19,6 +19,7 @@ import (
 
 	"github.com/krateo-platformops/composition-dynamic-controller/internal/envtestreap"
 	"github.com/krateo-platformops/composition-dynamic-controller/internal/tools/archive"
+	"github.com/krateo-platformops/composition-dynamic-controller/internal/tools/secretstatus"
 	compositionMeta "github.com/krateo-platformops/composition-dynamic-controller/pkg/meta"
 	helmconfig "github.com/krateo-platformops/plumbing/helm"
 	helmv3 "github.com/krateo-platformops/plumbing/helm/v3"
@@ -123,6 +124,10 @@ type env636 struct {
 	depWrites *depWrites858 // every Deployment write request, for the 826 controls (core-provider#858)
 }
 
+// secretStatusInstalled636 is whether start636 puts the Secret-status transport on its config, as main
+// does. Only the control of the Secret-write-error test turns it off.
+var secretStatusInstalled636 = true
+
 var gvr636 = schema.GroupVersionResource{Group: "composition.krateo.io", Version: "v0-1-0", Resource: "fireworks"}
 
 func start636(t *testing.T) *env636 {
@@ -140,6 +145,9 @@ func start636(t *testing.T) *env636 {
 	t.Cleanup(func() { _ = envtestreap.Stop(env) })
 	dw := &depWrites858{t0: time.Now(), pass: "setup"}
 	cfg.WrapTransport = func(rt http.RoundTripper) http.RoundTripper { return depWritesRT858{d: dw, next: rt} }
+	if secretStatusInstalled636 { // as main does on the config every client of the process is built from
+		secretstatus.Install(cfg)
+	}
 	preserve := true
 	if _, err := apiextclient.NewForConfigOrDie(cfg).ApiextensionsV1().CustomResourceDefinitions().Create(ctx, &apixv1.CustomResourceDefinition{
 		ObjectMeta: metav1.ObjectMeta{Name: gvr636.Resource + "." + gvr636.Group},
