@@ -178,7 +178,7 @@ func schemaIn991(t *testing.T, e *env644, ns string) string {
 // differ. Whatever they do, the ConfigMap a reader draws a form from carries the OWNER's schema (the one
 // the CRD comes from), and a settled pair writes it, and calls Update, on no pass.
 func TestEnvtest_991_OneNamespaceDifferentCharts(t *testing.T) {
-	t.Attr("okf-feature", feature991)
+	t.Attr("okf-feature", "one-controller-per-kind")
 	e := start644(t)
 	e.charts.addAt(t, "/a/pub-1.0.0.tgz", "pub", "1.0.0", schemaOwner991)
 	e.charts.addAt(t, "/b/pub-1.0.0.tgz", "pub", "1.0.0", schemaFollower991)
@@ -306,7 +306,7 @@ func wantSchema991(t *testing.T, got, want, notWant, what string) {
 // A ConfigMap that already holds the follower's schema, as an earlier version left it, is put right by the
 // OWNER after the upgrade, without a spec change; and once right, a settled pair writes nothing.
 func TestEnvtest_991_UpgradeRepairsAConfigMapHoldingTheFollowersSchema(t *testing.T) {
-	t.Attr("okf-feature", feature991)
+	t.Attr("okf-feature", "one-controller-per-kind")
 	r := newRig991(t)
 	a := r.define(t, "pub-a", "/a/pub-1.0.0.tgz", self642CDNS, schemaOwner991)
 	b := r.define(t, "pub-b", "/b/pub-1.0.0.tgz", self642CDNS, schemaFollower991)
@@ -340,7 +340,7 @@ func TestEnvtest_991_UpgradeRepairsAConfigMapHoldingTheFollowersSchema(t *testin
 
 // The same chart on both: nothing changes, and nothing is written.
 func TestEnvtest_991_SameChartOnBoth(t *testing.T) {
-	t.Attr("okf-feature", feature991)
+	t.Attr("okf-feature", "one-controller-per-kind")
 	r := newRig991(t)
 	a := r.define(t, "pub-a", "/a/pub-1.0.0.tgz", self642CDNS, schemaOwner991)
 	b := r.define(t, "pub-b", "/a2/pub-1.0.0.tgz", self642CDNS, schemaOwner991)
@@ -350,7 +350,7 @@ func TestEnvtest_991_SameChartOnBoth(t *testing.T) {
 
 // A follower in ANOTHER namespace keeps publishing its own copy there, as today.
 func TestEnvtest_991_AFollowerInAnotherNamespaceKeepsItsOwnCopy(t *testing.T) {
-	t.Attr("okf-feature", feature991)
+	t.Attr("okf-feature", "one-controller-per-kind")
 	const other = "team-991"
 	r := newRig991(t, other)
 	a := r.define(t, "pub-a", "/a/pub-1.0.0.tgz", self642CDNS, schemaOwner991)
@@ -365,7 +365,7 @@ func TestEnvtest_991_AFollowerInAnotherNamespaceKeepsItsOwnCopy(t *testing.T) {
 
 // Two followers in one namespace, the owner elsewhere: the oldest publishes, the other writes nothing.
 func TestEnvtest_991_TwoFollowersInOneNamespaceTheOldestPublishes(t *testing.T) {
-	t.Attr("okf-feature", feature991)
+	t.Attr("okf-feature", "one-controller-per-kind")
 	const other = "team-991"
 	r := newRig991(t, other)
 	a := r.define(t, "pub-a", "/a/pub-1.0.0.tgz", self642CDNS, schemaOwner991)
@@ -383,7 +383,7 @@ func TestEnvtest_991_TwoFollowersInOneNamespaceTheOldestPublishes(t *testing.T) 
 // The owner is deleted: the successor's schema is published, in its namespace and in the old owner's when a
 // definition remains there.
 func TestEnvtest_991_WhenTheOwnerGoesTheSuccessorsSchemaIsPublished(t *testing.T) {
-	t.Attr("okf-feature", feature991)
+	t.Attr("okf-feature", "one-controller-per-kind")
 	r := newRig991(t)
 	a := r.define(t, "pub-a", "/a/pub-1.0.0.tgz", self642CDNS, schemaOwner991)
 	b := r.define(t, "pub-b", "/b/pub-1.0.0.tgz", self642CDNS, schemaFollower991)

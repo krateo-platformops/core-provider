@@ -296,7 +296,7 @@ func TestHandedOverWaitsForItsOwnSchemaConfigMap(t *testing.T) {
 // owner's is the published one (#991), and the follower must not call itself out of date over it, which
 // would send it to Update to write a schema the owner then writes back.
 func TestObserveFollowerInTheOwnersNamespaceIgnoresADifferingConfigMap(t *testing.T) {
-	t.Attr("okf-feature", feature991)
+	t.Attr("okf-feature", "one-controller-per-kind")
 	useTestSchemaTemplate(t)
 	owner := onKind991("krateo-bp-fw", "owner", 0, nil)
 	follower := onKind991("krateo-bp-fw", "fw", 1, &owner)

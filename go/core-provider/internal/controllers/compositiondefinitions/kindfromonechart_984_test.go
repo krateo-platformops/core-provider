@@ -30,8 +30,6 @@ import (
 // core-provider#984: KindFromOneChart. Two definitions whose charts have one name share one Kind; the
 // condition on the younger one says whether they are provably the same chart.
 
-const kindFeature984 = "shared-kind-warning"
-
 var (
 	dgA984 = "sha256:" + strings.Repeat("a", 64)
 	dgB984 = "sha256:" + strings.Repeat("b", 64)
@@ -70,7 +68,7 @@ func want984(t *testing.T, got rtv1.Condition, r cdreason.Reason, msg string) {
 
 // The exact message of every reason is pinned: these are the strings a person reads.
 func TestKindFromOneChart_ReasonsAndMessages(t *testing.T) {
-	t.Attr("okf-feature", kindFeature984)
+	t.Attr("okf-feature", "shared-kind-warning")
 	const ns = "krateo-system"
 	srcA, srcB := chartRef984("oci://registry-a.example/charts/foo", "1.0.0"), chartRef984("oci://registry-b.example/charts/foo", "1.0.0")
 	older := func(spec *compositiondefinitionsv1alpha1.ChartInfo, rec *compositiondefinitionsv1alpha1.ChartStatus) compositiondefinitionsv1alpha1.CompositionDefinition {
@@ -153,7 +151,7 @@ func TestKindFromOneChart_ReasonsAndMessages(t *testing.T) {
 
 // The ordering and selection rules.
 func TestKindFromOneChart_SelectionAndWorstWins(t *testing.T) {
-	t.Attr("okf-feature", kindFeature984)
+	t.Attr("okf-feature", "shared-kind-warning")
 	const ns = "krateo-system"
 	spec := func(host string) *compositiondefinitionsv1alpha1.ChartInfo {
 		return chartRef984("oci://"+host+"/charts/foo", "1.0.0")
@@ -214,7 +212,7 @@ func TestKindFromOneChart_SelectionAndWorstWins(t *testing.T) {
 
 // A source is printed without credentials or a query, and the message is bounded.
 func TestKindFromOneChart_MessageIsBoundedAndKeepsNoCredentials(t *testing.T) {
-	t.Attr("okf-feature", kindFeature984)
+	t.Attr("okf-feature", "shared-kind-warning")
 	long := "oci://" + strings.Repeat("h", 400) + ".example/charts/foo"
 	o := def984("ns", "a", 10, chartRef984("https://user:s3cret@charts.example/foo?token=abc#frag", "1.0.0"), nil)
 	o.Status.Chart = rec984("1.0.0", dgA984, o.Spec.Chart)
@@ -238,7 +236,7 @@ func TestKindFromOneChart_MessageIsBoundedAndKeepsNoCredentials(t *testing.T) {
 // The other definition's chart source is printed only when it is in this definition's namespace: a reader
 // of one namespace must not learn a registry address from a definition of another.
 func TestKindFromOneChart_AnotherNamespacesSourceIsNotPrinted(t *testing.T) {
-	t.Attr("okf-feature", kindFeature984)
+	t.Attr("okf-feature", "shared-kind-warning")
 	secret := chartRef984("https://secret-registry.internal.example:5000/private/path/foo-1.0.0.tgz", "1.0.0")
 	secret.Repo = "private-repo-name"
 	mine := chartRef984("oci://registry-b.example/charts/foo", "1.0.0")
@@ -318,7 +316,7 @@ func TestKindFromOneChart_AnotherNamespacesSourceIsNotPrinted(t *testing.T) {
 
 // What "the same source" means across versions.
 func TestChartSourceKey(t *testing.T) {
-	t.Attr("okf-feature", kindFeature984)
+	t.Attr("okf-feature", "shared-kind-warning")
 	k := func(url, repo string, versions ...string) string {
 		return chartSourceKey(&compositiondefinitionsv1alpha1.ChartInfo{Url: url, Repo: repo}, versions...)
 	}
@@ -370,7 +368,7 @@ func TestChartSourceKey(t *testing.T) {
 
 // The reference digest covers url, repo, version and the pin, and never the credentials.
 func TestChartSourceDigest_CoversTheReferenceNotTheCredentials(t *testing.T) {
-	t.Attr("okf-feature", kindFeature984)
+	t.Attr("okf-feature", "shared-kind-warning")
 	base := compositiondefinitionsv1alpha1.ChartInfo{Url: "oci://r/x", Repo: "r", Version: "1.0.0", Digest: dgA984}
 	d := chartSourceDigest(&base)
 	for name, mut := range map[string]func(*compositiondefinitionsv1alpha1.ChartInfo){
@@ -397,7 +395,7 @@ type erroringFS984 struct{ fstest.MapFS }
 func (erroringFS984) Open(name string) (fs.File, error) { return nil, errors.New("boom") }
 
 func TestStampChartDigests_AnUnreadableChartLeavesThemEmpty(t *testing.T) {
-	t.Attr("okf-feature", kindFeature984)
+	t.Attr("okf-feature", "shared-kind-warning")
 	info := &compositiondefinitionsv1alpha1.ChartStatus{Version: "1.0.0"}
 	stampChartDigests(info, erroringFS984{}, "foo", chartRef984("oci://r/x", "1.0.0"), logging.NewNopLogger())
 	if info.ContentDigest != "" || info.SourceDigest != "" {
@@ -420,7 +418,7 @@ func TestStampChartDigests_AnUnreadableChartLeavesThemEmpty(t *testing.T) {
 // The wake-up: a sibling is woken when another definition's recorded digests change, and by nothing a
 // reconcile of its own writes (its conditions).
 func TestSiblingHandoverPredicate_WakesOnDigestChangeOnly(t *testing.T) {
-	t.Attr("okf-feature", kindFeature984)
+	t.Attr("okf-feature", "shared-kind-warning")
 	p := siblingHandoverPredicate()
 	mk := func(rec *compositiondefinitionsv1alpha1.ChartStatus) *compositiondefinitionsv1alpha1.CompositionDefinition {
 		cd := def984("ns", "a", 10, chartRef984("oci://r/x", "1.0.0"), rec)
@@ -465,7 +463,7 @@ func TestSiblingHandoverPredicate_WakesOnDigestChangeOnly(t *testing.T) {
 // in memory, the apiserver prunes them again, and the pair the predicate compares is unchanged: no
 // event, so no wake-up and no loop.
 func TestPrunedDigests_ReadAsUnchanged(t *testing.T) {
-	t.Attr("okf-feature", kindFeature984)
+	t.Attr("okf-feature", "shared-kind-warning")
 	stored := def984("ns", "a", 10, chartRef984("oci://r/x", "1.0.0"), &compositiondefinitionsv1alpha1.ChartStatus{Version: "1.0.0"})
 	pass := stored.DeepCopy()
 	info := &compositiondefinitionsv1alpha1.ChartStatus{Version: "1.0.0"}
@@ -563,7 +561,7 @@ func fooSelf984(name string, created int64, path, version string) *compositionde
 // the change nothing said so; the younger definition now reads False/DifferentChart, and its Ready is
 // what it is without the older one.
 func TestObserve_SameVersionDifferentChartIsReported(t *testing.T) {
-	t.Attr("okf-feature", kindFeature984)
+	t.Attr("okf-feature", "shared-kind-warning")
 	a := kindChartTGZ(t, "foo", "foo", "1.0.0", `{"type":"object"}`, "kind: A\n")
 	b := kindChartTGZ(t, "foo", "foo", "1.0.0", `{"type":"object","properties":{"x":{"type":"string"}}}`, "kind: B\n")
 	aSpec := chartRef984("https://charts-a.example/foo-1.0.0.tgz", "1.0.0")
@@ -588,7 +586,7 @@ func TestObserve_SameVersionDifferentChartIsReported(t *testing.T) {
 
 // REPRODUCTION, case 2: two versions of the one name, from the same source and from different ones.
 func TestObserve_AnotherVersionIsComparedBySourceOnly(t *testing.T) {
-	t.Attr("okf-feature", kindFeature984)
+	t.Attr("okf-feature", "shared-kind-warning")
 	a := kindChartTGZ(t, "foo", "foo", "1.0.0", `{"type":"object"}`, "kind: A\n")
 	b := kindChartTGZ(t, "foo", "foo", "2.0.0", `{"type":"object","properties":{"y":{"type":"string"}}}`, "kind: B\n")
 	aSpec := chartRef984("https://charts-a.example/repo/foo-1.0.0.tgz", "1.0.0")
@@ -602,7 +600,7 @@ func TestObserve_AnotherVersionIsComparedBySourceOnly(t *testing.T) {
 // The same files in another archive (another root directory, other modification times and order) are
 // one chart: a mirror or a re-package must read SameChart.
 func TestObserve_ARepackagedChartIsTheSameChart(t *testing.T) {
-	t.Attr("okf-feature", kindFeature984)
+	t.Attr("okf-feature", "shared-kind-warning")
 	a := kindChartTGZ(t, "foo", "foo", "1.0.0", `{"type":"object"}`, "kind: A\n")
 	repacked := kindChartTGZ(t, "foo-mirror-root", "foo", "1.0.0", `{"type":"object"}`, "kind: A\n")
 	aSpec := chartRef984("oci://registry-a.example/charts/foo", "1.0.0")
@@ -613,7 +611,7 @@ func TestObserve_ARepackagedChartIsTheSameChart(t *testing.T) {
 
 // The older definition reads NoEarlierDefinition: a newcomer never turns it False.
 func TestObserve_TheOldestIsNeverFlaggedByANewcomer(t *testing.T) {
-	t.Attr("okf-feature", kindFeature984)
+	t.Attr("okf-feature", "shared-kind-warning")
 	a := kindChartTGZ(t, "foo", "foo", "1.0.0", `{"type":"object"}`, "kind: A\n")
 	b := kindChartTGZ(t, "foo", "foo", "1.0.0", `{"type":"object"}`, "kind: B\n")
 	bSpec := chartRef984("https://charts-b.example/foo-1.0.0.tgz", "1.0.0")
@@ -624,7 +622,7 @@ func TestObserve_TheOldestIsNeverFlaggedByANewcomer(t *testing.T) {
 
 // A definition whose chart cannot be read on this pass keeps its condition, and no digest is computed.
 func TestObserve_AnUnreadableChartKeepsTheCondition(t *testing.T) {
-	t.Attr("okf-feature", kindFeature984)
+	t.Attr("okf-feature", "shared-kind-warning")
 	a := kindChartTGZ(t, "foo", "foo", "1.0.0", `{"type":"object"}`, "kind: A\n")
 	aSpec := chartRef984("https://charts-a.example/foo-1.0.0.tgz", "1.0.0")
 	older := def984("krateo-system", "a", 10, aSpec, recordOf984(t, a, aSpec))
@@ -642,7 +640,7 @@ func TestObserve_AnUnreadableChartKeepsTheCondition(t *testing.T) {
 
 // A definition being deleted records and judges nothing.
 func TestObserve_ADefinitionBeingDeletedWritesNoKindCondition(t *testing.T) {
-	t.Attr("okf-feature", kindFeature984)
+	t.Attr("okf-feature", "shared-kind-warning")
 	a := kindChartTGZ(t, "foo", "foo", "1.0.0", `{"type":"object"}`, "kind: A\n")
 	self := fooSelf984("b", 20, "/foo-1.0.0.tgz", "1.0.0")
 	now := metav1.Now()
@@ -659,7 +657,7 @@ func TestObserve_ADefinitionBeingDeletedWritesNoKindCondition(t *testing.T) {
 
 // Observe records the digests next to the version, from the chart it read.
 func TestObserve_RecordsTheDigestsOfTheChartItRead(t *testing.T) {
-	t.Attr("okf-feature", kindFeature984)
+	t.Attr("okf-feature", "shared-kind-warning")
 	a := kindChartTGZ(t, "foo", "foo", "1.0.0", `{"type":"object"}`, "kind: A\n")
 	self := observe984(t, fooSelf984("a", 10, "/foo-1.0.0.tgz", "1.0.0"), a)
 	c := self.Status.Chart
@@ -680,7 +678,7 @@ func TestObserve_RecordsTheDigestsOfTheChartItRead(t *testing.T) {
 // not, or a stale pair of them would say "same" about a chart that was not read. The definition then
 // reads ChartsNotComparable against an older one, never SameChart or DifferentChart.
 func TestObserve_AChartThatCannotBeDescribedLosesItsDigests(t *testing.T) {
-	t.Attr("okf-feature", kindFeature984)
+	t.Attr("okf-feature", "shared-kind-warning")
 	a := kindChartTGZ(t, "foo", "foo", "1.0.0", `{"type":"object"}`, "kind: A\n")
 	aSpec := chartRef984("https://charts-a.example/foo-1.0.0.tgz", "1.0.0")
 	older := def984("krateo-system", "a", 10, aSpec, recordOf984(t, a, aSpec))

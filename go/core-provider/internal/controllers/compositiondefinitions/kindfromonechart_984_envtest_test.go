@@ -90,7 +90,7 @@ const (
 // REPRODUCTION, case 1: the same chart version from two sources whose files differ. The younger
 // definition follows the older (the premise), stays Ready as it always did, and now says the charts differ.
 func TestEnvtest_984_SameVersionDifferentChart(t *testing.T) {
-	t.Attr("okf-feature", kindFeature984)
+	t.Attr("okf-feature", "shared-kind-warning")
 	e := start644(t)
 	e.charts.addAt(t, "/a/clash-1.0.0.tgz", "clash", "1.0.0", schemaPlain984)
 	e.charts.addAt(t, "/b/clash-1.0.0.tgz", "clash", "1.0.0", schemaOther984)
@@ -119,7 +119,7 @@ func TestEnvtest_984_SameVersionDifferentChart(t *testing.T) {
 
 // REPRODUCTION, case 2: another version of the name, from another source and from the same one.
 func TestEnvtest_984_AnotherVersion(t *testing.T) {
-	t.Attr("okf-feature", kindFeature984)
+	t.Attr("okf-feature", "shared-kind-warning")
 	e := start644(t)
 	e.charts.addAt(t, "/a/mix-1.0.0.tgz", "mix", "1.0.0", schemaPlain984)
 	e.charts.addAt(t, "/b/mix-2.0.0.tgz", "mix", "2.0.0", schemaOther984)
@@ -142,7 +142,7 @@ func TestEnvtest_984_AnotherVersion(t *testing.T) {
 
 // The same chart under two definitions (a move, a mirror) reads True/SameChart.
 func TestEnvtest_984_SameChart(t *testing.T) {
-	t.Attr("okf-feature", kindFeature984)
+	t.Attr("okf-feature", "shared-kind-warning")
 	e := start644(t)
 	e.charts.addAt(t, "/a/same-1.0.0.tgz", "same", "1.0.0", schemaPlain984)
 	e.charts.addAt(t, "/b/same-1.0.0.tgz", "same", "1.0.0", schemaPlain984)
@@ -159,7 +159,7 @@ func TestEnvtest_984_SameChart(t *testing.T) {
 // THE NO-LOOP RULE. A settled pair, whatever the condition says, sends no write the apiserver records and
 // calls Update on neither: the condition is not an input to anything.
 func TestEnvtest_984_AStablePairCausesNoWritesAndNoUpdates(t *testing.T) {
-	t.Attr("okf-feature", kindFeature984)
+	t.Attr("okf-feature", "shared-kind-warning")
 	e := start644(t)
 	e.charts.addAt(t, "/a/stable-1.0.0.tgz", "stable", "1.0.0", schemaPlain984)
 	e.charts.addAt(t, "/b/stable-1.0.0.tgz", "stable", "1.0.0", schemaOther984)
@@ -225,7 +225,7 @@ func TestEnvtest_984_AStablePairCausesNoWritesAndNoUpdates(t *testing.T) {
 // not upgraded has it: the apiserver drops them from every status write. Nothing may loop and nothing may
 // read as the same or as different: every pair is "cannot tell".
 func TestEnvtest_984_AnOlderCRDPrunesTheDigests(t *testing.T) {
-	t.Attr("okf-feature", kindFeature984)
+	t.Attr("okf-feature", "shared-kind-warning")
 	e := start644(t)
 	ctx := context.Background()
 	crd := &apiextensionsv1.CustomResourceDefinition{}
