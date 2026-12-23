@@ -733,8 +733,7 @@ func (h *handler) Observe(ctx context.Context, mg *unstructured.Unstructured) (o
 
 	tracer := tracer.NewTracer(ctx, meta.IsVerbose(mg))
 	cfg := rest.CopyConfig(h.kubeconfig)
-	// Wrap, not assignment: the transport already on the config (the one that keeps a Secret's content
-	// out of errors) stays, and the trace sees what it lets through.
+	// Wrap, not assignment: an assignment would drop the transport already on the config (secretstatus).
 	cfg.Wrap(func(rt http.RoundTripper) http.RoundTripper {
 		return tracer.WithRoundTripper(rt)
 	})

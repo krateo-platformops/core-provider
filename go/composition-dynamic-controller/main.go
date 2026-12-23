@@ -306,8 +306,7 @@ func main() {
 		log.Error(err, "Building kubeconfig.")
 		os.Exit(1)
 	}
-	// Errors of a refused request on a Secret carry none of the object's content, whichever client
-	// made the request (including helm's, which writes its release records as Secrets).
+	// Errors on Secrets and ConfigMaps no longer include details, whichever client sent the request.
 	secretstatus.Install(cfg)
 
 	ctx, cancel := signal.NotifyContext(context.Background(), []os.Signal{

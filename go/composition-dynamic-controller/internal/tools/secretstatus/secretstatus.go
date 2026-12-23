@@ -1,20 +1,14 @@
-// Package secretstatus keeps the content of a Secret or a ConfigMap out of the errors made from a
-// refused request on them.
-//
-// When the API server refuses a request on one of these, the Status it answers with can repeat what was
-// submitted (the patch, or for a JSON or merge patch the whole object that would have resulted) and
-// the error's GroupKind is empty, so the object cannot be recognised from the error: only the request
-// tells. Every client built from a rest.Config repeats the Status text unchanged into its errors, and
-// from there into conditions, events, logs, spans and helm's release records.
+// Package secretstatus gives a refused request on a Secret or a ConfigMap one fixed error text.
 //
 // Install puts a RoundTripper on a rest.Config. For a request on core/v1 secrets or configmaps (any method, any
 // namespace, name, collection or subresource, dry-run included) whose response status is >= 400, it
 // replaces the body with a fresh metav1.Status that keeps what a caller dispatches on (code, reason,
-// details kind/name/group/uid, retryAfterSeconds, and for each cause its type and a top-level field
-// name) and no text from the server. Every other response passes through untouched and unbuffered.
+// details kind/name/group/uid, retryAfterSeconds, for each cause its type and a top-level field name,
+// and the name of the admission webhook that denied the request) and no other text. It works on the
+// request path because the error does not say which kind it is about. Every other response passes through
+// untouched and unbuffered.
 //
-// This package is a byte-for-byte twin of go/core-provider/internal/tools/secretstatus (the two modules
-// share no code). A test compares the files.
+// This package is a byte-for-byte twin in the three Go modules (they share no code). A test compares the files.
 package secretstatus
 
 import (
@@ -24,6 +18,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"regexp"
 	"strconv"
 	"strings"
 
@@ -304,8 +299,16 @@ func Public(st *metav1.Status, verb, kind, namespace, name string) *metav1.Statu
 		why = ": " + string(reason)
 	}
 	out.Message = fmt.Sprintf("%s of %s %q was refused%s (%d); details withheld, the object is a %s", verb, kind, ref, why, code, kind)
+	if m := webhookDenial.FindString(st.Message); m != "" {
+		out.Message = m + ": " + out.Message
+	}
 	return out
 }
+
+// webhookDenial is how the API server begins the message of a request an admission webhook denied; what
+// follows is the webhook's own text. The beginning is kept: it names who refused, and plumbing's dry-run
+// reconcile recognises a denial by it (helm/v3 admissionDenial), since such a Status has no reason.
+var webhookDenial = regexp.MustCompile(`^admission webhook "[a-z0-9]([-a-z0-9.]{0,251}[a-z0-9])?" denied the request`)
 
 // ObjectPath tells whether a request path addresses core/v1 secrets or configmaps, and with which
 // resource, namespace and name (namespace and name may be empty). It follows the API server's

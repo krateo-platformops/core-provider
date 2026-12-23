@@ -147,8 +147,7 @@ func main() {
 		log.Error("Building kubeconfig.", "error", err)
 		os.Exit(1)
 	}
-	// Errors of a refused request on a Secret or ConfigMap (the dry-run render makes such requests) carry
-	// none of the object's content.
+	// Errors on Secrets and ConfigMaps no longer include details, whichever client sent the request.
 	secretstatus.Install(cfg)
 
 	cfg.QPS = -1 // rely on k8s api server rate limiting

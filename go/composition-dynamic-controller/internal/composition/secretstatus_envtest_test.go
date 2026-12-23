@@ -165,22 +165,21 @@ func (o *observeSpy) last() string {
 	return o.text
 }
 
-func TestEnvtest_RefusedWriteToSecretCarriesNoContent(t *testing.T) {
+func TestEnvtest_RefusedSecretWriteHasTheFixedText(t *testing.T) {
 	r := ssRun(t, true)
 	for _, e := range r.errs {
 		fmt.Printf("SSTEXT|%s\n", e)
 	}
 	if len(r.hits) > 0 {
-		t.Fatalf("content of a Secret in what the controller keeps:\n%s", strings.Join(r.hits, "\n"))
+		t.Fatalf("details of the object in what the controller keeps:\n%s", strings.Join(r.hits, "\n"))
 	}
 	if !strings.Contains(strings.Join(r.errs, "\n"), "details withheld, the object is a Secret") {
 		t.Fatalf("the refusals do not carry the public text:\n%s", strings.Join(r.errs, "\n"))
 	}
 }
 
-// The control: the same run with the transport not installed must show the content, or the check above
-// proves nothing.
-func TestEnvtest_RefusedWriteToSecretWithoutTheTransportCarriesContent(t *testing.T) {
+// The control: with the transport not installed the search must find a value, or the check above proves nothing.
+func TestEnvtest_RefusedSecretWriteControlWithoutTheTransport(t *testing.T) {
 	secretStatusInstalled636 = false
 	t.Cleanup(func() { secretStatusInstalled636 = true })
 	r := ssRun(t, false)

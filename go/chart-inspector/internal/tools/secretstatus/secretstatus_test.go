@@ -675,7 +675,7 @@ func TestEmptyReasonAndWebhookText(t *testing.T) {
 	_, body = do(t, "PUT", "/api/v1/namespaces/ns1/secrets/s1", answer{code: 403, contentType: "application/json", body: jsonBody(t, wh)})
 	notThere(t, body)
 	_ = json.Unmarshal([]byte(body), &got)
-	if got.Reason != "Forbidden" || strings.Contains(got.Message, "webhook") {
+	if got.Reason != "Forbidden" || got.Message != `admission webhook "x.example" denied the request: update of Secret "ns1/s1" was refused: Forbidden (403); details withheld, the object is a Secret` {
 		t.Fatalf("%+v", got)
 	}
 }
@@ -691,4 +691,31 @@ func TestDetailsFromTheRequestPath(t *testing.T) {
 		t.Fatalf("%+v", got.Details)
 	}
 	notThere(t, body)
+}
+
+// The API server's own words in front of a webhook's text name the webhook and stay; the webhook's text,
+// and anything that only resembles that beginning, does not.
+func TestWebhookDenialKeepsTheWebhooksName(t *testing.T) {
+	const begin = `admission webhook "validate.kyverno.svc-fail" denied the request`
+	for _, c := range []struct {
+		name, message string
+		want          bool
+	}{
+		{"denial", begin + ": password " + sent + " is too short", true},
+		{"denial without a text", begin, true},
+		{"not at the beginning", sent + " " + begin, false},
+		{"a name that is not one", `admission webhook "` + sent + `" denied the request: no`, false},
+		{"a policy", `secrets "s1" is forbidden: ValidatingAdmissionPolicy 'p' denied request: ` + sent, false},
+	} {
+		got := Public(&metav1.Status{Code: 403, Message: c.message}, "patch", "Secret", "ns1", "s1").Message
+		if strings.Contains(got, sent) {
+			t.Errorf("%s: %q repeats a value", c.name, got)
+		}
+		if strings.HasPrefix(got, begin+": ") != c.want {
+			t.Errorf("%s: got %q, webhook named: want %v", c.name, got, c.want)
+		}
+		if !strings.Contains(got, "details withheld, the object is a Secret") {
+			t.Errorf("%s: %q lacks the fixed text", c.name, got)
+		}
+	}
 }

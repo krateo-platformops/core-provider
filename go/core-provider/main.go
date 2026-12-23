@@ -295,7 +295,7 @@ func run() int {
 		log.Error(err, "Cannot get API server rest config")
 		return 1
 	}
-	// Errors of a refused request on a Secret carry none of the object's content.
+	// Errors on Secrets and ConfigMaps no longer include details, whichever client sent the request.
 	secretstatus.Install(cfg)
 
 	// "0" is controller-runtime's value for "no probe server".
