@@ -76,6 +76,26 @@ another definition still uses. Separately, Observe **prunes served versions** no
 definition references anymore (`pruneStaleServedVersions`) — a version can
 disappear from the CRD without any Delete.
 
+## Replacing a definition: create the new one first, wait, then delete the old one
+
+When a definition is deleted, its compositions stay if another live local definition of the Kind takes them over, and
+are uninstalled, volumes included, if none does. So the order matters: create the new definition, wait until it is
+`Ready` and has `status.apiVersion`, then delete the old one.
+
+- **The new one exists but has not reconciled yet** (a Helm upgrade creates and deletes in one step): its chart is read
+  to see which Kind it generates (#1035). If that chart cannot be read, nothing is uninstalled: the deleted
+  definition's `Synced` names the one it waits for, until its chart can be read or it is deleted. There is no timeout.
+- **The new one does not exist yet:** nothing in the cluster announces it, so the compositions are uninstalled.
+- **One OCI chart can be written in two ways**, the whole address in `url` or the registry path in `url` and the name in
+  `repo`. Both name the same chart everywhere two definitions are compared.
+- **What happens after the takeover is decided by the new definition's `upgradePolicy`.** With `Automatic` it moves the
+  compositions to its own chart at once: whatever only the old chart contained is deleted, and the composition still
+  reads `Ready=True`. Use `Manual` on the new definition when it takes over another one's compositions, compare the two
+  charts (above all the names of databases and volumes), and approve then.
+- **A Helm release that stops rendering a definition or a composition deletes it**, even one it only took over. That
+  is Helm's delete, not this one: only `helm.sh/resource-policy: keep` on the live object prevents it, so it has to be there one
+  upgrade earlier.
+
 ## Two charts with one name share one Kind, and `KindFromOneChart` says so
 
 The generated Kind is the chart's `Chart.yaml` name and the CRD version is its `version`, so two charts from
