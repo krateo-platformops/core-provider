@@ -29,6 +29,7 @@ func auditedComposition(refs ...map[string]any) *unstructured.Unstructured {
 // #1016: the drain's own DELETE is recorded when it is sent, with the uid of the object it names in the
 // request, and what the answer means decides whether there is a record at all.
 func TestDrain_RecordsItsOwnDelete(t *testing.T) {
+	t.Attr("okf-feature", "audit-records")
 	gr := schema.GroupResource{Group: "git.krateo.io", Resource: "localresources"}
 	rec := "localresources/lr lr-uid"
 	for _, tc := range []struct {
@@ -75,6 +76,7 @@ func TestDrain_RecordsItsOwnDelete(t *testing.T) {
 
 // A child already being deleted was recorded by the pass that asked for it: no second request, no record.
 func TestDrain_DoesNotRecordAChildAlreadyDeleting(t *testing.T) {
+	t.Attr("okf-feature", "audit-records")
 	began := metav1.Now()
 	lr := child("git.krateo.io/v1alpha1", "LocalResource", "lr", []string{"managedresource.krateo.io/finalizer"}, &began)
 	h := newAuditHarness(t)
@@ -86,6 +88,7 @@ func TestDrain_DoesNotRecordAChildAlreadyDeleting(t *testing.T) {
 
 // The uninstall's own records: the uid of what this pass read, and nothing for what it found gone.
 func TestChildReadsCorrectTheUninstall(t *testing.T) {
+	t.Attr("okf-feature", "audit-records")
 	v := func(res, name, uid string, c helmconfig.ObjectChange) helmconfig.ObjectVerdict {
 		return helmconfig.ObjectVerdict{Version: "v1", Resource: res, Namespace: "n", Name: name, UID: uid, Verb: "delete", Change: c}
 	}

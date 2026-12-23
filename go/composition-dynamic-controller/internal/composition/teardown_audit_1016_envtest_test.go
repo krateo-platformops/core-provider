@@ -15,6 +15,7 @@ import (
 // work outside the cluster is recorded once, when its DELETE is sent, and not again by the uninstall that
 // finds it gone; a plain child's record carries the uid of the live object.
 func TestEnvtest_DeletionRecords_1016(t *testing.T) {
+	t.Attr("okf-feature", "audit-records")
 	e := start636(t)
 	a := e.arm(t, "audit1016", getter636{url: serveChart636(t, "0.1.0", map[string]string{
 		"ext.yaml": "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: ext\n  namespace: {{ .Release.Namespace }}\n  finalizers: [example.io/external]\ndata:\n  k: v\n",

@@ -16,6 +16,7 @@ import (
 // #1014: a conflict that is repeated is counted, not recorded; the last one, when nothing follows, is one
 // failure; everything else keeps its record each time.
 func TestAttempts(t *testing.T) {
+	t.Attr("okf-feature", "audit-records")
 	gr := schema.GroupResource{Group: "composition.krateo.io", Resource: "fireworks"}
 	conflict := apierrors.NewConflict(gr, "a", errors.New("the object has been modified"))
 	for _, tc := range []struct {
@@ -77,6 +78,7 @@ func TestAttempts(t *testing.T) {
 
 // The way the sites use it, with client-go's own loop.
 func TestAttemptsWithRetryOnConflict(t *testing.T) {
+	t.Attr("okf-feature", "audit-records")
 	h := newHarness(t)
 	ctx := WithScope(context.Background(), h.r, audit.CauseRef{Resource: "compositiondefinitions", Name: "cd", UID: "u"})
 	n := 0
@@ -104,6 +106,7 @@ func TestAttemptsWithRetryOnConflict(t *testing.T) {
 
 // A 404 on a create is a missing namespace, not an object that is gone.
 func TestCreateIntoAMissingNamespaceStaysAFailure(t *testing.T) {
+	t.Attr("okf-feature", "audit-records")
 	h := newHarness(t)
 	h.r.Apply(context.Background(), ActionRBACApply, Target{GVR: schema.GroupVersionResource{Version: "v1", Resource: "roles"}, Kind: "Role", Name: "r"},
 		objectclient.ApplyResult{Op: objectclient.ApplyCreated}, apierrors.NewNotFound(schema.GroupResource{Resource: "namespaces"}, "n"), audit.CauseRef{UID: "u"})
