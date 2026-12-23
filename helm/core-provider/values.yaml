@@ -238,7 +238,7 @@ compositionTypePolicy:
 # the object's meta.helm.sh/release-name annotation, so an exception names the chart release that
 # renders the object and is not a general allowance. They are rendered into the policy itself (there is no
 # parameter object), so a change is a helm upgrade; chart-inspector's output will generate them in stage 2.
-# Empty by default, so a binding of portal (057, enableAdminUser: true) to cluster-admin is NOT allowed:
+# Empty by default, so a binding of portal (enableAdminUser: true) to cluster-admin is NOT allowed:
 # that is a decision to make, not a default. A ClusterRole with an aggregationRule is refused too (the rules
 # it aggregates are not inspected); kyverno and oasgen-provider render such roles and need an exception
 # decision.
