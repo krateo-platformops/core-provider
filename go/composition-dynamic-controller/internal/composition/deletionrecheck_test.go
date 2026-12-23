@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	compositionMeta "github.com/krateo-platformops/composition-dynamic-controller/pkg/meta"
 	"github.com/krateo-platformops/unstructured-runtime/pkg/tools"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -119,6 +120,40 @@ func TestIsBeingDeleted(t *testing.T) {
 	})
 }
 
+// #1029: the composition is no longer this controller's when its LIVE version label names another version.
+func TestOvertaken(t *testing.T) {
+	t.Attr("okf-feature", "upgrade-policy")
+	with := func(deleting bool, label string) *unstructured.Unstructured {
+		mg := recheckMG(deleting)
+		if label != "" {
+			mg.SetLabels(map[string]string{compositionMeta.CompositionVersionLabel: label})
+		}
+		return mg
+	}
+	for _, tc := range []struct {
+		name string
+		live *unstructured.Unstructured
+		want passEnd
+	}{
+		{"still on this version", with(false, "v1-0-0"), ""},
+		{"no label: says nothing", with(false, ""), ""},
+		{"moved", with(false, "v1-0-1"), endMoved},
+		{"deleted", with(true, "v1-0-0"), endDeleting},
+		{"moved and deleted: the Delete has it", with(true, "v1-0-1"), endDeleting},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			stale := with(false, "v1-0-0") // what this pass read at its start
+			got, err := overtaken(context.Background(), stale, recheckOpts(t, tc.live))
+			if err != nil || got != tc.want {
+				t.Errorf("overtaken = %q, %v; want %q", got, err, tc.want)
+			}
+		})
+	}
+	if deleting, err := isBeingDeleted(context.Background(), with(false, "v1-0-0"), recheckOpts(t, with(false, "v1-0-1"))); err != nil || deleting {
+		t.Errorf("a moved composition read as deleting: %v, %v", deleting, err)
+	}
+}
+
 // THE ORDERING, which is the whole point of the change and is a POSITIONAL fact rather than a
 // reachability one — so a source assertion is sound here where it would not be for #232's
 // mention-versus-reachability case.
@@ -152,7 +187,8 @@ func TestDeletionRecheckSitsAdjacentToTheSelfHealApply(t *testing.T) {
 		line := fset.Position(call.Pos()).Line
 		switch fn := call.Fun.(type) {
 		case *ast.Ident:
-			if fn.Name == "isBeingDeleted" && recheckLine == 0 {
+			// The LAST one before the apply: the recovery of a stuck operation has one of its own further up.
+			if fn.Name == "overtaken" && reconcileLine == 0 {
 				recheckLine = line
 			}
 		case *ast.SelectorExpr:
@@ -168,7 +204,7 @@ func TestDeletionRecheckSitsAdjacentToTheSelfHealApply(t *testing.T) {
 
 	// Calibration: all three must be found, or the ordering assertions below compare zeros.
 	if recheckLine == 0 {
-		t.Fatal("isBeingDeleted is not called in Observe at all. The guard 252 lines upstream " +
+		t.Fatal("overtaken is not called in Observe at all. The guard 252 lines upstream " +
 			"cannot see a delete issued mid-reconcile, which is #276 defect 1")
 	}
 	if reconcileLine == 0 || chartFetchLine == 0 {
@@ -177,11 +213,11 @@ func TestDeletionRecheckSitsAdjacentToTheSelfHealApply(t *testing.T) {
 	}
 
 	if recheckLine >= reconcileLine {
-		t.Errorf("isBeingDeleted is at line %d and the self-heal Reconcile at %d — the guard must "+
+		t.Errorf("overtaken is at line %d and the self-heal Reconcile at %d — the guard must "+
 			"come BEFORE the apply it protects", recheckLine, reconcileLine)
 	}
 	if recheckLine <= chartFetchLine {
-		t.Errorf("isBeingDeleted is at line %d, upstream of the chart fetch at %d. That is the "+
+		t.Errorf("overtaken is at line %d, upstream of the chart fetch at %d. That is the "+
 			"defect, not the fix: the whole point is that the guard sits ADJACENT to the apply, "+
 			"with no long-running work between them", recheckLine, chartFetchLine)
 	}

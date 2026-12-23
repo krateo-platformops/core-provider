@@ -133,9 +133,15 @@ measurement of the subjects charts bind exists yet, so an allow list would be a 
 | `cdcRBACPolicy.actions` | `Warn,Audit` | The bindings' `validationActions`: `Warn,Audit` (nothing is refused; each violation is a client warning and an audit annotation), `Warn`, or `Deny`. |
 | `cdcRBACPolicy.exceptions` | `[]` | Objects exempt from every clause, each `<Kind>/<namespace>/<name>/<release>`. |
 
-Roll out in `Warn,Audit`, read the warnings and the audit events (until core-provider writes the derived
-`<release>-krateo-rbac` roles itself, those cdc writes, which carry `*`, are among the violations), then
-set `Deny`.
+Roll out in `Warn,Audit`, settle what it reports (a chart change or an exception each), then set `Deny`. Two things
+to know when you read the reports:
+
+- **They show writes, not what exists.** A role nobody writes in that time is not reported, so an empty report
+  after a quiet week proves nothing. Let every composition go through an upgrade, or check the existing roles
+  against the table above.
+- **The derived `<release>-krateo-rbac` roles are not among the violations.** They name their verbs, and for `*` they
+  would have to come from a controller older than 2.13.176: such rules stay until they are pruned (`rbacGranter.prune`),
+  because the writers only add. `rbacGranter` does not have to be switched on before `Deny`.
 
 **No parameter object.** The release namespace and the exceptions are rendered into the policy itself as
 CEL literals, so there is nothing to delete or edit that could widen or break it, and the policy cannot

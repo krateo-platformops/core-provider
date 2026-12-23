@@ -102,10 +102,11 @@ func serveChart636(t *testing.T, version string, override map[string]string) str
 type getter636 struct {
 	url, version, definitionVersion string
 	ann                             map[string]string // the CompositionDefinition's; nil = not read
+	holds                           bool              // the CompositionDefinition keeps its compositions on their version
 }
 
 func (g getter636) info() *archive.Info {
-	return &archive.Info{URL: g.url, Version: g.version, DefinitionVersion: g.definitionVersion, Auth: &archive.Auth{},
+	return &archive.Info{URL: g.url, Version: g.version, DefinitionVersion: g.definitionVersion, HoldsInstances: g.holds, Auth: &archive.Auth{},
 		CompositionDefinitionInfo: &archive.CompositionDefinitionInfo{Name: "fw", Namespace: "krateo-system", Annotations: g.ann,
 			GVR: schema.GroupVersionResource{Group: "core.krateo.io", Version: "v1alpha1", Resource: "compositiondefinitions"}}}
 }

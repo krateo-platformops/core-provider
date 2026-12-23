@@ -203,6 +203,10 @@ func (h *handler) assessFailedInstall(ctx context.Context, mg *unstructured.Unst
 // Nothing was done; the Delete handler uninstalls the failed release.
 var errInstallWhileDeleting = errors.New("the composition is being deleted, so its failed install is not installed again")
 
+// errInstallAfterMove: the composition moved to another version meanwhile; that version's controller has
+// the release (#1029).
+var errInstallAfterMove = errors.New("the composition moved to another version, so its failed install is left to that version's controller")
+
 // installRetrier is plumbing's two calls, as an interface so a unit test can stand in for them.
 type installRetrier interface {
 	RetryFailedInstall(ctx context.Context, hc helmconfig.Client, releaseName, chartURL string, ac *helmconfig.ActionConfig, maxHistory int) (*helmconfig.OperationResult, error)
@@ -323,7 +327,7 @@ func releaseState(rel *helmconfig.Release) string {
 //  2. delete the hook Jobs the attempts recorded, and confirm they and their pods are gone: a Job of
 //     the previous attempt may still be running (a cancelled install leaves it), and one left behind
 //     collides with the retry's when the chart's hook-delete-policy omits before-hook-creation;
-//  3. confirm the composition is not being deleted;
+//  3. confirm the composition is not being deleted and still on this controller's version;
 //  4. record the operation as this pod's, so a controller that dies in it is found by orphanedOperation.
 //     Last, because that record is matched to the revision within orphanWindow.
 func (h *handler) beforeInstallAgain(ctx context.Context, mg *unstructured.Unstructured, fi failedInstall, releaseName string,
@@ -340,12 +344,15 @@ func (h *handler) beforeInstallAgain(ctx context.Context, mg *unstructured.Unstr
 	}
 	// After the wait above, and an error is "could not determine", which must not install: unlike the
 	// self-heal's re-check (#276), not installing costs one pass.
-	deleting, err := isBeingDeleted(ctx, mg, updateOpts)
+	end, err := overtaken(ctx, mg, updateOpts)
 	if err != nil {
 		return mg, nil, started, fmt.Errorf("not installing release %s again: checking the composition is not being deleted: %w", releaseName, err)
 	}
-	if deleting {
+	switch end {
+	case endDeleting:
 		return mg, nil, started, errInstallWhileDeleting
+	case endMoved:
+		return mg, nil, started, errInstallAfterMove
 	}
 	prior, started = priorHelmOperationRecord(mg), time.Now()
 	if mg, err = recordHelmOperation(ctx, mg, "install", started, updateOpts, log); err != nil {

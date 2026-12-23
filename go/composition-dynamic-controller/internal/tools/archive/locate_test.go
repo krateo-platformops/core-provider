@@ -168,6 +168,7 @@ func TestLocateDoesNotNeedAChartRecord(t *testing.T) {
 	cd.SetNamespace("demo-system")
 	_ = unstructured.SetNestedField(cd.Object, "oci://registry.example/charts/fireworks-app", "spec", "chart", "url")
 	_ = unstructured.SetNestedField(cd.Object, "2.0.5", "spec", "chart", "version")
+	_ = unstructured.SetNestedField(cd.Object, "Manual", "spec", "upgradePolicy")
 	_ = unstructured.SetNestedField(cd.Object, "composition.krateo.io/v2-0-5", "status", "apiVersion")
 	_ = unstructured.SetNestedField(cd.Object, "FireworksApp", "status", "kind")
 	dyn := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{
@@ -194,6 +195,9 @@ func TestLocateDoesNotNeedAChartRecord(t *testing.T) {
 	info, err := g.Locate(comp)
 	if err != nil {
 		t.Fatalf("Locate failed for a version with no chart record, which would block the composition's deletion: %v", err)
+	}
+	if !info.HoldsInstances { // #1029: Manual, and nobody approved 2.0.5
+		t.Error("Locate does not say that the definition holds its compositions on their version")
 	}
 	if info.DefinitionVersion != "2.0.5" || info.CompositionDefinitionInfo == nil || info.CompositionDefinitionInfo.Name != "fireworks-app" {
 		t.Errorf("Locate = DefinitionVersion %q, definition %+v; want 2.0.5 and demo-system/fireworks-app", info.DefinitionVersion, info.CompositionDefinitionInfo)

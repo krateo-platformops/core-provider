@@ -15,6 +15,8 @@ func TestRetiringController(t *testing.T) {
 	}{
 		{"the current version's controller", &archive.Info{Version: "0.3.64", DefinitionVersion: "0.3.64"}, false},
 		{"an older version's controller after the definition moved", &archive.Info{Version: "0.3.62", DefinitionVersion: "0.3.64"}, true},
+		{"held on its version by the definition", &archive.Info{Version: "0.3.62", DefinitionVersion: "0.3.64", HoldsInstances: true}, false},
+		{"held on a newer version after the definition went back", &archive.Info{Version: "0.3.64", DefinitionVersion: "0.3.62", HoldsInstances: true}, false},
 		{"no definition version resolved: not retiring", &archive.Info{Version: "0.3.62"}, false},
 		{"no chart version for this controller: not retiring", &archive.Info{DefinitionVersion: "0.3.64"}, false},
 		{"no package info", nil, false},

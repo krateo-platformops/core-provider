@@ -57,6 +57,11 @@ type Info struct {
 	// instead would read a migration as a genuine delete and uninstall (#461).
 	DefinitionVersion string `json:"definitionVersion,omitempty"`
 
+	// HoldsInstances says the CompositionDefinition leaves its compositions on the version they are on:
+	// upgradePolicy Paused, or Manual without an approval of DefinitionVersion. An older (or, after a way
+	// back, newer) version's controller then serves them for as long as that lasts (#1029).
+	HoldsInstances bool `json:"holdsInstances,omitempty"`
+
 	// ChartDigest is the digest of the chart this controller RENDERS (Version): the OCI manifest digest
 	// the CompositionDefinition recorded for it ("" when unset: it is optional). For the controller of the
 	// definition's current version that is spec.chart.digest; for an older version's controller it is the
@@ -342,6 +347,7 @@ func (g *dynamicGetter) get(uns *unstructured.Unstructured, withCredentials bool
 		DefinitionChartDigest: definitionDigest,
 		Version:               packageVersion,
 		DefinitionVersion:     definitionVersion,
+		HoldsInstances:        holdsInstances(compositionDefinition, definitionVersion),
 		Repo:                  repo,
 		Auth:                  authOrNil(withCredentials, username, password),
 		InsecureSkipTLSverify: insecureSkipTLSverify,
@@ -354,6 +360,29 @@ func (g *dynamicGetter) get(uns *unstructured.Unstructured, withCredentials bool
 			UID:         compositionDefinition.GetUID(),
 		},
 	}, nil
+}
+
+// Values of the CompositionDefinition's spec.upgradePolicy and the annotation that approves a migration
+// (core-provider, apis/compositiondefinitions/v1alpha1: the two modules import neither each other nor a
+// shared package; TestHoldsInstancesMatchesCoreProvider reads them there).
+const (
+	upgradePolicyManual           = "Manual"
+	upgradePolicyPaused           = "Paused"
+	annotationKeyUpgradeToVersion = "krateo.io/upgrade-to-version"
+)
+
+// holdsInstances is the opposite of core-provider's MigrationApproved for the definition's current version:
+// Paused never migrates, Manual only when the annotation names the version the CRD serves for it, and
+// anything else always does.
+func holdsInstances(cd *unstructured.Unstructured, definitionVersion string) bool {
+	policy, _, _ := unstructured.NestedString(cd.UnstructuredContent(), "spec", "upgradePolicy")
+	switch policy {
+	case upgradePolicyPaused:
+		return true
+	case upgradePolicyManual:
+		return cd.GetAnnotations()[annotationKeyUpgradeToVersion] != versionname.ForChart(definitionVersion)
+	}
+	return false
 }
 
 type SecretKeySelector struct {
