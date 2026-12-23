@@ -815,12 +815,13 @@ func (h *handler) Observe(ctx context.Context, mg *unstructured.Unstructured) (o
 	// transient read error, which is the wedge shape #270 was about. Proceeding degrades to exactly
 	// the pre-#276 behaviour rather than to a new failure mode, and PR plumbing#60 makes any orphan
 	// it produces non-fatal.
-	if deleting, derr := isBeingDeleted(ctx, mg, updateOpts); derr != nil {
-		log.Debug("could not re-check the composition for deletion before the self-heal; proceeding",
+	//
+	// #1029: the same read says whether the composition is still this controller's (overtaken).
+	if end, derr := overtaken(ctx, mg, updateOpts); derr != nil {
+		log.Debug("could not re-check the composition before the self-heal; proceeding",
 			"error", derr.Error())
-	} else if deleting {
-		log.Info("Composition was deleted while this reconcile was in flight; skipping the self-heal "+
-			"so it does not re-create children the uninstall is removing", "package", pkg.URL)
+	} else if end != "" {
+		log.Info("Not reconciling the release: this pass was overtaken while it was in flight", "why", string(end), "package", pkg.URL)
 		return controller.ExternalObservation{
 			ResourceExists:   true,
 			ResourceUpToDate: true,
@@ -861,8 +862,8 @@ func (h *handler) Observe(ctx context.Context, mg *unstructured.Unstructured) (o
 	if failed.plan == planInstallAgain {
 		var installed *helmconfig.Release
 		mg, installed, err = h.installAgain(ctx, mg, hc, failed, releaseName, pkg.URL, actionConfig, failedGate, updateOpts, log, "Observe")
-		if errors.Is(err, errInstallWhileDeleting) {
-			log.Info("Composition was deleted while this reconcile was in flight; its failed install is left to the delete", "release", releaseName)
+		if errors.Is(err, errInstallWhileDeleting) || errors.Is(err, errInstallAfterMove) {
+			log.Info("The failed install is not repeated: this pass was overtaken while it was in flight", "release", releaseName, "why", err.Error())
 			return controller.ExternalObservation{ResourceExists: true, ResourceUpToDate: true}, nil
 		}
 		if err != nil {
@@ -1672,14 +1673,21 @@ func (h *handler) Update(ctx context.Context, mg *unstructured.Unstructured) err
 	var upgradedRel *helmconfig.Release
 	if failed.plan == planInstallAgain {
 		mg, upgradedRel, err = h.installAgain(ctx, mg, hc, failed, releaseName, pkg.URL, actionConfig, failedGate, updateOpts, log, "Update")
-		if errors.Is(err, errInstallWhileDeleting) {
-			log.Info("Composition was deleted while this update was in flight; its failed install is left to the delete", "release", releaseName)
+		if errors.Is(err, errInstallWhileDeleting) || errors.Is(err, errInstallAfterMove) {
+			log.Info("The failed install is not repeated: this update was overtaken while it was in flight", "release", releaseName, "why", err.Error())
 			return nil
 		}
 		if err != nil {
 			return failInstallAgain(ctx, mg, err, updateOpts)
 		}
 	} else {
+		// As before Observe's reconcile (#276, #1029): deleted, or moved to another version, since this pass began?
+		if end, derr := overtaken(ctx, mg, updateOpts); derr != nil {
+			log.Debug("could not re-check the composition before the upgrade; proceeding", "error", derr.Error())
+		} else if end != "" {
+			log.Info("Not upgrading the release: this update was overtaken while it was in flight", "why", string(end), "release", releaseName)
+			return nil
+		}
 		// #461: record the starter pod just before a revision is written, as Observe does.
 		var priorRecord map[string]interface{}
 		recordRevision := operationRecorder(&mg, &priorRecord, updateOpts, log)

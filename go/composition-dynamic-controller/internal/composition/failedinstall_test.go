@@ -333,6 +333,14 @@ func TestBeforeInstallAgain(t *testing.T) {
 					return true, u, nil
 				})
 			}},
+		{name: "moved to another version: stop, nothing recorded", wantErrIs: errInstallAfterMove, wantJobsLeft: "unrelated",
+			react: func(d *dynamicfake.FakeDynamicClient) {
+				d.PrependReactor("get", "portals", func(clienttesting.Action) (bool, runtime.Object, error) {
+					u := ndPortal("")
+					u.SetLabels(map[string]string{compositionMeta.CompositionVersionLabel: "v9-9-9"})
+					return true, u, nil
+				})
+			}},
 		{name: "the durable record cannot be written: stop, nothing deleted", noRecovery: true, wantErr: "recording the install recovery", wantJobsLeft: "db-init,old-hook,unrelated",
 			react: failNthStatusWrite(1, errors.New("denied"))},
 		{name: "the durable record loses a status race: stop, nothing deleted", noRecovery: true, wantErrIs: tools.ErrStatusConflict, wantJobsLeft: "db-init,old-hook,unrelated",

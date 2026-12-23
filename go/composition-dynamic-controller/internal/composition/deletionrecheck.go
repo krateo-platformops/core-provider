@@ -7,6 +7,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 
+	compositionMeta "github.com/krateo-platformops/composition-dynamic-controller/pkg/meta"
 	"github.com/krateo-platformops/unstructured-runtime/pkg/tools"
 )
 
@@ -29,18 +30,49 @@ import (
 // for one call is not worth the divergence. One Get per reconcile against a cached client is not
 // the cost that matters here; the 252-line window is.
 func isBeingDeleted(ctx context.Context, mg *unstructured.Unstructured, opts tools.UpdateOptions) (bool, error) {
+	end, err := overtaken(ctx, mg, opts)
+	return end == endDeleting, err
+}
+
+// passEnd says why a pass must not write to the release any more; "" when nothing speaks against it.
+type passEnd string
+
+const (
+	// endDeleting: the composition was deleted; the Delete handler has the release.
+	endDeleting passEnd = "the composition was deleted"
+	// endMoved: its version label moved; the other version's controller has the release.
+	endMoved passEnd = "the composition moved to another version"
+)
+
+// overtaken re-reads the composition right before a write to its release: is it deleted (#276), or is it no
+// longer this controller's (#1029)?
+//
+// The version. A controller of a version the definition holds serves its compositions in full, so its pass may
+// write. The approval can arrive in the middle of that pass: the label moves, the new version's controller
+// upgrades the release, and this pass, slow in chart-inspector, would then find a difference and put its OLD
+// chart back, hooks included. helm's lock does not help, the two operations run one after the other. Nor does
+// the retirement: it happens only when the version is pruned, 5 minutes later at the earliest.
+//
+// The label is what the controllers select by. An object without one says nothing about its version.
+func overtaken(ctx context.Context, mg *unstructured.Unstructured, opts tools.UpdateOptions) (passEnd, error) {
 	if opts.Pluralizer == nil || opts.DynamicClient == nil {
-		return false, fmt.Errorf("no client to re-read the composition")
+		return "", fmt.Errorf("no client to re-read the composition")
 	}
 	gvr, err := opts.Pluralizer.GVKtoGVR(mg.GroupVersionKind())
 	if err != nil {
-		return false, fmt.Errorf("resolving GVR: %w", err)
+		return "", fmt.Errorf("resolving GVR: %w", err)
 	}
 	latest, err := opts.DynamicClient.Resource(gvr).
 		Namespace(mg.GetNamespace()).
 		Get(ctx, mg.GetName(), metav1.GetOptions{})
 	if err != nil {
-		return false, fmt.Errorf("re-reading composition: %w", err)
+		return "", fmt.Errorf("re-reading composition: %w", err)
 	}
-	return latest.GetDeletionTimestamp() != nil, nil
+	if latest.GetDeletionTimestamp() != nil {
+		return endDeleting, nil
+	}
+	if v := latest.GetLabels()[compositionMeta.CompositionVersionLabel]; v != "" && v != gvr.Version {
+		return endMoved, nil
+	}
+	return "", nil
 }

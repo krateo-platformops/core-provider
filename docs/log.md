@@ -258,5 +258,6 @@ the upstream roadmap and set the direction for everything below.
 ## A composition held on its version gets its changes again (#1029, 2026-12-23)
 
 - **`upgradePolicy: Manual` or `Paused` froze the values of what it kept.** When the definition moved to another chart version, forward or back, the controller of the version left behind took itself for retiring (#519): it repaired drift, held back every change to the values, every install and every recovery, and `Ready` stayed `True`. Under these policies nobody else takes over, so the change was never applied. The controller now reads the definition's policy and is retiring only when the compositions really move: `Automatic`, or `Manual` with the approval.
+- **A pass stops when the composition moved meanwhile.** Otherwise a slow pass of the old controller, begun before the approval, could have put the old chart back over the new one. The read before the write that already looks for a deletion now looks at the version label too, in `Observe`, `Update` and before a failed install is repeated.
 - Found by measuring the way back from a chart version with some compositions already moved.
 - `docs/api.md` says how one composition can be moved ahead of the others, and what moves it back.
