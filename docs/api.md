@@ -508,8 +508,9 @@ status:
   definition), built as `helm install` builds them, and the server's version as `.Capabilities.KubeVersion`.
   `status.chartImages.capabilities` records what was used: `source` is `cluster` (the discovery of that
   cluster) or `default` (helm's built-in list, only when no cluster client was available, so an object gated
-  on a custom resource is absent); `apiVersionsDigest` is the sha256 of the sorted set, so a CRD that appears
-  or disappears changes it and re-renders the chart; `unavailableGroups` lists, sorted, the group-versions
+  on a custom resource is absent); `apiVersionsDigest` is the sha256 of the sorted set. A CRD that appears
+  or disappears re-renders the chart, but the stored digest stays as long as the list and the other fields of
+  `status.chartImages` do, so that not every definition is written each time a CRD changes; `unavailableGroups` lists, sorted, the group-versions
   whose discovery failed (an aggregated API that is registered but not answering). **A list with
   `unavailableGroups` may be missing objects gated on those groups**: a consumer that needs a complete list
   checks that it is empty. A discovery that fails in full is an error of the pass and leaves

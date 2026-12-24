@@ -1,6 +1,7 @@
 package compositiondefinitions
 
 import (
+	"reflect"
 	"strings"
 	"testing"
 
@@ -101,5 +102,47 @@ func TestRecordChartImages_NeverTouchesReady(t *testing.T) {
 	recordChartImages(cr, chart.ImagesResult{Distinct: 999}, "")
 	if after := cr.GetCondition("Ready"); after.Reason != before.Reason || after.Status != before.Status {
 		t.Errorf("Ready changed: %+v -> %+v", before, after)
+	}
+}
+
+// A CRD that comes or goes anywhere in the cluster changes the digest of the served APIs. As long as the
+// render gives the same list, that is no reason to write every definition again.
+func TestRecordChartImages_OtherAPIsServedWritesNothing(t *testing.T) {
+	seen := func(digest string, change func(*chart.ImagesResult)) chart.ImagesResult {
+		r := recordedList()
+		r.Capabilities = &v1alpha1.RenderCapabilities{Source: "cluster", KubeVersion: "v1.36.4", APIVersionsDigest: "sha256:" + strings.Repeat(digest, 64)}
+		if change != nil {
+			change(&r)
+		}
+		return r
+	}
+	for name, tc := range map[string]struct {
+		change func(*chart.ImagesResult)
+		want   string
+	}{
+		"same list":          {nil, "a"},
+		"another image":      {func(r *chart.ImagesResult) { r.Images = r.Images[:1]; r.Distinct = 1 }, "b"},
+		"another Kubernetes": {func(r *chart.ImagesResult) { r.Capabilities.KubeVersion = "v1.37.0" }, "b"},
+		"a group failed":     {func(r *chart.ImagesResult) { r.Capabilities.UnavailableGroups = []string{"x/v1"} }, "b"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			cr := &v1alpha1.CompositionDefinition{}
+			recordChartImages(cr, seen("a", nil), imgDigest)
+			first := cr.Status.DeepCopy()
+			recordChartImages(cr, seen("b", tc.change), imgDigest)
+			if got := cr.Status.ChartImages.Capabilities.APIVersionsDigest; got != "sha256:"+strings.Repeat(tc.want, 64) {
+				t.Errorf("apiVersionsDigest = %s, want %q repeated", got, tc.want)
+			}
+			if unchanged := reflect.DeepEqual(*first, cr.Status); unchanged != (tc.change == nil) {
+				t.Errorf("status unchanged = %v", unchanged)
+			}
+		})
+	}
+	// A list recorded before core-provider knew capabilities gets them.
+	cr := &v1alpha1.CompositionDefinition{}
+	recordChartImages(cr, recordedList(), imgDigest)
+	recordChartImages(cr, seen("b", nil), imgDigest)
+	if cr.Status.ChartImages.Capabilities == nil {
+		t.Error("the capabilities were not added to an older record")
 	}
 }

@@ -695,8 +695,9 @@ spec:
                       as complete.
                     properties:
                       apiVersionsDigest:
-                        description: A sha256 of the sorted API versions the render
-                          saw, so two renders can be compared without listing them.
+                        description: A sha256 of the sorted API versions the cluster
+                          served when this image list was first rendered. It stays
+                          as it is while the rest of chartImages does.
                         pattern: ^sha256:[a-f0-9]{64}$
                         type: string
                       kubeVersion:
