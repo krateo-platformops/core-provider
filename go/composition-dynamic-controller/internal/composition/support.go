@@ -178,6 +178,10 @@ type statusManagerOpts struct {
 	// signature at every caller to return a verdict only one of them wants.
 	absentChildren *[]string
 
+	// judged, when non-nil, are the children Ready is judged by instead of the recorded ones: those of the
+	// release this pass has just upgraded, which Update records next. Set only by Observe.
+	judged []any
+
 	// reads, when non-nil, is what Reconcile confirmed in this pass and the rollup may use instead of
 	// a GET (#697 step c). Set only by Observe, from reconcileReadsOf. Holds Secret data: never log it.
 	reads *childReads
@@ -444,6 +448,16 @@ func (h *handler) setStatus(ctx context.Context, mg *unstructured.Unstructured, 
 	return nil
 }
 
+// judgedBy is mg for the rollup, with children in place of the recorded ones. nil children: mg as it is.
+func judgedBy(mg *unstructured.Unstructured, children []any) *unstructured.Unstructured {
+	if children == nil {
+		return mg
+	}
+	view := mg.DeepCopy()
+	setManagedResources(view, children)
+	return view
+}
+
 // deriveReadyFromHealth stamps the Ready condition from managed-child health (krateo-core-provider#72,
 // #96). It folds two signals via resolveReady:
 //  1. A blueprint's statusDataTemplate projection .status.health.ready (a health RESTAction verdict),
@@ -485,7 +499,7 @@ func (h *handler) deriveReadyFromHealth(ctx context.Context, mg *unstructured.Un
 	rollupRan := false
 	if h.kubeconfig != nil {
 		if dyn, err := dynamicclient.NewForConfig(h.kubeconfig); err == nil {
-			v = h.rollupManagedChildrenFrom(ctx, dyn, mg, opts.reads)
+			v = h.rollupManagedChildrenFrom(ctx, dyn, judgedBy(mg, opts.judged), opts.reads)
 			rollupRan = true
 		}
 	}
@@ -545,6 +559,10 @@ func (h *handler) deriveReadyFromHealth(ctx context.Context, mg *unstructured.Un
 	// false) it is whatever the last Update stored. Both are the comparison the caveat wants.
 	if prev, found, err := unstructured.NestedInt64(mg.Object, "status", "previousManagedCount"); err == nil && found {
 		v.previousTotal = int(prev)
+	}
+	if opts.judged != nil {
+		recorded, _, _ := unstructured.NestedSlice(mg.Object, "status", "managed")
+		v.previousTotal = len(recorded) // what Update is about to record as the previous count
 	}
 
 	// readyMessageAvailable, not opts.message — same reason as the verdict above. This is the
