@@ -118,7 +118,7 @@ func renderReadyReasonsJSON(t *testing.T) string {
 		}
 		single = append(single, reasonEntry{
 			Condition: r.Type(), Reason: reason, ReasonFrom: r.ReasonFrom(), Status: string(r.Status()),
-			Verdict: verdict, RollsUpAs: rollsUpAs, Writers: []string{c.Writer}, Cases: []reasonCase{c},
+			Verdict: verdict, RollsUpAs: rollsUpAs, Display: string(r.Display()), Writers: []string{c.Writer}, Cases: []reasonCase{c},
 		})
 	}
 	f := reasonsFile{
@@ -238,6 +238,7 @@ type reasonEntry struct {
 	Status       string          `json:"status"`
 	Verdict      *string         `json:"verdict"`
 	RollsUpAs    string          `json:"rollsUpAs,omitempty"`
+	Display      string          `json:"display,omitempty"`
 	Writers      []string        `json:"writers"`
 	Clearance    clearance       `json:"clearance"`
 	SinceVersion string          `json:"sinceVersion"`
@@ -437,6 +438,9 @@ func mergeEntries(t *testing.T, single []reasonEntry) []reasonEntry {
 		m := &out[i]
 		if markdownVerdict(m.Verdict, m.RollsUpAs) != markdownVerdict(e.Verdict, e.RollsUpAs) {
 			t.Fatalf("%s: writers %v and %v disagree on the verdict", k, m.Writers, e.Writers)
+		}
+		if m.Display != e.Display {
+			t.Fatalf("%s: writers %v and %v disagree on the display (%q, %q)", k, m.Writers, e.Writers, m.Display, e.Display)
 		}
 		m.Writers = append(m.Writers, e.Writers...)
 		m.Cases = append(m.Cases, e.Cases...)

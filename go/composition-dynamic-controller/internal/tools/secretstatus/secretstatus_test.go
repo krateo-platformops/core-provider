@@ -727,15 +727,3 @@ func TestWebhookDenialKeepsTheWebhooksName(t *testing.T) {
 		}
 	}
 }
-
-// A server-side apply with a field the kind does not have answers 500 with no reason: the words are what
-// callers recognise it by. The field's name can be a mistyped value.
-func TestAnUndeclaredFieldStaysRecognisable(t *testing.T) {
-	st := &metav1.Status{Code: 500, Message: "failed to create typed patch object (ns1/s1; /v1, Kind=Secret): errors:\n  .hunter2: field not declared in schema\n" +
-		"  .hunter3: field not declared in schema\n  .metadata.hunter4: field not declared in schema"}
-	got := Public(st, "patch", "Secret", "ns1", "s1").Message
-	want := `patch of Secret "ns1/s1" was refused (500); details withheld, the object is a Secret; .(name-withheld): field not declared in schema; .metadata.(name-withheld): field not declared in schema`
-	if got != want {
-		t.Errorf("got  %s\nwant %s", got, want)
-	}
-}

@@ -75,13 +75,9 @@ func TestFieldChecksAreAskedAgain(t *testing.T) {
 	if n := f.counts(); n["AllDeclared"] != 1 || n["UndeclaredFields"] != 1 || n["NotChecked"] != 1 {
 		t.Errorf("counts %v", n)
 	}
-	now = now.Add(fieldsRecheckUnknown)
-	if !has("yes", "k") || !has("no", "k") || has("unknown", "k") {
-		t.Error("after 10 minutes only what could not be checked is asked again")
-	}
-	now = now.Add(fieldsRecheckFound)
-	if !has("yes", "k") || has("no", "k") {
-		t.Error("after an hour what was found is asked again")
+	now = now.Add(fieldsRecheck)
+	if !has("yes", "k") || has("no", "k") || has("unknown", "k") {
+		t.Error("after 10 minutes everything but a yes is looked at again")
 	}
 	f.forget("yes")
 	now = now.Add(fieldsForgetAfter)

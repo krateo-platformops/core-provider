@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -18,34 +19,37 @@ import (
 	helmconfig "github.com/krateo-platformops/plumbing/helm"
 	xcontext "github.com/krateo-platformops/unstructured-runtime/pkg/context"
 	unstructuredtools "github.com/krateo-platformops/unstructured-runtime/pkg/tools/unstructured"
-	apierrors "k8s.io/apimachinery/pkg/api/errors"
-	apimeta "k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/apimachinery/pkg/util/managedfields"
 	"k8s.io/apimachinery/pkg/util/yaml"
-	"k8s.io/client-go/dynamic"
+	"k8s.io/client-go/discovery"
+	"k8s.io/client-go/openapi"
 	"k8s.io/client-go/rest"
+	"k8s.io/kube-openapi/pkg/validation/spec"
 )
 
 // Fields a chart sets and their kind does not declare (core-provider#734).
 //
 // The API server drops such a field from what Helm 3 sends and tells nobody, so the setting has no effect.
 // Helm 4 writes with a server-side apply, which the server refuses for the same field, and the whole upgrade
-// with it. This check finds them while they are still harmless: it asks the server with a dry run of a
-// server-side apply, object by object, and reports the answer in the condition FieldsDeclared. It never
-// changes what a pass does.
+// with it. This check finds them while they are still harmless and reports them in the condition FieldsDeclared.
+// It never changes what a pass does.
 //
-// The server is asked once per content of a release. An answer that is not "all declared" is asked for again
-// after a while, because it can change without the release (a newer CRD).
+// It judges by the schemas the server publishes, with the conversion the server itself does first on an apply
+// (managedfields.TypeConverter). It only reads. A dry run of the apply would give the same answer, but for the
+// server a dry run is a write: admission webhooks judge and count it, the audit log keeps it, and an object whose
+// immutable fields differ from the live one, such as the Job an older hook left, is refused with all its values.
+//
+// A content of a release is checked once. An answer that is not "all declared" is looked for again after a while,
+// because it can change without the release (a newer CRD).
 const (
-	fieldsRecheckFound   = time.Hour
-	fieldsRecheckUnknown = 10 * time.Minute
-	fieldsCheckTimeout   = 2 * time.Minute
-	fieldsForgetAfter    = 24 * time.Hour // a composition this process no longer observes
-	// An own limit: a release has more objects than the default of 5 requests per second answers in a pass.
-	fieldsCheckQPS = 50
+	fieldsRecheck      = 10 * time.Minute
+	fieldsCheckTimeout = 2 * time.Minute
+	fieldsForgetAfter  = 24 * time.Hour // a composition this process no longer observes
+	fieldsKeepSchemas  = time.Minute    // for the next composition; after a start they come one after the other
 
 	fieldsNamedObjects = 10
 	fieldsNamedPaths   = 5
@@ -65,9 +69,10 @@ type fieldsVerdict struct {
 
 // fieldChecks remembers the last answer for each composition. The zero value is ready to use.
 type fieldChecks struct {
-	mu  sync.Mutex
-	now func() time.Time // nil: time.Now
-	by  map[types.UID]fieldsVerdict
+	mu      sync.Mutex
+	now     func() time.Time // nil: time.Now
+	by      map[types.UID]fieldsVerdict
+	schemas fieldSchemas
 }
 
 func (f *fieldChecks) clock() time.Time {
@@ -83,8 +88,7 @@ func (f *fieldChecks) known(uid types.UID, key string) (metav1.Condition, bool) 
 	v, ok := f.by[uid]
 	now := f.clock()
 	if !ok || v.key != key ||
-		v.condition.Status == metav1.ConditionFalse && now.Sub(v.at) >= fieldsRecheckFound ||
-		v.condition.Status == metav1.ConditionUnknown && now.Sub(v.at) >= fieldsRecheckUnknown {
+		v.condition.Status != metav1.ConditionTrue && now.Sub(v.at) >= fieldsRecheck {
 		return metav1.Condition{}, false
 	}
 	v.seen = now
@@ -126,7 +130,7 @@ func (f *fieldChecks) counts() map[string]int {
 // reportFieldsDeclared stamps FieldsDeclared for the release this pass leaves deployed; digest is its
 // ComputeReleaseDigest. The caller's status write persists it.
 func (h *handler) reportFieldsDeclared(ctx context.Context, mg *unstructured.Unstructured, rel *helmconfig.Release, digest string) {
-	if h.mapper == nil || h.kubeconfig == nil || rel == nil || digest == "" {
+	if h.kubeconfig == nil || rel == nil || digest == "" {
 		return
 	}
 	sum := sha256.New()
@@ -136,22 +140,16 @@ func (h *handler) reportFieldsDeclared(ctx context.Context, mg *unstructured.Uns
 	key := digest + "/" + hex.EncodeToString(sum.Sum(nil)[:8])
 	c, ok := h.fields.known(mg.GetUID(), key)
 	if !ok {
-		cfg := rest.CopyConfig(h.kubeconfig)
-		cfg.QPS, cfg.Burst = fieldsCheckQPS, 2*fieldsCheckQPS
-		dyn, err := dynamic.NewForConfig(cfg)
-		if err != nil {
-			return
-		}
 		cctx, cancel := context.WithTimeout(ctx, fieldsCheckTimeout)
 		defer cancel()
-		found, objects := checkFields(cctx, dyn, h.mapper, rel)
+		found, objects := h.fields.schemas.check(cctx, h.kubeconfig, rel)
 		if ctx.Err() != nil { // the pass ends here; the next one asks
 			return
 		}
 		c = fieldsCondition(found, objects)
 		h.fields.remember(mg.GetUID(), key, c)
 		if c.Status != metav1.ConditionTrue {
-			xcontext.Logger(ctx).Warn("The chart's fields were checked against the kinds of this cluster", "release", rel.Name, "reason", c.Reason, "found", c.Message)
+			xcontext.Logger(ctx).Warn("The chart's fields were checked against the kinds of this cluster", "release", rel.Name, "reason", c.Reason)
 		}
 	}
 	if err := unstructuredtools.SetConditions(mg, c); err != nil {
@@ -163,9 +161,33 @@ func (h *handler) reportFieldsDeclared(ctx context.Context, mg *unstructured.Uns
 	}
 }
 
-// checkFields asks the server about every object of rel, hooks included, and returns the ones with a finding
-// and how many there are in all.
-func checkFields(ctx context.Context, dyn dynamic.Interface, mapper apimeta.RESTMapper, rel *helmconfig.Release) (out []fieldFinding, objects int) {
+// fieldSchemas holds the converters of the API versions the last checks needed. The zero value is ready to use.
+type fieldSchemas struct {
+	mu   sync.Mutex // also: one check at a time, because a schema read takes memory
+	by   map[string]managedfields.TypeConverter
+	drop *time.Timer
+}
+
+// check returns the objects of rel, hooks included, with a finding, and how many there are in all.
+func (s *fieldSchemas) check(ctx context.Context, cfg *rest.Config, rel *helmconfig.Release) (out []fieldFinding, objects int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var served map[string]openapi.GroupVersionWithContext
+	dc, err := discovery.NewDiscoveryClientForConfig(cfg)
+	if err == nil {
+		served, err = dc.OpenAPIV3WithContext(ctx).PathsWithContext(ctx)
+	}
+	if err != nil {
+		served = nil
+	}
+	if s.drop != nil {
+		s.drop.Stop()
+	}
+	s.drop = time.AfterFunc(fieldsKeepSchemas, func() {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		s.by = nil
+	})
 	texts := []string{rel.Manifest}
 	for _, k := range rel.Hooks {
 		texts = append(texts, k.Manifest)
@@ -186,7 +208,7 @@ func checkFields(ctx context.Context, dyn dynamic.Interface, mapper apimeta.REST
 			}
 			one := func(u *unstructured.Unstructured) {
 				objects++
-				if f := checkObjectFields(ctx, dyn, mapper, rel.Namespace, u); len(f.paths) > 0 || f.why != "" {
+				if f := s.object(ctx, served, u); len(f.paths) > 0 || f.why != "" {
 					out = append(out, f)
 				}
 			}
@@ -201,51 +223,78 @@ func checkFields(ctx context.Context, dyn dynamic.Interface, mapper apimeta.REST
 	return out, objects
 }
 
-func checkObjectFields(ctx context.Context, dyn dynamic.Interface, mapper apimeta.RESTMapper, namespace string, u *unstructured.Unstructured) fieldFinding {
+func (s *fieldSchemas) object(ctx context.Context, served map[string]openapi.GroupVersionWithContext, u *unstructured.Unstructured) fieldFinding {
 	f := fieldFinding{object: u.GetKind() + "/" + u.GetName()}
 	if u.GetName() == "" {
-		f.object, f.why = u.GetKind()+"/"+u.GetGenerateName()+"*", "it has no fixed name"
+		f.object = u.GetKind() + "/" + u.GetGenerateName() + "*"
+	}
+	if served == nil {
+		f.why = "the server's schemas could not be read"
 		return f
 	}
-	gvk := u.GroupVersionKind()
-	m, err := mapper.RESTMapping(gvk.GroupKind(), gvk.Version)
+	path := "apis/" + u.GetAPIVersion()
+	if u.GroupVersionKind().Group == "" {
+		path = "api/" + u.GetAPIVersion()
+	}
+	gv, ok := served[path]
+	if !ok {
+		f.why = "its API version is not served"
+		return f
+	}
+	conv, err := s.converter(ctx, gv)
 	if err != nil {
-		f.why = "its kind is not served"
+		f.why = "the server's schemas could not be read"
 		return f
 	}
-	u = u.DeepCopy()
-	for _, k := range []string{"managedFields", "resourceVersion", "uid", "creationTimestamp"} { // the server's, not the chart's
-		unstructured.RemoveNestedField(u.Object, "metadata", k)
-	}
-	var ri dynamic.ResourceInterface = dyn.Resource(m.Resource)
-	if m.Scope.Name() == apimeta.RESTScopeNameNamespace {
-		if u.GetNamespace() == "" {
-			u.SetNamespace(namespace)
-		}
-		ri = dyn.Resource(m.Resource).Namespace(u.GetNamespace())
-	}
-	body, err := u.MarshalJSON()
-	if err != nil {
-		f.why = "not readable"
-		return f
-	}
-	force := true // who holds the fields is not the question
-	_, err = ri.Patch(ctx, u.GetName(), types.ApplyPatchType, body, metav1.PatchOptions{
-		DryRun: []string{metav1.DryRunAll}, Force: &force, FieldManager: "krateo-composition-dynamic-controller",
-	})
-	if err == nil || apierrors.IsInvalid(err) { // the values are judged after the fields: a 422 has passed this question
+	_, err = conv.ObjectToTyped(u)
+	if err == nil {
 		return f
 	}
 	if f.paths = undeclaredPaths(err.Error()); len(f.paths) > 0 {
+		if k := u.GetKind(); path == "api/v1" && (k == "Secret" || k == "ConfigMap") { // a key at the wrong depth: its name is content
+			f.paths = []string{"(a field whose name is not shown)"}
+		}
 		return f
 	}
-	var st apierrors.APIStatus
-	if errors.As(err, &st) && st.Status().Code > 0 {
-		f.why = fmt.Sprintf("the server refused the dry run with HTTP %d", st.Status().Code)
-	} else {
-		f.why = "the server did not answer"
+	// What else the conversion refuses, an apply refuses too.
+	switch text := err.Error(); {
+	case strings.Contains(text, "no corresponding type"):
+		f.why = "its kind is not served"
+	case strings.Contains(text, "duplicate entries for key"):
+		f.why = "a list has two entries with the same key"
+	default:
+		f.why = "a value does not have the type of its field"
 	}
 	return f
+}
+
+// converter is the one for gv as the server publishes it now: the URL holds the hash of the content.
+func (s *fieldSchemas) converter(ctx context.Context, gv openapi.GroupVersionWithContext) (managedfields.TypeConverter, error) {
+	url := gv.ServerRelativeURL()
+	if c, ok := s.by[url]; ok {
+		return c, nil
+	}
+	raw, err := gv.SchemaWithContext(ctx, "application/json")
+	if err != nil {
+		return nil, err
+	}
+	var doc struct { // without the paths, the larger part
+		Components struct {
+			Schemas map[string]*spec.Schema `json:"schemas"`
+		} `json:"components"`
+	}
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		return nil, err
+	}
+	c, err := managedfields.NewTypeConverter(doc.Components.Schemas, false)
+	if err != nil {
+		return nil, err
+	}
+	if s.by == nil {
+		s.by = map[string]managedfields.TypeConverter{}
+	}
+	s.by[url] = c
+	return c, nil
 }
 
 var (
@@ -254,7 +303,7 @@ var (
 	fieldPath       = regexp.MustCompile(`^[A-Za-z0-9_.$/\[\]()-]{1,200}$`)
 )
 
-// undeclaredPaths are the fields the server named, without the list keys. The rest of its text is not used.
+// undeclaredPaths are the fields the conversion named, without the list keys. The rest of its text is not used.
 func undeclaredPaths(text string) (paths []string) {
 	for _, m := range undeclaredField.FindAllStringSubmatch(listKey.ReplaceAllString(text, "[]"), -1) {
 		p := m[1]

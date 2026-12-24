@@ -1063,6 +1063,7 @@
       "reason": "ReconcileGracefullyPaused",
       "status": "False",
       "verdict": null,
+      "display": "info",
       "writers": [
         "composition-dynamic-controller"
       ],
@@ -1106,6 +1107,7 @@
       "reason": "GracefulPausePending",
       "status": "False",
       "verdict": null,
+      "display": "info",
       "writers": [
         "composition-dynamic-controller"
       ],
@@ -1135,6 +1137,7 @@
       "reason": "NotObserved",
       "status": "Unknown",
       "verdict": null,
+      "display": "info",
       "writers": [
         "composition-dynamic-controller"
       ],
@@ -1164,6 +1167,7 @@
       "reason": "ReconcileSuccess",
       "status": "True",
       "verdict": null,
+      "display": "none",
       "writers": [
         "unstructured-runtime"
       ],
@@ -1193,6 +1197,7 @@
       "reason": "ReconcileError",
       "status": "False",
       "verdict": null,
+      "display": "warning",
       "writers": [
         "unstructured-runtime"
       ],
@@ -1222,6 +1227,7 @@
       "reason": "ReconcilePaused",
       "status": "False",
       "verdict": null,
+      "display": "info",
       "writers": [
         "unstructured-runtime"
       ],
@@ -1267,6 +1273,7 @@
       "reason": "ReconcileDeferred",
       "status": "False",
       "verdict": null,
+      "display": "info",
       "writers": [
         "unstructured-runtime"
       ],
@@ -1296,6 +1303,7 @@
       "reason": "ManagementPolicyInvalid",
       "status": "False",
       "verdict": null,
+      "display": "warning",
       "writers": [
         "unstructured-runtime"
       ],
@@ -1339,6 +1347,7 @@
       "reason": "DeletionPolicyInvalid",
       "status": "False",
       "verdict": null,
+      "display": "warning",
       "writers": [
         "unstructured-runtime"
       ],
@@ -1382,6 +1391,7 @@
       "reason": "Renderable",
       "status": "True",
       "verdict": null,
+      "display": "none",
       "writers": [
         "composition-dynamic-controller"
       ],
@@ -1411,6 +1421,7 @@
       "reason": "UnservedKind",
       "status": "False",
       "verdict": null,
+      "display": "warning",
       "writers": [
         "composition-dynamic-controller"
       ],
@@ -1446,6 +1457,7 @@
       "reason": "ValuesSchemaViolation",
       "status": "False",
       "verdict": null,
+      "display": "warning",
       "writers": [
         "composition-dynamic-controller"
       ],
@@ -1483,6 +1495,7 @@
       "reason": "TemplateRefused",
       "status": "False",
       "verdict": null,
+      "display": "warning",
       "writers": [
         "composition-dynamic-controller"
       ],
@@ -1518,6 +1531,7 @@
       "reason": "InspectorRejected",
       "status": "False",
       "verdict": null,
+      "display": "warning",
       "writers": [
         "composition-dynamic-controller"
       ],
@@ -1553,6 +1567,7 @@
       "reason": "InspectorUnavailable",
       "status": "False",
       "verdict": null,
+      "display": "info",
       "writers": [
         "composition-dynamic-controller"
       ],
@@ -1582,6 +1597,7 @@
       "reason": "GrantNotSettled",
       "status": "Unknown",
       "verdict": null,
+      "display": "info",
       "writers": [
         "composition-dynamic-controller"
       ],
@@ -1617,6 +1633,7 @@
       "reason": "Applied",
       "status": "True",
       "verdict": null,
+      "display": "none",
       "writers": [
         "composition-dynamic-controller"
       ],
@@ -1646,6 +1663,7 @@
       "reason": "ApplyFailed",
       "status": "False",
       "verdict": null,
+      "display": "warning",
       "writers": [
         "composition-dynamic-controller"
       ],
@@ -1675,6 +1693,7 @@
       "reason": "NamespaceTerminating",
       "status": "False",
       "verdict": null,
+      "display": "info",
       "writers": [
         "composition-dynamic-controller"
       ],
@@ -1704,6 +1723,7 @@
       "reason": "NotEvaluated",
       "status": "Unknown",
       "verdict": null,
+      "display": "info",
       "writers": [
         "composition-dynamic-controller"
       ],
@@ -1741,6 +1761,7 @@
       "reason": "GrantPending",
       "status": "Unknown",
       "verdict": null,
+      "display": "info",
       "writers": [
         "composition-dynamic-controller"
       ],
@@ -1776,6 +1797,7 @@
       "reason": "GrantRefused",
       "status": "False",
       "verdict": null,
+      "display": "warning",
       "writers": [
         "composition-dynamic-controller"
       ],
@@ -1815,6 +1837,7 @@
       "reason": "GrantorUnavailable",
       "status": "Unknown",
       "verdict": null,
+      "display": "warning",
       "writers": [
         "composition-dynamic-controller"
       ],
@@ -1850,6 +1873,7 @@
       "reason": "Resolved",
       "status": "True",
       "verdict": null,
+      "display": "none",
       "writers": [
         "composition-dynamic-controller"
       ],
@@ -1879,6 +1903,7 @@
       "reason": "ApiPartiallyResolved",
       "status": "False",
       "verdict": null,
+      "display": "warning",
       "writers": [
         "composition-dynamic-controller"
       ],
@@ -1920,6 +1945,7 @@
       "reason": "StageOutcomesUnknown",
       "status": "Unknown",
       "verdict": null,
+      "display": "info",
       "writers": [
         "composition-dynamic-controller"
       ],
@@ -1955,6 +1981,7 @@
       "reason": "ApiEmpty",
       "status": "False",
       "verdict": null,
+      "display": "warning",
       "writers": [
         "composition-dynamic-controller"
       ],
@@ -1990,6 +2017,7 @@
       "reason": "AuthnUnreachable",
       "status": "False",
       "verdict": null,
+      "display": "warning",
       "writers": [
         "composition-dynamic-controller"
       ],
@@ -2025,6 +2053,7 @@
       "reason": "AuthnError",
       "status": "False",
       "verdict": null,
+      "display": "info",
       "writers": [
         "composition-dynamic-controller"
       ],
@@ -2054,6 +2083,7 @@
       "reason": "AuthnRejected",
       "status": "False",
       "verdict": null,
+      "display": "warning",
       "writers": [
         "composition-dynamic-controller"
       ],
@@ -2089,6 +2119,7 @@
       "reason": "ResolveFailed",
       "status": "False",
       "verdict": null,
+      "display": "warning",
       "writers": [
         "composition-dynamic-controller"
       ],
@@ -2127,6 +2158,7 @@
       "reasonFrom": "authn",
       "status": "False",
       "verdict": null,
+      "display": "warning",
       "writers": [
         "composition-dynamic-controller"
       ],
@@ -2162,6 +2194,7 @@
       "reason": "AllDeclared",
       "status": "True",
       "verdict": null,
+      "display": "none",
       "writers": [
         "composition-dynamic-controller"
       ],
@@ -2191,12 +2224,13 @@
       "reason": "UndeclaredFields",
       "status": "False",
       "verdict": null,
+      "display": "warning",
       "writers": [
         "composition-dynamic-controller"
       ],
       "clearance": {
         "kind": "indefinite",
-        "detail": "until the chart no longer sets the fields, or a newer CRD declares them; asked again every hour"
+        "detail": "until the chart no longer sets the fields, or a newer CRD declares them; looked at again every 10 minutes"
       },
       "sinceVersion": "unreleased",
       "action": "The composition works, without the fields the message names. The chart's maintainers correct them, or an admin installs a version of the kind's CRD that has them.",
@@ -2211,7 +2245,7 @@
           "meaning": "the chart sets fields that their kinds do not declare in this cluster; the API server drops them, so they have no effect, and a platform version with Helm 4 refuses the chart for them (message: the objects and the fields)",
           "clearance": {
             "kind": "indefinite",
-            "detail": "until the chart no longer sets the fields, or a newer CRD declares them; asked again every hour"
+            "detail": "until the chart no longer sets the fields, or a newer CRD declares them; looked at again every 10 minutes"
           },
           "sinceVersion": "unreleased",
           "action": "The composition works, without the fields the message names. The chart's maintainers correct them, or an admin installs a version of the kind's CRD that has them.",
@@ -2228,12 +2262,13 @@
       "reason": "NotChecked",
       "status": "Unknown",
       "verdict": null,
+      "display": "info",
       "writers": [
         "composition-dynamic-controller"
       ],
       "clearance": {
         "kind": "next pass",
-        "detail": "asked again every 10 minutes; persists while the cause does"
+        "detail": "looked at again every 10 minutes; persists while the cause does"
       },
       "sinceVersion": "unreleased",
       "action": "An admin checks the objects the message names before the platform moves to Helm 4. The composition itself works.",
@@ -2244,10 +2279,10 @@
       "cases": [
         {
           "writer": "composition-dynamic-controller",
-          "meaning": "no undeclared field was found, but some of the chart's objects could not be checked (message: which, and why), for example because the server refused the question",
+          "meaning": "no undeclared field was found, but some of the chart's objects could not be checked (message: which, and why), for example because their API version is not served, or a list has two entries with the same key",
           "clearance": {
             "kind": "next pass",
-            "detail": "asked again every 10 minutes; persists while the cause does"
+            "detail": "looked at again every 10 minutes; persists while the cause does"
           },
           "sinceVersion": "unreleased",
           "action": "An admin checks the objects the message names before the platform moves to Helm 4. The composition itself works.",

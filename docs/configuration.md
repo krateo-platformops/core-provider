@@ -415,13 +415,15 @@ The health rollup reads each managed child from the object the same pass's Recon
 
 The API server drops a field that a kind does not declare and tells nobody, so the setting has no effect. A platform
 version with Helm 4 applies charts in a way for which the server refuses the whole upgrade instead. To find such
-charts before that, the composition controller asks the server about every object of a release, hooks included, with
-a dry run, once per content of the release, and writes the condition `FieldsDeclared` on the composition:
+charts before that, the composition controller compares every object of a release, hooks included, with the schemas
+the server publishes, once per content of the release, and writes the condition `FieldsDeclared` on the composition.
+It only reads: at most one request per API version the chart uses.
 
 - `True/AllDeclared`: every field is declared.
-- `False/UndeclaredFields`: the message names the objects and the fields. The server does not always name all of an
-  object's fields at once. Asked again every hour, because a newer CRD can have the field.
-- `Unknown/NotChecked`: some objects could not be checked; the message says which and why. Asked again every 10 minutes.
+- `False/UndeclaredFields`: the message names the objects and the fields. Not always all of an object's fields
+  are named at once. Looked at again every 10 minutes, because a newer CRD can have the field.
+- `Unknown/NotChecked`: some objects could not be checked; the message says which and why, for example a list
+  with two entries of the same key, which Helm 4 refuses as well. Looked at again every 10 minutes.
 
 It is a report: it changes neither `Ready` nor what is applied. The names of fields of a ConfigMap or a Secret are not
 shown. To see where a platform stands, take the gauge `composition_fields_declared{reason}`, the number of compositions
