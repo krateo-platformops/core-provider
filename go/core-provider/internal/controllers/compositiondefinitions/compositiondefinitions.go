@@ -905,6 +905,16 @@ func (e *external) prunableServedVersions(ctx context.Context, gvk schema.GroupV
 			kept = append(kept, fmt.Sprintf("%s:release-revisions=%d:%v", v.Name, len(refs), names))
 			continue // a stored manifest still names this version
 		}
+		// #1052: a Role or RoleBinding that belongs to a composition names a version too. Those whose
+		// composition exists are moved right before the version goes; any other holds it.
+		stuck, ownErr := e.heldByOwnerReferences(ctx, schema.GroupVersionKind{Group: gvk.Group, Version: v.Name, Kind: gvk.Kind}, gvr)
+		if ownErr != nil {
+			return nil, nil, fmt.Errorf("checking owner references to version %s: %w", v.Name, ownErr)
+		}
+		if len(stuck) > 0 {
+			kept = append(kept, fmt.Sprintf("%s:owner-references=%d:%s", v.Name, len(stuck), someOf(stuck)))
+			continue
+		}
 		prunable = append(prunable, v.Name)
 	}
 	return prunable, kept, nil
@@ -942,6 +952,9 @@ func (e *external) pruneStaleServedVersions(ctx context.Context, cr *composition
 	pruneSet := map[string]bool{}
 	for _, v := range prunable {
 		pruneSet[v] = true
+	}
+	if err := e.moveOwnerReferences(ctx, gvk, gvr, prunable); err != nil {
+		return nil, fmt.Errorf("prune: %w", err)
 	}
 	// storedVersions first, then spec.versions: the one removal shared with the add (#484).
 	removed, err := crdclient.DropVersions(ctx, e.kube, crd, pruneSet)

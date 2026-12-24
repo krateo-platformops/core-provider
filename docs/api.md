@@ -223,6 +223,14 @@ whole render, and through chart-inspector's same render left `RBACComplete` unev
 version waits, the definition stays up to date; it is pruned on the first reconcile after its
 window. The window is 4x the slowest Installer reconcile pass measured on a live cluster (74.5s).
 
+A **Role or RoleBinding that belongs to a composition** names its version in the `ownerReference` (#1052).
+Right before a version is removed, core-provider changes the `apiVersion` of such a reference to the
+version the composition has now, and nothing else in the object. It does so only when the composition
+exists with the reference's UID. Any other reference is left as it is and holds the version, and
+`status.servedVersionsHeld` names the object. Without this, Kubernetes deletes the object although the
+composition exists, or keeps it for ever after the composition is deleted. A reference that is created
+with a version that is already removed is not repaired: read the composition right before creating it.
+
 | Reason | Meaning |
 |---|---|
 | `RESTActionNotFound` | snowplow says the RESTAction does not exist |
@@ -599,7 +607,7 @@ enough to drop 32 of 83 rows from a fleet-wide join without erroring.
 
 Old versions do not linger as a safety net — stale served versions are pruned once no
 instance uses them (conservatively: never the current or `vacuum` version, never one
-another definition references, and nothing at all is pruned while any instance's
+another definition references, never one that the owner reference of a Role or RoleBinding still needs, and nothing at all is pruned while any instance's
 version label is unaccounted for).
 
 ## `KubernetesTarget`

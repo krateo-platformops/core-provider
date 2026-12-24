@@ -1318,9 +1318,11 @@ spec:
                 type: object
               servedVersionsHeld:
                 description: 'The served versions that are kept, and why: another
-                  definition references it, compositions carry its label, or a helm
-                  revision names it. The current and the stored version are never
-                  listed. Empty when nothing is held.'
+                  definition references it, compositions carry its label, a helm revision
+                  names it, or it is named by an ownerReference of a Role or RoleBinding
+                  that cannot be moved to the composition''s current version. The
+                  current and the stored version are never listed. Empty when nothing
+                  is held.'
                 items:
                   description: One served version that is kept, with the reason.
                   properties:

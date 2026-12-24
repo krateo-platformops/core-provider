@@ -1186,12 +1186,13 @@ type CompositionDefinitionStatus struct {
 	// +optional
 	ServedVersionsPendingPrune []PendingPrune `json:"servedVersionsPendingPrune,omitempty"`
 
-	// The served versions that are kept, and why: another definition references it, compositions carry its label, or a helm revision names it. The current and the stored version are never listed. Empty when nothing is held.
+	// The served versions that are kept, and why: another definition references it, compositions carry its label, a helm revision names it, or it is named by an ownerReference of a Role or RoleBinding that cannot be moved to the composition's current version. The current and the stored version are never listed. Empty when nothing is held.
 	// ---
 	// ServedVersionsHeld lists, per served version of this definition's CRD that is NOT prune-eligible
 	// (other than the current version and the storage version, which are never pruned), why it is
 	// held: another definition references it, instances carry its label, or a helm revision that helm
-	// will read names it (#471). Without it a held version was visible only in a log line, and
+	// will read names it (#471), or a Role or RoleBinding has an ownerReference to it that cannot be moved
+	// (#1052). Without it a held version was visible only in a log line, and
 	// servedVersionsPendingPrune read empty while a version stayed served indefinitely. Recomputed on
 	// every Observe; empty when nothing is held. Written by the definition's own reconciler.
 	// +optional
