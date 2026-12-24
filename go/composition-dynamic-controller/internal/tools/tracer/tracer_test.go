@@ -1,115 +1,47 @@
 package tracer
 
 import (
+	"bytes"
+	"context"
+	"log/slog"
 	"net/http"
-	"net/http/httptest"
+	"strings"
+	"sync"
 	"testing"
+
+	xcontext "github.com/krateo-platformops/unstructured-runtime/pkg/context"
+	"github.com/krateo-platformops/unstructured-runtime/pkg/logging"
 )
 
-func TestTracer_RoundTrip(t *testing.T) {
-	tests := []struct {
-		name          string
-		method        string
-		url           string
-		fieldManager  string
-		wantResources []Resource
+// Only writes are logged, only with verbose on, and one tracer serves many requests at once (run with -race).
+func TestTracerLogsWrites(t *testing.T) {
+	for _, tc := range []struct {
+		method, query string
+		verbose       bool
+		want          int
 	}{
-		{
-			name:         "Test with 8 segments and namespaces",
-			method:       http.MethodPost,
-			url:          "http://example.com/apis/group/version/namespaces/namespace/resource/name",
-			fieldManager: "manager",
-			wantResources: []Resource{
-				{
-					Group:     "group",
-					Version:   "version",
-					Resource:  "resource",
-					Namespace: "namespace",
-					Name:      "name",
-				},
-			},
-		},
-		{
-			name:         "Test with 7 segments and namespaces",
-			method:       http.MethodPost,
-			url:          "http://example.com/apis/version/namespaces/namespace/resource/name",
-			fieldManager: "manager",
-			wantResources: []Resource{
-				{
-					Group:     "",
-					Version:   "version",
-					Resource:  "resource",
-					Namespace: "namespace",
-					Name:      "name",
-				},
-			},
-		},
-		{
-			name:         "Test with 6 segments",
-			method:       http.MethodPost,
-			url:          "http://example.com/apis/group/version/resource/name",
-			fieldManager: "manager",
-			wantResources: []Resource{
-				{
-					Group:     "group",
-					Version:   "version",
-					Resource:  "resource",
-					Namespace: "",
-					Name:      "name",
-				},
-			},
-		},
-		{
-			name:         "Test with 5 segments",
-			method:       http.MethodPost,
-			url:          "http://example.com/apis/version/resource/name",
-			fieldManager: "manager",
-			wantResources: []Resource{
-				{
-					Group:     "",
-					Version:   "version",
-					Resource:  "resource",
-					Namespace: "",
-					Name:      "name",
-				},
-			},
-		},
-		{
-			name:          "Test with GET method",
-			method:        http.MethodGet,
-			url:           "http://example.com/apis/version/resource/name",
-			fieldManager:  "",
-			wantResources: []Resource{},
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			tracer := &Tracer{
-				RoundTripper: http.DefaultTransport,
-			}
-
-			req := httptest.NewRequest(tt.method, tt.url, nil)
-			if tt.fieldManager != "" {
-				q := req.URL.Query()
-				q.Add("fieldManager", tt.fieldManager)
-				req.URL.RawQuery = q.Encode()
-			}
-
-			_, err := tracer.RoundTrip(req)
-			if err != nil {
-				t.Fatalf("RoundTrip() error = %v", err)
-			}
-
-			if len(tracer.GetResources()) != len(tt.wantResources) {
-				t.Fatalf("expected %d resources, got %d", len(tt.wantResources), len(tracer.GetResources()))
-			}
-
-			for i, resource := range tracer.GetResources() {
-				if resource != tt.wantResources[i] {
-					t.Errorf("expected resource %v, got %v", tt.wantResources[i], resource)
+		{http.MethodPatch, "?fieldManager=m", true, 20},
+		{http.MethodPost, "?fieldManager=m", true, 20},
+		{http.MethodDelete, "", true, 20},
+		{http.MethodGet, "", true, 0},
+		{http.MethodPost, "", true, 0}, // a review, not a write
+		{http.MethodPatch, "?fieldManager=m", false, 0},
+	} {
+		var logs bytes.Buffer
+		lg := logging.NewSlogLogger(slog.New(slog.NewJSONHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug})))
+		tr := NewTracer(xcontext.BuildContext(context.Background(), xcontext.WithLogger(lg)), tc.verbose, answerRT{body: "{}"})
+		var wg sync.WaitGroup
+		for range 20 {
+			wg.Go(func() {
+				req, _ := http.NewRequest(tc.method, "http://example.com/api/v1/namespaces/n/configmaps/c"+tc.query, nil)
+				if _, err := tr.RoundTrip(req); err != nil {
+					t.Error(err)
 				}
-			}
-		})
+			})
+		}
+		wg.Wait()
+		if got := strings.Count(logs.String(), "HTTP Request traced"); got != tc.want {
+			t.Errorf("%s %q verbose %v: %d lines, want %d", tc.method, tc.query, tc.verbose, got, tc.want)
+		}
 	}
 }

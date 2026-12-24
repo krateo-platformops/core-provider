@@ -20,7 +20,7 @@ func (a answerRT) RoundTrip(r *http.Request) (*http.Response, error) {
 }
 
 // With verbose tracing on, neither the body of a write nor the body of its answer is in the log line,
-// whatever the resource; both arrive unchanged at the caller; the recorded resources are the same.
+// whatever the resource; both arrive unchanged at the caller.
 func TestVerboseTraceLogsNoBodies(t *testing.T) {
 	const reqBody = `{"stringData":{"p":"REQ-BODY-MARK-31ce"}}`
 	const respBody = `{"data":{"k":"RESP-BODY-MARK-77aa"}}`
@@ -31,15 +31,14 @@ func TestVerboseTraceLogsNoBodies(t *testing.T) {
 		var logs bytes.Buffer
 		lg := logging.NewSlogLogger(slog.New(slog.NewJSONHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug})))
 		ctx := xcontext.BuildContext(context.Background(), xcontext.WithLogger(lg))
-		tr := NewTracer(ctx, true).WithRoundTripper(answerRT{body: respBody})
 		req, _ := http.NewRequest("PATCH", "http://example.com"+path+"?fieldManager=m", strings.NewReader(reqBody))
 		req.Header.Set("Content-Type", "application/merge-patch+json")
 		var seen string
-		tr.RoundTripper = roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		tr := NewTracer(ctx, true, roundTripFunc(func(r *http.Request) (*http.Response, error) {
 			b, _ := io.ReadAll(r.Body)
 			seen = string(b)
 			return answerRT{body: respBody}.RoundTrip(r)
-		})
+		}))
 		resp, err := tr.RoundTrip(req)
 		if err != nil {
 			t.Fatal(err)
@@ -54,9 +53,6 @@ func TestVerboseTraceLogsNoBodies(t *testing.T) {
 		}
 		if strings.Contains(l, "MARK") || strings.Contains(l, "fieldManager") {
 			t.Errorf("%s: a body or the query string is in the log: %s", path, l)
-		}
-		if len(tr.GetResources()) != 1 || tr.GetResources()[0].Name == "" {
-			t.Errorf("%s: recorded resources %+v", path, tr.GetResources())
 		}
 	}
 }
