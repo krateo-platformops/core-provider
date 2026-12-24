@@ -35,7 +35,7 @@ const (
 	// the one that replaces it may be about to be stored.
 	parentMayFollow
 	// parentRestores: a revision that began after the deletion renders the composition at the version being
-	// deleted. A rollback of the upgrade that removed it does that.
+	// deleted, and nothing followed it. A rollback of the upgrade that removed it does that.
 	parentRestores
 	// parentUnknown: nobody can say. The release stays, and somebody has to be told.
 	parentUnknown
@@ -49,6 +49,11 @@ const (
 // composition at the very version being deleted is asked again. A parent whose render changed without an
 // edit of its own (a lookup) deletes first and stores the revision after its objects step, seconds later.
 const parentRecordGrace = time.Minute
+
+// parentSettled is how old a revision that has the composition again must be before its release is kept for it.
+// The recovery of an interrupted upgrade rolls back and then upgrades again, measured 24 to 36 seconds later,
+// and that upgrade removes the composition for good: a release kept in between would belong to nobody.
+const parentSettled = 5 * time.Minute
 
 // helmHookAnnotation marks an object that Helm runs as a hook of the chart that renders it.
 const helmHookAnnotation = "helm.sh/hook"
@@ -106,6 +111,9 @@ func askParent(ctx context.Context, mg *unstructured.Unstructured, get func(ctx 
 	}
 	d := mg.GetDeletionTimestamp()
 	if d != nil && rel.Status == helmconfig.StatusDeployed && rel.Updated.After(d.Time) {
+		if now.Sub(rel.Updated) < parentSettled {
+			return parentNotFinished, fmt.Sprintf("%s began after the deletion and contains it, and an upgrade may follow", rev)
+		}
 		return parentRestores, fmt.Sprintf("%s began after the deletion and contains it", rev)
 	}
 	if d != nil && now.Sub(d.Time) < parentRecordGrace {

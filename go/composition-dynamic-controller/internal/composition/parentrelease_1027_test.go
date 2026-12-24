@@ -68,7 +68,8 @@ func TestAskParent_1027(t *testing.T) {
 		{"the same, after the grace", rel(helmconfig.StatusDeployed, atOwn1027), nil, longAgo, parentKeeps, "at v0-27-0"},
 
 		// #1059: the upgrade that removed it was rolled back.
-		{"a later revision has it again", begun(rel(helmconfig.StatusDeployed, atOwn1027), now.Add(-time.Second)), nil, justNow, parentRestores, "began after the deletion"},
+		{"a later revision has it again", begun(rel(helmconfig.StatusDeployed, atOwn1027), now.Add(-parentSettled)), nil, now.Add(-time.Hour), parentRestores, "began after the deletion"},
+		{"a later revision has it again, just now", begun(rel(helmconfig.StatusDeployed, atOwn1027), now.Add(-parentSettled+time.Second)), nil, now.Add(-time.Hour), parentNotFinished, "an upgrade may follow"},
 		{"a later revision does not have it", begun(rel(helmconfig.StatusDeployed, other1027), now.Add(-time.Second)), nil, justNow, parentDropped, "does not contain it"},
 		{"an earlier revision has it", begun(rel(helmconfig.StatusDeployed, atOwn1027), justNow.Add(-time.Hour)), nil, longAgo, parentKeeps, "at v0-27-0"},
 		// It stores what is applied, and so may still name what it was removing.

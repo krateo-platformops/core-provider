@@ -299,5 +299,5 @@ the upstream roadmap and set the direction for everything below.
 ## Every child waits for its parent's unfinished upgrade (#1059, 2026-12-24)
 
 - **A child composition that an upgrade of its parent removed was uninstalled at once when its definition didn't move.** If that upgrade was interrupted and rolled back, the child came back without what its first release had stored. Until now only a child whose definition moved in the same upgrade waited. Now every child that a parent renders asks the parent's Helm release first, and waits while a revision is unfinished (`WaitingForParentRelease`).
-- **When a later revision has the child again, its release is kept**, and the child that the parent creates again takes it over. The event `CompositionDeleted` says so.
+- **When a later revision has the child again, its release is kept**, and the child that the parent creates again takes it over. The child waits until that revision is 5 minutes old: the recovery of an interrupted upgrade rolls back and upgrades again, and that upgrade may remove the child for good. The event `CompositionDeleted` says so.
 - As before, a child doesn't wait when it is a Helm hook of its parent's chart, or when the parent itself is being uninstalled. A child that somebody deletes by hand is uninstalled at once, unless an upgrade of its parent is running.
