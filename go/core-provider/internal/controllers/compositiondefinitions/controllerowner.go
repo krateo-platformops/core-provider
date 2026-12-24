@@ -132,20 +132,23 @@ func (e *external) controllerOwner(ctx context.Context, cr *compositiondefinitio
 // chartRef is the part of a chart reference that decides the generated Kind+version: two
 // definitions with equal chartRefs generate the same CRD version by construction, whether or not
 // either has reconciled yet.
-type chartRef struct{ url, repo, version string }
+type chartRef struct {
+	chartSource
+	version string
+}
 
 func chartRefOf(c *compositiondefinitionsv1alpha1.ChartInfo) chartRef {
 	if c == nil {
 		return chartRef{}
 	}
-	return chartRef{url: c.Url, repo: c.Repo, version: c.Version}
+	return chartRef{chartSourceOf(c.Url, c.Repo), c.Version}
 }
 
 func chartRefOfProps(c *compositiondefinitionsv1alpha1.ChartInfoProps) chartRef {
 	if c == nil {
 		return chartRef{}
 	}
-	return chartRef{url: c.Url, repo: c.Repo, version: c.Version}
+	return chartRef{chartSourceOf(c.Url, c.Repo), c.Version}
 }
 
 // targetsVersion reports whether cd targets gvk: either its status says so, or — before it has
@@ -335,7 +338,7 @@ func referencesKind(ctx context.Context, self *compositiondefinitionsv1alpha1.Co
 	// sibling carrying the same chart at another version.
 	known := chartsOfKind(cds, gk)
 	if c := self.Spec.Chart; c != nil && c.Url != "" {
-		known[chartRef{url: c.Url, repo: c.Repo}] = true
+		known[chartSourceOf(c.Url, c.Repo)] = true
 	}
 
 	for i := range cds {
