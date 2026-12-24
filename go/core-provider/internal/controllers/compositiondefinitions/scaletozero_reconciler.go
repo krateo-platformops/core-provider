@@ -53,7 +53,7 @@ const notDeployedRequeue = 30 * time.Second
 // ControllerActive.
 //
 // WHAT TRIGGERS IT. The helper watches nothing. This reconciler runs on a definition's spec changes
-// (generation), on a sibling definition's spec changes (one sharing the controller can opt in or
+// (generation), on a change of the version it serves (status), on the same changes of a sibling definition's spec changes (one sharing the controller can opt in or
 // out), on the creation and deletion of an INSTANCE of an opted-in Kind (the wake watch, one
 // metadata-only watch per opted-in Kind and version, which only grows: controller-runtime has no
 // unwatch), and on the helper's own RequeueAfter during the hold-down.
@@ -392,6 +392,20 @@ func SetupScaleToZero(mgr ctrl.Manager, live client.Client, log logging.Logger, 
 	}, writtenBy)
 }
 
+// specOrVersionChanged passes a definition whose spec changed, or whose served version did. The version
+// follows a spec change later, in the status: the pass for the spec change still decides for the old
+// version, and without a second one nobody watches or scales the controller of the new one (#1063).
+var specOrVersionChanged = predicate.Or(predicate.GenerationChangedPredicate{}, predicate.Funcs{
+	CreateFunc:  func(event.CreateEvent) bool { return false },
+	DeleteFunc:  func(event.DeleteEvent) bool { return false },
+	GenericFunc: func(event.GenericEvent) bool { return false },
+	UpdateFunc: func(e event.UpdateEvent) bool {
+		was, ok := e.ObjectOld.(*compositiondefinitionsv1alpha1.CompositionDefinition)
+		now, ok2 := e.ObjectNew.(*compositiondefinitionsv1alpha1.CompositionDefinition)
+		return ok && ok2 && was.Status.CurrentGVK() != now.Status.CurrentGVK()
+	},
+})
+
 // setupScaleToZero is SetupScaleToZero with the replica source injected, so a test runs the real
 // controller without the mounted chart template.
 func setupScaleToZero(mgr ctrl.Manager, live client.Client, log logging.Logger, active func(schema.GroupVersionResource) (int32, error),
@@ -407,10 +421,10 @@ func setupScaleToZero(mgr ctrl.Manager, live client.Client, log logging.Logger, 
 	}
 	c, err := ctrl.NewControllerManagedBy(mgr).
 		Named("compositiondefinition-scaletozero").
-		For(&compositiondefinitionsv1alpha1.CompositionDefinition{}, builder.WithPredicates(predicate.GenerationChangedPredicate{})).
+		For(&compositiondefinitionsv1alpha1.CompositionDefinition{}, builder.WithPredicates(specOrVersionChanged)).
 		Watches(&compositiondefinitionsv1alpha1.CompositionDefinition{},
 			handler.EnqueueRequestsFromMapFunc(enqueueSiblingDefinitions(mgr.GetClient())),
-			builder.WithPredicates(predicate.GenerationChangedPredicate{})).
+			builder.WithPredicates(specOrVersionChanged)).
 		Build(r)
 	if err != nil {
 		return err

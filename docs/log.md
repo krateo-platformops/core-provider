@@ -290,3 +290,26 @@ the upstream roadmap and set the direction for everything below.
 
 - **A pass that upgraded the release judged `Ready` by the children of the revision before.** They were all ready, so the composition read `Ready=True` for some seconds, until the update recorded the new children. It is judged by what the release holds now. `status.managed` is still written by the update, so for that one pass `managedChildrenCount` is ahead of it.
 - Found by logging fresh installs of a large umbrella chart second by second.
+
+## A composition can be written with server-side apply after a chart version change (#1058, 2026-12-24)
+
+- **After a composition moved to another chart version, `kubectl apply --server-side` on it was refused for good, also with `--force-conflicts`.** Before a server-side apply, the API server converts the object to the version named in every `managedFields` entry. The entries still named the old chart version, and that fails when the CRD no longer has it (`request to convert CR to an invalid group/version`) or when the composition sets a field that it doesn't declare (`field not declared in schema`). Every other write kept working. The composition controller now brings the entries to the composition's own version at the start of its next pass. Everybody keeps the fields they own: a composition's CRD has no conversion webhook, so a field has the same name in every version.
+- The write is refused when somebody changed the composition in between, and the next pass does it. It never fails a pass.
+
+## Every child waits for its parent's unfinished upgrade (#1059, 2026-12-24)
+
+- **A child composition that an upgrade of its parent removed was uninstalled at once when its definition didn't move.** If that upgrade was interrupted and rolled back, the child came back without what its first release had stored. Until now only a child whose definition moved in the same upgrade waited. Now every child that a parent renders asks the parent's Helm release first, and waits while a revision is unfinished (`WaitingForParentRelease`).
+- **When a later revision has the child again, its release is kept**, and the child that the parent creates again takes it over. The child waits until that revision is 5 minutes old: the recovery of an interrupted upgrade rolls back and upgrades again, and that upgrade may remove the child for good. The event `CompositionDeleted` says so.
+- As before, a child doesn't wait when it is a Helm hook of its parent's chart, or when the parent itself is being uninstalled. A child that somebody deletes by hand is uninstalled at once, unless an upgrade of its parent is running.
+
+## The access to a deleted composition goes for certain (#1061, 2026-12-24)
+
+- **A Role or RoleBinding with the label `krateo.io/shared-composition: "true"` could stay after its composition was deleted, and keep an old API version served.** core-provider moved its reference to a served version and left the deletion to Kubernetes. The garbage collector doesn't look again at an object whose owner only changes its version, so after a restart of kube-controller-manager it never got to it. core-provider now deletes such an object itself, with the event `SharedAccessRemoved`, after two reads minutes apart that find no such composition. An object without the label, or with another owner, is only reported, as before.
+- References no longer move to a version that is about to be removed.
+- Found by a test with left-over roles.
+
+## Scale to zero survives a version change (#1063, 2026-12-24)
+
+- **After a version change, the controller of a definition with `spec.controller.scaleToZero` stayed up without instances** until the next change of the spec or a restart of core-provider. The version arrives in the status, after the spec, and only the spec change was followed. Now both are.
+- **While such a controller wakes up, the definition reads `Ready=False/Creating`, not `Unavailable`.** Kubernetes starts no rollout when it scales from 0 to 1, so the wake looked like a lost pod. A controller that doesn't come up still reads `ControllerNotRunning` after 2 minutes.
+- Measured on a cluster: the first instance is ready after 6.2 s with the controller at 0, and after 5.6 s with the controller running.

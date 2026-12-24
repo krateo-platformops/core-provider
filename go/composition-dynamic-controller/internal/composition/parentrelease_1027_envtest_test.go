@@ -5,6 +5,7 @@ package composition
 import (
 	"strings"
 	"testing"
+	"time"
 
 	compositionMeta "github.com/krateo-platformops/composition-dynamic-controller/pkg/meta"
 	"github.com/krateo-platformops/plumbing/kubeutil/event"
@@ -41,15 +42,28 @@ func TestEnvtest_1027_TheParentsReleaseDecides(t *testing.T) {
 		return r
 	}
 
+	// rolledBack is a deployed revision that began ago. A composition with "still" was deleted an hour ago.
+	rolledBack := func(t *testing.T, parent string, n int, manifest string, ago time.Duration) *release.Release {
+		t.Helper()
+		r := revision(t, parent, n, release.StatusDeployed, manifest)
+		r.Info.LastDeployed = helmtime.Now().Add(-ago)
+		if err := parents.Update(r); err != nil {
+			t.Fatal(err)
+		}
+		return r
+	}
+
 	for _, c := range []struct {
 		name string
 		// arrange writes the parent's revisions. finish, when it returns one, ends an unfinished upgrade.
 		arrange   func(t *testing.T, ns, parent string) (finish func())
 		noParent  bool // the composition does not say in which namespace the parent's release is
 		taken     bool // the new version's controller has it already: the origin stamp is older than the version it is served at
+		still     bool // the definition is on the version the composition was created at
 		hook      bool // the composition is a hook of the parent's chart
 		installed bool // after the last Delete
 		event     string
+		waits     string // what the first Delete says when it waits; %s is the parent
 	}{
 		{name: "removed", event: "",
 			arrange: func(t *testing.T, ns, parent string) func() {
@@ -108,6 +122,51 @@ func TestEnvtest_1027_TheParentsReleaseDecides(t *testing.T) {
 					}
 				}
 			}},
+		// #1059: the upgrade removes the composition and leaves the definition alone, or removes it too.
+		{name: "removed, definition not moved, upgrade still running", still: true,
+			arrange: func(t *testing.T, ns, parent string) func() {
+				first := revision(t, parent, 1, release.StatusDeployed, at(ns, "v1-1-10"))
+				second := revision(t, parent, 2, release.StatusPendingUpgrade, at(ns, "v1-1-10"))
+				return func() {
+					first.Info.Status = release.StatusSuperseded
+					second.Info.Status, second.Manifest = release.StatusDeployed, other
+					for _, r := range []*release.Release{first, second} {
+						if err := parents.Update(r); err != nil {
+							t.Fatal(err)
+						}
+					}
+				}
+			}},
+		{name: "removed, definition not moved, upgrade rolled back", still: true, installed: true, event: "comes back",
+			arrange: func(t *testing.T, ns, parent string) func() {
+				first := revision(t, parent, 1, release.StatusDeployed, at(ns, "v1-1-10"))
+				revision(t, parent, 2, release.StatusPendingUpgrade, at(ns, "v1-1-10"))
+				return func() {
+					first.Info.Status = release.StatusSuperseded
+					if err := parents.Update(first); err != nil {
+						t.Fatal(err)
+					}
+					rolledBack(t, parent, 3, at(ns, "v1-1-10"), parentSettled)
+				}
+			}},
+		// The recovery goes on with the upgrade that was interrupted.
+		{name: "removed, rolled back and upgraded again", still: true,
+			arrange: func(t *testing.T, ns, parent string) func() {
+				revision(t, parent, 1, release.StatusSuperseded, at(ns, "v1-1-10"))
+				back := rolledBack(t, parent, 2, at(ns, "v1-1-10"), 30*time.Second)
+				return func() {
+					back.Info.Status = release.StatusSuperseded
+					if err := parents.Update(back); err != nil {
+						t.Fatal(err)
+					}
+					revision(t, parent, 3, release.StatusDeployed, other)
+				}
+			}, waits: "revision 2 of %s began after the deletion and contains it"},
+		{name: "deleted by hand, definition not moved", still: true,
+			arrange: func(t *testing.T, ns, parent string) func() {
+				rolledBack(t, parent, 1, at(ns, "v1-1-10"), 2*time.Hour)
+				return nil
+			}},
 		// #199: the stamp of a composition that was moved in place stays behind, and a deletion is one.
 		{name: "deleted by hand after a move", taken: true,
 			arrange: func(t *testing.T, ns, parent string) func() {
@@ -146,7 +205,7 @@ func TestEnvtest_1027_TheParentsReleaseDecides(t *testing.T) {
 			ns, parent := "c1027-"+key, "p-"+key
 			e.namespace(t, ns)
 			definition := "1.1.11"
-			if c.taken {
+			if c.taken || c.still {
 				definition = "1.1.10"
 			}
 			e.definition(t, ns, "fireworks-app", definition)
@@ -167,12 +226,19 @@ func TestEnvtest_1027_TheParentsReleaseDecides(t *testing.T) {
 			comp := e.composition(t, ns, "probe", "probe-1027", definitionLabels(ns, "fireworks-app"), annotations)
 			e.install(t, ns, "probe-1027")
 			finish := c.arrange(t, ns, parent)
+			if c.still {
+				at := metav1.NewTime(time.Now().Add(-time.Hour))
+				comp.SetDeletionTimestamp(&at)
+			}
 			rec := events.NewFakeRecorder(50)
 			e.h.eventRecorder = *event.NewAPIRecorder(rec)
 
 			if finish != nil {
 				err := e.h.Delete(e.ctx, comp)
-				if err == nil || !strings.Contains(err.Error(), "revision 2 of "+platform+"/"+parent+" is pending-upgrade") {
+				if c.waits == "" {
+					c.waits = "revision 2 of %s is pending-upgrade"
+				}
+				if err == nil || !strings.Contains(err.Error(), strings.ReplaceAll(c.waits, "%s", platform+"/"+parent)) {
 					t.Fatalf("Delete while the parent's upgrade runs = %v, want it to wait and name the revision", err)
 				}
 				if !e.releaseExists(t, ns, "probe-1027") {

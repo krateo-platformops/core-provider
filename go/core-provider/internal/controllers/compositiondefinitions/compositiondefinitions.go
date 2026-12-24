@@ -60,6 +60,7 @@ import (
 	"k8s.io/client-go/discovery/cached/memory"
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
+	"k8s.io/client-go/metadata"
 	"k8s.io/client-go/rest"
 	record "k8s.io/client-go/tools/events"
 	ctrl "sigs.k8s.io/controller-runtime"
@@ -244,7 +245,11 @@ func Setup(mgr ctrl.Manager, o Options) error {
 	if err != nil {
 		return err
 	}
-	if err := mgr.Add(&ownerReferenceRepair{dyn: dyn, disc: disc, rec: recorder, log: l}); err != nil {
+	metadataOnly, err := metadata.NewForConfig(mgr.GetConfig())
+	if err != nil {
+		return err
+	}
+	if err := mgr.Add(&ownerReferenceRepair{dyn: dyn, meta: metadataOnly, disc: disc, rec: recorder, log: l}); err != nil {
 		return err
 	}
 	return definitionControllerBuilder(mgr, name, o, cli, leases).

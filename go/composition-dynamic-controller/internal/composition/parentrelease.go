@@ -29,16 +29,31 @@ const (
 	parentKeeps parentAnswer = iota
 	// parentDropped: the revision is finished and does not render it, or the parent's release is gone or going.
 	parentDropped
-	// parentNotFinished: the answer is not there yet.
+	// parentNotFinished: a revision is in progress, the answer is not there yet.
 	parentNotFinished
+	// parentMayFollow: the finished revision still renders the composition at the version being deleted, and
+	// the one that replaces it may be about to be stored.
+	parentMayFollow
+	// parentRestores: a revision that began after the deletion renders the composition at the version being
+	// deleted, and nothing followed it. A rollback of the upgrade that removed it does that.
+	parentRestores
 	// parentUnknown: nobody can say. The release stays, and somebody has to be told.
 	parentUnknown
 )
+
+// A composition that was removed while its definition stayed, or went with it, is deleted at one version, and
+// so is one that a person deletes. Apart from an unfinished parent and parentRestores nothing says that such a
+// composition comes back, and it is uninstalled (#1059).
 
 // parentRecordGrace is how long after the composition's deletion a finished revision that still renders the
 // composition at the very version being deleted is asked again. A parent whose render changed without an
 // edit of its own (a lookup) deletes first and stores the revision after its objects step, seconds later.
 const parentRecordGrace = time.Minute
+
+// parentSettled is how old a revision that has the composition again must be before its release is kept for it.
+// The recovery of an interrupted upgrade rolls back and then upgrades again, measured 24 to 36 seconds later,
+// and that upgrade removes the composition for good: a release kept in between would belong to nobody.
+const parentSettled = 5 * time.Minute
 
 // helmHookAnnotation marks an object that Helm runs as a hook of the chart that renders it.
 const helmHookAnnotation = "helm.sh/hook"
@@ -94,8 +109,15 @@ func askParent(ctx context.Context, mg *unstructured.Unstructured, get func(ctx 
 			return parentKeeps, fmt.Sprintf("%s contains it at %s", rev, v)
 		}
 	}
-	if d := mg.GetDeletionTimestamp(); d != nil && now.Sub(d.Time) < parentRecordGrace {
-		return parentNotFinished, fmt.Sprintf("%s contains it at %s, the version being deleted, and may be about to be replaced", rev, own)
+	d := mg.GetDeletionTimestamp()
+	if d != nil && rel.Status == helmconfig.StatusDeployed && rel.Updated.After(d.Time) {
+		if now.Sub(rel.Updated) < parentSettled {
+			return parentNotFinished, fmt.Sprintf("%s began after the deletion and contains it, and an upgrade may follow", rev)
+		}
+		return parentRestores, fmt.Sprintf("%s began after the deletion and contains it", rev)
+	}
+	if d != nil && now.Sub(d.Time) < parentRecordGrace {
+		return parentMayFollow, fmt.Sprintf("%s contains it at %s, the version being deleted, and may be about to be replaced", rev, own)
 	}
 	return parentKeeps, fmt.Sprintf("%s contains it at %s", rev, own)
 }
@@ -109,6 +131,13 @@ func releaseKept(mg *unstructured.Unstructured, release, why string) string {
 	}
 	return fmt.Sprintf("Helm release %s/%s is still installed: it is not known whether composition %s (%s)%s was removed or replaced (%s). "+
 		"If it was removed, uninstall the release by hand", mg.GetNamespace(), release, mg.GetName(), mg.GetKind(), of, why)
+}
+
+// asksParent reports whether mg's deletion asks its parent's release first. A composition that is a hook of its
+// parent's chart does not: Helm deletes a hook in the middle of its operation and waits until it is gone, so
+// waiting for that operation here would block both.
+func asksParent(mg *unstructured.Unstructured) bool {
+	return compositionMeta.IsParentRendered(mg) && mg.GetAnnotations()[helmHookAnnotation] == ""
 }
 
 // ownVersion is the version isVersionMigrationHandover compares: the origin stamp, else the delivered one.

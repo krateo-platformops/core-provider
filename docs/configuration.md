@@ -337,11 +337,12 @@ rule off. It holds pressure less tightly than the old rule did: peak avg10 PSI w
 50-58) and ~2% of the quota went unused (old rule: 7-10%). That is n=3 per arm, on one node, one load
 shape and one limit.
 
-**The chart default is off.** The Krateo installer turns the rule on for every composition controller, at
-threshold 50, in its **core-provider subchart values** (the top-level `core-provider:` block). Set it
-there, not in an Installer CR `componentValues` entry: core-provider is a subchart of the installer, not a
-pinned component, and a key set under `componentValues.core-provider` is pruned silently. The rule's floor
-is 1, so it changes nothing for a controller that never runs more than one reconcile at a time.
+**The rule is off** in this chart, and the Krateo installer doesn't turn it on. To turn it on for a platform
+that the installer runs, set it in the installer's **core-provider subchart values** (the top-level
+`core-provider:` block), not in an Installer CR `componentValues` entry: core-provider is a subchart of the
+installer, not a pinned component, and a key set under `componentValues.core-provider` is pruned silently.
+The rule's floor is 1, so it changes nothing for a controller that never runs more than one reconcile at a
+time.
 
 With `otel.enabled=true`, `unstructured_runtime.ratelimit.local.capacity` and `.saturation.input`
 show what the rule is doing. See the
