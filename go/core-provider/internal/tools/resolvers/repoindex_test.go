@@ -76,7 +76,7 @@ func repoWithIndex(t *testing.T, chartURL func(self string) string) *hostLog {
 func credForms(t *testing.T, repoURL string) map[string]*v1alpha1.ChartInfo {
 	return map[string]*v1alpha1.ChartInfo{
 		"passwordRef": {Url: repoURL, Repo: "app", Version: "1.0.0", Credentials: &v1alpha1.Credentials{
-			Username: "svc", PasswordRef: &rtv1.SecretKeySelector{Key: "pw", Reference: rtv1.Reference{Name: "pw", Namespace: "cd-ns"}}}},
+			Username: "svc", PasswordRef: &rtv1.SecretKeySelector{Key: "pw", Name: "pw", Namespace: "cd-ns"}}},
 		// pull secret: the transport rule (https only) is exercised in pkg/pullsecret; here the repo is
 		// plain http because httptest's certificate is not trusted, so the pull secret form is built
 		// through the getter option directly below.

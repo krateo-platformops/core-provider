@@ -62,7 +62,7 @@ func wiringCD(remote, withCredential bool) *compositiondefinitionsv1alpha1.Compo
 	if withCredential {
 		cd.Spec.Chart.Credentials = &compositiondefinitionsv1alpha1.Credentials{
 			Username:    "u",
-			PasswordRef: &rtv1.SecretKeySelector{Reference: rtv1.Reference{Namespace: "creds", Name: "chart-pw"}, Key: "token"},
+			PasswordRef: &rtv1.SecretKeySelector{Namespace: "creds", Name: "chart-pw", Key: "token"},
 		}
 	}
 	if remote {

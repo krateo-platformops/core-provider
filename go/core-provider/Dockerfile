@@ -2,7 +2,7 @@
 # Built on the runner's own platform for the target one: Go cross-compiles (CGO is off), so no compiler runs under
 # emulation. Nothing below may run the compiled binary, and no tool of this platform may edit it: that is
 # why the symbols go with -s -w and not with strip, which knows only its own architecture.
-FROM --platform=$BUILDPLATFORM golang:1.26.10-bookworm AS builder
+FROM --platform=$BUILDPLATFORM golang:1.26.12-bookworm AS builder
 LABEL stage=builder
 
 ARG DEBIAN_FRONTEND=noninteractive
@@ -47,7 +47,7 @@ RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH GO111MODULE=on go build \
 
 # Deployment environment
 # ----------------------
-FROM golang:1.26.10-alpine
+FROM golang:1.26.12-alpine
 
 ENV GOCACHE='/tmp/.cache'
 RUN mkdir -p "$GOCACHE/go-build" && chmod -R 1777 "$GOCACHE"

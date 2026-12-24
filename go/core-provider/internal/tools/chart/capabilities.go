@@ -103,7 +103,7 @@ type DiscoverySource interface {
 
 // FromDiscovery builds the capabilities of the cluster d talks to.
 //
-// The set of API versions is helm v3.20.2's action.GetVersionSet (pkg/action/action.go) as `helm
+// The set of API versions is helm v3.22.2's action.GetVersionSet (pkg/action/action.go) as `helm
 // install` builds it for .Capabilities: every group-version, plus every "group/version/Kind". It is
 // mirrored rather than imported because helm's action package brings its SQL storage driver, kustomize
 // and containerd into this binary (see checkDependencies). The differences are deliberate, and both are

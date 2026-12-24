@@ -35,7 +35,7 @@ func TestCredentialGrantSharedByTargetClusterNotTargetObject(t *testing.T) {
 	passwordRef := func(cd compositiondefinitionsv1alpha1.CompositionDefinition) compositiondefinitionsv1alpha1.CompositionDefinition {
 		cd = pullRef(cd)
 		cd.Spec.Chart.Credentials = &compositiondefinitionsv1alpha1.Credentials{
-			PasswordRef: &rtv1.SecretKeySelector{Reference: rtv1.Reference{Namespace: "creds", Name: "ghcr-pull"}, Key: "k"}}
+			PasswordRef: &rtv1.SecretKeySelector{Namespace: "creds", Name: "ghcr-pull", Key: "k"}}
 		return cd
 	}
 	kt := func(ns, name, clusterID string) *compositiondefinitionsv1alpha1.KubernetesTarget {

@@ -78,7 +78,7 @@ func TestChartCredentialOptions_Forms(t *testing.T) {
 
 	both := pullChart("oci://r.example/c")
 	both.Credentials.Username = "u"
-	both.Credentials.PasswordRef = &rtv1.SecretKeySelector{Key: "k", Reference: rtv1.Reference{Name: "n", Namespace: "cd-ns"}}
+	both.Credentials.PasswordRef = &rtv1.SecretKeySelector{Key: "k", Name: "n", Namespace: "cd-ns"}
 	if _, err := ChartCredentialOptions(ctx, dyn, both, "cd-ns"); err == nil || !strings.Contains(err.Error(), "set one form") {
 		t.Fatalf("both forms must be refused: %v", err)
 	}
@@ -90,7 +90,7 @@ func TestChartCredentialOptions_Forms(t *testing.T) {
 		"apiVersion": "v1", "kind": "Secret", "metadata": map[string]any{"namespace": "cd-ns", "name": "n"},
 		"data": map[string]any{"k": base64.StdEncoding.EncodeToString([]byte("secretpw"))}}})
 	legacy := &v1alpha1.ChartInfo{Url: "oci://x", Credentials: &v1alpha1.Credentials{Username: "u",
-		PasswordRef: &rtv1.SecretKeySelector{Key: "k", Reference: rtv1.Reference{Name: "n", Namespace: "cd-ns"}}}}
+		PasswordRef: &rtv1.SecretKeySelector{Key: "k", Name: "n", Namespace: "cd-ns"}}}
 	opts, err = ChartCredentialOptions(ctx, pw, legacy, "cd-ns")
 	if err != nil || len(opts) != 1 {
 		t.Fatalf("passwordRef: %v", err)

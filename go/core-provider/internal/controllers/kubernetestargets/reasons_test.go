@@ -147,8 +147,8 @@ func TestReconcile_ReasonTable(t *testing.T) {
 				ObjectMeta: metav1.ObjectMeta{Name: "spoke", Namespace: "krateo-system"},
 				Spec: compositiondefinitionsv1alpha1.KubernetesTargetSpec{
 					KubeconfigRef: rtv1.SecretKeySelector{
-						Reference: rtv1.Reference{Name: "spoke-kubeconfig", Namespace: "krateo-system"},
-						Key:       "kubeconfig",
+						Name: "spoke-kubeconfig", Namespace: "krateo-system",
+						Key: "kubeconfig",
 					},
 				},
 			}
