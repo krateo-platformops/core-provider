@@ -83,7 +83,12 @@ jobs:
 
       - name: Push
         if: ${{ !inputs.dry_run && env.ALREADY_PUBLISHED != 'true' }}
-        run: helm push "$RUNNER_TEMP/pkg/$CHART_NAME-$CHART_VERSION.tgz" "$REGISTRY_NS" | tee "$RUNNER_TEMP/push.out"
+        uses: krateo-platformops/.github/.github/actions/chart-push@4b8b94435baffc071bab4578099b6e14605bd46f # 3.20.0
+        with:
+          chart: ${{ runner.temp }}/pkg/${{ env.CHART_NAME }}-${{ env.CHART_VERSION }}.tgz
+          repository: ${{ env.REGISTRY_NS }}
+          registry-username: ${{ github.actor }}
+          registry-password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Pull it back and assert the digest
         if: ${{ !inputs.dry_run }}

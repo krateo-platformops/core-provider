@@ -65,6 +65,7 @@ func TestSearchCompositionDefinition(t *testing.T) {
 		instance    *unstructured.Unstructured
 		wantName    string // expected resolved CompositionDefinition name; "" => expect error
 		wantErr     string // substring the error must contain when wantName == ""
+		notInErr    string
 	}{
 		{
 			// (a) The instance's composition-version label lags the CD (chart bump in flight)
@@ -136,7 +137,28 @@ func TestSearchCompositionDefinition(t *testing.T) {
 				newSearchTestCD("portal-old", "krateo-system", "v1-5-10", "FireworksApp"),
 			},
 			instance: newSearchTestComposition("FireworksApp", "v1-5-11", nil),
-			wantErr:  "too many definitions",
+			wantErr:  `2 of 2 composition definitions serve kind FireworksApp and none of them version "v1-5-11", so the right one is not known: krateo-system/portal, krateo-system/portal-old`,
+		},
+		{
+			// #341: a fresh install. No definition has a status yet, which is not "too many".
+			name: "no definition has a status yet",
+			definitions: []*unstructured.Unstructured{
+				withoutStatus(newSearchTestCD("portal", "krateo-system", "v1-5-12", "FireworksApp")),
+				withoutStatus(newSearchTestCD("other", "krateo-system", "v2-0-0", "OtherApp")),
+			},
+			instance: newSearchTestComposition("FireworksApp", "v1-5-11", nil),
+			wantErr:  "none of the 2 composition definitions is known to serve kind FireworksApp; 2 of them don't say yet what they serve",
+		},
+		{
+			// Every definition is known, and none of them serves the kind: nothing is said about a status.
+			name: "no definition serves the kind",
+			definitions: []*unstructured.Unstructured{
+				newSearchTestCD("a", "krateo-system", "v1-0-0", "OtherApp"),
+				newSearchTestCD("b", "krateo-system", "v2-0-0", "OtherApp"),
+			},
+			instance: newSearchTestComposition("FireworksApp", "v1-5-11", nil),
+			wantErr:  "none of the 2 composition definitions is known to serve kind FireworksApp",
+			notInErr: "don't say",
 		},
 		{
 			// tot == 1 fast path unchanged: the single CD is used even with version skew.
@@ -174,6 +196,9 @@ func TestSearchCompositionDefinition(t *testing.T) {
 				if !strings.Contains(err.Error(), tc.wantErr) {
 					t.Fatalf("expected error containing %q, got: %v", tc.wantErr, err)
 				}
+				if tc.notInErr != "" && strings.Contains(err.Error(), tc.notInErr) {
+					t.Fatalf("error %q contains %q", err, tc.notInErr)
+				}
 				return
 			}
 
@@ -185,4 +210,9 @@ func TestSearchCompositionDefinition(t *testing.T) {
 			}
 		})
 	}
+}
+
+func withoutStatus(cd *unstructured.Unstructured) *unstructured.Unstructured {
+	unstructured.RemoveNestedField(cd.Object, "status")
+	return cd
 }

@@ -1500,7 +1500,7 @@ func (h *handler) Create(ctx context.Context, mg *unstructured.Unstructured) (er
 		recordManaged:   true,
 		previousDigest:  "",
 		digest:          digest,
-		message:         readyMessageAvailable,
+		message:         readyMessageInstalled,
 		chartURL:        pkg.URL,
 		chartVersion:    installedChartVersion(rel), // the installed release's chart, not spec.chart.version (empty for a URL chart)
 		releaseStatus:   string(rel.Status),
