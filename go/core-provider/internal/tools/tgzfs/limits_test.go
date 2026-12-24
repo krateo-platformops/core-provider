@@ -11,13 +11,13 @@ import (
 	"testing"
 )
 
-type file struct {
+type packed struct {
 	name string
 	size int
 	dir  bool
 }
 
-func archive(t *testing.T, files ...file) []byte {
+func archive(t *testing.T, files ...packed) []byte {
 	t.Helper()
 	var b bytes.Buffer
 	gz := gzip.NewWriter(&b)
@@ -48,19 +48,19 @@ func TestLimits(t *testing.T) {
 	l := limits{total: 100, file: 60, entries: 3, path: 20}
 	for _, c := range []struct {
 		name  string
-		files []file
+		files []packed
 		want  string // "" = accepted
 	}{
-		{"one file at the file limit", []file{{name: "c/a", size: 60}}, ""},
-		{"one file over it", []file{{name: "c/a", size: 61}}, `"c/a" has 61 bytes`},
-		{"all files at the total limit", []file{{name: "c/a", size: 60}, {name: "c/b", size: 40}}, ""},
-		{"all files over it, none over its own", []file{{name: "c/a", size: 60}, {name: "c/b", size: 41}}, "more than 100 bytes together"},
-		{"entries at the limit", []file{{name: "c/a"}, {name: "c/b"}, {name: "c/d"}}, ""},
-		{"entries over it, all empty", []file{{name: "c/a"}, {name: "c/b"}, {name: "c/d"}, {name: "c/e"}}, "more than 3 entries"},
-		{"directories count as entries", []file{{name: "c/", dir: true}, {name: "c/x/", dir: true}, {name: "c/y/", dir: true}, {name: "c/a"}}, "more than 3 entries"},
-		{"entries that are skipped count too", []file{{name: "./", dir: true}, {name: "./", dir: true}, {name: "./", dir: true}, {name: "c/a"}}, "more than 3 entries"},
-		{"a name at the limit", []file{{name: "c/" + strings.Repeat("a", 18)}}, ""},
-		{"a name over it", []file{{name: "c/" + strings.Repeat("a", 19)}}, "a name of 21 bytes"},
+		{"one file at the file limit", []packed{{name: "c/a", size: 60}}, ""},
+		{"one file over it", []packed{{name: "c/a", size: 61}}, `"c/a" has 61 bytes`},
+		{"all files at the total limit", []packed{{name: "c/a", size: 60}, {name: "c/b", size: 40}}, ""},
+		{"all files over it, none over its own", []packed{{name: "c/a", size: 60}, {name: "c/b", size: 41}}, "more than 100 bytes together"},
+		{"entries at the limit", []packed{{name: "c/a"}, {name: "c/b"}, {name: "c/d"}}, ""},
+		{"entries over it, all empty", []packed{{name: "c/a"}, {name: "c/b"}, {name: "c/d"}, {name: "c/e"}}, "more than 3 entries"},
+		{"directories count as entries", []packed{{name: "c/", dir: true}, {name: "c/x/", dir: true}, {name: "c/y/", dir: true}, {name: "c/a"}}, "more than 3 entries"},
+		{"entries that are skipped count too", []packed{{name: "./", dir: true}, {name: "./", dir: true}, {name: "./", dir: true}, {name: "c/a"}}, "more than 3 entries"},
+		{"a name at the limit", []packed{{name: "c/" + strings.Repeat("a", 18)}}, ""},
+		{"a name over it", []packed{{name: "c/" + strings.Repeat("a", 19)}}, "a name of 21 bytes"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			fsys, err := newLimited(bytes.NewReader(archive(t, c.files...)), l)
@@ -85,10 +85,10 @@ func TestLimits(t *testing.T) {
 
 // New applies the limits, not only newLimited.
 func TestNewIsLimited(t *testing.T) {
-	if _, err := New(bytes.NewReader(archive(t, file{name: "c/a", size: 5<<20 + 1}))); !errors.Is(err, ErrTooLarge) {
+	if _, err := New(bytes.NewReader(archive(t, packed{name: "c/a", size: 5<<20 + 1}))); !errors.Is(err, ErrTooLarge) {
 		t.Fatalf("a file of 5 MiB and one byte: %v", err)
 	}
-	if _, err := New(bytes.NewReader(archive(t, file{name: "c/a", size: 5 << 20}))); err != nil {
+	if _, err := New(bytes.NewReader(archive(t, packed{name: "c/a", size: 5 << 20}))); err != nil {
 		t.Fatalf("a file of exactly 5 MiB: %v", err)
 	}
 }
