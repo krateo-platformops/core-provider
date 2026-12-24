@@ -4,12 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/krateo-platformops/core-provider/internal/cdreason"
 	"sort"
 	"strings"
 	"time"
 
 	compositiondefinitionsv1alpha1 "github.com/krateo-platformops/core-provider/apis/compositiondefinitions/v1alpha1"
+	"github.com/krateo-platformops/core-provider/internal/cdreason"
 	crdclient "github.com/krateo-platformops/core-provider/internal/tools/crd"
 	"github.com/krateo-platformops/core-provider/internal/tools/crd/generation"
 	"github.com/krateo-platformops/provider-runtime/pkg/logging"
@@ -281,7 +281,11 @@ func crdSizeRefusal(live, crd *apiextensionsv1.CustomResourceDefinition, drop ma
 // not happen yet (wait != nil: a vacated version's grace; tooLarge != nil: a held version and no room,
 // #494; crdTooLarge != nil: no holder and the write is over budget, #880). The zero value is "no add, or nothing to drop".
 type servedVersionAddPlan struct {
-	drop     map[string]bool
+	drop map[string]bool
+	// listVersion is a version that is served now, to read the compositions through; set with drop.
+	listVersion string
+	// live is the CRD the plan was made on; set with drop.
+	live     *apiextensionsv1.CustomResourceDefinition
 	wait     *servedVersionAddWaits
 	tooLarge *servedVersionAddTooLarge
 	// crdTooLarge: the write is over the budget even with every held version released (#880).
@@ -418,7 +422,7 @@ func (e *external) planServedVersionAdd(ctx context.Context, cr *compositiondefi
 	if len(dueSet) == 0 {
 		return servedVersionAddPlan{}, nil
 	}
-	return servedVersionAddPlan{drop: dueSet}, nil
+	return servedVersionAddPlan{drop: dueSet, listVersion: listVersion, live: live}, nil
 }
 
 // sizePlan is the plan of a write measured against the budget with no holder involved: a refusal when
@@ -494,6 +498,11 @@ func (e *external) applyCompositionCRD(ctx context.Context, cr *compositiondefin
 	if r := plan.refusal(); r != nil {
 		return schema.GroupVersionResource{Group: gvk.Group, Version: gvk.Version, Resource: crd.Spec.Names.Plural}, r
 	}
+	if len(plan.drop) > 0 {
+		if err := e.moveOwnerReferences(ctx, gvk, schema.GroupVersionResource{Group: gvk.Group, Version: plan.listVersion, Resource: crd.Spec.Names.Plural}, plan.live, plan.drop); err != nil {
+			return schema.GroupVersionResource{Group: gvk.Group, Version: gvk.Version, Resource: crd.Spec.Names.Plural}, fmt.Errorf("adding version %s: %w", gvk.Version, err)
+		}
+	}
 	gvr, err := crdclient.ApplyOrUpdateCRDDropping(ctx, e.kube, e.dynamic, crd, plan.drop)
 	if err != nil {
 		// #880: the apiserver's too-large refusal that the measure did not foresee.
@@ -506,6 +515,9 @@ func (e *external) applyCompositionCRD(ctx context.Context, cr *compositiondefin
 	// be authored/validated there (it lives only on the spoke otherwise). No-op for local CDs.
 	if err := e.applyHubCompositionCRD(ctx, crd, plan.drop); err != nil {
 		return gvr, err
+	}
+	if len(plan.drop) > 0 {
+		e.moveLateOwnerReferences(ctx, gvk, schema.GroupVersionResource{Group: gvk.Group, Version: plan.listVersion, Resource: crd.Spec.Names.Plural}, plan.live, plan.drop)
 	}
 	return gvr, nil
 }

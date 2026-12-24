@@ -223,6 +223,26 @@ whole render, and through chart-inspector's same render left `RBACComplete` unev
 version waits, the definition stays up to date; it is pruned on the first reconcile after its
 window. The window is 4x the slowest Installer reconcile pass measured on a live cluster (74.5s).
 
+A **Role or RoleBinding that belongs to a composition** names its version in the `ownerReference` (#1052).
+Right before a version is removed, core-provider changes the `apiVersion` of such a reference to a version
+that stays, and nothing else in the object. It does so only when the composition exists with the reference's
+UID. Any other reference is left as it is and holds the version, and `status.servedVersionsHeld` names the
+object. Without this, Kubernetes keeps the object for ever after the composition is deleted, or in a rare
+case deletes it although the composition exists. The version in the reference is the one Kubernetes watches
+the kind through, so it can be older than the composition's own. Right after the version is gone,
+core-provider looks once more and moves what was created in between.
+
+A reference whose version is **already gone** is repaired when core-provider starts and then every
+5 minutes, on the cluster core-provider runs on:
+
+| The composition | What happens | Event on the Role or RoleBinding |
+|---|---|---|
+| exists with the reference's UID | the reference moves to a served version | `OwnerReferenceMoved` |
+| doesn't exist, or its name belongs to another one now, and the object has the label `krateo.io/shared-composition: "true"` | the reference moves and keeps its UID, and Kubernetes then removes the object, after up to about 17 minutes | `OwnerReferenceMoved` |
+| the same, without the label | nothing; delete the object if nobody needs it | `OwnerReferenceDangling` (Warning) |
+| belongs to a kind that isn't served any more | nothing; delete the object if nobody needs it | `OwnerReferenceDangling` (Warning) |
+| can't be read | nothing; the next try is after 5 minutes | none, a log line |
+
 | Reason | Meaning |
 |---|---|
 | `RESTActionNotFound` | snowplow says the RESTAction does not exist |
@@ -599,7 +619,7 @@ enough to drop 32 of 83 rows from a fleet-wide join without erroring.
 
 Old versions do not linger as a safety net — stale served versions are pruned once no
 instance uses them (conservatively: never the current or `vacuum` version, never one
-another definition references, and nothing at all is pruned while any instance's
+another definition references, never one that the owner reference of a Role or RoleBinding still needs, and nothing at all is pruned while any instance's
 version label is unaccounted for).
 
 ## `KubernetesTarget`

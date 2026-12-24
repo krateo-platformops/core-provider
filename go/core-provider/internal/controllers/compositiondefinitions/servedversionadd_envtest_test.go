@@ -22,11 +22,18 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/dynamic"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
+	"k8s.io/client-go/rest"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/envtest"
 )
 
 func startAddEnv(t *testing.T) (client.Client, dynamic.Interface) {
+	t.Helper()
+	cl, dyn, _ := startAddEnvConfig(t)
+	return cl, dyn
+}
+
+func startAddEnvConfig(t *testing.T) (client.Client, dynamic.Interface, *rest.Config) {
 	t.Helper()
 	if os.Getenv("KUBEBUILDER_ASSETS") == "" {
 		t.Fatal("KUBEBUILDER_ASSETS is not set: this test exists to run against a real apiserver, and a skip would read as a pass")
@@ -49,7 +56,7 @@ func startAddEnv(t *testing.T) (client.Client, dynamic.Interface) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return cl, dyn
+	return cl, dyn, cfg
 }
 
 func servedOf(t *testing.T, cl client.Client, crdName string) (served []string, gen int64) {
