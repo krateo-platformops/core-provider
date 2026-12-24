@@ -121,6 +121,11 @@ const (
 	// Event reasons
 	reasonCreated = "CompositionCreated"
 	reasonDeleted = "CompositionDeleted"
+	// reasonWaitingForParent: a deletion that waits for the parent's Helm revision to finish (#1027).
+	reasonWaitingForParent = "WaitingForParentRelease"
+	// reasonReleaseKept: the composition is gone and its release stayed, because nobody could say whether the
+	// parent removed or replaced it (#1027).
+	reasonReleaseKept = "ReleaseKept"
 
 	// Raised when finalizer-bearing children outlive the teardown grace: the composition proceeds to
 	// uninstall, so their external resources may be left behind (#108). A Warning because abandoning
@@ -1961,9 +1966,27 @@ func (h *handler) Delete(ctx context.Context, mg *unstructured.Unstructured) err
 	// re-point beat the Delete, and silent when it lost (portal 1.8.70 -> 1.8.71 lost it and the
 	// release was uninstalled). The origin stamp is what makes the outcome the same either way.
 	if isVersionMigrationHandover(mg, pkg) {
-		log.Info("GVK version-migration handover detected; skipping uninstall so the new-version controller upgrades the release in place", "release", releaseName)
-		h.eventRecorder.Event(mg, event.Normal(reasonDeleted, "Delete", fmt.Sprintf("GVK migration: release %s handed over to the new version for in-place helm upgrade; uninstall skipped", releaseName)))
-		return nil
+		// The versions say "handover", and they say the same when the parent removed the composition in the
+		// upgrade that moved the definition. The parent's own release decides (#1027).
+		answer, why := askParent(ctx, mg, func(ctx context.Context, namespace, name string) (*helmconfig.Release, error) {
+			return hc.GetRelease(ctx, name, &helmconfig.GetConfig{Namespace: namespace})
+		}, time.Now())
+		switch answer {
+		case parentNotFinished:
+			// The stuck-operation recovery of the parent's own controller ends a revision whose process died.
+			werr := fmt.Errorf("waiting to know whether this composition is removed or replaced: %s", why)
+			h.eventRecorder.Event(mg, event.Normal(reasonWaitingForParent, "Delete", werr.Error()))
+			return werr
+		case parentKeeps:
+			log.Info("GVK version-migration handover detected; skipping uninstall so the new-version controller upgrades the release in place", "release", releaseName, "why", why)
+			h.eventRecorder.Event(mg, event.Normal(reasonDeleted, "Delete", fmt.Sprintf("GVK migration: release %s handed over to the new version for in-place helm upgrade; uninstall skipped", releaseName)))
+			return nil
+		case parentUnknown:
+			log.Info("The release is kept: whether this composition is removed or replaced cannot be determined", "release", releaseName, "why", why)
+			h.eventRecorder.Event(mg, event.Warning(reasonReleaseKept, "Delete", fmt.Errorf("release %s is kept, because it is not known whether this composition is removed or replaced (%s); if it was removed, uninstall the release by hand", releaseName, why)))
+			return nil
+		}
+		log.Info("The parent removed this composition while its definition was moving; uninstalling", "release", releaseName, "why", why)
 	}
 
 	// RBAC FIRST — before the recovery below and the uninstall that follows it. Both run under this
