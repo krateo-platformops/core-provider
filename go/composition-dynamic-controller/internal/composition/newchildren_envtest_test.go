@@ -20,6 +20,7 @@ func TestEnvtest_ReadyCountsTheChildrenThatThisPassCreated(t *testing.T) {
 		// No controller runs in envtest, so the Deployment stays unready.
 		"templates/d.yaml": "{{ if eq .Values.k \"v2\" }}\napiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: late\nspec:\n" +
 			"  selector: {matchLabels: {a: b}}\n  template:\n    metadata: {labels: {a: b}}\n    spec:\n      containers: [{name: c, image: i}]\n{{ end }}\n",
+		"templates/m.yaml": "{{ if eq .Values.k \"v3\" }}\napiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: marker\ndata: {}\n{{ end }}\n",
 	})})
 	rec := &readyWrites{}
 	cfg := rest.CopyConfig(e.cfg)
@@ -68,6 +69,21 @@ func TestEnvtest_ReadyCountsTheChildrenThatThisPassCreated(t *testing.T) {
 	}
 	if strings.Contains(rec.String(), "True/") {
 		t.Errorf("a status write said Ready while the Deployment was not: %s", rec)
+	}
+
+	// A child without a status is ready as soon as it exists, so it holds nothing up.
+	a.edit(func(u *unstructured.Unstructured) { _ = unstructured.SetNestedField(u.Object, "v3", "spec", "k") })
+	if _, err := a.h.Observe(e.ctx, a.get()); err != nil {
+		t.Fatal(err)
+	}
+	got = a.get()
+	if a.ready() != "True/Available" {
+		t.Errorf("Ready with a new ConfigMap = %s, want True/Available", a.ready())
+	}
+	total, _, _ := unstructured.NestedInt64(got.Object, "status", "managedChildrenCount")
+	evaluated, _, _ := unstructured.NestedInt64(got.Object, "status", "healthEvaluatedChildren")
+	if total != 2 || evaluated != 2 {
+		t.Errorf("children = %d, evaluated = %d, want 2 and 2", total, evaluated)
 	}
 }
 
