@@ -253,3 +253,27 @@ func TestAControllerAtZeroThatCompositionsWaitFor(t *testing.T) {
 		t.Errorf("nobody waits: Ready = %s, want ScaledToZero", ready.Reason)
 	}
 }
+
+// A status that differs in waitingSince only must count as different, or the patch that adds or removes it is
+// skipped.
+func TestScaleToZeroStatusEqualComparesWaitingSince(t *testing.T) {
+	at := func(sec int64) *compositiondefinitionsv1alpha1.ScaleToZeroStatus {
+		ts := metav1.Unix(sec, 0)
+		return &compositiondefinitionsv1alpha1.ScaleToZeroStatus{Reason: "Idle", WaitingSince: &ts}
+	}
+	none := &compositiondefinitionsv1alpha1.ScaleToZeroStatus{Reason: "Idle"}
+	for name, tc := range map[string]struct {
+		a, b *compositiondefinitionsv1alpha1.ScaleToZeroStatus
+		want bool
+	}{
+		"both absent":      {none, none, true},
+		"added":            {none, at(100), false},
+		"removed":          {at(100), none, false},
+		"another time":     {at(100), at(200), false},
+		"the same instant": {at(100), at(100), true},
+	} {
+		if got := scaleToZeroStatusEqual(tc.a, tc.b); got != tc.want {
+			t.Errorf("%s: equal=%v, want %v", name, got, tc.want)
+		}
+	}
+}
