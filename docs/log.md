@@ -322,3 +322,7 @@ the upstream roadmap and set the direction for everything below.
 ## Ready says when an update waits for the removal of an older version (#1068, 2026-12-24)
 
 - **A definition that changes its chart version twice within about 7 minutes waits with the second change**: the version it left first is removed after 5 minutes, and only then is the new one added. `Ready` stayed `True/Available` with an empty message, and only `status.observedGeneration`, `status.apiVersion` and `status.servedVersionsPendingPrune` showed it. `Ready` still stays `True/Available`, since the current version keeps serving. Its message now names the version it waits for and the time.
+
+## A child composition asks again when its parent's release cannot be read (2026-12-24)
+
+- **A single failed read of the parent's release was taken for "go on".** A child composition asks its parent before it is uninstalled (#1059). When the parent's release couldn't be read, the child was uninstalled at once, also in the middle of the parent's upgrade. Now it asks again, for 2 minutes after the deletion at most, and the Event `WaitingForParentRelease` says so. After that the deletion goes on as before, so that it can always end.

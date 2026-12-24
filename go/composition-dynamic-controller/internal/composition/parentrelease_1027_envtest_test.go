@@ -14,7 +14,9 @@ import (
 	"helm.sh/helm/v3/pkg/storage"
 	"helm.sh/helm/v3/pkg/storage/driver"
 	helmtime "helm.sh/helm/v3/pkg/time"
+	rbacv1 "k8s.io/api/rbac/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/events"
 )
 
@@ -297,5 +299,72 @@ func drain1027(rec *events.FakeRecorder) string {
 		default:
 			return strings.Join(out, "\n")
 		}
+	}
+}
+
+// A real refusal by the API server: a controller whose ServiceAccount may not read the parent's release waits,
+// and uninstalls only after parentReadGrace. The parent's upgrade is running all the time.
+func TestEnvtest_AParentThatMayNotBeReadIsAskedAgain(t *testing.T) {
+	e := start419(t)
+	const ns, platform, sa = "c-unread", "platform-unread", "unread-cdc"
+	e.namespace(t, ns)
+	e.namespace(t, platform)
+	parents := storage.Init(driver.NewSecrets(e.kube.CoreV1().Secrets(platform)))
+	if err := parents.Create(&release.Release{Name: "parent", Namespace: platform, Version: 1, Manifest: "---\napiVersion: v1\nkind: ConfigMap\nmetadata: {name: other}\n",
+		Chart: &chart.Chart{Metadata: &chart.Metadata{APIVersion: "v2", Name: "parent", Version: "0.1.0"}},
+		Info:  &release.Info{Status: release.StatusPendingUpgrade, FirstDeployed: helmtime.Now(), LastDeployed: helmtime.Now()}}); err != nil {
+		t.Fatal(err)
+	}
+	e.definition(t, ns, "fireworks-app", "1.1.10")
+	comp := e.composition(t, ns, "probe", "probe-unread", definitionLabels(ns, "fireworks-app"), map[string]string{
+		compositionMeta.AnnotationKeyHelmReleaseName:      "parent",
+		compositionMeta.AnnotationKeyHelmReleaseNamespace: platform,
+		compositionMeta.AnnotationKeyOriginVersion:        fireGVR419.Version,
+	})
+	e.install(t, ns, "probe-unread")
+
+	// Everything in the cluster except Secrets, and Secrets in its own namespace only.
+	if _, err := e.kube.RbacV1().ClusterRoles().Create(e.ctx, &rbacv1.ClusterRole{ObjectMeta: metav1.ObjectMeta{Name: sa}, Rules: []rbacv1.PolicyRule{
+		{APIGroups: []string{"composition.krateo.io", "core.krateo.io", "apiextensions.k8s.io", "rbac.authorization.k8s.io", "events.k8s.io"}, Resources: []string{"*"}, Verbs: []string{"*"}},
+		{APIGroups: []string{""}, Resources: []string{"configmaps", "namespaces", "events", "services", "pods"}, Verbs: []string{"*"}},
+	}}, metav1.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	subject := []rbacv1.Subject{{Kind: "User", APIGroup: "rbac.authorization.k8s.io", Name: sa}}
+	if _, err := e.kube.RbacV1().ClusterRoleBindings().Create(e.ctx, &rbacv1.ClusterRoleBinding{ObjectMeta: metav1.ObjectMeta{Name: sa},
+		Subjects: subject, RoleRef: rbacv1.RoleRef{APIGroup: "rbac.authorization.k8s.io", Kind: "ClusterRole", Name: sa}}, metav1.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.kube.RbacV1().RoleBindings(ns).Create(e.ctx, &rbacv1.RoleBinding{ObjectMeta: metav1.ObjectMeta{Name: sa},
+		Subjects: subject, RoleRef: rbacv1.RoleRef{APIGroup: "rbac.authorization.k8s.io", Kind: "ClusterRole", Name: "cluster-admin"}}, metav1.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	e.h.kubeconfig = rest.CopyConfig(e.h.kubeconfig)
+	e.h.kubeconfig.Impersonate = rest.ImpersonationConfig{UserName: sa}
+	rec := events.NewFakeRecorder(50)
+	e.h.eventRecorder = *event.NewAPIRecorder(rec)
+
+	deletedAt := func(ago time.Duration) {
+		at := metav1.NewTime(time.Now().Add(-ago))
+		comp.SetDeletionTimestamp(&at)
+	}
+	deletedAt(time.Second)
+	err := e.h.Delete(e.ctx, comp)
+	if err == nil || !strings.Contains(err.Error(), "the release "+platform+"/parent that rendered it cannot be read (Forbidden); it is asked again") {
+		t.Fatalf("Delete with a parent that may not be read = %v, want it to wait and say why", err)
+	}
+	if !e.releaseExists(t, ns, "probe-unread") {
+		t.Fatal("the release was uninstalled although nobody could say what the parent does")
+	}
+	if got := drain1027(rec); !strings.Contains(got, reasonWaitingForParent) {
+		t.Errorf("events %q, want %s", got, reasonWaitingForParent)
+	}
+
+	deletedAt(parentReadGrace)
+	if err := e.h.Delete(e.ctx, comp); err != nil {
+		t.Fatalf("Delete after the grace: %v", err)
+	}
+	if e.releaseExists(t, ns, "probe-unread") {
+		t.Error("the release is still there: a deletion must end, also when the parent can never be read")
 	}
 }
