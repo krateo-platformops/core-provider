@@ -1374,6 +1374,14 @@ type ScaleToZeroStatus struct {
 	// must opt in).
 	// +optional
 	HeldBy []string `json:"heldBy,omitempty"`
+
+	// Since when compositions of this blueprint have waited for a controller that has no available pod. Absent when none waits.
+	// ---
+	// WaitingSince is when a pass first found instances of the Kind while the controller had no available
+	// pod. It does not change while that lasts, and is removed when a pod is available, no instance is left
+	// or the definition opts out (#1064).
+	// +optional
+	WaitingSince *metav1.Time `json:"waitingSince,omitempty"`
 }
 
 // ApiRefRBACStatus is where a definition's apiRef reads are granted. A read that a composition's

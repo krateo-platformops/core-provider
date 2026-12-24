@@ -47,6 +47,7 @@ func scaleToZeroOptedIn(cr *compositiondefinitionsv1alpha1.CompositionDefinition
 //	replicas > 0, lost availability    Ready False Unavailable, then ControllerNotRunning after 3 passes AND 2 minutes (status.controllerAvailability); ControllerActive True Running
 //	the same, opted in                 Ready False Creating, then ControllerNotRunning as above: it may just be waking up (#1063)
 //	0, opted in (declared)             Ready True ScaledToZero    ControllerActive False ScaledToZero
+//	the same, compositions wait        Ready False Creating, then ControllerNotRunning as above; ControllerActive False Unavailable (#1064)
 //	0, NOT opted in (undeclared)       Ready False ScaledToZeroUndeclared ControllerActive False Unavailable
 //	Deployment absent                  Ready False Creating       ControllerActive Unknown NotObserved
 //	Deployment unreadable              (Observe errors: Ready NotObserved) ControllerActive Unknown NotObserved
@@ -87,6 +88,10 @@ func controllerReadiness(cr *compositiondefinitionsv1alpha1.CompositionDefinitio
 	optedIn := scaleToZeroOptedIn(cr)
 
 	if replicas == 0 {
+		if waitsAtZero(cr, dep) {
+			msg := "compositions of " + kind + " have waited since " + st.WaitingSince.UTC().Format(time.RFC3339) + ": the controller is at 0 and could not be started"
+			return cdreason.Creating.WithMessage(msg), cdreason.ControllerUnavailable.WithMessage(msg)
+		}
 		if optedIn {
 			msg := "idle: no instances of " + kind + "; wakes on the first"
 			if st != nil && st.LastSeen != nil {
@@ -138,6 +143,11 @@ func controllerReadiness(cr *compositiondefinitionsv1alpha1.CompositionDefinitio
 		return cdreason.Unavailable.WithMessage(msg), running
 	}
 	return cdreason.Available.Condition(), running
+}
+
+// waitsAtZero says whether compositions wait for a controller that is at 0 and should not be (#1064).
+func waitsAtZero(cr *compositiondefinitionsv1alpha1.CompositionDefinition, dep *appsv1.Deployment) bool {
+	return dep.Spec.Replicas != nil && *dep.Spec.Replicas == 0 && scaleToZeroOptedIn(cr) && compositionsWait(cr.Status.ScaleToZero)
 }
 
 type rolloutState int
@@ -240,7 +250,7 @@ func (e *external) controllerConditions(ctx context.Context, cr *compositiondefi
 		return ready, active, true, fmt.Errorf("reading the controller Deployment: %w", err)
 	default:
 		ready, active = controllerReadiness(cr, cr.Status.Kind, &dep, nil, e.controllerPods(ctx, &dep))
-		ready = trackControllerAvailability(cr, controllerLost(&dep), ready, e.now())
+		ready = trackControllerAvailability(cr, controllerLost(&dep) || waitsAtZero(cr, &dep), ready, e.now())
 	}
 	if placement.Mode != compositiondefinitionsv1alpha1.ControllerModePool || e.leases == nil {
 		e.requeue.set(client.ObjectKeyFromObject(cr), time.Time{}) // not (or no longer) a pool member

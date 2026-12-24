@@ -444,3 +444,146 @@ func TestScaleToZeroEnvtestFollowsTheVersion(t *testing.T) {
 	}
 	until(1, "the first instance of the new version")
 }
+
+// stuckScale refuses to change a Deployment's scale, or to list, as long as it is told to.
+type stuckScale struct {
+	client.Client
+	scale, list *bool
+}
+
+func (s stuckScale) List(ctx context.Context, l client.ObjectList, opts ...client.ListOption) error {
+	if *s.list {
+		return errRefused
+	}
+	return s.Client.List(ctx, l, opts...)
+}
+
+func (s stuckScale) SubResource(name string) client.SubResourceClient {
+	return stuckScaleWriter{s.Client.SubResource(name), s.scale}
+}
+
+type stuckScaleWriter struct {
+	client.SubResourceClient
+	stuck *bool
+}
+
+func (s stuckScaleWriter) Patch(ctx context.Context, o client.Object, p client.Patch, opts ...client.SubResourcePatchOption) error {
+	if *s.stuck {
+		return errRefused
+	}
+	return s.SubResourceClient.Patch(ctx, o, p, opts...)
+}
+
+// #1064: the definition says since when compositions wait for a controller that does not run, and nothing but
+// an available pod, the last composition's end or opting out takes that back.
+func TestScaleToZeroEnvtestSaysSinceWhenCompositionsWait(t *testing.T) {
+	t.Attr("okf-feature", "scale-to-zero")
+	yes := true
+	old := time.Now().Add(-time.Hour)
+	ctx := context.Background()
+	available := func(t *testing.T, e *stzEnv, key types.NamespacedName, n int32) {
+		t.Helper()
+		d := &appsv1.Deployment{}
+		if err := e.kube.Get(ctx, key, d); err != nil {
+			t.Fatal(err)
+		}
+		d.Status.Replicas, d.Status.ReadyReplicas, d.Status.AvailableReplicas = n, n, n
+		if err := e.kube.Status().Update(ctx, d); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// The main reconciler says so of a controller that does not run.
+	notReady := func(t *testing.T, e *stzEnv, cd *compositiondefinitionsv1alpha1.CompositionDefinition) {
+		t.Helper()
+		if err := e.kube.Get(ctx, client.ObjectKeyFromObject(cd), cd); err != nil {
+			t.Fatal(err)
+		}
+		cd.SetConditions(rtv1.Creating())
+		if err := e.kube.Status().Update(ctx, cd); err != nil {
+			t.Fatal(err)
+		}
+	}
+	remove := func(t *testing.T, e *stzEnv, name string) {
+		t.Helper()
+		u := &unstructured.Unstructured{}
+		u.SetGroupVersionKind(stzGVK)
+		u.SetNamespace("default")
+		u.SetName(name)
+		if err := e.kube.Delete(ctx, u); err != nil {
+			t.Fatal(err)
+		}
+	}
+	begin := time.Date(2026, 12, 24, 18, 0, 0, 0, time.UTC)
+
+	t.Run("the controller cannot be scaled", func(t *testing.T) {
+		e := startStzEnv(t)
+		scale, list := true, false
+		clock := begin
+		e.r.now = func() time.Time { return clock }
+		e.r.live = stuckScale{e.kube, &scale, &list}
+		key := e.controllerDeployment(t, 0)
+		cd := e.definition(t, "a", &yes, "10m", &old)
+
+		// Nobody waits. No event is needed to look again.
+		scale = false
+		if res, st := e.reconcile(t, cd); st == nil || st.WaitingSince != nil || res.RequeueAfter != restingRecheck {
+			t.Fatalf("at rest: status %+v, again after %s, want no waitingSince and %s", st, res.RequeueAfter, restingRecheck)
+		}
+		scale = true
+
+		since := func(what string, want time.Time) {
+			t.Helper()
+			res, st := e.reconcile(t, cd)
+			if st == nil || st.WaitingSince == nil || !st.WaitingSince.Time.Equal(want) || res.RequeueAfter != waitingRecheck {
+				t.Fatalf("%s: status %+v, again after %s, want waitingSince %s and %s", what, st, res.RequeueAfter, want, waitingRecheck)
+			}
+		}
+		e.instance(t, "one")
+		since("the first look", begin)
+		if r := e.replicas(t, key); r != 0 {
+			t.Fatalf("premise: the controller was scaled to %d", r)
+		}
+		notReady(t, e, cd)
+		clock = begin.Add(time.Minute)
+		since("a minute later, and the definition is not Ready", begin)
+		// core-provider restarts, and cannot even list for a while.
+		e.r = &scaleToZeroReconciler{kube: e.r.kube, live: e.r.live, log: e.r.log, now: e.r.now, active: e.r.active}
+		list = true
+		since("after a restart, without an answer", begin)
+		list = false
+		since("after a restart", begin)
+
+		scale = false
+		clock = begin.Add(2 * time.Minute)
+		since("scaled, without a pod", begin)
+		if r := e.replicas(t, key); r != 1 {
+			t.Fatalf("replicas = %d, want 1", r)
+		}
+		available(t, e, key, 1)
+		if res, st := e.reconcile(t, cd); st == nil || st.WaitingSince != nil || res.RequeueAfter != 0 {
+			t.Errorf("with a pod: status %+v, again after %s, want no waitingSince", st, res.RequeueAfter)
+		}
+	})
+
+	t.Run("the last composition goes while it waits", func(t *testing.T) {
+		e := startStzEnv(t)
+		scale, list := true, false
+		e.r.live = stuckScale{e.kube, &scale, &list}
+		e.controllerDeployment(t, 0)
+		cd := e.definition(t, "a", &yes, "10m", &old)
+		e.instance(t, "one")
+		e.instance(t, "two")
+		if _, st := e.reconcile(t, cd); st == nil || st.WaitingSince == nil {
+			t.Fatalf("premise: status %+v, want waitingSince", st)
+		}
+		notReady(t, e, cd)
+		remove(t, e, "one")
+		if _, st := e.reconcile(t, cd); st == nil || st.WaitingSince == nil {
+			t.Fatalf("one is left: status %+v, want waitingSince", st)
+		}
+		remove(t, e, "two")
+		if _, st := e.reconcile(t, cd); st == nil || st.WaitingSince != nil {
+			t.Errorf("none is left: status %+v, want no waitingSince", st)
+		}
+	})
+}
