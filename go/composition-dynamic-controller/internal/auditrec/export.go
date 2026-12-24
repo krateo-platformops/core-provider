@@ -2,6 +2,7 @@ package auditrec
 
 import (
 	"context"
+	"errors"
 	"net/url"
 	"regexp"
 	"strings"
@@ -9,6 +10,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	"go.opentelemetry.io/otel/exporters/otlp/otlplog/otlploghttp"
+	"go.opentelemetry.io/otel/metric"
 	sdklog "go.opentelemetry.io/otel/sdk/log"
 )
 
@@ -37,6 +40,22 @@ const (
 // AuditExportReportInterval is how often the failure line is repeated while the failure lasts.
 const AuditExportReportInterval = time.Hour
 
+const (
+	// AuditExportPatience is how long a batch that got no answer is sent again before it is given up. It is
+	// longer than the replacement of a collector's pod takes; records that come meanwhile wait in the SDK's
+	// queue (2,048, the oldest are dropped first).
+	AuditExportPatience = 5 * time.Minute
+	// auditExportFirstPause is the pause before the second attempt; it doubles up to auditExportMaxPause.
+	auditExportFirstPause = time.Second
+	auditExportMaxPause   = 10 * time.Second
+)
+
+// auditExportRetry is the exporter's own repetition after an answer that asks for it (429, 502, 503, 504), as a
+// collector gives whose queue is full. Its default gives up after a minute.
+var auditExportRetry = otlploghttp.RetryConfig{
+	Enabled: true, InitialInterval: auditExportFirstPause, MaxInterval: auditExportMaxPause, MaxElapsedTime: AuditExportPatience,
+}
+
 // ExportLogger is where the export writes its lines: the process's stderr logger (a *slog.Logger
 // satisfies it). It must NOT be a logger that feeds the audit provider, or a failing export would
 // write records into itself; the audit provider is never installed as the global one, so the
@@ -56,6 +75,9 @@ type watchedExporter struct {
 	log      ExportLogger
 	now      func() time.Time
 	interval time.Duration
+	pause    time.Duration // auditExportFirstPause; shorter in tests
+
+	stopping chan struct{} // closed when the shutdown begins
 
 	mu            sync.Mutex
 	failing       bool
@@ -66,26 +88,72 @@ type watchedExporter struct {
 	exported atomic.Int64 // records of the Export calls that succeeded
 }
 
+// Export sends records, and sends them again while nobody answers: a refused or broken connection is what a
+// collector's pod that is being replaced looks like, and otlploghttp itself repeats only after an answer such as
+// 503 (auditExportRetry). The OTLP specification asks a client to do so. A receiver that took the records and broke off before
+// it answered gets them twice.
+//
+// The failure is reported at the first attempt, not at the last. Once the shutdown has begun there is one attempt.
 func (w *watchedExporter) Export(ctx context.Context, records []sdklog.Record) error {
 	err := w.inner.Export(ctx, records)
 	if len(records) == 0 {
 		// A flush with nothing in it proves nothing about the endpoint.
 		return err
 	}
+	if err != nil {
+		w.failed(err)
+	}
+	for pause := w.pause; noAnswer(err) && w.waitBeforeRetry(ctx, pause); pause = min(2*pause, auditExportMaxPause) {
+		err = w.inner.Export(ctx, records)
+	}
+	if err == nil {
+		w.delivered(len(records))
+	}
+	return err
+}
+
+// noAnswer reports that the request got no HTTP response at all.
+func noAnswer(err error) bool {
+	var u *url.Error
+	return errors.As(err, &u)
+}
+
+// waitBeforeRetry waits for d and reports whether to try again. The beginning of the shutdown ends the wait and
+// allows a last attempt.
+func (w *watchedExporter) waitBeforeRetry(ctx context.Context, d time.Duration) bool {
+	select {
+	case <-w.stopping:
+		return false
+	default:
+	}
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+		return false
+	case <-w.stopping:
+	case <-t.C:
+	}
+	return ctx.Err() == nil
+}
+
+func (w *watchedExporter) delivered(n int) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.exported.Add(int64(n))
+	if w.failing {
+		w.log.Info(AuditExportRecoveredMsg,
+			"endpoint", w.endpoint,
+			"since", stamp(w.since),
+			"failedExports", w.failedExports)
+		w.failing, w.failedExports = false, 0
+	}
+}
+
+func (w *watchedExporter) failed(err error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	now := w.now()
-	if err == nil {
-		w.exported.Add(int64(len(records)))
-		if w.failing {
-			w.log.Info(AuditExportRecoveredMsg,
-				"endpoint", w.endpoint,
-				"since", stamp(w.since),
-				"failedExports", w.failedExports)
-			w.failing, w.failedExports = false, 0
-		}
-		return nil
-	}
 	w.failedExports++
 	if !w.failing {
 		w.failing, w.since, w.lastReport = true, now, now
@@ -94,7 +162,6 @@ func (w *watchedExporter) Export(ctx context.Context, records []sdklog.Record) e
 		w.lastReport = now
 		w.reportFailure(err)
 	}
-	return err
 }
 
 func (w *watchedExporter) reportFailure(err error) {
@@ -125,6 +192,8 @@ func (p *countedProcessor) OnEmit(ctx context.Context, r *sdklog.Record) error {
 type auditPipeline struct {
 	processor *countedProcessor
 	exporter  *watchedExporter
+	stop      sync.Once
+	gauge     metric.Registration // nil when nothing is published
 }
 
 // newAuditPipeline wraps exporter in a watchedExporter and the SDK's batch processor around that.
@@ -132,8 +201,9 @@ func newAuditPipeline(exporter sdklog.Exporter, endpoint string, secrets []strin
 	if log == nil {
 		log = nopExportLogger{}
 	}
-	w := &watchedExporter{inner: exporter, endpoint: endpoint, secrets: secrets, log: log, now: now, interval: interval}
-	return &auditPipeline{processor: &countedProcessor{Processor: sdklog.NewBatchProcessor(w)}, exporter: w}
+	w := &watchedExporter{inner: exporter, endpoint: endpoint, secrets: secrets, log: log, now: now, interval: interval,
+		pause: auditExportFirstPause, stopping: make(chan struct{})}
+	return &auditPipeline{processor: &countedProcessor{Processor: sdklog.NewBatchProcessor(w, sdklog.WithExportTimeout(AuditExportPatience))}, exporter: w}
 }
 
 // notDelivered is the number of records the provider accepted that no successful Export has carried:
@@ -144,13 +214,32 @@ func (p *auditPipeline) notDelivered() int64 {
 	return p.processor.accepted.Load() - p.exporter.exported.Load()
 }
 
+// observe publishes notDelivered as the gauge MetricUndelivered, until the shutdown.
+func (p *auditPipeline) observe(mp metric.MeterProvider) error {
+	m := mp.Meter("audit-export")
+	g, err := m.Int64ObservableGauge(MetricUndelivered,
+		metric.WithDescription("Audit records this process wrote that no successful export has carried: waiting, given up, or dropped by a full queue. Back to 0 when nothing was lost."))
+	if err != nil {
+		return err
+	}
+	p.gauge, err = m.RegisterCallback(func(_ context.Context, o metric.Observer) error {
+		o.ObserveInt64(g, p.notDelivered())
+		return nil
+	}, g)
+	return err
+}
+
 // shutdown flushes and stops the provider within ctx and says so when records did not get out.
 func (p *auditPipeline) shutdown(ctx context.Context, stop func(context.Context) error) error {
 	timeout := "none"
 	if dl, ok := ctx.Deadline(); ok {
 		timeout = time.Until(dl).Round(100 * time.Millisecond).String()
 	}
+	p.stop.Do(func() { close(p.exporter.stopping) })
 	err := stop(ctx)
+	if p.gauge != nil {
+		_ = p.gauge.Unregister()
+	}
 	if n := p.notDelivered(); err != nil || n > 0 {
 		e := "none"
 		if err != nil {
