@@ -3,7 +3,7 @@
 # Built on the runner's own platform for the target one: Go cross-compiles (CGO is off), so no compiler runs under
 # emulation. Nothing below may run the compiled binary, and no tool of this platform may edit it: that is
 # why the symbols go with -s -w and not with strip, which knows only its own architecture.
-FROM --platform=$BUILDPLATFORM golang:1.26.10-bookworm AS builder
+FROM --platform=$BUILDPLATFORM golang:1.26.12-bookworm AS builder
 LABEL stage=builder
 
 ARG DEBIAN_FRONTEND=noninteractive
