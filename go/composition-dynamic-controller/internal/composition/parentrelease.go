@@ -40,21 +40,19 @@ const (
 // edit of its own (a lookup) deletes first and stores the revision after its objects step, seconds later.
 const parentRecordGrace = time.Minute
 
-// parentReleaseOf is the Helm release that rendered o, "" when o does not name one. A composition that is
-// parent-rendered by its label alone has none (see compositionMeta.IsParentRendered).
-func parentReleaseOf(o *unstructured.Unstructured) (namespace, name string) {
+// parentReleaseOf is the Helm release that rendered o; ok is false when o does not name one. A composition
+// that is parent-rendered by its label alone has none (see compositionMeta.IsParentRendered). A missing
+// namespace is not guessed: a release looked up in the wrong place reads as "gone", and that uninstalls.
+func parentReleaseOf(o *unstructured.Unstructured) (namespace, name string, ok bool) {
 	a := o.GetAnnotations()
 	namespace, name = a[compositionMeta.AnnotationKeyHelmReleaseNamespace], a[compositionMeta.AnnotationKeyHelmReleaseName]
-	if namespace == "" {
-		namespace = o.GetNamespace()
-	}
-	return namespace, name
+	return namespace, name, namespace != "" && name != ""
 }
 
 // askParent reads the parent's latest revision with get and says what becomes of mg. why is for a person.
 func askParent(ctx context.Context, mg *unstructured.Unstructured, get func(ctx context.Context, namespace, name string) (*helmconfig.Release, error), now time.Time) (answer parentAnswer, why string) {
-	namespace, name := parentReleaseOf(mg)
-	if name == "" {
+	namespace, name, ok := parentReleaseOf(mg)
+	if !ok {
 		return parentUnknown, "it names no Helm release that rendered it"
 	}
 	parent := namespace + "/" + name
@@ -74,8 +72,9 @@ func askParent(ctx context.Context, mg *unstructured.Unstructured, get func(ctx 
 		// so it still names the composition its upgrade is removing (plumbing helm/v3, recordDriver.Create);
 		// written by helm alone, it stores the new render.
 		return parentNotFinished, fmt.Sprintf("%s is %s", rev, rel.Status)
-	case helmconfig.StatusDeployed, helmconfig.StatusFailed, helmconfig.StatusSuperseded:
+	case helmconfig.StatusDeployed, helmconfig.StatusFailed:
 	default:
+		// Superseded too: something newer superseded it, and that record is missing or cannot be read.
 		return parentUnknown, fmt.Sprintf("%s has the status %q", rev, rel.Status)
 	}
 

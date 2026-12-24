@@ -1,0 +1,185 @@
+//go:build envtest
+
+package composition
+
+import (
+	"strings"
+	"testing"
+
+	compositionMeta "github.com/krateo-platformops/composition-dynamic-controller/pkg/meta"
+	"github.com/krateo-platformops/plumbing/kubeutil/event"
+	"helm.sh/helm/v3/pkg/chart"
+	"helm.sh/helm/v3/pkg/release"
+	"helm.sh/helm/v3/pkg/storage"
+	"helm.sh/helm/v3/pkg/storage/driver"
+	helmtime "helm.sh/helm/v3/pkg/time"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/client-go/tools/events"
+)
+
+// #1027 through the handler's own Delete, with the parent's revisions in Helm's own storage and in another
+// namespace than the composition. In every case the definition is already on 1.1.11 and the composition at
+// v1-1-10, so the versions say "handover": only the parent's release tells a removal from a replacement.
+func TestEnvtest_1027_TheParentsReleaseDecides(t *testing.T) {
+	e := start419(t)
+	const platform = "platform-1027"
+	e.namespace(t, platform)
+	parents := storage.Init(driver.NewSecrets(e.kube.CoreV1().Secrets(platform)))
+
+	const other = "---\napiVersion: v1\nkind: ConfigMap\nmetadata: {name: other}\n"
+	at := func(ns, version string) string {
+		return other + "---\napiVersion: composition.krateo.io/" + version + "\nkind: FireworksApp\nmetadata: {name: probe, namespace: " + ns + "}\n"
+	}
+	revision := func(t *testing.T, parent string, n int, status release.Status, manifest string) *release.Release {
+		t.Helper()
+		r := &release.Release{Name: parent, Namespace: platform, Version: n, Manifest: manifest,
+			Chart: &chart.Chart{Metadata: &chart.Metadata{APIVersion: "v2", Name: "parent", Version: "0.1.0"}},
+			Info:  &release.Info{Status: status, FirstDeployed: helmtime.Now(), LastDeployed: helmtime.Now()}}
+		if err := parents.Create(r); err != nil {
+			t.Fatal(err)
+		}
+		return r
+	}
+
+	for _, c := range []struct {
+		name string
+		// arrange writes the parent's revisions. finish, when it returns one, ends an unfinished upgrade.
+		arrange   func(t *testing.T, ns, parent string) (finish func())
+		noParent  bool // the composition does not say in which namespace the parent's release is
+		installed bool // after the last Delete
+		event     string
+	}{
+		{name: "removed", event: "",
+			arrange: func(t *testing.T, ns, parent string) func() {
+				revision(t, parent, 1, release.StatusSuperseded, at(ns, "v1-1-10"))
+				revision(t, parent, 2, release.StatusDeployed, other)
+				return nil
+			}},
+		{name: "replaced", installed: true, event: "handed over to the new version",
+			arrange: func(t *testing.T, ns, parent string) func() {
+				revision(t, parent, 1, release.StatusSuperseded, at(ns, "v1-1-10"))
+				revision(t, parent, 2, release.StatusDeployed, at(ns, "v1-1-11"))
+				return nil
+			}},
+		// The pending revision still holds the applied manifest, as this controller writes it.
+		{name: "removed by an upgrade that is still running",
+			arrange: func(t *testing.T, ns, parent string) func() {
+				first := revision(t, parent, 1, release.StatusDeployed, at(ns, "v1-1-10"))
+				second := revision(t, parent, 2, release.StatusPendingUpgrade, at(ns, "v1-1-10"))
+				return func() {
+					first.Info.Status = release.StatusSuperseded
+					second.Info.Status, second.Manifest = release.StatusDeployed, other
+					for _, r := range []*release.Release{first, second} {
+						if err := parents.Update(r); err != nil {
+							t.Fatal(err)
+						}
+					}
+				}
+			}},
+		{name: "replaced by an upgrade that is still running", installed: true, event: "handed over to the new version",
+			arrange: func(t *testing.T, ns, parent string) func() {
+				first := revision(t, parent, 1, release.StatusDeployed, at(ns, "v1-1-10"))
+				second := revision(t, parent, 2, release.StatusPendingUpgrade, at(ns, "v1-1-10"))
+				return func() {
+					first.Info.Status = release.StatusSuperseded
+					second.Info.Status, second.Manifest = release.StatusDeployed, at(ns, "v1-1-11")
+					for _, r := range []*release.Release{first, second} {
+						if err := parents.Update(r); err != nil {
+							t.Fatal(err)
+						}
+					}
+				}
+			}},
+		{name: "the parent is gone", arrange: func(*testing.T, string, string) func() { return nil }},
+		{name: "the parent is gone, but where it was is not known", noParent: true, installed: true, event: reasonReleaseKept,
+			arrange: func(*testing.T, string, string) func() { return nil }},
+		// Helm skips a record it cannot decode, so this must not read as "gone".
+		{name: "the parent's record is damaged", installed: true, event: reasonReleaseKept,
+			arrange: func(t *testing.T, ns, parent string) func() {
+				revision(t, parent, 1, release.StatusDeployed, other)
+				damage1027(t, e, platform, parent, 1)
+				return nil
+			}},
+		{name: "the parent's newest record is damaged", installed: true, event: reasonReleaseKept,
+			arrange: func(t *testing.T, ns, parent string) func() {
+				revision(t, parent, 1, release.StatusSuperseded, other)
+				revision(t, parent, 2, release.StatusDeployed, at(ns, "v1-1-11"))
+				damage1027(t, e, platform, parent, 2)
+				return nil
+			}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			key := strings.NewReplacer(" ", "-", ",", "", "'", "").Replace(c.name)
+			ns, parent := "c1027-"+key, "p-"+key
+			e.namespace(t, ns)
+			e.definition(t, ns, "fireworks-app", "1.1.11")
+			annotations := map[string]string{
+				compositionMeta.AnnotationKeyHelmReleaseName:      parent,
+				compositionMeta.AnnotationKeyHelmReleaseNamespace: platform,
+				compositionMeta.AnnotationKeyOriginVersion:        fireGVR419.Version,
+			}
+			if c.noParent {
+				delete(annotations, compositionMeta.AnnotationKeyHelmReleaseNamespace)
+			}
+			comp := e.composition(t, ns, "probe", "probe-1027", definitionLabels(ns, "fireworks-app"), annotations)
+			e.install(t, ns, "probe-1027")
+			finish := c.arrange(t, ns, parent)
+			rec := events.NewFakeRecorder(50)
+			e.h.eventRecorder = *event.NewAPIRecorder(rec)
+
+			if finish != nil {
+				err := e.h.Delete(e.ctx, comp)
+				if err == nil || !strings.Contains(err.Error(), "revision 2 of "+platform+"/"+parent+" is pending-upgrade") {
+					t.Fatalf("Delete while the parent's upgrade runs = %v, want it to wait and name the revision", err)
+				}
+				if !e.releaseExists(t, ns, "probe-1027") {
+					t.Fatal("the release was uninstalled before the parent's upgrade had finished")
+				}
+				if got := drain1027(rec); !strings.Contains(got, reasonWaitingForParent) {
+					t.Errorf("events %q, want %s", got, reasonWaitingForParent)
+				}
+				finish()
+			}
+			if err := e.h.Delete(e.ctx, comp); err != nil {
+				t.Fatalf("Delete: %v", err)
+			}
+			if got := e.releaseExists(t, ns, "probe-1027"); got != c.installed {
+				t.Errorf("the release exists: %t, want %t", got, c.installed)
+			}
+			got := drain1027(rec)
+			if !strings.Contains(got, c.event) {
+				t.Errorf("events %q, want %q", got, c.event)
+			}
+			if kept := strings.Contains(got, reasonReleaseKept); kept != (c.event == reasonReleaseKept) {
+				t.Errorf("events %q: %s is there: %t", got, reasonReleaseKept, kept)
+			}
+		})
+	}
+}
+
+// damage1027 makes one revision's record undecodable.
+func damage1027(t *testing.T, e *env419, ns, name string, revision int) {
+	t.Helper()
+	secrets := e.kube.CoreV1().Secrets(ns)
+	list, err := secrets.List(e.ctx, metav1.ListOptions{LabelSelector: "owner=helm,name=" + name + ",version=" + string(rune('0'+revision))})
+	if err != nil || len(list.Items) != 1 {
+		t.Fatalf("the record of revision %d of %s: %d, %v", revision, name, len(list.Items), err)
+	}
+	s := &list.Items[0]
+	s.Data["release"] = []byte("damaged")
+	if _, err := secrets.Update(e.ctx, s, metav1.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func drain1027(rec *events.FakeRecorder) string {
+	var out []string
+	for {
+		select {
+		case ev := <-rec.Events:
+			out = append(out, ev)
+		default:
+			return strings.Join(out, "\n")
+		}
+	}
+}

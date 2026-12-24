@@ -72,6 +72,7 @@ func TestAskParent_1027(t *testing.T) {
 
 		{"the parent cannot be read", nil, errors.New("secrets is forbidden: password=hunter2"), justNow, parentUnknown, "cannot be read"},
 		{"a manifest that is not YAML", rel(helmconfig.StatusDeployed, "a: [\n"), nil, justNow, parentUnknown, "cannot be read"},
+		{"the latest that can be read is superseded", rel(helmconfig.StatusSuperseded, other1027), nil, justNow, parentUnknown, `"superseded"`},
 		{"a status helm does not define", rel("odd", other1027), nil, justNow, parentUnknown, `"odd"`},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -91,16 +92,20 @@ func TestAskParent_1027(t *testing.T) {
 	}
 }
 
-// A composition that is parent-rendered by its label alone names no release: nobody is asked.
-func TestAskParent_1027_WithoutAReleaseName(t *testing.T) {
-	mg := child1027(time.Now())
-	mg.SetAnnotations(nil)
-	got, _ := askParent(context.Background(), mg, func(context.Context, string, string) (*helmconfig.Release, error) {
-		t.Fatal("a release was read")
-		return nil, nil
-	}, time.Now())
-	if got != parentUnknown {
-		t.Errorf("got %d, want parentUnknown: the release must stay", got)
+// A composition that names no release, or names it without its namespace: nobody is asked.
+func TestAskParent_1027_WithoutARelease(t *testing.T) {
+	for _, missing := range []string{compositionMeta.AnnotationKeyHelmReleaseName, compositionMeta.AnnotationKeyHelmReleaseNamespace} {
+		mg := child1027(time.Now())
+		a := mg.GetAnnotations()
+		delete(a, missing)
+		mg.SetAnnotations(a)
+		got, _ := askParent(context.Background(), mg, func(context.Context, string, string) (*helmconfig.Release, error) {
+			t.Errorf("without %s a release was read", missing)
+			return nil, nil
+		}, time.Now())
+		if got != parentUnknown {
+			t.Errorf("without %s: got %d, want parentUnknown: the release must stay", missing, got)
+		}
 	}
 }
 
