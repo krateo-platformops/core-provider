@@ -226,7 +226,7 @@ func TestChartInfoFromSpecInnerRetryCount(t *testing.T) {
 		attempts := 0
 		chartGetter = func(context.Context, string, ...getter.Option) (*getter.Result, error) {
 			attempts++
-			return &getter.Result{Reader: io.MultiReader(strings.NewReader("half a chart"), iotest.ErrReader(getter.ErrResponseTooLarge))}, nil
+			return &getter.Result{Reader: io.MultiReader(bytes.NewReader([]byte("half a chart")), iotest.ErrReader(getter.ErrResponseTooLarge))}, nil
 		}
 		_, _, err := ChartInfoFromSpec(context.Background(), nil, &v1alpha1.ChartInfo{Url: "oci://registry.example/charts/c", Version: "1.0.0"}, "")
 		if !errors.Is(err, getter.ErrResponseTooLarge) {
