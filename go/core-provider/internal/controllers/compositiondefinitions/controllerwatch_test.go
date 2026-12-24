@@ -1,6 +1,7 @@
 package compositiondefinitions
 
 import (
+	"context"
 	"strings"
 	"testing"
 
@@ -11,6 +12,8 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/utils/ptr"
+	clientfake "sigs.k8s.io/controller-runtime/pkg/client/fake"
 	ctrlevent "sigs.k8s.io/controller-runtime/pkg/event"
 )
 
@@ -40,6 +43,67 @@ func TestReadyOnVersionSwitch(t *testing.T) {
 			}
 		})
 	}
+}
+
+// The write that records a new digest already says Creating when the controller is rolling out, with the
+// condition the next Observe gives, so that Observe has nothing left to write.
+func TestReadyOnRollout(t *testing.T) {
+	gvr := schema.GroupVersionResource{Group: "composition.krateo.io", Version: "v1-0-0", Resource: "fireworksapps"}
+	stamp := compositiondefinitionsv1alpha1.WrittenBy{Name: "core-provider", Version: "new"}
+	for _, c := range []struct {
+		name           string
+		before, digest string
+		deployment     func(*appsv1.Deployment)
+		noDeployment   bool
+		was, want      cdreason.Reason
+	}{
+		{"rolling out", "a", "b", nil, false, cdreason.Available, cdreason.Creating},
+		{"same digest", "b", "b", nil, false, cdreason.Available, cdreason.Available},
+		{"first digest", "", "b", nil, false, cdreason.Available, cdreason.Available},
+		{"rolled out already", "a", "b", func(d *appsv1.Deployment) { d.Status = statusAt(d.Generation) }, false, cdreason.Available, cdreason.Available},
+		{"at rest", "a", "b", func(d *appsv1.Deployment) { d.Spec.Replicas = ptr.To[int32](0) }, false, cdreason.Available, cdreason.Available},
+		{"no Deployment", "a", "b", nil, true, cdreason.Available, cdreason.Available},
+		{"another verdict stays", "a", "b", nil, false, cdreason.Unavailable, cdreason.Unavailable},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			cr := &compositiondefinitionsv1alpha1.CompositionDefinition{}
+			cr.Namespace, cr.Name, cr.Status.Kind, cr.Status.Digest = "krateo-system", "fw", "FireworksApp", c.digest
+			cr.SetConditions(c.was.Condition())
+			at := controllerPlacement(cr, gvr)
+			dep := &appsv1.Deployment{ObjectMeta: metav1.ObjectMeta{Namespace: at.Namespace, Name: at.Deployment, Generation: 3},
+				Spec: appsv1.DeploymentSpec{Replicas: ptr.To[int32](1)}, Status: statusAt(2)}
+			if c.deployment != nil {
+				c.deployment(dep)
+			}
+			sc := scheme(t)
+			if err := appsv1.AddToScheme(sc); err != nil {
+				t.Fatal(err)
+			}
+			b := clientfake.NewClientBuilder().WithScheme(sc)
+			if !c.noDeployment {
+				b = b.WithObjects(dep)
+			}
+			e := &external{apiReader: b.Build(), writtenBy: stamp}
+			e.readyOnRollout(context.Background(), cr, gvr, c.before)
+			got := cr.GetCondition(rtv1.TypeReady)
+			if want := c.want.Condition(); got.Reason != want.Reason || got.Status != want.Status {
+				t.Fatalf("Ready = %s/%s (%q), want %s/%s", got.Status, got.Reason, got.Message, want.Status, want.Reason)
+			}
+			if stamped := cr.Status.WrittenBy != nil; stamped != (c.want == cdreason.Creating) {
+				t.Errorf("stamped = %v beside %s", stamped, got.Reason)
+			}
+			if c.want == cdreason.Creating {
+				if observed, _ := controllerReadiness(cr, cr.Status.Kind, dep, nil, nil); observed.Message != got.Message {
+					t.Errorf("message %q, but the next Observe writes %q", got.Message, observed.Message)
+				}
+			}
+		})
+	}
+}
+
+func statusAt(generation int64) appsv1.DeploymentStatus {
+	return appsv1.DeploymentStatus{ObservedGeneration: generation, Replicas: 1, UpdatedReplicas: 1, AvailableReplicas: 1, ReadyReplicas: 1,
+		Conditions: []appsv1.DeploymentCondition{{Type: appsv1.DeploymentAvailable, Status: corev1.ConditionTrue}}}
 }
 
 // A follower is Available only when the shared controller is, and otherwise carries its Creating or

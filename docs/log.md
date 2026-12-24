@@ -333,3 +333,8 @@ the upstream roadmap and set the direction for everything below.
 ## A child composition asks again when its parent's release cannot be read (2026-12-24)
 
 - **A single failed read of the parent's release was taken for "go on".** A child composition asks its parent before it is uninstalled (#1059). When the parent's release couldn't be read, the child was uninstalled at once, also in the middle of the parent's upgrade. Now it asks again, for 2 minutes after the deletion at most, and the Event `WaitingForParentRelease` says so. After that the deletion goes on as before, so that it can always end.
+
+## A definition is written less often (#1073, 2026-12-24)
+
+- **Any CRD that came, went or changed a version made core-provider write every definition**, because `status.chartImages.capabilities.apiVersionsDigest` covers all APIs the cluster serves. Whoever watches definitions was woken for an unchanged image list. The stored digest now stays while the rest of `status.chartImages` does.
+- **An update of core-provider wrote each definition three times**: the new digest beside the old `Ready=True`, then `Creating` while its controller was replaced, then `Available`. The first write now says `Creating` itself, so there are two. A restart without a change writes nothing, as before.

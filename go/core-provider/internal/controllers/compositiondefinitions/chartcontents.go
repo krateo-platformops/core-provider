@@ -31,6 +31,7 @@ func recordChartImages(cr *compositiondefinitionsv1alpha1.CompositionDefinition,
 			r.Distinct, renderedAt(r), compositiondefinitionsv1alpha1.ChartImagesMax)))
 	default:
 		want := chart.BuildChartImages(r, digest)
+		keepAPIVersionsDigest(cr.Status.ChartImages, want)
 		if cr.Status.ChartImages == nil || !reflect.DeepEqual(*cr.Status.ChartImages, *want) {
 			cr.Status.ChartImages = want
 		}
@@ -43,6 +44,21 @@ func recordChartImages(cr *compositiondefinitionsv1alpha1.CompositionDefinition,
 			msg += ", chart manifest " + want.ChartDigest
 		}
 		cr.SetConditions(cdreason.ChartImagesRecordedOK.WithMessage(msg))
+	}
+}
+
+// keepAPIVersionsDigest carries the stored apiVersionsDigest into want when that digest is all that
+// differs. The digest covers every API the cluster serves, so any CRD that comes, goes or changes a
+// version moved it, and each time all definitions were written and all their watchers woken for a list
+// that was the same. The stored digest stays true: a render that saw those APIs gave this list.
+func keepAPIVersionsDigest(stored, want *compositiondefinitionsv1alpha1.ChartImages) {
+	if stored == nil || stored.Capabilities == nil || want.Capabilities == nil {
+		return
+	}
+	same := want.DeepCopy()
+	same.Capabilities.APIVersionsDigest = stored.Capabilities.APIVersionsDigest
+	if reflect.DeepEqual(stored, same) {
+		*want = *same
 	}
 }
 

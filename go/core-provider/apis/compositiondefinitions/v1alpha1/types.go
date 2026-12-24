@@ -1707,11 +1707,12 @@ type RenderCapabilities struct {
 	// +kubebuilder:validation:MaxLength=64
 	KubeVersion string `json:"kubeVersion"`
 
-	// A sha256 of the sorted API versions the render saw, so two renders can be compared without listing them.
+	// A sha256 of the sorted API versions the cluster served when this image list was first rendered. It stays as it is while the rest of chartImages does.
 	// ---
 	// APIVersionsDigest is the sha256 of the sorted set of API versions the render saw as
 	// .Capabilities.APIVersions ("group/version" and "group/version/Kind", as helm builds it, one per
-	// line), so two renders can be told to have seen the same surface without listing it.
+	// line). A later render that saw other APIs and gave the same list leaves it as it is: otherwise any
+	// CRD that came or went would write every definition.
 	// +kubebuilder:validation:Pattern=`^sha256:[a-f0-9]{64}$`
 	APIVersionsDigest string `json:"apiVersionsDigest"`
 

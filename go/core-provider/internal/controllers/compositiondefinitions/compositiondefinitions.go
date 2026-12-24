@@ -2626,6 +2626,7 @@ func (e *external) Update(ctx context.Context, mg resource.Managed) error {
 	ctx = contexttools.CtxWithLogger(ctx, log)
 
 	log.Info("Updating CompositionDefinition")
+	digestBefore := cr.Status.Digest
 
 	// #846: stop a controller that cannot enforce the pin, and release one that no longer needs holding,
 	// before anything below that can fail on the chart.
@@ -2858,6 +2859,7 @@ func (e *external) Update(ctx context.Context, mg resource.Managed) error {
 		return fmt.Errorf("error refreshing CompositionDefinition status: %w", err)
 	}
 	readyOnVersionSwitch(cr, servedBefore)
+	e.readyOnRollout(ctx, cr, gvr, digestBefore)
 
 	return nil
 }
@@ -2914,6 +2916,33 @@ func readyOnVersionSwitch(cr *compositiondefinitionsv1alpha1.CompositionDefiniti
 		return
 	}
 	cr.SetConditions(cdreason.Creating.WithMessage("now serving " + cr.Status.ApiVersion + "; its controller has not been observed yet"))
+}
+
+// readyOnRollout says Creating in the write that records a new digest, when that Deploy started a rollout
+// of the controller. The definition kept its old Ready=True there, so it was written once with the digest
+// and once more by the next Observe with the rollout: two writes of every definition on each update of
+// core-provider, and a Ready=True that no longer held in between. The condition is the one Observe gives
+// for the same Deployment. An unreadable Deployment, or one that isn't rolling out, is Observe's to judge.
+func (e *external) readyOnRollout(ctx context.Context, cr *compositiondefinitionsv1alpha1.CompositionDefinition, gvr schema.GroupVersionResource, digestBefore string) {
+	if digestBefore == "" || cr.Status.Digest == digestBefore || clusterkube.IsRemote(cr.Spec.Deploy) ||
+		cr.GetCondition(rtv1.TypeReady).Reason != rtv1.ReasonAvailable {
+		return
+	}
+	at := controllerPlacement(cr, gvr)
+	var dep appsv1.Deployment
+	if err := e.apiReader.Get(ctx, types.NamespacedName{Namespace: at.Namespace, Name: at.Deployment}, &dep); err != nil {
+		return
+	}
+	replicas := int32(1)
+	if dep.Spec.Replicas != nil {
+		replicas = *dep.Spec.Replicas
+	}
+	if state, _ := controllerRollout(&dep, replicas); replicas == 0 || state != rolloutInProgress {
+		return
+	}
+	ready, _ := controllerReadiness(cr, cr.Status.Kind, &dep, nil, nil)
+	cr.SetConditions(ready)
+	writtenby.Set(cr, e.writtenBy)
 }
 
 // deployController is Update's apply of this definition's CRD version and composition controller,
