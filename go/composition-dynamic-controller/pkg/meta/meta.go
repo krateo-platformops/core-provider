@@ -106,6 +106,8 @@ const (
 	// created or adopted. On a composition it means the composition was rendered as a child of
 	// ANOTHER release — the umbrella or a parent composition — rather than created directly.
 	AnnotationKeyHelmReleaseName = "meta.helm.sh/release-name"
+	// AnnotationKeyHelmReleaseNamespace is the namespace of that release.
+	AnnotationKeyHelmReleaseNamespace = "meta.helm.sh/release-namespace"
 
 	// ParentCompositionNameLabel names the composition that RENDERED this one, stamped by the helm
 	// post-renderer on every child manifest (plumbing/helm/utils, LabelsPostRender.Run). Its

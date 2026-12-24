@@ -1,0 +1,171 @@
+package composition
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"strings"
+	"time"
+
+	compositionMeta "github.com/krateo-platformops/composition-dynamic-controller/pkg/meta"
+	helmconfig "github.com/krateo-platformops/plumbing/helm"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/util/yaml"
+)
+
+// A parent-rendered composition is deleted for one of two reasons: its parent renders it at another version
+// and will bring it back (a handover, the release must stay), or its parent does not render it any more
+// (a removal, the release must go). isVersionMigrationHandover cannot tell them apart when the definition
+// moves in the same upgrade that removes the composition: the versions differ either way, and the
+// removed composition's release was left behind (#1027). Only the parent's own release says which it is.
+
+// parentAnswer is what the parent's latest revision says about a composition being deleted.
+type parentAnswer int
+
+const (
+	// parentKeeps: the revision renders the composition, so the parent brings it back.
+	parentKeeps parentAnswer = iota
+	// parentDropped: the revision is finished and does not render it, or the parent's release is gone or going.
+	parentDropped
+	// parentNotFinished: the answer is not there yet.
+	parentNotFinished
+	// parentUnknown: nobody can say. The release stays, and somebody has to be told.
+	parentUnknown
+)
+
+// parentRecordGrace is how long after the composition's deletion a finished revision that still renders the
+// composition at the very version being deleted is asked again. A parent whose render changed without an
+// edit of its own (a lookup) deletes first and stores the revision after its objects step, seconds later.
+const parentRecordGrace = time.Minute
+
+// parentReleaseOf is the Helm release that rendered o; ok is false when o does not name one. A composition
+// that is parent-rendered by its label alone has none (see compositionMeta.IsParentRendered). A missing
+// namespace is not guessed: a release looked up in the wrong place reads as "gone", and that uninstalls.
+func parentReleaseOf(o *unstructured.Unstructured) (namespace, name string, ok bool) {
+	a := o.GetAnnotations()
+	namespace, name = a[compositionMeta.AnnotationKeyHelmReleaseNamespace], a[compositionMeta.AnnotationKeyHelmReleaseName]
+	return namespace, name, namespace != "" && name != ""
+}
+
+// askParent reads the parent's latest revision with get and says what becomes of mg. why is for a person.
+func askParent(ctx context.Context, mg *unstructured.Unstructured, get func(ctx context.Context, namespace, name string) (*helmconfig.Release, error), now time.Time) (answer parentAnswer, why string) {
+	namespace, name, ok := parentReleaseOf(mg)
+	if !ok {
+		return parentUnknown, "it names no Helm release that rendered it"
+	}
+	parent := namespace + "/" + name
+	rel, err := get(ctx, namespace, name)
+	if err != nil {
+		return parentUnknown, fmt.Sprintf("the release %s that rendered it cannot be read", parent)
+	}
+	if rel == nil {
+		return parentDropped, fmt.Sprintf("the release %s that rendered it is gone", parent)
+	}
+	rev := fmt.Sprintf("revision %d of %s", rel.Revision, parent)
+	switch rel.Status {
+	case helmconfig.StatusUninstalling, helmconfig.StatusUninstalled:
+		return parentDropped, fmt.Sprintf("the release %s that rendered it is uninstalled", parent)
+	case helmconfig.StatusPendingInstall, helmconfig.StatusPendingUpgrade, helmconfig.StatusPendingRollback:
+		// Never judged by its manifest: written by this controller, a pending revision stores what is applied,
+		// so it still names the composition its upgrade is removing (plumbing helm/v3, recordDriver.Create);
+		// written by helm alone, it stores the new render.
+		return parentNotFinished, fmt.Sprintf("%s is %s", rev, rel.Status)
+	case helmconfig.StatusDeployed, helmconfig.StatusFailed:
+	default:
+		// Superseded too: something newer superseded it, and that record is missing or cannot be read.
+		return parentUnknown, fmt.Sprintf("%s has the status %q", rev, rel.Status)
+	}
+
+	versions, err := renderedVersions(rel.Manifest, namespace, mg)
+	if err != nil {
+		return parentUnknown, fmt.Sprintf("the manifest of %s cannot be read", rev)
+	}
+	if len(versions) == 0 {
+		return parentDropped, fmt.Sprintf("%s does not contain it", rev)
+	}
+	own := ownVersion(mg)
+	for _, v := range versions {
+		if v != own {
+			return parentKeeps, fmt.Sprintf("%s contains it at %s", rev, v)
+		}
+	}
+	if d := mg.GetDeletionTimestamp(); d != nil && now.Sub(d.Time) < parentRecordGrace {
+		return parentNotFinished, fmt.Sprintf("%s contains it at %s, the version being deleted, and may be about to be replaced", rev, own)
+	}
+	return parentKeeps, fmt.Sprintf("%s contains it at %s", rev, own)
+}
+
+// releaseKept is the text of the event for a release that stays behind. It has to say everything by itself:
+// the composition is gone by the time anybody reads it.
+func releaseKept(mg *unstructured.Unstructured, release, why string) string {
+	of := ""
+	if l := mg.GetLabels(); l[compositionMeta.CompositionDefinitionNameLabel] != "" {
+		of = fmt.Sprintf(" of CompositionDefinition %s/%s", l[compositionMeta.CompositionDefinitionNamespaceLabel], l[compositionMeta.CompositionDefinitionNameLabel])
+	}
+	return fmt.Sprintf("Helm release %s/%s is still installed: it is not known whether composition %s (%s)%s was removed or replaced (%s). "+
+		"If it was removed, uninstall the release by hand", mg.GetNamespace(), release, mg.GetName(), mg.GetKind(), of, why)
+}
+
+// ownVersion is the version isVersionMigrationHandover compares: the origin stamp, else the delivered one.
+func ownVersion(mg *unstructured.Unstructured) string {
+	if v := compositionMeta.GetOriginVersion(mg); v != "" {
+		return v
+	}
+	return mg.GroupVersionKind().Version
+}
+
+// renderedVersions lists the versions at which manifest contains mg: same group, kind, namespace and name.
+// An object without a namespace is in the release's.
+func renderedVersions(manifest, releaseNamespace string, mg *unstructured.Unstructured) ([]string, error) {
+	want := mg.GroupVersionKind().GroupKind()
+	var out []string
+	var look func(obj map[string]any) error
+	look = func(obj map[string]any) error {
+		u := unstructured.Unstructured{Object: obj}
+		if u.IsList() {
+			items, _, err := unstructured.NestedSlice(obj, "items")
+			if err != nil {
+				return err
+			}
+			for _, it := range items {
+				m, ok := it.(map[string]any)
+				if !ok {
+					return errors.New("a list item is not an object")
+				}
+				if err := look(m); err != nil {
+					return err
+				}
+			}
+			return nil
+		}
+		gv, err := schema.ParseGroupVersion(u.GetAPIVersion())
+		if err != nil {
+			return err
+		}
+		ns := u.GetNamespace()
+		if ns == "" {
+			ns = releaseNamespace
+		}
+		if gv.Group == want.Group && u.GetKind() == want.Kind && u.GetName() == mg.GetName() && ns == mg.GetNamespace() {
+			out = append(out, gv.Version)
+		}
+		return nil
+	}
+	dec := yaml.NewYAMLOrJSONDecoder(strings.NewReader(manifest), 4096)
+	for {
+		var obj map[string]any
+		if err := dec.Decode(&obj); errors.Is(err, io.EOF) {
+			return out, nil
+		} else if err != nil {
+			return nil, err
+		}
+		if len(obj) == 0 {
+			continue
+		}
+		if err := look(obj); err != nil {
+			return nil, err
+		}
+	}
+}
