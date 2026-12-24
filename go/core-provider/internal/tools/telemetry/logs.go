@@ -5,6 +5,7 @@ import (
 	"os"
 	"time"
 
+	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/exporters/otlp/otlplog/otlploghttp"
 	otellog "go.opentelemetry.io/otel/log"
@@ -41,6 +42,10 @@ func SetupOTLPLogs(ctx context.Context, enabled bool, serviceName string) (func(
 	return lp.Shutdown, nil
 }
 
+// MetricUndelivered is a gauge: the audit records of this process that have not arrived anywhere (#1049). It rises
+// while the endpoint is away and comes back to 0; what it keeps afterwards is lost.
+const MetricUndelivered = "core_provider_audit_records_undelivered"
+
 // NewAuditLoggerProvider is the OTLP LoggerProvider for controller audit records ONLY (Diego,
 // 2026-11-14): OTEL_AUDIT_LOGS_ENABLED. It is NOT installed as the global provider, so the
 // application's slog stream (logging.NewOTelHandler's otelslog bridge, which captures the global one)
@@ -57,12 +62,15 @@ func NewAuditLoggerProvider(ctx context.Context, enabled bool, serviceName strin
 	if !enabled {
 		return nil, func(context.Context) error { return nil }, nil
 	}
-	exporter, err := otlploghttp.New(ctx)
+	exporter, err := otlploghttp.New(ctx, otlploghttp.WithRetry(auditExportRetry))
 	if err != nil {
 		return nil, nil, err
 	}
 	endpoint := AuditEndpoint(os.Getenv)
 	pipeline := newAuditPipeline(exporter, endpoint, auditSecrets(os.Getenv), log, time.Now, AuditExportReportInterval)
+	if err := pipeline.observe(otel.GetMeterProvider()); err != nil {
+		return nil, nil, err
+	}
 	lp := newLoggerProvider(pipeline.processor, serviceName)
 	pipeline.exporter.log.Info(AuditExportStartedMsg, "endpoint", endpoint)
 	return lp, func(ctx context.Context) error { return pipeline.shutdown(ctx, lp.Shutdown) }, nil

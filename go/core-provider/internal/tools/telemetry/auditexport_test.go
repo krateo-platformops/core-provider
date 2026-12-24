@@ -14,8 +14,11 @@ import (
 
 	"github.com/krateo-platformops/audit"
 	"github.com/krateo-platformops/provider-runtime/pkg/logging"
+	"go.opentelemetry.io/otel"
 	logglobal "go.opentelemetry.io/otel/log/global"
 	sdklog "go.opentelemetry.io/otel/sdk/log"
+	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
+	"go.opentelemetry.io/otel/sdk/metric/metricdata"
 
 	"github.com/krateo-platformops/core-provider/internal/tools/telemetry/otlptest"
 )
@@ -492,5 +495,148 @@ func TestAuditExportOffWritesNothing(t *testing.T) {
 	lp, shutdown, err := NewAuditLoggerProvider(context.Background(), false, "test-service", &log)
 	if err != nil || lp != nil || shutdown(context.Background()) != nil || len(log.all()) != 0 {
 		t.Fatalf("off = (%v, %v), lines %v: want nothing", lp, err, log.all())
+	}
+}
+
+// A collector's pod that is being replaced: the connection is refused for a while. The records written before and
+// during the gap arrive once it is back, the failure is said at its beginning and the recovery at its end.
+func TestAuditExportWaitsForAReceiverThatIsAway(t *testing.T) {
+	t.Attr("okf-feature", "audit-records")
+	rcv := otlptest.New(t)
+	addr := rcv.Server.Listener.Addr().String()
+	reader := sdkmetric.NewManualReader()
+	before := otel.GetMeterProvider()
+	otel.SetMeterProvider(sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader)))
+	t.Cleanup(func() { otel.SetMeterProvider(before) })
+	undelivered := func() int64 {
+		t.Helper()
+		var rm metricdata.ResourceMetrics
+		if err := reader.Collect(context.Background(), &rm); err != nil {
+			t.Fatal(err)
+		}
+		for _, sm := range rm.ScopeMetrics {
+			for _, m := range sm.Metrics {
+				if g, ok := m.Data.(metricdata.Gauge[int64]); ok && m.Name == MetricUndelivered {
+					return g.DataPoints[0].Value
+				}
+			}
+		}
+		t.Fatalf("no %s", MetricUndelivered)
+		return 0
+	}
+	var log capture
+	emit, flush, shutdown := pipeline(t, rcv, &log)
+	defer func() { _ = shutdown(context.Background()) }()
+	emit()
+	if err := flush(); err != nil {
+		t.Fatal(err)
+	}
+
+	rcv.Server.Close()
+	emit()
+	flushed := make(chan error, 1)
+	go func() { flushed <- flush() }()
+	for deadline := time.Now().Add(10 * time.Second); len(log.of(AuditExportFailedMsg)) == 0; time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the failure was not reported while the receiver was away")
+		}
+	}
+	emit() // written while nobody listens
+	if n := undelivered(); n != 2 {
+		t.Errorf("%s = %d during the gap, want 2", MetricUndelivered, n)
+	}
+	select {
+	case err := <-flushed:
+		t.Fatalf("the batch was given up: %v", err)
+	default:
+	}
+
+	back := otlptest.NewAt(t, addr)
+	if err := <-flushed; err != nil {
+		t.Fatalf("the batch did not get through: %v", err)
+	}
+	if err := flush(); err != nil {
+		t.Fatal(err)
+	}
+	if got := back.Count(audit.EventName); got != 2 {
+		t.Errorf("%d records arrived after the gap, want both", got)
+	}
+	if n := undelivered(); n != 0 {
+		t.Errorf("%s = %d after the gap, want 0", MetricUndelivered, n)
+	}
+	if f, r := log.of(AuditExportFailedMsg), log.of(AuditExportRecoveredMsg); len(f) != 1 || len(r) != 1 || r[0].kv["failedExports"] != 1 {
+		t.Errorf("lines %v, want one failure and one recovery with failedExports=1", log.all())
+	}
+}
+
+// Nobody comes back: the shutdown doesn't wait for the end of the patience, and says what is lost.
+func TestAuditExportShutdownEndsTheWaiting(t *testing.T) {
+	t.Attr("okf-feature", "audit-records")
+	rcv := otlptest.New(t)
+	var log capture
+	emit, flush, shutdown := pipeline(t, rcv, &log)
+	rcv.Server.Close()
+	emit()
+	go func() { _ = flush() }()
+	for deadline := time.Now().Add(10 * time.Second); len(log.of(AuditExportFailedMsg)) == 0; time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the failure was not reported")
+		}
+	}
+	start := time.Now()
+	_ = ShutdownWithin(30*time.Second, shutdown)
+	if took := time.Since(start); took > 10*time.Second {
+		t.Errorf("the shutdown took %s although nobody listens", took)
+	}
+	if lost := log.of(AuditExportShutdownMsg); len(lost) != 1 || lost[0].kv["notDelivered"] != int64(1) {
+		t.Errorf("shutdown lines %+v, want one with notDelivered=1", lost)
+	}
+}
+
+// An answer is final, whatever it says: only silence is worth another attempt.
+func TestAuditExportARefusalIsNotRepeated(t *testing.T) {
+	t.Attr("okf-feature", "audit-records")
+	rcv := otlptest.New(t)
+	rcv.SetStatus(404)
+	var log capture
+	emit, flush, shutdown := pipeline(t, rcv, &log)
+	defer func() { _ = shutdown(context.Background()) }()
+	emit()
+	if err := flush(); err == nil {
+		t.Fatal("control: the export must fail")
+	}
+	if got := rcv.Requests(); got != 1 {
+		t.Errorf("%d requests, want 1", got)
+	}
+}
+
+type deadlineExporter struct {
+	fakeExporter
+	left time.Duration
+}
+
+func (d *deadlineExporter) Export(ctx context.Context, _ []sdklog.Record) error {
+	if at, ok := ctx.Deadline(); ok {
+		d.left = time.Until(at)
+	}
+	return nil
+}
+
+// The SDK ends an export after 30 seconds by default, about what the replacement of a collector's pod takes.
+func TestAuditExportHasTheWholePatience(t *testing.T) {
+	t.Attr("okf-feature", "audit-records")
+	d := &deadlineExporter{}
+	p := newAuditPipeline(d, testEndpoint, nil, &capture{}, time.Now, AuditExportReportInterval).processor
+	if err := p.OnEmit(context.Background(), &sdklog.Record{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.ForceFlush(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if d.left < AuditExportPatience-time.Minute {
+		t.Errorf("an export has %s, want %s", d.left, AuditExportPatience)
+	}
+	if !auditExportRetry.Enabled || auditExportRetry.MaxElapsedTime < AuditExportPatience {
+		t.Errorf("a receiver that answers 503 is given up earlier than one that is away: %+v", auditExportRetry)
 	}
 }
