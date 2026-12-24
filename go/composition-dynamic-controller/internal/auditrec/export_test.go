@@ -636,4 +636,7 @@ func TestAuditExportHasTheWholePatience(t *testing.T) {
 	if d.left < AuditExportPatience-time.Minute {
 		t.Errorf("an export has %s, want %s", d.left, AuditExportPatience)
 	}
+	if !auditExportRetry.Enabled || auditExportRetry.MaxElapsedTime < AuditExportPatience {
+		t.Errorf("a receiver that answers 503 is given up earlier than one that is away: %+v", auditExportRetry)
+	}
 }

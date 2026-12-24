@@ -10,6 +10,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"go.opentelemetry.io/otel/exporters/otlp/otlplog/otlploghttp"
 	"go.opentelemetry.io/otel/metric"
 	sdklog "go.opentelemetry.io/otel/sdk/log"
 )
@@ -49,6 +50,12 @@ const (
 	auditExportMaxPause   = 10 * time.Second
 )
 
+// auditExportRetry is the exporter's own repetition after an answer that asks for it (429, 502, 503, 504), as a
+// collector gives whose queue is full. Its default gives up after a minute.
+var auditExportRetry = otlploghttp.RetryConfig{
+	Enabled: true, InitialInterval: auditExportFirstPause, MaxInterval: auditExportMaxPause, MaxElapsedTime: AuditExportPatience,
+}
+
 // ExportLogger is where the export writes its lines: the process's stderr logger (a *slog.Logger
 // satisfies it). It must NOT be a logger that feeds the audit provider, or a failing export would
 // write records into itself; the audit provider is never installed as the global one, so the
@@ -83,7 +90,7 @@ type watchedExporter struct {
 
 // Export sends records, and sends them again while nobody answers: a refused or broken connection is what a
 // collector's pod that is being replaced looks like, and otlploghttp itself repeats only after an answer such as
-// 503. The OTLP specification asks a client to do so. A receiver that took the records and broke off before
+// 503 (auditExportRetry). The OTLP specification asks a client to do so. A receiver that took the records and broke off before
 // it answered gets them twice.
 //
 // The failure is reported at the first attempt, not at the last. Once the shutdown has begun there is one attempt.

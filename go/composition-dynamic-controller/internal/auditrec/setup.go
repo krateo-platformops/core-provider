@@ -79,7 +79,7 @@ func NewAuditLoggerProvider(ctx context.Context, enabled bool, serviceName strin
 	if !enabled {
 		return nil, func(context.Context) error { return nil }, nil
 	}
-	exporter, err := otlploghttp.New(ctx)
+	exporter, err := otlploghttp.New(ctx, otlploghttp.WithRetry(auditExportRetry))
 	if err != nil {
 		return nil, nil, err
 	}

@@ -71,8 +71,8 @@ depends on `otel.logs`.) **It is `true` by default (#998) and rendered only unde
 - **When nobody answers, a batch is sent again** (#1049): a refused or broken connection, as while a collector's pod is replaced.
   The first attempt that fails writes the ERROR line; the next follow after 1 second, then at growing pauses up to 10 seconds, for at
   most 5 minutes. Records written meanwhile wait in the queue. The same records go out again unchanged, so a receiver that took them and
-  broke off before it answered can recognise the second copy. An answer of 429, 502, 503 or 504 is repeated by the exporter for up to a
-  minute; any other refusal, such as the 404 of a collector without a logs pipeline, is final, and that batch is lost.
+  broke off before it answered can recognise the second copy. An answer of 429, 502, 503 or 504 (the receiver's queue is full, for example) is
+  repeated for the same 5 minutes, and the ERROR line then comes at their end; any other refusal, such as the 404 of a collector without a logs pipeline, is final, and that batch is lost.
 - **Counters.** `core_provider_audit_records_total` and `composition_audit_records_total`: audit records **written**, per process,
   by `action` and `outcome`. Compare them with the audit records the receiver counts (`event.name` = `audit`): a gap is a loss
   anywhere on the way, also one that raised no error.
