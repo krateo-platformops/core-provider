@@ -1,5 +1,8 @@
 # Build phase
-FROM golang:1.26.10-bookworm AS builder
+# Built on the runner's own platform for the target one: Go cross-compiles (CGO is off), so no compiler runs under
+# emulation. Nothing below may run the compiled binary, and no tool of this platform may edit it: that is
+# why the symbols go with -s -w and not with strip, which knows only its own architecture.
+FROM --platform=$BUILDPLATFORM golang:1.26.10-bookworm AS builder
 LABEL stage=builder
 
 ARG DEBIAN_FRONTEND=noninteractive
@@ -30,10 +33,16 @@ COPY pkg/ pkg/
 # than claiming to be a release.
 ARG VERSION
 ARG COMMIT_HASH
-RUN CGO_ENABLED=0 GO111MODULE=on go build -a \
-      -ldflags "-X main.buildVersion=${VERSION:-dev} -X main.buildCommit=${COMMIT_HASH:-unknown}" \
+# TARGETOS and TARGETARCH come from the builder, one pair per platform. Declared above FROM they would be empty
+# here, go would build for the runner, and the arm64 image would hold an amd64 program with every check green.
+# So the build reads back what it made; go version only reads the file. (Not grep -q: under pipefail it
+# can end the build by closing the pipe early.)
+ARG TARGETOS TARGETARCH
+RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH GO111MODULE=on go build \
+      -ldflags "-s -w -X main.buildVersion=${VERSION:-dev} -X main.buildCommit=${COMMIT_HASH:-unknown}" \
       -o /bin/manager main.go && \
-    strip /bin/manager
+    : "${TARGETARCH:?is not set in this stage}" && \
+    go version -m /bin/manager | grep "GOARCH=$TARGETARCH\$" >/dev/null
 
 
 # Deployment environment

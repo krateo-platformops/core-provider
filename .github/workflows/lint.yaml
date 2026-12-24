@@ -9,6 +9,13 @@ on:
   push:
     branches: [main]
 
+# A new push to a pull request cancels what still runs or waits for its older commit, and only that: every other
+# event (main, a schedule, a manual run) gets a group of its own and is never cancelled. Nothing here
+# publishes on a pull request, so a cancelled run leaves nothing half done.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 permissions:
   contents: read
 

@@ -144,6 +144,7 @@ func chartBytesFromSpecWithRetry(ctx context.Context, uri string, opts []getter.
 //
 //   - getter.ErrChartNotFound and getter.ErrUnauthorized (plumbing >= v1.128.0) never retry: the
 //     answer is final, and retrying a 404 or 401 five times only delays the verdict.
+//   - getter.ErrResponseTooLarge (plumbing >= v1.149.0: a chart or index above 100 MiB) never retries.
 //   - a typed HTTP status (*getter.HTTPStatusError, oras *errcode.ErrorResponse) retries 5xx and 429
 //     only; every other 4xx is the server's final answer.
 //   - a deadline or timeout retries.
@@ -166,6 +167,11 @@ func isRetryableChartError(err error) bool {
 	}
 
 	if errors.Is(err, getter.ErrChartNotFound) || errors.Is(err, getter.ErrUnauthorized) {
+		return false
+	}
+
+	// As large on every try, and each try downloads up to the limit.
+	if errors.Is(err, getter.ErrResponseTooLarge) {
 		return false
 	}
 

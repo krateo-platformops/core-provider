@@ -27,7 +27,7 @@ type recoveryPlan struct {
 // change, and post-upgrade hooks that never ran never run.
 //
 // With NO deployed revision before the pending one (a first install, rev 1; after a failed rollback,
-// which supersedes the current revision and marks its target failed, helm v3.20.2 rollback.go:197;
+// which supersedes the current revision and marks its target failed, helm v3.22.2 rollback.go:197;
 // or a reinstall after uninstall --keep-history), there is no earlier state. The release is rolled
 // back to itself, which clears the lock and deletes nothing, and hooksUnverified says so.
 //

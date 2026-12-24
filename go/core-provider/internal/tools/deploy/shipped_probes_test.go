@@ -51,7 +51,7 @@ func renderChartAt(t *testing.T, chartDir string, overrides map[string]any) map[
 }
 
 // splitNotes removes every NOTES.txt from the engine's output and returns the chart's own, as helm's
-// install does (helm v3.20.2 pkg/action/action.go:149-165): NOTES.txt is rendered like any template
+// install does (helm v3.22.2 pkg/action/action.go:149-165): NOTES.txt is rendered like any template
 // but is neither a resource nor a hook, so it is never applied. Without this, a test walking the
 // rendered files as manifests reads the notes as YAML (#589 added the chart's first NOTES.txt).
 func splitNotes(chartName string, files map[string]string) (map[string]string, string) {

@@ -17,7 +17,7 @@
 //
 // Only the ones helm's automatic paths read: each release's LATEST revision and its last DEPLOYED
 // revision. helm's Upgrade reads the latest and, when the latest is not deployed, the last deployed
-// one (helm v3.20.2 pkg/action/upgrade.go:209-229); Rollback reads the latest and its target, and
+// one (helm v3.22.2 pkg/action/upgrade.go:209-229); Rollback reads the latest and its target, and
 // both cdc rollbacks target the latest (composition.go rollbackConfig(rel.Revision)). A SUPERSEDED
 // revision older than both is read only by a manual `helm rollback <release> <N>`. Counting it held
 // every old served version after every upgrade of a parent composition until helm history rotated,

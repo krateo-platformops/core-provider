@@ -18,7 +18,7 @@ import (
 //
 // POSITIVE evidence only. "No deployed revision in the history" is not evidence: helm keeps
 // helmMaxHistory revisions and never prunes the last DEPLOYED one, but a failed rollback marks the
-// once-live revision superseded (helm v3.20.2 rollback.go:197), and failed retries after it prune that
+// once-live revision superseded (helm v3.22.2 rollback.go:197), and failed retries after it prune that
 // one like any other. Such a release was live, and its stored history holds only failed revisions.
 //
 // So the history must account for EVERY revision, from the first one, and each must have failed (the
