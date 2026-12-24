@@ -2156,6 +2156,107 @@
           "detailFields": []
         }
       ]
+    },
+    {
+      "condition": "FieldsDeclared",
+      "reason": "AllDeclared",
+      "status": "True",
+      "verdict": null,
+      "writers": [
+        "composition-dynamic-controller"
+      ],
+      "clearance": {
+        "kind": "steady",
+        "detail": "the healthy end state"
+      },
+      "sinceVersion": "unreleased",
+      "action": "Nothing to do: every field the chart sets is declared.",
+      "detailFields": [],
+      "cases": [
+        {
+          "writer": "composition-dynamic-controller",
+          "meaning": "every field the chart's objects set is declared by their kinds in this cluster",
+          "clearance": {
+            "kind": "steady",
+            "detail": "the healthy end state"
+          },
+          "sinceVersion": "unreleased",
+          "action": "Nothing to do: every field the chart sets is declared.",
+          "detailFields": []
+        }
+      ]
+    },
+    {
+      "condition": "FieldsDeclared",
+      "reason": "UndeclaredFields",
+      "status": "False",
+      "verdict": null,
+      "writers": [
+        "composition-dynamic-controller"
+      ],
+      "clearance": {
+        "kind": "indefinite",
+        "detail": "until the chart no longer sets the fields, or a newer CRD declares them; asked again every hour"
+      },
+      "sinceVersion": "unreleased",
+      "action": "The composition works, without the fields the message names. The chart's maintainers correct them, or an admin installs a version of the kind's CRD that has them.",
+      "actors": [
+        "maintainers",
+        "admin"
+      ],
+      "detailFields": [],
+      "cases": [
+        {
+          "writer": "composition-dynamic-controller",
+          "meaning": "the chart sets fields that their kinds do not declare in this cluster; the API server drops them, so they have no effect, and a platform version with Helm 4 refuses the chart for them (message: the objects and the fields)",
+          "clearance": {
+            "kind": "indefinite",
+            "detail": "until the chart no longer sets the fields, or a newer CRD declares them; asked again every hour"
+          },
+          "sinceVersion": "unreleased",
+          "action": "The composition works, without the fields the message names. The chart's maintainers correct them, or an admin installs a version of the kind's CRD that has them.",
+          "actors": [
+            "maintainers",
+            "admin"
+          ],
+          "detailFields": []
+        }
+      ]
+    },
+    {
+      "condition": "FieldsDeclared",
+      "reason": "NotChecked",
+      "status": "Unknown",
+      "verdict": null,
+      "writers": [
+        "composition-dynamic-controller"
+      ],
+      "clearance": {
+        "kind": "next pass",
+        "detail": "asked again every 10 minutes; persists while the cause does"
+      },
+      "sinceVersion": "unreleased",
+      "action": "An admin checks the objects the message names before the platform moves to Helm 4. The composition itself works.",
+      "actors": [
+        "admin"
+      ],
+      "detailFields": [],
+      "cases": [
+        {
+          "writer": "composition-dynamic-controller",
+          "meaning": "no undeclared field was found, but some of the chart's objects could not be checked (message: which, and why), for example because the server refused the question",
+          "clearance": {
+            "kind": "next pass",
+            "detail": "asked again every 10 minutes; persists while the cause does"
+          },
+          "sinceVersion": "unreleased",
+          "action": "An admin checks the objects the message names before the platform moves to Helm 4. The composition itself works.",
+          "actors": [
+            "admin"
+          ],
+          "detailFields": []
+        }
+      ]
     }
   ],
   "deprecated": []

@@ -4,7 +4,7 @@
 // namespace, name, collection or subresource, dry-run included) whose response status is >= 400, it
 // replaces the body with a fresh metav1.Status that keeps what a caller dispatches on (code, reason,
 // details kind/name/group/uid, retryAfterSeconds, for each cause its type and a top-level field name,
-// and the name of the admission webhook that denied the request) and no other text. It works on the
+// the name of the admission webhook that denied the request, and that a field is not declared) and no other text. It works on the
 // request path because the error does not say which kind it is about. Every other response passes through
 // untouched and unbuffered.
 //
@@ -302,8 +302,28 @@ func Public(st *metav1.Status, verb, kind, namespace, name string) *metav1.Statu
 	if m := webhookDenial.FindString(st.Message); m != "" {
 		out.Message = m + ": " + out.Message
 	}
+	out.Message += undeclaredFields(kind, st.Message)
 	return out
 }
+
+// undeclaredFields keeps that a server-side apply was refused for a field the kind does not have, in the
+// server's own words, which are all there is to recognise it by. The name of the field came from the sender: only a
+// top-level field of the kind is named.
+func undeclaredFields(kind, message string) string {
+	out := ""
+	for _, m := range undeclaredField.FindAllStringSubmatch(message, -1) {
+		path := ".(name-withheld)"
+		if f := PublicField(kind, m[1]); f != "" {
+			path = "." + f + path
+		}
+		if s := "; " + path + ": field not declared in schema"; !strings.Contains(out, s) {
+			out += s
+		}
+	}
+	return out
+}
+
+var undeclaredField = regexp.MustCompile(`(\.[^\s:]+): field not declared in schema`)
 
 // webhookDenial is how the API server begins the message of a request an admission webhook denied; what
 // follows is the webhook's own text. The beginning is kept: it names who refused, and plumbing's dry-run

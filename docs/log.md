@@ -261,3 +261,10 @@ the upstream roadmap and set the direction for everything below.
 - **A pass stops when the composition moved meanwhile.** A pass of the old controller that began before the approval could otherwise repair "drift" against the new version's objects; a new revision was already stopped by its status conflict (#526). The read before the write that already looks for a deletion now looks at the version label too: in `Observe`, `Update`, before a failed install is repeated and before a stuck operation is recovered.
 - Found by measuring the way back from a chart version with some compositions already moved.
 - `docs/api.md` says how one composition can be moved ahead of the others, and what moves it back.
+
+## A composition says when its chart sets fields that the kind does not have (#734, 2026-12-24)
+
+- **Such a field has no effect, and nobody was told.** Helm 3 sends it, the API server drops it. Helm 4 writes with a server-side apply, which the server refuses for the same field (under every field-validation setting, so there it can't be a warning). The new condition `FieldsDeclared` on every composition names the objects and the fields while they are still harmless. Counted over the platform's own charts with default values: 2 of 80.
+- **It asks the server, not a schema of its own:** a dry run of a server-side apply per object and hook, once per content of a release. Only the field's path is taken from the answer, without list keys. What can't be checked is `Unknown`, never "all declared".
+- **An error on a Secret or a ConfigMap now still says that a field isn't declared** (`.(name-withheld): field not declared in schema`): the server's words are the only way to recognise this refusal, and they were withheld with the rest.
+- `docs/configuration.md` has the gauge and a command that lists the compositions concerned.

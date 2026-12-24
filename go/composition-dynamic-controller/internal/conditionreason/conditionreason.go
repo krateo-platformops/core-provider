@@ -560,6 +560,8 @@ const (
 	TypeRBACComplete = "RBACComplete"
 	// TypeApiResolved: whether the CompositionDefinition's apiRef resolved, for status projection.
 	TypeApiResolved = "ApiResolved"
+	// TypeFieldsDeclared: whether every field the chart's objects set is one their kind declares.
+	TypeFieldsDeclared = "FieldsDeclared"
 )
 
 // The reason literals of those types. ChartRenderable's are an OPEN set to a consumer (frontend and
@@ -595,6 +597,9 @@ const (
 	ReasonResolveFailed        = "ResolveFailed"
 	ReasonApiPartiallyResolved = "ApiPartiallyResolved"
 	ReasonStageOutcomesUnknown = "StageOutcomesUnknown"
+	ReasonAllDeclared          = "AllDeclared"
+	ReasonUndeclaredFields     = "UndeclaredFields"
+	ReasonNotChecked           = "NotChecked"
 )
 
 // Synced, written by the cdc (the graceful pause) and by unstructured-runtime.
@@ -663,6 +668,22 @@ var (
 		"chart-inspector itself failed (5xx, transport); not the blueprint's fault",
 		Clearance{NextPass, "retried on the next reconcile; persists while chart-inspector is down"},
 		Doc{Since: "2.13.47", Action: "Wait: it is retried. If it lasts, an admin checks that chart-inspector is running."})
+)
+
+// FieldsDeclared, written by the cdc after a pass that leaves the chart applied (fieldsdeclared.go). A report:
+// Ready does not depend on it.
+var (
+	FieldsAllDeclared = on(TypeFieldsDeclared, ReasonAllDeclared, metav1.ConditionTrue, WriterCDC,
+		"every field the chart's objects set is declared by their kinds in this cluster", Clearance{Steady, "the healthy end state"},
+		Doc{Since: "unreleased", Action: "Nothing to do: every field the chart sets is declared."})
+	FieldsUndeclared = on(TypeFieldsDeclared, ReasonUndeclaredFields, metav1.ConditionFalse, WriterCDC,
+		"the chart sets fields that their kinds do not declare in this cluster; the API server drops them, so they have no effect, and a platform version with Helm 4 refuses the chart for them (message: the objects and the fields)",
+		Clearance{Indefinite, "until the chart no longer sets the fields, or a newer CRD declares them; asked again every hour"},
+		Doc{Since: "unreleased", Action: "The composition works, without the fields the message names. The chart's maintainers correct them, or an admin installs a version of the kind's CRD that has them.", Actors: []Actor{ActorMaintainers, ActorAdmin}})
+	FieldsNotChecked = on(TypeFieldsDeclared, ReasonNotChecked, metav1.ConditionUnknown, WriterCDC,
+		"no undeclared field was found, but some of the chart's objects could not be checked (message: which, and why), for example because the server refused the question",
+		Clearance{NextPass, "asked again every 10 minutes; persists while the cause does"},
+		Doc{Since: "unreleased", Action: "An admin checks the objects the message names before the platform moves to Helm 4. The composition itself works.", Actors: []Actor{ActorAdmin}})
 )
 
 // RBACComplete, written by the cdc after applying the chart's derived RBAC (rbaccomplete.go).
@@ -783,6 +804,7 @@ func Table() []Reason {
 		ChartRenderable, ChartUnservedKind, ChartValuesSchemaViolation, ChartTemplateRefused, ChartInspectorRejected, ChartInspectorUnavailable, ChartGrantNotSettled,
 		RBACApplied, RBACApplyFailed, RBACNamespaceTerminating, RBACNotEvaluated, RBACGrantPending, RBACGrantRefused, RBACGrantorUnavailable,
 		ApiResolved, ApiPartiallyResolved, ApiStageOutcomesUnknown, ApiEmpty, ApiAuthnUnreachable, ApiAuthnError, ApiAuthnRejected, ApiResolveFailed, apiAuthnPassthrough,
+		FieldsAllDeclared, FieldsUndeclared, FieldsNotChecked,
 	}
 }
 
