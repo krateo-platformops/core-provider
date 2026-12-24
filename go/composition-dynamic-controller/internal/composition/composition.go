@@ -750,11 +750,10 @@ func (h *handler) Observe(ctx context.Context, mg *unstructured.Unstructured) (o
 		clearInstallFailures(mg)
 	}
 
-	tracer := tracer.NewTracer(ctx, meta.IsVerbose(mg))
 	cfg := rest.CopyConfig(h.kubeconfig)
 	// Wrap, not assignment: an assignment would drop the transport already on the config (secretstatus).
 	cfg.Wrap(func(rt http.RoundTripper) http.RoundTripper {
-		return tracer.WithRoundTripper(rt)
+		return tracer.NewTracer(ctx, meta.IsVerbose(mg), rt)
 	})
 	// cfg is a COPY of h.kubeconfig with a traced transport, so it is the same cluster and the
 	// shared discovery cache is correct here. One consequence worth knowing: that cache was built
@@ -1068,7 +1067,28 @@ func (h *handler) Observe(ctx context.Context, mg *unstructured.Unstructured) (o
 	// these GETs to compute Ready.
 	var absentChildren []string
 
+	// #964: whether the runtime dispatches an Update after this Observe is known HERE, before the write, from
+	// what this pass has already computed; the write that ENDS the pass carries the request echo
+	// (observeStatusWrite). staleInventory is computed before the write for that reason; its error is returned
+	// where it always was, after the write.
+	staleInventory, staleErr := inventoryStaleReason(mg, digest, upgradedRel)
+
+	// The recorded children are those of an earlier release, when this pass has just upgraded it: judged by
+	// them, the composition is Ready although none of the new children is. Update records the new ones; until
+	// then Ready is judged by what the release holds. Only a stale pass pays for decoding it.
+	var judged []any
+	if staleErr == nil && staleInventory != "" {
+		all, _, derr := processor.DecodeMinRelease(upgradedRel)
+		if derr != nil {
+			return controller.ExternalObservation{}, fmt.Errorf("decoding release: %w", derr)
+		}
+		if judged, err = h.populateManagedResources(all, mg.GetNamespace()); err != nil {
+			return controller.ExternalObservation{}, fmt.Errorf("populating managed resources: %w", err)
+		}
+	}
+
 	err = h.setStatus(ctx, mg, &statusManagerOpts{
+		judged:         judged,
 		force:          false,
 		resources:      nil, // we don't need to set resources here as they are already set when a resource is created/updated
 		absentChildren: &absentChildren,
@@ -1093,11 +1113,6 @@ func (h *handler) Observe(ctx context.Context, mg *unstructured.Unstructured) (o
 		return controller.ExternalObservation{}, err
 	}
 
-	// #964: whether the runtime dispatches an Update after this Observe is known HERE, before the write, from
-	// what this pass has already computed; the write that ENDS the pass carries the request echo
-	// (observeStatusWrite). staleInventory is computed before the write for that reason; its error is returned
-	// where it always was, after the write.
-	staleInventory, staleErr := inventoryStaleReason(mg, digest, upgradedRel)
 	err = observeStatusWrite(ctx, mg, updateOpts, observeDrifted(selfHealed, updateWithheld && reconcileRes.WouldChange,
 		staleErr == nil && staleInventory != "", len(absentChildren) > 0), updateWithheld)
 	if err != nil {

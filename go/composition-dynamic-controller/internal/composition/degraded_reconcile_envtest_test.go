@@ -15,6 +15,7 @@ import (
 	"compress/gzip"
 	"encoding/json"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -28,15 +29,20 @@ import (
 )
 
 // valuesChart serves a chart whose one ConfigMap renders .Values.k, so a spec change is a real change.
-func valuesChart(t *testing.T) string {
+func valuesChart(t *testing.T) string { return chartOf(t, nil) }
+
+// chartOf is valuesChart with more files.
+func chartOf(t *testing.T, more map[string]string) string {
 	t.Helper()
 	var buf bytes.Buffer
 	gz := gzip.NewWriter(&buf)
 	tw := tar.NewWriter(gz)
-	for name, body := range map[string]string{
+	files := map[string]string{
 		"Chart.yaml":        "apiVersion: v2\nname: degr534\nversion: 1.0.0\n",
 		"templates/cm.yaml": "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: {{ .Release.Name }}-cm\ndata:\n  k: {{ .Values.k | quote }}\n",
-	} {
+	}
+	maps.Copy(files, more)
+	for name, body := range files {
 		if err := tw.WriteHeader(&tar.Header{Name: "degr534/" + name, Mode: 0o644, Size: int64(len(body))}); err != nil {
 			t.Fatal(err)
 		}
