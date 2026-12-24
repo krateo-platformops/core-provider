@@ -26,8 +26,9 @@ const compositionGroup = "composition.krateo.io"
 const sharedCompositionLabel = "krateo.io/shared-composition"
 
 const (
-	ownerReferenceRepairEvery = time.Hour
-	ownerReferenceRepairRetry = 5 * time.Minute
+	ownerReferenceRepairEvery = 5 * time.Minute
+	// danglingReportEvery is how often one reference that is left as it is is reported.
+	danglingReportEvery = time.Hour
 
 	eventOwnerReferenceMoved    = "OwnerReferenceMoved"
 	eventOwnerReferenceDangling = "OwnerReferenceDangling"
@@ -35,7 +36,7 @@ const (
 
 // ownerReferenceRepair looks after the references whose version is not served any more: those of an update
 // made by a core-provider that did not move them (#1052), and those created with a version that was already
-// gone. It runs at the start of the leader and then every hour, for the cluster core-provider runs on.
+// gone. It runs at the start of the leader and then every five minutes, for the cluster core-provider runs on.
 //
 // The composition exists with the reference's UID: the reference moves to a served version. It does not
 // exist: a Role or RoleBinding with sharedCompositionLabel is moved too, and Kubernetes, which can now look
@@ -45,21 +46,21 @@ type ownerReferenceRepair struct {
 	disc discovery.DiscoveryInterface
 	rec  record.EventRecorder
 	log  logging.Logger
+
+	reported map[string]time.Time // when dangling last reported a reference
 }
 
 func (r *ownerReferenceRepair) NeedLeaderElection() bool { return true }
 
 func (r *ownerReferenceRepair) Start(ctx context.Context) error {
 	for {
-		next := ownerReferenceRepairEvery
-		if err := r.run(ctx); err != nil {
-			r.log.Info("Some owner references to compositions could not be repaired, trying again", "error", err.Error(), "in", ownerReferenceRepairRetry.String())
-			next = ownerReferenceRepairRetry
+		if err := r.run(ctx); err != nil && ctx.Err() == nil {
+			r.log.Info("Some owner references to compositions could not be repaired, trying again", "error", err.Error(), "in", ownerReferenceRepairEvery.String())
 		}
 		select {
 		case <-ctx.Done():
 			return nil
-		case <-time.After(next):
+		case <-time.After(ownerReferenceRepairEvery):
 		}
 	}
 }
@@ -165,6 +166,14 @@ func (r *ownerReferenceRepair) repair(ctx context.Context, ref ownerref.Referenc
 }
 
 func (r *ownerReferenceRepair) dangling(ref ownerref.Reference, why string) {
+	key := string(ref.UID) + "/" + string(ref.Owner.UID)
+	if at, ok := r.reported[key]; ok && time.Since(at) < danglingReportEvery {
+		return
+	}
+	if r.reported == nil {
+		r.reported = map[string]time.Time{}
+	}
+	r.reported[key] = time.Now()
 	r.log.Info("Left an owner reference as it is", "object", ref.String(), "reference", ref.Owner.APIVersion, "why", why)
 	r.rec.Eventf(objectOf(ref), nil, corev1.EventTypeWarning, eventOwnerReferenceDangling, "RepairOwnerReference", "%s", why)
 }

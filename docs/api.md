@@ -231,8 +231,8 @@ object. Without this, Kubernetes keeps the object for ever after the composition
 case deletes it although the composition exists. The version in the reference is the one Kubernetes watches
 the kind through, so it can be older than the composition's own.
 
-A reference whose version is **already gone** is repaired when core-provider starts and then every hour, on
-the cluster core-provider runs on:
+A reference whose version is **already gone** is repaired when core-provider starts and then every
+5 minutes, on the cluster core-provider runs on:
 
 | The composition | What happens | Event on the Role or RoleBinding |
 |---|---|---|

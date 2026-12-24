@@ -7,6 +7,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/krateo-platformops/core-provider/internal/tools/crd/ownerref"
 	"github.com/krateo-platformops/provider-runtime/pkg/logging"
@@ -155,14 +156,21 @@ func TestEnvtest_OwnerReferencesWhoseVersionIsGoneAreRepaired(t *testing.T) {
 		t.Errorf("events = %v, want 4 released, 2 moved, 2 of a kind that is gone, 2 of an owner that is gone", count)
 	}
 
-	// A second run finds nothing to move.
+	// A second run finds nothing to move, and says nothing again within the hour.
 	if err := r.run(ctx); err != nil {
 		t.Fatal(err)
 	}
-	for _, e := range eventsOf(rec) {
-		if strings.Contains(e, eventOwnerReferenceMoved) {
-			t.Errorf("the second run moved something: %q", e)
-		}
+	if e := eventsOf(rec); len(e) != 0 {
+		t.Errorf("the second run says %q", e)
+	}
+	for k := range r.reported {
+		r.reported[k] = time.Now().Add(-danglingReportEvery)
+	}
+	if err := r.run(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if e := eventsOf(rec); len(e) != 4 {
+		t.Errorf("an hour later the run says %q, want the four that are left", e)
 	}
 	// A cluster whose kinds cannot be listed is not one that serves nothing.
 	if _, err := servedCompositionKinds(brokenDiscovery{disc}); !errors.Is(err, errRefused) {
