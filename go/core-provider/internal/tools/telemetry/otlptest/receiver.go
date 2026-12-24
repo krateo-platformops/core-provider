@@ -5,6 +5,7 @@ package otlptest
 import (
 	"compress/gzip"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"sync"
@@ -35,10 +36,20 @@ type Record struct {
 }
 
 // New starts a receiver, closed with the test.
-func New(t testing.TB) *Receiver {
+func New(t testing.TB) *Receiver { return NewAt(t, "127.0.0.1:0") }
+
+// NewAt is New at addr: a receiver that comes back where another one was.
+func NewAt(t testing.TB, addr string) *Receiver {
 	t.Helper()
 	r := &Receiver{status: http.StatusOK}
-	r.Server = httptest.NewServer(http.HandlerFunc(r.serve))
+	l, err := net.Listen("tcp", addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.Server = httptest.NewUnstartedServer(http.HandlerFunc(r.serve))
+	_ = r.Server.Listener.Close()
+	r.Server.Listener = l
+	r.Server.Start()
 	t.Cleanup(func() {
 		r.Unblock()
 		r.Server.Close()

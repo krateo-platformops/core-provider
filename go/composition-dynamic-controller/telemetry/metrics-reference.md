@@ -111,6 +111,7 @@ These boundaries provide millisecond-level precision for sub-second operations a
 | Metric | Type | Unit | Description | PromQL example |
 |---|---|---|---|---|
 | `composition_audit_records_total` | Counter | count | Audit records this controller WROTE (core-provider#998), by `action` and `outcome` (`success`, `failure`, `denied`), and nothing else: no names, no namespaces. Incremented where the record is emitted, so a child that gets no record (counted in `composition_audit_excluded_total`) adds nothing. It counts records written, not delivered: against the log records a receiver counts (`event.name` = `audit`), the difference is what was lost on the way. Per process: it restarts from 0 with the pod. | `sum by (action, outcome) (increase(composition_audit_records_total[1h]))` |
+| `composition_audit_records_undelivered` | Gauge | count | Audit records this process wrote that no successful export has carried (core-provider#1049): waiting for a receiver that is away, given up, or dropped by a full queue. Back to 0 when nothing was lost; a value that stays is a loss. | `min_over_time(composition_audit_records_undelivered[15m]) > 0` |
 
 Is the audit export working? Stderr says: at start INFO `audit records are exported over OTLP` with the `endpoint` (no
 credentials); when it fails ERROR `audit records are not reaching the OTLP endpoint` (`endpoint`, `error`, `since`), once when it

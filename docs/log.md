@@ -261,3 +261,9 @@ the upstream roadmap and set the direction for everything below.
 - **A pass stops when the composition moved meanwhile.** A pass of the old controller that began before the approval could otherwise repair "drift" against the new version's objects; a new revision was already stopped by its status conflict (#526). The read before the write that already looks for a deletion now looks at the version label too: in `Observe`, `Update`, before a failed install is repeated and before a stuck operation is recovered.
 - Found by measuring the way back from a chart version with some compositions already moved.
 - `docs/api.md` says how one composition can be moved ahead of the others, and what moves it back.
+
+## Audit records survive a short absence of their receiver (#1049, 2026-12-24)
+
+- **A batch was lost when nobody listened at the OTLP endpoint,** for example for the seconds in which a node's collector pod is replaced: the exporter repeats a request only when the receiver answers "busy", not when the connection is refused. It is now sent again for up to 5 minutes, while new records wait in the queue.
+- **New gauges `core_provider_audit_records_undelivered` and `composition_audit_records_undelivered`** say how many records have not arrived. A value that stays above 0 is a loss.
+- A shutdown ends the waiting: one last attempt within its limit of 5 seconds.
