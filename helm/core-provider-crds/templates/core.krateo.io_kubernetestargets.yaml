@@ -75,13 +75,13 @@ spec:
                   providers and file paths are refused. Required.'
                 properties:
                   key:
-                    description: The key to select.
+                    description: The key inside the Secret.
                     type: string
                   name:
-                    description: Name of the referenced object.
+                    description: Name of the Secret.
                     type: string
                   namespace:
-                    description: Namespace of the referenced object.
+                    description: Namespace of the Secret.
                     type: string
                 required:
                 - key
