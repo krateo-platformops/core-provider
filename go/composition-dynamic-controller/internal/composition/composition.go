@@ -340,6 +340,9 @@ func logMappingRetry(ctx context.Context, r helm.MappingRetry) {
 
 func (h *handler) Observe(ctx context.Context, mg *unstructured.Unstructured) (observation controller.ExternalObservation, rerr error) {
 	ctx = h.withPassContext(ctx)
+	if mg.GetDeletionTimestamp() == nil {
+		mg = h.atOwnVersion(ctx, mg)
+	}
 	// #381: on every return, say so when a graceful pause is requested but not yet in effect. Deferred,
 	// so the body (and every guard test that reads it) stays where it was.
 	defer func() { observation, rerr = withGracefulPausePending(mg, observation, rerr) }()
