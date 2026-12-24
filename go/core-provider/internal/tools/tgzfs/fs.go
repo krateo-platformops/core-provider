@@ -2,8 +2,9 @@ package tgzfs
 
 import (
 	"archive/tar"
-	"bytes"
 	"compress/gzip"
+	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"path"
@@ -18,8 +19,29 @@ type tarfs struct {
 	rootEntry   fs.DirEntry
 }
 
-// New creates a new tgz fs.FS from r
+// ErrTooLarge is returned, wrapped, for an archive over one of the limits below.
+var ErrTooLarge = errors.New("chart archive over the limit")
+
+// limits bound what an archive may unpack to: everything is kept in memory, and the size of the
+// download says nothing about it.
+type limits struct {
+	total   int64 // content of all files together
+	file    int64 // content of one file
+	entries int   // entries of any kind: each costs memory, an empty one too
+	path    int   // bytes in one entry's name: a folder is created for every level of it
+}
+
+// defaultLimits are helm's own for a chart archive (v3.22.2, pkg/chart/loader: MaxDecompressedChartSize,
+// MaxDecompressedFileSize, MaxChartTarEntryCount), so a chart helm accepts is accepted here. helm has none
+// for the name; 4096 is Linux's PATH_MAX.
+var defaultLimits = limits{total: 300 << 20, file: 5 << 20, entries: 50000, path: 4096}
+
+// New creates a new tgz fs.FS from r. An archive over defaultLimits is refused with ErrTooLarge.
 func New(r io.Reader) (fs.FS, error) {
+	return newLimited(r, defaultLimits)
+}
+
+func newLimited(r io.Reader, l limits) (fs.FS, error) {
 	zip, err := gzip.NewReader(r)
 	if err != nil {
 		return nil, err
@@ -28,7 +50,8 @@ func New(r io.Reader) (fs.FS, error) {
 	tr := tar.NewReader(zip)
 	tfs := &tarfs{make(map[string]fs.DirEntry), make([]fs.DirEntry, 0, 10), nil}
 
-	for {
+	remaining := l.total
+	for n := 1; ; n++ {
 		h, err := tr.Next()
 		if err == io.EOF {
 			break
@@ -37,17 +60,33 @@ func New(r io.Reader) (fs.FS, error) {
 			return nil, err
 		}
 
+		if n > l.entries {
+			return nil, fmt.Errorf("%w: more than %d entries", ErrTooLarge, l.entries)
+		}
+		if len(h.Name) > l.path {
+			return nil, fmt.Errorf("%w: entry %d has a name of %d bytes, the most is %d", ErrTooLarge, n, len(h.Name), l.path)
+		}
+
 		name := path.Clean(h.Name)
 		if name == "." {
 			continue
 		}
 
-		buf := bytes.NewBuffer(make([]byte, 0, int(h.Size)))
-		if _, err := io.Copy(buf, tr); err != nil {
+		if h.Size > l.file {
+			return nil, fmt.Errorf("%w: %q has %d bytes, the most for one file is %d", ErrTooLarge, name, h.Size, l.file)
+		}
+		if h.Size > remaining {
+			return nil, fmt.Errorf("%w: its files have more than %d bytes together", ErrTooLarge, l.total)
+		}
+		// The tar reader ends at h.Size. The size is only what the header claims, so no memory is
+		// reserved for it: what is kept is what was read.
+		b, err := io.ReadAll(tr)
+		if err != nil {
 			return nil, err
 		}
+		remaining -= int64(len(b))
 
-		e := &entry{h, buf.Bytes(), nil}
+		e := &entry{h, b, nil}
 
 		tfs.append(name, e)
 	}
