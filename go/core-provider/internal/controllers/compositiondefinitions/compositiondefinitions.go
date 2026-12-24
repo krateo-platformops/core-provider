@@ -3298,6 +3298,17 @@ func (e *external) Delete(ctx context.Context, mg resource.Managed) error {
 			}
 		}
 
+		// #1035: before anything is uninstalled, the definitions that have not reconciled yet are asked too,
+		// by reading their charts. Only here, because it costs a fetch for each of them. Not for a version
+		// that is no longer served: nothing could adopt its instances (see instancesWillBeAdopted).
+		var unread []string
+		if !remote && deletesInstances(successor, adopter, remote, len(lst)) {
+			adopter, unread, err = e.adopterFromCharts(ctx, gvk, gvr)
+			if err != nil {
+				return fmt.Errorf("error checking whether a definition without a status takes %s compositions over: %w", gvr.String(), err)
+			}
+		}
+
 		if deletesInstances(successor, adopter, remote, len(lst)) {
 			log.Debug("Deleting Compositions of this version", "gvk", gvk.String(), "remote", remote, "sharedSpoke", remoteKeep.keep)
 
@@ -3307,6 +3318,9 @@ func (e *external) Delete(ctx context.Context, mg resource.Managed) error {
 				return fmt.Errorf("error getting compositions: %w", err)
 			}
 			ul = spokeScope(ul, ownsOnSpoke)
+			if err := waitForUnread(unread, ul.Items, gvk.GroupKind()); err != nil {
+				return err
+			}
 
 			for i := range ul.Items {
 				log.Debug("Deleting composition", "name", ul.Items[i].GetName(), "namespace", ul.Items[i].GetNamespace())
