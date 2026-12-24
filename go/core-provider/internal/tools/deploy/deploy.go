@@ -1096,7 +1096,12 @@ func Lookup(ctx context.Context, kube client.Client, opts DeployOptions) (digest
 		}
 
 		err = kubecli.Get(ctx, opts.DynClient, roleGVR, &role)
-		if err != nil {
+		if apierrors.IsNotFound(err) {
+			// Lost, like any other object below: it hashes as empty, so Observe sees drift and Update writes it
+			// again. An error here would end the Observe before that, on every pass.
+			log.Debug("Role not found", "gvr", opts.GVR.String(), "name", role.Name, "namespace", role.Namespace)
+			role = rbacv1.Role{}
+		} else if err != nil {
 			log.Error(err, "fetching role")
 			return "", err
 		}
@@ -1114,7 +1119,10 @@ func Lookup(ctx context.Context, kube client.Client, opts DeployOptions) (digest
 		}
 
 		err = kubecli.Get(ctx, opts.DynClient, roleBindingGVR, &rolebinding)
-		if err != nil {
+		if apierrors.IsNotFound(err) {
+			log.Debug("RoleBinding not found", "gvr", opts.GVR.String(), "name", rolebinding.Name, "namespace", rolebinding.Namespace)
+			rolebinding = rbacv1.RoleBinding{}
+		} else if err != nil {
 			log.Error(err, "fetching rolebinding")
 			return "", err
 		}
