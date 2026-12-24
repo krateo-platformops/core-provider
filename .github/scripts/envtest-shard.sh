@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Sharding for the core-provider envtest job (release-pullrequest.yaml, envtest-core-provider-*).
-# Run from go/core-provider with KUBEBUILDER_ASSETS set where a subcommand runs tests.
+# Sharding for the envtest jobs of core-provider and of the cdc (release-pullrequest.yaml).
+# Run from the module's folder with KUBEBUILDER_ASSETS set where a subcommand runs tests.
 #
 #   envtest-shard.sh plan                        -> stdout: sorted "<package>\t<test>" for every envtest test
 #   envtest-shard.sh slice <N> <I> <plan>        -> stdout: the plan lines whose 0-based index mod N == I
@@ -13,17 +13,20 @@ set -euo pipefail
 export LC_ALL=C
 
 plan() {
-  local pkg out name
-  # `go test -list` prints the matching test names, then "ok <pkg> <time>"; a package with no matching
-  # test prints only the ok line. A compile failure exits nonzero (set -e): that must fail the plan.
-  while read -r pkg; do
-    out=$(go test -tags envtest -list 'Envtest' "$pkg")
-    while read -r name; do
-      case "$name" in
-        Test*) printf '%s\t%s\n' "$pkg" "$name" ;;
-      esac
-    done <<<"$out"
-  done < <(go list -tags envtest ./...) | sort -u
+  # The tests of the files that are in the build only with the tag. Not chosen by name: until 2.13.188 this
+  # listed the tests with "Envtest" in their name, and 33 of core-provider's 207 have none, so no job ran them.
+  # Read from the files, not from `go test -list`: that runs a package's TestMain, and one starts a kind cluster.
+  local d f pkg file name
+  d=$(mktemp -d)
+  f='{{$p := .ImportPath}}{{$d := .Dir}}{{range .TestGoFiles}}{{$p}} {{$d}}/{{.}}{{"\n"}}{{end}}{{range .XTestGoFiles}}{{$p}} {{$d}}/{{.}}{{"\n"}}{{end}}'
+  go list -f "$f" ./... | sort -u >"$d/untagged"
+  go list -tags envtest -f "$f" ./... | sort -u >"$d/tagged"
+  comm -13 "$d/untagged" "$d/tagged" | while read -r pkg file; do
+    [ -n "$file" ] || continue
+    sed -nE 's/^func (Test[A-Za-z0-9_]*)\([A-Za-z0-9_]+ \*testing\.T\).*/\1/p' "$file" | while read -r name; do
+      printf '%s\t%s\n' "$pkg" "$name"
+    done
+  done | sort -u
 }
 
 slice() { # N I plan
