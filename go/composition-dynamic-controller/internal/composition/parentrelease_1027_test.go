@@ -42,6 +42,7 @@ func TestAskParent_1027(t *testing.T) {
 	rel := func(status helmconfig.Status, manifest string) *helmconfig.Release {
 		return &helmconfig.Release{Name: "parent", Namespace: "platform", Revision: 31, Status: status, Manifest: manifest}
 	}
+	begun := func(r *helmconfig.Release, at time.Time) *helmconfig.Release { r.Updated = at; return r }
 	for _, c := range []struct {
 		name    string
 		rel     *helmconfig.Release
@@ -63,8 +64,15 @@ func TestAskParent_1027(t *testing.T) {
 		{"failed with it at another version", rel(helmconfig.StatusFailed, atNew1027), nil, justNow, parentKeeps, "at v0-26-0"},
 
 		// A parent that changed through a lookup deletes first and stores the revision afterwards.
-		{"finished with it at the version being deleted, just now", rel(helmconfig.StatusDeployed, atOwn1027), nil, justNow, parentNotFinished, "may be about to be replaced"},
+		{"finished with it at the version being deleted, just now", rel(helmconfig.StatusDeployed, atOwn1027), nil, justNow, parentMayFollow, "may be about to be replaced"},
 		{"the same, after the grace", rel(helmconfig.StatusDeployed, atOwn1027), nil, longAgo, parentKeeps, "at v0-27-0"},
+
+		// #1059: the upgrade that removed it was rolled back.
+		{"a later revision has it again", begun(rel(helmconfig.StatusDeployed, atOwn1027), now.Add(-time.Second)), nil, justNow, parentRestores, "began after the deletion"},
+		{"a later revision does not have it", begun(rel(helmconfig.StatusDeployed, other1027), now.Add(-time.Second)), nil, justNow, parentDropped, "does not contain it"},
+		{"an earlier revision has it", begun(rel(helmconfig.StatusDeployed, atOwn1027), justNow.Add(-time.Hour)), nil, longAgo, parentKeeps, "at v0-27-0"},
+		// It stores what is applied, and so may still name what it was removing.
+		{"a later revision failed", begun(rel(helmconfig.StatusFailed, atOwn1027), now), nil, longAgo, parentKeeps, "at v0-27-0"},
 
 		{"the parent is uninstalled with it", rel(helmconfig.StatusUninstalling, atOwn1027), nil, justNow, parentDropped, "is uninstalled"},
 		{"the parent's history was kept", rel(helmconfig.StatusUninstalled, atOwn1027), nil, justNow, parentDropped, "is uninstalled"},
