@@ -24,6 +24,9 @@ func TestServedVersionAddReady(t *testing.T) {
 	tooLarge := &servedVersionAddTooLarge{gvr: gvr, bytes: 1_500_000, budget: servedVersionAddBudget,
 		held: []compositiondefinitionsv1alpha1.HeldVersion{{Version: "v1-2-2", Reason: "helm release fw rev 3"}}}
 	available := cdreason.Available.Condition()
+	lost := cdreason.Unavailable.WithMessage("no pod")
+	idle := cdreason.ScaledToZero.WithMessage("idle")
+	const waits = "the current version keeps serving; the update to v1-2-4 waits until v1-2-2 is removed, at 2026-11-16T12:00:00Z or a little later"
 
 	for _, c := range []struct {
 		name       string
@@ -34,7 +37,9 @@ func TestServedVersionAddReady(t *testing.T) {
 		wantInMsg  string
 	}{
 		{"a bump keeps Available", &available, servedVersionAddPlan{}, rtv1.ReasonAvailable, metav1.ConditionTrue, ""},
-		{"a bump waiting for a prune grace keeps Available", &available, servedVersionAddPlan{wait: wait}, rtv1.ReasonAvailable, metav1.ConditionTrue, ""},
+		{"a bump waiting for a prune grace keeps Available and says so", &available, servedVersionAddPlan{wait: wait}, rtv1.ReasonAvailable, metav1.ConditionTrue, waits},
+		{"a wait leaves another verdict alone", &lost, servedVersionAddPlan{wait: wait}, rtv1.ReasonUnavailable, metav1.ConditionFalse, "no pod"},
+		{"a wait leaves ScaledToZero alone", &idle, servedVersionAddPlan{wait: wait}, cdreason.ScaledToZero.Condition().Reason, metav1.ConditionTrue, "idle"},
 		{"a bump with no earlier verdict is Creating, update pending", nil, servedVersionAddPlan{}, rtv1.ReasonCreating, metav1.ConditionFalse, "update pending: adding served version v1-2-4"},
 		{"a wait with no earlier verdict is Creating and says why", nil, servedVersionAddPlan{wait: wait}, rtv1.ReasonCreating, metav1.ConditionFalse, "prune grace"},
 		{"a refused add is ServedVersionRefused, over Available", &available, servedVersionAddPlan{tooLarge: tooLarge}, "ServedVersionRefused", metav1.ConditionFalse, "held by helm release fw rev 3"},
@@ -47,6 +52,10 @@ func TestServedVersionAddReady(t *testing.T) {
 			}
 			servedVersionAddReady(cr, c.plan, gvr)
 			got := cr.GetCondition(rtv1.TypeReady)
+			servedVersionAddReady(cr, c.plan, gvr) // the next look at the same state
+			if again := cr.GetCondition(rtv1.TypeReady); again != got {
+				t.Errorf("the second look rewrote Ready: %+v, then %+v", got, again)
+			}
 			if got.Reason != c.wantReason || got.Status != c.wantStatus {
 				t.Fatalf("Ready = %s/%s (%q), want %s/%s", got.Status, got.Reason, got.Message, c.wantStatus, c.wantReason)
 			}
