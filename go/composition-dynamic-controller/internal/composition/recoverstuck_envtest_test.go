@@ -10,7 +10,9 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/krateo-platformops/composition-dynamic-controller/internal/envtestreap"
 	helmconfig "github.com/krateo-platformops/plumbing/helm"
@@ -20,8 +22,10 @@ import (
 	"helm.sh/helm/v3/pkg/release"
 	"helm.sh/helm/v3/pkg/storage"
 	"helm.sh/helm/v3/pkg/storage/driver"
+	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/util/wait"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/tools/events"
 	"sigs.k8s.io/controller-runtime/pkg/envtest"
@@ -39,10 +43,15 @@ const (
 
 func serveStuckChart(t *testing.T) string {
 	t.Helper()
+	return serveChartFiles(t, map[string]string{"Chart.yaml": stuckChartYAML, "templates/app.yaml": stuckAppCM, "templates/hook.yaml": stuckHookCM})
+}
+
+func serveChartFiles(t *testing.T, files map[string]string) string {
+	t.Helper()
 	var buf bytes.Buffer
 	gz := gzip.NewWriter(&buf)
 	tw := tar.NewWriter(gz)
-	for name, body := range map[string]string{"Chart.yaml": stuckChartYAML, "templates/app.yaml": stuckAppCM, "templates/hook.yaml": stuckHookCM} {
+	for name, body := range files {
 		if err := tw.WriteHeader(&tar.Header{Name: "stuck/" + name, Mode: 0o644, Size: int64(len(body))}); err != nil {
 			t.Fatal(err)
 		}
@@ -185,5 +194,108 @@ func TestEnvtest_RecoveryRollsBackToTheLastDeployedSoTheHooksRun(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// The interrupted upgrade had already removed a CRD that the last deployed revision names, as an upgrade
+// that drops a CompositionDefinition does. The controller that takes over must get out by itself: one
+// rollback, then forward with the hooks.
+func TestEnvtest_RecoveryAfterTheUpgradeRemovedACRD(t *testing.T) {
+	if os.Getenv("KUBEBUILDER_ASSETS") == "" {
+		t.Skip("KUBEBUILDER_ASSETS not set; run via setup-envtest")
+	}
+	preserve := true
+	crd := &apiextensionsv1.CustomResourceDefinition{
+		ObjectMeta: metav1.ObjectMeta{Name: "gones.example.krateo.io"},
+		Spec: apiextensionsv1.CustomResourceDefinitionSpec{Group: "example.krateo.io", Scope: apiextensionsv1.NamespaceScoped,
+			Names: apiextensionsv1.CustomResourceDefinitionNames{Plural: "gones", Singular: "gone", Kind: "Gone", ListKind: "GoneList"},
+			Versions: []apiextensionsv1.CustomResourceDefinitionVersion{{Name: "v1", Served: true, Storage: true,
+				Schema: &apiextensionsv1.CustomResourceValidation{OpenAPIV3Schema: &apiextensionsv1.JSONSchemaProps{Type: "object", XPreserveUnknownFields: &preserve}}}},
+		},
+	}
+	ctx := context.Background()
+	env := &envtest.Environment{CRDInstallOptions: envtest.CRDInstallOptions{CRDs: []*apiextensionsv1.CustomResourceDefinition{crd}}}
+	cfg, err := envtestreap.Start(env)
+	if err != nil {
+		t.Fatalf("start envtest: %v", err)
+	}
+	t.Cleanup(func() { _ = envtestreap.Stop(env) })
+	kube, err := kubernetes.NewForConfig(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := func() helmconfig.Client {
+		hc, err := helmv3.NewClient(cfg, helmv3.WithNamespace("default"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = hc.Close() })
+		return hc
+	}
+	url := serveChartFiles(t, map[string]string{"Chart.yaml": stuckChartYAML, "templates/app.yaml": stuckAppCM, "templates/hook.yaml": stuckHookCM,
+		"templates/gone.yaml": "{{ if .Values.gone }}apiVersion: example.krateo.io/v1\nkind: Gone\nmetadata:\n  name: gone\n{{ end }}"})
+	values := func(k string, gone bool) *helmconfig.ActionConfig {
+		return &helmconfig.ActionConfig{Values: map[string]any{"k": k, "gone": gone}}
+	}
+	old := client()
+	if _, err := old.Install(ctx, "r", url, &helmconfig.InstallConfig{ActionConfig: values("v1", true), Namespace: "default"}); err != nil {
+		t.Fatalf("install: %v", err)
+	}
+	if _, err := old.Upgrade(ctx, "r", url, &helmconfig.UpgradeConfig{ActionConfig: values("v2", false)}); err != nil {
+		t.Fatalf("upgrade: %v", err)
+	}
+	st := storage.Init(driver.NewSecrets(kube.CoreV1().Secrets("default")))
+	first, err := st.Get("r", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := st.Get("r", 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// As the killed controller leaves it: a pending revision stores the manifest that was applied before.
+	first.Info.Status, second.Info.Status, second.Manifest = release.StatusDeployed, release.StatusPendingUpgrade, first.Manifest
+	for _, r := range []*release.Release{first, second} {
+		if err := st.Update(r); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := kube.CoreV1().ConfigMaps("default").Delete(ctx, "hook-ran", metav1.DeleteOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := envtest.UninstallCRDs(cfg, envtest.CRDInstallOptions{CRDs: []*apiextensionsv1.CustomResourceDefinition{crd}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := wait.PollUntilContextTimeout(ctx, 100*time.Millisecond, 30*time.Second, true, func(context.Context) (bool, error) {
+		_, err := kube.Discovery().ServerResourcesForGroupVersion("example.krateo.io/v1")
+		return apierrors.IsNotFound(err), nil
+	}); err != nil {
+		t.Fatalf("the CRD is still served: %v", err)
+	}
+
+	hc := client() // the controller that takes over
+	pending, err := hc.GetRelease(ctx, "r", &helmconfig.GetConfig{})
+	if err != nil || pending == nil || pending.Status != helmconfig.StatusPendingUpgrade {
+		t.Fatalf("control: the crash state did not take: %+v %v", pending, err)
+	}
+	rec := events.NewFakeRecorder(10)
+	h := &handler{eventRecorder: *event.NewAPIRecorder(rec)}
+	_, recovered, err := h.recoverStuckOperation(ctx, srPortal("1", "x"), hc, pending, "r", interruptedGate{}, srOpts(srFakeDyn(srPortal("1", "x"))), logging.NewNopLogger())
+	if err != nil {
+		t.Fatalf("recovery: %v", err)
+	}
+	if r := recovered.rel; r == nil || r.Revision != 3 || r.Status != helmconfig.StatusDeployed || r.Values["k"] != "v1" {
+		t.Fatalf("the recovery left %+v, want revision 3 deployed with revision 1's values", recovered.rel)
+	}
+	if got := drain1027(rec); !strings.Contains(got, reasonObjectsLeftOut) || !strings.Contains(got, "example.krateo.io/v1/Gone/default/gone") {
+		t.Errorf("events %q, want %s naming the object", got, reasonObjectsLeftOut)
+	}
+	res, err := hc.Reconcile(ctx, "r", url, &helmconfig.UpgradeConfig{ActionConfig: values("v2", false)})
+	if err != nil {
+		t.Fatalf("reconcile: %v", err)
+	}
+	hook, err := kube.CoreV1().ConfigMaps("default").Get(ctx, "hook-ran", metav1.GetOptions{})
+	if err != nil || res.Release.Revision != 4 || res.Release.Status != helmconfig.StatusDeployed || hook.Data["revision"] != "4" {
+		t.Fatalf("after the reconcile: %+v, hook %v, %v; want revision 4 deployed and its hook run", res.Release, hook.Data, err)
 	}
 }

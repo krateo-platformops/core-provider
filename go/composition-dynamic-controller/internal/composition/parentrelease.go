@@ -40,6 +40,9 @@ const (
 // edit of its own (a lookup) deletes first and stores the revision after its objects step, seconds later.
 const parentRecordGrace = time.Minute
 
+// helmHookAnnotation marks an object that Helm runs as a hook of the chart that renders it.
+const helmHookAnnotation = "helm.sh/hook"
+
 // parentReleaseOf is the Helm release that rendered o; ok is false when o does not name one. A composition
 // that is parent-rendered by its label alone has none (see compositionMeta.IsParentRendered). A missing
 // namespace is not guessed: a release looked up in the wrong place reads as "gone", and that uninstalls.

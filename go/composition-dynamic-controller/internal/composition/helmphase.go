@@ -2,13 +2,16 @@ package composition
 
 import (
 	"context"
-	"github.com/krateo-platformops/audit"
+	"fmt"
+	"strings"
 	"time"
 
+	"github.com/krateo-platformops/audit"
 	"github.com/krateo-platformops/composition-dynamic-controller/internal/tools/processor"
-
 	helmconfig "github.com/krateo-platformops/plumbing/helm"
+	"github.com/krateo-platformops/plumbing/kubeutil/event"
 	"github.com/krateo-platformops/unstructured-runtime/pkg/logging"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 )
 
 // helmPhase brackets a long-running helm operation with INFO breadcrumbs.
@@ -132,5 +135,26 @@ func rollbackConfig(revision int) *helmconfig.RollbackConfig {
 		Timeout:            helmOperationTimeout,
 		ContentAnnotations: audit.AuthorizationAnnotations(),
 		ContentLabels:      audit.AuthorizationLabels(),
+		// An interrupted upgrade may have removed a CompositionDefinition, and its CRD with it, that the
+		// revision rolled back to still names. Without this no attempt could ever succeed.
+		LeaveOutUnserved: true,
 	}
+}
+
+// leftOutShown is how many objects the event of a rollback names.
+const leftOutShown = 10
+
+// reportLeftOut says which objects a rollback did not touch because the cluster no longer serves their
+// kind. The new revision's manifest still names them, so without this nothing would tell.
+func (h *handler) reportLeftOut(mg *unstructured.Unstructured, phase event.Action, releaseName string, op *helmconfig.OperationResult, log logging.Logger) {
+	if op == nil || len(op.NotServed) == 0 {
+		return
+	}
+	names, more := op.NotServed, ""
+	if len(names) > leftOutShown {
+		names, more = names[:leftOutShown], fmt.Sprintf(" and %d more", len(names)-leftOutShown)
+	}
+	log.Info("The rollback left out objects whose kind the cluster no longer serves", "release", releaseName, "count", len(op.NotServed), "objects", op.NotServed)
+	h.eventRecorder.Event(mg, event.Warning(reasonObjectsLeftOut, phase, fmt.Errorf(
+		"release %s was rolled back without %d objects whose kind or version the cluster no longer serves: %s%s", releaseName, len(op.NotServed), strings.Join(names, ", "), more)))
 }
