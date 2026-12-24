@@ -233,7 +233,7 @@ func checkObjectFields(ctx context.Context, dyn dynamic.Interface, mapper apimet
 	_, err = ri.Patch(ctx, u.GetName(), types.ApplyPatchType, body, metav1.PatchOptions{
 		DryRun: []string{metav1.DryRunAll}, Force: &force, FieldManager: "krateo-composition-dynamic-controller",
 	})
-	if err == nil {
+	if err == nil || apierrors.IsInvalid(err) { // the values are judged after the fields: a 422 has passed this question
 		return f
 	}
 	if f.paths = undeclaredPaths(err.Error()); len(f.paths) > 0 {
