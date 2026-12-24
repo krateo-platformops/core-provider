@@ -267,3 +267,10 @@ the upstream roadmap and set the direction for everything below.
 - **A batch was lost when nobody listened at the OTLP endpoint,** for example for the seconds in which a node's collector pod is replaced: the exporter repeats a request only when the receiver answers "busy", not when the connection is refused. It is now sent again for up to 5 minutes, while new records wait in the queue.
 - **New gauges `core_provider_audit_records_undelivered` and `composition_audit_records_undelivered`** say how many records have not arrived. A value that stays above 0 is a loss.
 - A shutdown ends the waiting: one last attempt within its limit of 5 seconds.
+
+## A composition says when its chart sets fields that the kind does not have (#734, 2026-12-24)
+
+- **Such a field has no effect, and nobody was told.** Helm 3 sends it, the API server drops it. Helm 4 writes with a server-side apply, which the server refuses for the same field (under every field-validation setting, so there it can't be a warning). The new condition `FieldsDeclared` on every composition names the objects and the fields while they are still harmless. Counted over the platform's own charts with default values: 2 of 80.
+- **It judges by the schemas the server publishes, with the server's own conversion code, and only reads:** one GET per API version used, once per content of a release. A dry run gives the same answer (a test compares them), but for admission webhooks and the audit log it is a write. What can't be checked is `Unknown`, never "all declared"; that includes a list with two entries of one key, which an apply refuses as well.
+- `docs/configuration.md` has the gauge and a command that lists the compositions concerned.
+- **`docs/ready-reasons.json` has a `display` on every reason whose condition is not `Ready`** (`none`, `info`, `warning`, `error`), as `docs/cd-ready-reasons.json` has since #996, so that a page needs no list of its own to know that a `False` is no failure.

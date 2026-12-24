@@ -114,8 +114,26 @@ type Reason struct {
 // runs the same test without UPDATE and refuses a tag that still has one.
 const Unreleased = "unreleased"
 
+// Display is how a page that lists a composition's conditions shows a condition other than Ready (#996), as for a
+// definition's: error means something does not work for people now, warning that somebody should do something, info
+// that it is good to know, none otherwise. Ready's own answer is its verdict, so a Ready row has none.
+type Display string
+
+const (
+	DisplayNone    Display = "none"
+	DisplayInfo    Display = "info"
+	DisplayWarning Display = "warning"
+	DisplayError   Display = "error"
+)
+
+// Displays is every value a Display may take.
+var Displays = []Display{DisplayNone, DisplayInfo, DisplayWarning, DisplayError}
+
 // Doc is what docs/ready-reasons.json publishes about a reason beyond its condition (core-provider#667).
 type Doc struct {
+	// Display is how a page shows this reason (#996): required on every row whose condition is not Ready,
+	// refused on a Ready row (its verdict is the answer).
+	Display Display
 	// Since is the first core-provider release tag whose released source contains the reason: the
 	// module's own non-test source plus the unstructured-runtime and plumbing versions its go.mod pins
 	// (a runtime-written reason's literal lives in the runtime), and, on a type other than Ready and
@@ -263,6 +281,9 @@ func (r Reason) Route() string {
 
 // Since is the first release carrying the reason, or Unreleased.
 func (r Reason) Since() string { return r.docOf().Since }
+
+// Display is how a page shows the reason (#996); empty on a Ready row.
+func (r Reason) Display() Display { return r.docOf().Display }
 
 // Action is what a person does on seeing it.
 func (r Reason) Action() string { return r.docOf().Action }
@@ -560,6 +581,8 @@ const (
 	TypeRBACComplete = "RBACComplete"
 	// TypeApiResolved: whether the CompositionDefinition's apiRef resolved, for status projection.
 	TypeApiResolved = "ApiResolved"
+	// TypeFieldsDeclared: whether every field the chart's objects set is one their kind declares.
+	TypeFieldsDeclared = "FieldsDeclared"
 )
 
 // The reason literals of those types. ChartRenderable's are an OPEN set to a consumer (frontend and
@@ -595,6 +618,9 @@ const (
 	ReasonResolveFailed        = "ResolveFailed"
 	ReasonApiPartiallyResolved = "ApiPartiallyResolved"
 	ReasonStageOutcomesUnknown = "StageOutcomesUnknown"
+	ReasonAllDeclared          = "AllDeclared"
+	ReasonUndeclaredFields     = "UndeclaredFields"
+	ReasonNotChecked           = "NotChecked"
 )
 
 // Synced, written by the cdc (the graceful pause) and by unstructured-runtime.
@@ -602,84 +628,100 @@ var (
 	SyncedGracefullyPaused = on(condition.TypeSynced, compositioncondition.ReasonReconcileGracefullyPaused, metav1.ConditionFalse, WriterCDC,
 		"Observe: krateo.io/gracefully-paused is in effect; nothing is converging this (paired with Ready=True/ReconcileGracefullyPaused)",
 		Clearance{Steady, "until krateo.io/gracefully-paused is removed"},
-		Doc{Since: "2.12.0", Action: "An admin resumes it by removing the graceful pause.", Actors: []Actor{ActorAdmin}, Annotation: removeAnnotation(cdcmeta.AnnotationKeyReconciliationGracefullyPaused)})
+		Doc{Display: DisplayInfo, Since: "2.12.0", Action: "An admin resumes it by removing the graceful pause.", Actors: []Actor{ActorAdmin}, Annotation: removeAnnotation(cdcmeta.AnnotationKeyReconciliationGracefullyPaused)})
 	// SyncedNotObserved replaces Synced=False/ReconcileGracefullyPaused in the write of ReadyNotObserved (#842): the
 	// pause is gone, so "nothing is converging this" no longer holds, and no pass has said otherwise yet.
 	SyncedNotObserved = on(condition.TypeSynced, plumbingconditions.ReasonNotObserved, metav1.ConditionUnknown, WriterCDC,
 		"resumeReset: written with Ready=Unknown/NotObserved, in place of Synced=False/ReconcileGracefullyPaused (#842)",
 		Clearance{NextPass, "the runtime writes Synced when the pass completes or fails"},
-		Doc{Since: "2.13.162", Action: "Wait: the composition was resumed and its next pass reports whether it is in sync."})
+		Doc{Display: DisplayInfo, Since: "2.13.162", Action: "Wait: the composition was resumed and its next pass reports whether it is in sync."})
 	SyncedGracefulPausePending = on(condition.TypeSynced, compositioncondition.ReasonGracefulPausePending, metav1.ConditionFalse, WriterCDC,
 		"Observe: krateo.io/gracefully-paused is set but not yet in effect; the next applied change still goes through (#381)",
 		Clearance{NextPass, "takes effect after the next change to the composition is applied"},
-		Doc{Since: "2.13.75", Action: "Wait: the pause takes effect after the next change to the composition is applied."})
+		Doc{Display: DisplayInfo, Since: "2.13.75", Action: "Wait: the pause takes effect after the next change to the composition is applied."})
 	runtimeSyncedSuccess = on(condition.TypeSynced, condition.ReasonReconcileSuccess, metav1.ConditionTrue, WriterRuntime,
 		"worker: the pass completed", Clearance{Steady, "the healthy end state"},
-		Doc{Since: "2.12.0", Action: "Nothing to do: the reconcile pass completed."})
+		Doc{Display: DisplayNone, Since: "2.12.0", Action: "Nothing to do: the reconcile pass completed."})
 	runtimeSyncedError = on(condition.TypeSynced, condition.ReasonReconcileError, metav1.ConditionFalse, WriterRuntime,
 		"worker: the pass failed (message: the error)", Clearance{NextPass, "retried with backoff; persists while the cause does"},
-		Doc{Since: "2.12.0", Action: "Wait: the change is retried automatically. If it keeps failing, fix the error the message names."})
+		Doc{Display: DisplayWarning, Since: "2.12.0", Action: "Wait: the change is retried automatically. If it keeps failing, fix the error the message names."})
 	runtimeSyncedPaused = on(condition.TypeSynced, condition.ReasonReconcilePaused, metav1.ConditionFalse, WriterRuntime,
 		"worker: krateo.io/paused is set (paired with Ready=True/ReconcilePaused)", Clearance{Steady, "until krateo.io/paused is removed"},
-		Doc{Since: "2.12.0", Action: "To resume, select Resume.", Actors: []Actor{ActorYou}, Control: ControlResume, Annotation: removeAnnotation(urmeta.AnnotationKeyReconciliationPaused)})
+		Doc{Display: DisplayInfo, Since: "2.12.0", Action: "To resume, select Resume.", Actors: []Actor{ActorYou}, Control: ControlResume, Annotation: removeAnnotation(urmeta.AnnotationKeyReconciliationPaused)})
 	runtimeSyncedDeferred = on(condition.TypeSynced, condition.ReasonReconcileDeferred, metav1.ConditionFalse, WriterRuntime,
 		"worker: the runtime chose not to call the handler this pass, an endpoint's rate limit or its own concurrency limit; Ready is not touched",
 		Clearance{NextPass, "the message names the next attempt when the server gave one"},
-		Doc{Since: "2.13.65", Action: "Wait: the change is retried automatically. The message says when the next attempt is, if it's known."})
+		Doc{Display: DisplayInfo, Since: "2.13.65", Action: "Wait: the change is retried automatically. The message says when the next attempt is, if it's known."})
 	// unstructured-runtime v1.31.0 (#110, #117). krateo.io/management-policy is an annotation, so
 	// nothing validates it at admission: these two are the only detector of a bad value.
 	runtimeSyncedPolicyInvalid = on(condition.TypeSynced, managementpolicy.ReasonInvalid, metav1.ConditionFalse, WriterRuntime,
 		"worker: krateo.io/management-policy does not parse (an unknown verb, or a stray separator), so the runtime acts on nothing, as observe; it wins over every other pass outcome on Synced (the pass's own events and errors still occur); the message names the annotation and the bad token",
 		Clearance{Indefinite, "until a human fixes krateo.io/management-policy"},
-		Doc{Since: "2.13.118", Action: "An admin fixes its management policy: the message names the value that can't be read.", Actors: []Actor{ActorAdmin}, Annotation: editAnnotation(managementpolicy.AnnotationKey)})
+		Doc{Display: DisplayWarning, Since: "2.13.118", Action: "An admin fixes its management policy: the message names the value that can't be read.", Actors: []Actor{ActorAdmin}, Annotation: editAnnotation(managementpolicy.AnnotationKey)})
 	runtimeSyncedDeletionPolicyInvalid = on(condition.TypeSynced, managementpolicy.ReasonDeletionPolicyInvalid, metav1.ConditionFalse, WriterRuntime,
 		"worker: krateo.io/deletion-policy is neither delete nor orphan, so the external resource will be KEPT on delete; reported on every pass while set, not only while deleting; the message names the value",
 		Clearance{Indefinite, "until a human fixes krateo.io/deletion-policy"},
-		Doc{Since: "2.13.118", Action: "An admin sets its deletion policy to delete or orphan.", Actors: []Actor{ActorAdmin}, Annotation: editAnnotation(managementpolicy.DeletionAnnotationKey)})
+		Doc{Display: DisplayWarning, Since: "2.13.118", Action: "An admin sets its deletion policy to delete or orphan.", Actors: []Actor{ActorAdmin}, Annotation: editAnnotation(managementpolicy.DeletionAnnotationKey)})
 )
 
 // ChartRenderable, written by the cdc from chart-inspector's answer (chartresolved.go).
 var (
 	ChartRenderable = on(TypeChartRenderable, ReasonChartRenderable, metav1.ConditionTrue, WriterCDC,
 		"chart-inspector rendered the blueprint", Clearance{Steady, "the healthy end state"},
-		Doc{Since: "2.13.47", Action: "Nothing to do: the chart rendered."})
+		Doc{Display: DisplayNone, Since: "2.13.47", Action: "Nothing to do: the chart rendered."})
 	ChartUnservedKind = on(TypeChartRenderable, ReasonUnservedKind, metav1.ConditionFalse, WriterCDC,
 		"chart-inspector answered 422: the blueprint references a kind this cluster does not serve",
 		Clearance{Indefinite, "until the kind is served (it resolves itself once its CRD exists)"},
-		Doc{Since: "2.13.47", Action: "An admin installs the CRD of the kind the chart uses; it clears once the kind is served.", Actors: []Actor{ActorAdmin}})
+		Doc{Display: DisplayWarning, Since: "2.13.47", Action: "An admin installs the CRD of the kind the chart uses; it clears once the kind is served.", Actors: []Actor{ActorAdmin}})
 	ChartValuesSchemaViolation = on(TypeChartRenderable, ReasonValuesSchemaViolation, metav1.ConditionFalse, WriterCDC,
 		"chart-inspector answered 400: the values do not satisfy the chart's values.schema.json",
 		Clearance{Indefinite, "until the author fixes the values or the schema (#325)"},
-		Doc{Since: "2.13.64", Action: "Edit the composition's values so they satisfy the chart's values schema, or fix the schema.", Actors: []Actor{ActorYou, ActorMaintainers}})
+		Doc{Display: DisplayWarning, Since: "2.13.64", Action: "Edit the composition's values so they satisfy the chart's values schema, or fix the schema.", Actors: []Actor{ActorYou, ActorMaintainers}})
 	ChartTemplateRefused = on(TypeChartRenderable, ReasonTemplateRefused, metav1.ConditionFalse, WriterCDC,
 		"chart-inspector answered 400 TemplateRefused: the chart's own templates refused these values (a fail/required in the chart, or a template error)",
 		Clearance{Indefinite, "until the author changes the values or the chart (#583)"},
-		Doc{Since: "2.13.112", Action: "Edit its values, or ask the blueprint's owner if they look right.", Actors: []Actor{ActorYou}})
+		Doc{Display: DisplayWarning, Since: "2.13.112", Action: "Edit its values, or ask the blueprint's owner if they look right.", Actors: []Actor{ActorYou}})
 	ChartInspectorRejected = on(TypeChartRenderable, ReasonInspectorRejected, metav1.ConditionFalse, WriterCDC,
 		"chart-inspector refused the request with another 4xx: the cdc and chart-inspector disagree about the request",
 		Clearance{Indefinite, "until the version skew or defect is fixed"},
-		Doc{Since: "2.13.64", Action: "An admin upgrades core-provider's components to matching versions, or reports the defect.", Actors: []Actor{ActorAdmin}})
+		Doc{Display: DisplayWarning, Since: "2.13.64", Action: "An admin upgrades core-provider's components to matching versions, or reports the defect.", Actors: []Actor{ActorAdmin}})
 	ChartInspectorUnavailable = on(TypeChartRenderable, ReasonInspectorUnavailable, metav1.ConditionFalse, WriterCDC,
 		"chart-inspector itself failed (5xx, transport); not the blueprint's fault",
 		Clearance{NextPass, "retried on the next reconcile; persists while chart-inspector is down"},
-		Doc{Since: "2.13.47", Action: "Wait: it is retried. If it lasts, an admin checks that chart-inspector is running."})
+		Doc{Display: DisplayInfo, Since: "2.13.47", Action: "Wait: it is retried. If it lasts, an admin checks that chart-inspector is running."})
+)
+
+// FieldsDeclared, written by the cdc after a pass that leaves the chart applied (fieldsdeclared.go). A report:
+// Ready does not depend on it.
+var (
+	FieldsAllDeclared = on(TypeFieldsDeclared, ReasonAllDeclared, metav1.ConditionTrue, WriterCDC,
+		"every field the chart's objects set is declared by their kinds in this cluster", Clearance{Steady, "the healthy end state"},
+		Doc{Display: DisplayNone, Since: "unreleased", Action: "Nothing to do: every field the chart sets is declared."})
+	FieldsUndeclared = on(TypeFieldsDeclared, ReasonUndeclaredFields, metav1.ConditionFalse, WriterCDC,
+		"the chart sets fields that their kinds do not declare in this cluster; the API server drops them, so they have no effect, and a platform version with Helm 4 refuses the chart for them (message: the objects and the fields)",
+		Clearance{Indefinite, "until the chart no longer sets the fields, or a newer CRD declares them; looked at again every 10 minutes"},
+		Doc{Display: DisplayWarning, Since: "unreleased", Action: "The composition works, without the fields the message names. The chart's maintainers correct them, or an admin installs a version of the kind's CRD that has them.", Actors: []Actor{ActorMaintainers, ActorAdmin}})
+	FieldsNotChecked = on(TypeFieldsDeclared, ReasonNotChecked, metav1.ConditionUnknown, WriterCDC,
+		"no undeclared field was found, but some of the chart's objects could not be checked (message: which, and why), for example because their API version is not served, or a list has two entries with the same key",
+		Clearance{NextPass, "looked at again every 10 minutes; persists while the cause does"},
+		Doc{Display: DisplayInfo, Since: "unreleased", Action: "An admin checks the objects the message names before the platform moves to Helm 4. The composition itself works.", Actors: []Actor{ActorAdmin}})
 )
 
 // RBACComplete, written by the cdc after applying the chart's derived RBAC (rbaccomplete.go).
 var (
 	RBACApplied = on(TypeRBACComplete, ReasonRBACApplied, metav1.ConditionTrue, WriterCDC,
 		"every RBAC object derived from the chart was applied", Clearance{Steady, "the healthy end state"},
-		Doc{Since: "2.13.67", Action: "Nothing to do: every RBAC object derived from the chart was applied."})
+		Doc{Display: DisplayNone, Since: "2.13.67", Action: "Nothing to do: every RBAC object derived from the chart was applied."})
 	RBACApplyFailed = on(TypeRBACComplete, ReasonRBACApplyFailed, metav1.ConditionFalse, WriterCDC,
 		"applying the derived RBAC failed (message: the error)", Clearance{NextPass, "retried on the next reconcile; persists while the cause does"},
-		Doc{Since: "2.13.67", Action: "Wait: it is retried. If it lasts, an admin fixes the error the message names."})
+		Doc{Display: DisplayWarning, Since: "2.13.67", Action: "Wait: it is retried. If it lasts, an admin fixes the error the message names."})
 	RBACNamespaceTerminating = on(TypeRBACComplete, ReasonRBACNamespaceTerminating, metav1.ConditionFalse, WriterCDC,
 		"objects for a terminating namespace were skipped (message: which)", Clearance{Indefinite, "until the namespace finishes terminating"},
-		Doc{Since: "2.13.67", Action: "Wait: it clears when the namespace finishes terminating."})
+		Doc{Display: DisplayInfo, Since: "2.13.67", Action: "Wait: it clears when the namespace finishes terminating."})
 	RBACNotEvaluated = on(TypeRBACComplete, ReasonRBACNotEvaluated, metav1.ConditionUnknown, WriterCDC,
 		"RBAC was not applied this reconcile: the chart could not be rendered (see ChartRenderable)",
 		Clearance{Indefinite, "follows ChartRenderable: clears once the chart renders"},
-		Doc{Since: "2.13.67", Action: "Fix the chart problem first: this check waits for it.", Actors: []Actor{ActorYou, ActorMaintainers}})
+		Doc{Display: DisplayInfo, Since: "2.13.67", Action: "Fix the chart problem first: this check waits for it.", Actors: []Actor{ActorYou, ActorMaintainers}})
 	// The three grant reasons (core-provider#812, docs/design/rbac-grant-contract.md). They are read
 	// off core-provider's grant marker on the <release>-krateo-rbac ClusterRole. RBACComplete is not
 	// read by the health rollup, so none of them changes a parent's Ready: the composition's own Ready
@@ -689,55 +731,55 @@ var (
 	RBACGrantPending = on(TypeRBACComplete, ReasonRBACGrantPending, metav1.ConditionUnknown, WriterCDC,
 		"core-provider has not yet granted the RBAC the chart needs, so no release is installed or upgraded until it does (message: what is awaited, and for how long; the reason is the contract, the message wording is not stable and must not be matched on)",
 		Clearance{NextPass, "rechecked every few seconds; clears when core-provider records the grant, or becomes GrantorUnavailable after two minutes without a live granter"},
-		Doc{Since: "2.13.161", Action: "Usually nothing: it is transient and clears once core-provider has granted the access. If it lasts past 2 minutes, an admin checks that the core-provider pod is running and reads its logs.", Actors: []Actor{ActorAdmin}})
+		Doc{Display: DisplayInfo, Since: "2.13.161", Action: "Usually nothing: it is transient and clears once core-provider has granted the access. If it lasts past 2 minutes, an admin checks that the core-provider pod is running and reads its logs.", Actors: []Actor{ActorAdmin}})
 	RBACGrantRefused = on(TypeRBACComplete, ReasonRBACGrantRefused, metav1.ConditionFalse, WriterCDC,
 		"core-provider refused to grant the RBAC the chart needs (message: why: a chart or values it will not render, a kind it does not serve, or a rule wider than policy allows; the message names the refused rules and the chart or release, but the reason is the contract: the message wording and layout are not stable and must not be matched on)",
 		Clearance{Indefinite, "until the values or the chart change, or an admin approves the rule as an exception"},
-		Doc{Since: "2.13.161", Action: "The chart asks for permissions outside core-provider's policy. Change the values or the chart; or, if the permission is needed, an admin decides whether to approve it by adding it to cdcRBACPolicy.exceptions in core-provider's values (an approval decision, not a routine fix).", Actors: []Actor{ActorYou, ActorMaintainers, ActorAdmin}})
+		Doc{Display: DisplayWarning, Since: "2.13.161", Action: "The chart asks for permissions outside core-provider's policy. Change the values or the chart; or, if the permission is needed, an admin decides whether to approve it by adding it to cdcRBACPolicy.exceptions in core-provider's values (an approval decision, not a routine fix).", Actors: []Actor{ActorYou, ActorMaintainers, ActorAdmin}})
 	RBACGrantorUnavailable = on(TypeRBACComplete, ReasonRBACGrantorUnavailable, metav1.ConditionUnknown, WriterCDC,
 		"core-provider's RBAC granter is not running or not answering: its heartbeat is stale, or the grant stayed pending past two minutes (message: how stale; the reason is the contract, the message wording is not stable and must not be matched on); grants already in place keep working",
 		Clearance{Indefinite, "until core-provider's granter is running again and records the grant"},
-		Doc{Since: "2.13.161", Action: "An admin checks core-provider's pod and reads its logs; grants already in place keep working meanwhile.", Actors: []Actor{ActorAdmin}})
+		Doc{Display: DisplayWarning, Since: "2.13.161", Action: "An admin checks core-provider's pod and reads its logs; grants already in place keep working meanwhile.", Actors: []Actor{ActorAdmin}})
 	// ChartGrantNotSettled: with COMPOSITION_CONTROLLER_RBAC_GRANT=wait the chart is rendered by core-provider's
 	// granter, not by this controller, so a ChartRenderable stored earlier is not re-confirmed while the grant
 	// is pending, refused or the granter is away. A False (a finding about the chart) is kept.
 	ChartGrantNotSettled = on(TypeChartRenderable, ReasonGrantNotSettled, metav1.ConditionUnknown, WriterCDC,
 		"the chart's render is core-provider's granter's to do (COMPOSITION_CONTROLLER_RBAC_GRANT=wait) and no matching grant exists, so this controller cannot say whether the chart renders (message: the grant state, and for a refusal the grantor's message; the reason is the contract, the message wording is not stable and must not be matched on)",
 		Clearance{Indefinite, "until a matching grant is in place, when it becomes Renderable; a False already stored is kept"},
-		Doc{Since: "2.13.161", Action: "The composition's RBAC status says why the grant is not in place. Nothing to fix in the chart unless the message says the grant was refused for the chart's RBAC.", Actors: []Actor{ActorAdmin}})
+		Doc{Display: DisplayInfo, Since: "2.13.161", Action: "The composition's RBAC status says why the grant is not in place. Nothing to fix in the chart unless the message says the grant was refused for the chart's RBAC.", Actors: []Actor{ActorAdmin}})
 )
 
 // ApiResolved, written by the cdc when the CompositionDefinition has an apiRef (apiresolved.go).
 var (
 	ApiResolved = on(TypeApiResolved, ReasonApiResolved, metav1.ConditionTrue, WriterCDC,
 		"the apiRef resolved and snowplow confirmed every RESTAction stage succeeded (X-Snowplow-Stage-Outcomes: [])", Clearance{Steady, "the healthy end state"},
-		Doc{Since: "2.13.44", Action: "Nothing to do: the data source resolved and every one of its stages succeeded."})
+		Doc{Display: DisplayNone, Since: "2.13.44", Action: "Nothing to do: the data source resolved and every one of its stages succeeded."})
 	ApiPartiallyResolved = on(TypeApiResolved, ReasonApiPartiallyResolved, metav1.ConditionFalse, WriterCDC,
 		"some RESTAction stages did not succeed (message: each stage and snowplow's code); the resolved data IS projected, the only False with data, status.unrefreshedFields names fields left holding a value from an earlier pass and status.failedFields names mappings that failed; a field whose mapping produced no output and that has never held a value appears in neither",
 		Clearance{Indefinite, "until the stages succeed; Forbidden, NotFound, Aborted and NotRun do not heal on a retry, a transient code clears on the next reconcile"},
-		Doc{Since: "2.13.106", Action: "Fix the data source steps the message names; until then those details show their last known value.", Actors: []Actor{ActorMaintainers, ActorAdmin}, DetailFields: []string{"status.unrefreshedFields"}})
+		Doc{Display: DisplayWarning, Since: "2.13.106", Action: "Fix the data source steps the message names; until then those details show their last known value.", Actors: []Actor{ActorMaintainers, ActorAdmin}, DetailFields: []string{"status.unrefreshedFields"}})
 	ApiStageOutcomesUnknown = on(TypeApiResolved, ReasonStageOutcomesUnknown, metav1.ConditionUnknown, WriterCDC,
 		"snowplow answered but did not say whether every stage succeeded (no readable X-Snowplow-Stage-Outcomes; snowplow older than 1.12.57); the data IS projected",
 		Clearance{Indefinite, "until snowplow sends the header"},
-		Doc{Since: "2.13.106", Action: "An admin upgrades snowplow to 1.12.57 or later.", Actors: []Actor{ActorAdmin}})
+		Doc{Display: DisplayInfo, Since: "2.13.106", Action: "An admin upgrades snowplow to 1.12.57 or later.", Actors: []Actor{ActorAdmin}})
 	ApiEmpty = on(TypeApiResolved, ReasonApiEmpty, metav1.ConditionFalse, WriterCDC,
 		"the apiRef resolved without error but returned no data", Clearance{Indefinite, "until the RESTAction returns data"},
-		Doc{Since: "2.13.44", Action: "Check that the data source returns data for this composition.", Actors: []Actor{ActorMaintainers}})
+		Doc{Display: DisplayWarning, Since: "2.13.44", Action: "Check that the data source returns data for this composition.", Actors: []Actor{ActorMaintainers}})
 	ApiAuthnUnreachable = on(TypeApiResolved, ReasonAuthnUnreachable, metav1.ConditionFalse, WriterCDC,
 		"authn is unreachable, so no service token; on a remote target usually authn is not installed there",
 		Clearance{Indefinite, "until authn is reachable (installed on the target)"},
-		Doc{Since: "2.13.44", Action: "An admin installs authn on the cluster the controller runs in, or makes it reachable.", Actors: []Actor{ActorAdmin}})
+		Doc{Display: DisplayWarning, Since: "2.13.44", Action: "An admin installs authn on the cluster the controller runs in, or makes it reachable.", Actors: []Actor{ActorAdmin}})
 	ApiAuthnError = on(TypeApiResolved, ReasonAuthnError, metav1.ConditionFalse, WriterCDC,
 		"authn failed on its own account (5xx)", Clearance{NextPass, "retried on the next reconcile; persists while authn fails"},
-		Doc{Since: "2.13.44", Action: "Wait: it is retried. If it lasts, an admin checks authn."})
+		Doc{Display: DisplayInfo, Since: "2.13.44", Action: "Wait: it is retried. If it lasts, an admin checks authn."})
 	ApiAuthnRejected = on(TypeApiResolved, ReasonAuthnRejected, metav1.ConditionFalse, WriterCDC,
 		"authn refused the service token and its answer carried no machine-readable cause",
 		Clearance{Indefinite, "until the refusal's cause (mapping, audience, credentials) is fixed"},
-		Doc{Since: "2.13.44", Action: "An admin fixes the cause of the refusal: the authn mapping, the audience or the credentials.", Actors: []Actor{ActorAdmin}})
+		Doc{Display: DisplayWarning, Since: "2.13.44", Action: "An admin fixes the cause of the refusal: the authn mapping, the audience or the credentials.", Actors: []Actor{ActorAdmin}})
 	ApiResolveFailed = on(TypeApiResolved, ReasonResolveFailed, metav1.ConditionFalse, WriterCDC,
 		"anything that is not an authn problem: snowplow unreachable, a RESTAction that does not resolve, a malformed apiRef",
 		Clearance{Indefinite, "until the cause is fixed; a transient one clears on the next reconcile"},
-		Doc{Since: "2.13.44", Action: "Fix the cause the message names: snowplow unreachable, a data source that doesn't resolve, or a malformed API reference.", Actors: []Actor{ActorAdmin, ActorMaintainers}})
+		Doc{Display: DisplayWarning, Since: "2.13.44", Action: "Fix the cause the message names: snowplow unreachable, a data source that doesn't resolve, or a malformed API reference.", Actors: []Actor{ActorAdmin, ActorMaintainers}})
 )
 
 // ApiAuthnRefusedWith is ApiResolved=False carrying authn's OWN refusal reason, passed through as
@@ -758,7 +800,7 @@ func ApiAuthnRefusedWith(authnReason, message string) metav1.Condition {
 var apiAuthnPassthrough = on(TypeApiResolved, "(authn's reason)", metav1.ConditionFalse, WriterCDC,
 	"authn refused the service token and named why; the reason is authn's own (e.g. NoMapping, AudienceMismatch, MissingBearer): an OPEN set",
 	Clearance{Indefinite, "until the refusal's cause is fixed"},
-	Doc{Since: "2.13.44", Action: "An admin fixes the cause authn names in the reason, for example a missing mapping.", Actors: []Actor{ActorAdmin}})
+	Doc{Display: DisplayWarning, Since: "2.13.44", Action: "An admin fixes the cause authn names in the reason, for example a missing mapping.", Actors: []Actor{ActorAdmin}})
 
 // ReasonFrom is, for the one row that stands for a family of reasons passed through from another
 // component (ApiAuthnRefusedWith), that component, "authn"; empty for every listed reason.
@@ -783,6 +825,7 @@ func Table() []Reason {
 		ChartRenderable, ChartUnservedKind, ChartValuesSchemaViolation, ChartTemplateRefused, ChartInspectorRejected, ChartInspectorUnavailable, ChartGrantNotSettled,
 		RBACApplied, RBACApplyFailed, RBACNamespaceTerminating, RBACNotEvaluated, RBACGrantPending, RBACGrantRefused, RBACGrantorUnavailable,
 		ApiResolved, ApiPartiallyResolved, ApiStageOutcomesUnknown, ApiEmpty, ApiAuthnUnreachable, ApiAuthnError, ApiAuthnRejected, ApiResolveFailed, apiAuthnPassthrough,
+		FieldsAllDeclared, FieldsUndeclared, FieldsNotChecked,
 	}
 }
 

@@ -19,6 +19,9 @@ This document describes how to integrate the metrics instrumentation into the Co
 ### Health Rollup Metrics
 - `composition_health_rollup_reads_total{source}` - Counter of children the health rollup read (#697): `reused` took the object Reconcile already confirmed in the same pass, `get` made its own GET. Their sum is the rollup's child count; `get` is what reaches the apiserver (and its audit log)
 
+### Field Check Metrics
+- `composition_fields_declared{reason}` - Gauge of the compositions by the reason of their condition `FieldsDeclared` (#734): `AllDeclared`, `UndeclaredFields` (the chart sets fields its kinds do not have), `NotChecked`. Each controller reports the ones it observes.
+
 ### RBAC Apply Metrics
 - `composition_rbac_apply_duration_seconds` - Histogram of RBAC apply duration
 - `composition_rbac_apply_total` - Counter of RBAC apply operations

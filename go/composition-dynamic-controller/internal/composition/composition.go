@@ -262,6 +262,8 @@ type handler struct {
 	// lookupGrace is how long each (composition, kind) has been failing a chart lookup on a kind the
 	// apiserver is adding or pruning (#797). In memory: a restart restarts the grace.
 	lookupGrace lookupGrace
+	// fields is the last answer about undeclared fields for each composition (fieldsdeclared.go).
+	fields fieldChecks
 	// lookupDiscoveryOverride replaces the fresh discovery client of the re-check; tests only.
 	lookupDiscoveryOverride groupVersionDiscovery
 	// audit records every helm child write (core-provider#423); nil records nothing.
@@ -960,6 +962,10 @@ func (h *handler) Observe(ctx context.Context, mg *unstructured.Unstructured) (o
 	digest, err := processor.ComputeReleaseDigest(upgradedRel)
 	if err != nil {
 		return controller.ExternalObservation{}, fmt.Errorf("computing release digest: %w", err)
+	}
+
+	if !updateWithheld {
+		h.reportFieldsDeclared(ctx, mg, upgradedRel, digest)
 	}
 
 	previousDigest, err := maps.NestedString(mg.Object, "status", "digest")
@@ -2211,6 +2217,7 @@ func (h *handler) finishTeardown(ctx context.Context, mg *unstructured.Unstructu
 
 	h.eventRecorder.Event(mg, event.Normal(reasonDeleted, "Delete", fmt.Sprintf("Deleted composition: %s", mg.GetName())))
 	log.Debug("Composition package removed.", "package", pkg.URL)
+	h.fields.forget(mg.GetUID())
 	meta.RemoveAnnotations(mg, compositionMeta.AnnotationKeyReconciliationGracefullyPausedTime)
 	notePassAnnotation(ctx, mg, compositionMeta.AnnotationKeyReconciliationGracefullyPausedTime) // #843
 

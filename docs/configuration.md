@@ -411,6 +411,29 @@ The health rollup reads each managed child from the object the same pass's Recon
 (#697, plumbing v1.114.0) when that pass wrote nothing, and with its own GET otherwise. Measure it with
 `composition_health_rollup_reads_total{source}`: `reused` took the object Reconcile held, `get` made a request.
 
+### Fields a chart sets and its kind does not have
+
+The API server drops a field that a kind does not declare and tells nobody, so the setting has no effect. A platform
+version with Helm 4 applies charts in a way for which the server refuses the whole upgrade instead. To find such
+charts before that, the composition controller compares every object of a release, hooks included, with the schemas
+the server publishes, once per content of the release, and writes the condition `FieldsDeclared` on the composition.
+It only reads: at most one request per API version the chart uses.
+
+- `True/AllDeclared`: every field is declared.
+- `False/UndeclaredFields`: the message names the objects and the fields. Not always all of an object's fields
+  are named at once. Looked at again every 10 minutes, because a newer CRD can have the field.
+- `Unknown/NotChecked`: some objects could not be checked; the message says which and why, for example a list
+  with two entries of the same key, which Helm 4 refuses as well. Looked at again every 10 minutes.
+
+It is a report: it changes neither `Ready` nor what is applied. The names of fields of a ConfigMap or a Secret are not
+shown. To see where a platform stands, take the gauge `composition_fields_declared{reason}`, the number of compositions
+by reason, summed over all controllers; or:
+
+```sh
+kubectl get compositions -A -o json | jq -r '.items[] | . as $c | .status.conditions[]? |
+  select(.type == "FieldsDeclared" and .status != "True") | "\($c.kind) \($c.metadata.namespace)/\($c.metadata.name): \(.message)"'
+```
+
 ## The env ConfigMap contract
 
 The engine reads env from a ConfigMap rendered by

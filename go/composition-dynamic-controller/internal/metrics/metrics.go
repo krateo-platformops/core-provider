@@ -61,6 +61,9 @@ type Metrics struct {
 	// Health rollup reads (#697 step c)
 	healthRollupReads metric.Int64Counter
 
+	// Compositions by FieldsDeclared (#734)
+	fieldsDeclared metric.Int64Gauge
+
 	// RBAC Apply metrics
 	rbacApplyDuration metric.Float64Histogram
 	rbacApplyTotal    metric.Int64Counter
@@ -235,6 +238,14 @@ func newMetrics(meter metric.Meter, log logging.Logger, deploymentName string) (
 	m.healthRollupReads, err = meter.Int64Counter(
 		"composition_health_rollup_reads_total",
 		metric.WithDescription("Children the health rollup read, by source (#697): source=reused took the object Reconcile already confirmed this pass; source=get made its own GET"),
+	)
+	if err != nil {
+		return nil, err
+	}
+
+	m.fieldsDeclared, err = meter.Int64Gauge(
+		"composition_fields_declared",
+		metric.WithDescription("Compositions by the reason of their condition FieldsDeclared (#734): AllDeclared, UndeclaredFields (the chart sets fields its kinds do not have), NotChecked"),
 	)
 	if err != nil {
 		return nil, err
@@ -467,6 +478,14 @@ func (m *Metrics) AddHealthRollupReads(ctx context.Context, source string, n int
 		return
 	}
 	m.healthRollupReads.Add(ctx, int64(n), metric.WithAttributes(append(m.instanceAttrs(), attribute.String("source", source))...))
+}
+
+// SetFieldsDeclared records how many compositions have reason on their condition FieldsDeclared.
+func (m *Metrics) SetFieldsDeclared(ctx context.Context, reason string, n int) {
+	if m == nil || m.fieldsDeclared == nil {
+		return
+	}
+	m.fieldsDeclared.Record(ctx, int64(n), metric.WithAttributes(append(m.instanceAttrs(), attribute.String("reason", reason))...))
 }
 
 func (m *Metrics) IncRBACGenerationErrors(ctx context.Context) {
