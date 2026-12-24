@@ -4,8 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"maps"
-	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -286,8 +284,10 @@ type servedVersionAddPlan struct {
 	drop map[string]bool
 	// listVersion is a version that is served now, to read the compositions through; set with drop.
 	listVersion string
-	wait        *servedVersionAddWaits
-	tooLarge    *servedVersionAddTooLarge
+	// live is the CRD the plan was made on; set with drop.
+	live     *apiextensionsv1.CustomResourceDefinition
+	wait     *servedVersionAddWaits
+	tooLarge *servedVersionAddTooLarge
 	// crdTooLarge: the write is over the budget even with every held version released (#880).
 	crdTooLarge *compositionCRDTooLarge
 }
@@ -422,7 +422,7 @@ func (e *external) planServedVersionAdd(ctx context.Context, cr *compositiondefi
 	if len(dueSet) == 0 {
 		return servedVersionAddPlan{}, nil
 	}
-	return servedVersionAddPlan{drop: dueSet, listVersion: listVersion}, nil
+	return servedVersionAddPlan{drop: dueSet, listVersion: listVersion, live: live}, nil
 }
 
 // sizePlan is the plan of a write measured against the budget with no holder involved: a refusal when
@@ -499,7 +499,7 @@ func (e *external) applyCompositionCRD(ctx context.Context, cr *compositiondefin
 		return schema.GroupVersionResource{Group: gvk.Group, Version: gvk.Version, Resource: crd.Spec.Names.Plural}, r
 	}
 	if len(plan.drop) > 0 {
-		if err := e.moveOwnerReferences(ctx, gvk, schema.GroupVersionResource{Group: gvk.Group, Version: plan.listVersion, Resource: crd.Spec.Names.Plural}, slices.Sorted(maps.Keys(plan.drop))); err != nil {
+		if err := e.moveOwnerReferences(ctx, gvk, schema.GroupVersionResource{Group: gvk.Group, Version: plan.listVersion, Resource: crd.Spec.Names.Plural}, plan.live, plan.drop); err != nil {
 			return schema.GroupVersionResource{Group: gvk.Group, Version: gvk.Version, Resource: crd.Spec.Names.Plural}, fmt.Errorf("adding version %s: %w", gvk.Version, err)
 		}
 	}

@@ -56,6 +56,7 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/client-go/discovery"
 	"k8s.io/client-go/discovery/cached/memory"
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
@@ -237,6 +238,13 @@ func Setup(mgr ctrl.Manager, o Options) error {
 	)
 
 	if err := IndexControllerProfiles(context.Background(), mgr); err != nil {
+		return err
+	}
+	disc, err := discovery.NewDiscoveryClientForConfig(mgr.GetConfig())
+	if err != nil {
+		return err
+	}
+	if err := mgr.Add(&ownerReferenceRepair{dyn: dyn, disc: disc, rec: recorder, log: l}); err != nil {
 		return err
 	}
 	return definitionControllerBuilder(mgr, name, o, cli, leases).
@@ -953,7 +961,7 @@ func (e *external) pruneStaleServedVersions(ctx context.Context, cr *composition
 	for _, v := range prunable {
 		pruneSet[v] = true
 	}
-	if err := e.moveOwnerReferences(ctx, gvk, gvr, prunable); err != nil {
+	if err := e.moveOwnerReferences(ctx, gvk, gvr, crd, pruneSet); err != nil {
 		return nil, fmt.Errorf("prune: %w", err)
 	}
 	// storedVersions first, then spec.versions: the one removal shared with the add (#484).

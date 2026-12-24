@@ -30,8 +30,6 @@ import (
 // test (#454): they need only a client and a dynamic client, so the real-apiserver helpers live
 // here rather than in either suite.
 
-const compositionGroup = "composition.krateo.io"
-
 func pruneE2EClients(t *testing.T) (client.Client, dynamic.Interface) {
 	t.Helper()
 	if os.Getenv("KUBECONFIG") == "" {

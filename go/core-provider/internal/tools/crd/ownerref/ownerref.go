@@ -16,10 +16,12 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strings"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/apimachinery/pkg/version"
 	"k8s.io/client-go/dynamic"
 )
 
@@ -35,6 +37,8 @@ type Reference struct {
 	Object    schema.GroupVersionResource
 	Namespace string
 	Name      string
+	UID       types.UID
+	Labels    map[string]string
 	// Owner is the reference as it was read.
 	Owner metav1.OwnerReference
 	index int
@@ -49,19 +53,28 @@ func (r Reference) String() string {
 // error, never "none".
 func Naming(ctx context.Context, dyn dynamic.Interface, gvk schema.GroupVersionKind) ([]Reference, error) {
 	apiVersion := gvk.GroupVersion().String()
+	return find(ctx, dyn, func(o metav1.OwnerReference) bool { return o.APIVersion == apiVersion && o.Kind == gvk.Kind })
+}
+
+// InGroup is Naming for every kind and version of group.
+func InGroup(ctx context.Context, dyn dynamic.Interface, group string) ([]Reference, error) {
+	return find(ctx, dyn, func(o metav1.OwnerReference) bool { return strings.HasPrefix(o.APIVersion, group+"/") })
+}
+
+func find(ctx context.Context, dyn dynamic.Interface, wanted func(metav1.OwnerReference) bool) ([]Reference, error) {
 	var out []Reference
 	for _, gvr := range kinds {
 		opts := metav1.ListOptions{Limit: pageSize}
 		for {
 			list, err := dyn.Resource(gvr).List(ctx, opts)
 			if err != nil {
-				return nil, fmt.Errorf("listing %s for references to %s: %w", gvr.Resource, gvk, err)
+				return nil, fmt.Errorf("listing %s for their owner references: %w", gvr.Resource, err)
 			}
 			for i := range list.Items {
 				u := &list.Items[i]
 				for k, o := range u.GetOwnerReferences() {
-					if o.APIVersion == apiVersion && o.Kind == gvk.Kind {
-						out = append(out, Reference{Object: gvr, Namespace: u.GetNamespace(), Name: u.GetName(), Owner: o, index: k})
+					if wanted(o) {
+						out = append(out, Reference{Object: gvr, Namespace: u.GetNamespace(), Name: u.GetName(), UID: u.GetUID(), Labels: u.GetLabels(), Owner: o, index: k})
 					}
 				}
 			}
@@ -71,6 +84,20 @@ func Naming(ctx context.Context, dyn dynamic.Interface, gvk schema.GroupVersionK
 		}
 	}
 	return out, nil
+}
+
+// Preferred is the one of versions that Kubernetes watches a kind through: the first in its order of
+// versions. A reference names this one, because the garbage collector knows its owners by it: at any other
+// version it has to look the owner up, and it can fail to know that version for as long as this one does
+// not change (GarbageCollector.Sync, discovery.ServerPreferredResources). "" when versions is empty.
+func Preferred(versions []string) string {
+	first := ""
+	for _, v := range versions {
+		if first == "" || version.CompareKubeAwareVersionStrings(v, first) > 0 {
+			first = v
+		}
+	}
+	return first
 }
 
 // MoveTo writes apiVersion into this one reference. It fails when the reference is not the one that was

@@ -224,12 +224,23 @@ version waits, the definition stays up to date; it is pruned on the first reconc
 window. The window is 4x the slowest Installer reconcile pass measured on a live cluster (74.5s).
 
 A **Role or RoleBinding that belongs to a composition** names its version in the `ownerReference` (#1052).
-Right before a version is removed, core-provider changes the `apiVersion` of such a reference to the
-version the composition has now, and nothing else in the object. It does so only when the composition
-exists with the reference's UID. Any other reference is left as it is and holds the version, and
-`status.servedVersionsHeld` names the object. Without this, Kubernetes keeps the object for ever after the
-composition is deleted, with the rights in it, or in a rare case deletes it although the composition
-exists. A reference that is created with a version that is already removed is not repaired: read the composition right before creating it.
+Right before a version is removed, core-provider changes the `apiVersion` of such a reference to a version
+that stays, and nothing else in the object. It does so only when the composition exists with the reference's
+UID. Any other reference is left as it is and holds the version, and `status.servedVersionsHeld` names the
+object. Without this, Kubernetes keeps the object for ever after the composition is deleted, with the rights
+in it, or in a rare case deletes it although the composition exists. The version in the reference is the one
+Kubernetes watches the kind through, so it can be older than the composition's own.
+
+A reference whose version is **already gone** is repaired when core-provider starts and then every hour, on
+the cluster core-provider runs on:
+
+| The composition | What happens | Event on the Role or RoleBinding |
+|---|---|---|
+| exists with the reference's UID | the reference moves to a served version | `OwnerReferenceMoved` |
+| doesn't exist, or its name belongs to another one now, and the object has the label `krateo.io/shared-composition: "true"` | the reference moves and keeps its UID, and Kubernetes then removes the object, after up to about 17 minutes | `OwnerReferenceMoved` |
+| the same, without the label | nothing; delete the object if nobody needs it | `OwnerReferenceDangling` (Warning) |
+| belongs to a kind that isn't served any more | nothing; delete the object if nobody needs it | `OwnerReferenceDangling` (Warning) |
+| can't be read | nothing; the next try is after 5 minutes | none, a log line |
 
 | Reason | Meaning |
 |---|---|

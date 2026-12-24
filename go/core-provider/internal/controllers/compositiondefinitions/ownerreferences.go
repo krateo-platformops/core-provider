@@ -3,9 +3,12 @@ package compositiondefinitions
 import (
 	"context"
 	"fmt"
+	"maps"
+	"slices"
 
 	"github.com/krateo-platformops/core-provider/internal/tools/crd/ownerref"
 	"github.com/krateo-platformops/core-provider/internal/tools/deploy"
+	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime/schema"
@@ -14,8 +17,8 @@ import (
 
 // ownedByVersion is what Roles and RoleBindings say about one served version (#1052).
 type ownedByVersion struct {
-	// move holds each reference whose composition exists, with the apiVersion that composition has now.
-	move map[*ownerref.Reference]string
+	// move holds each reference whose composition exists.
+	move []ownerref.Reference
 	// stuck holds the others: no composition with this name and UID, or one that is not at another version.
 	// Nothing is changed for them, and the version stays served while there is one. The garbage collector
 	// removes the object of a reference whose owner is gone, as long as the version is served.
@@ -29,9 +32,8 @@ func ownerReferences(ctx context.Context, dyn dynamic.Interface, gvk schema.Grou
 	if err != nil {
 		return ownedByVersion{}, err
 	}
-	out := ownedByVersion{move: map[*ownerref.Reference]string{}}
-	for i := range refs {
-		r := &refs[i]
+	var out ownedByVersion
+	for _, r := range refs {
 		owner, err := dyn.Resource(gvr).Namespace(r.Namespace).Get(ctx, r.Owner.Name, metav1.GetOptions{})
 		if err != nil && !apierrors.IsNotFound(err) {
 			return ownedByVersion{}, fmt.Errorf("reading the owner of %s: %w", r, err)
@@ -40,13 +42,12 @@ func ownerReferences(ctx context.Context, dyn dynamic.Interface, gvk schema.Grou
 			out.stuck = append(out.stuck, r.String())
 			continue
 		}
-		// The version it was last written through. A version that a label names is never removed.
-		now := owner.GetLabels()[deploy.CompositionVersionLabel]
-		if now == "" || now == gvk.Version {
+		// The label is the version it was last written through.
+		if now := owner.GetLabels()[deploy.CompositionVersionLabel]; now == "" || now == gvk.Version {
 			out.stuck = append(out.stuck, r.String())
 			continue
 		}
-		out.move[r] = schema.GroupVersion{Group: gvk.Group, Version: now}.String()
+		out.move = append(out.move, r)
 	}
 	return out, nil
 }
@@ -74,11 +75,18 @@ func (e *external) heldByOwnerReferences(ctx context.Context, gvk schema.GroupVe
 	return stuck, nil
 }
 
-// moveOwnerReferences makes every Role and RoleBinding that belongs to a composition of gvk's kind name the
-// version the composition has now, for each version in drop. It runs right before those versions leave the
-// CRD, and an error means that they must stay.
-func (e *external) moveOwnerReferences(ctx context.Context, gvk schema.GroupVersionKind, gvr schema.GroupVersionResource, drop []string) error {
-	for _, v := range drop {
+// moveOwnerReferences makes every Role and RoleBinding that belongs to a composition of gvk's kind at a
+// version in drop name one that live keeps serving. It runs right before those versions leave the CRD, and
+// an error means that they must stay.
+func (e *external) moveOwnerReferences(ctx context.Context, gvk schema.GroupVersionKind, gvr schema.GroupVersionResource, live *apiextensionsv1.CustomResourceDefinition, drop map[string]bool) error {
+	var keep []string
+	for _, v := range live.Spec.Versions {
+		if v.Served && !drop[v.Name] {
+			keep = append(keep, v.Name)
+		}
+	}
+	to := schema.GroupVersion{Group: gvk.Group, Version: ownerref.Preferred(keep)}.String()
+	for _, v := range slices.Sorted(maps.Keys(drop)) {
 		for _, dyn := range e.clusters() {
 			old := schema.GroupVersionKind{Group: gvk.Group, Version: v, Kind: gvk.Kind}
 			o, err := ownerReferences(ctx, dyn, old, gvr)
@@ -88,7 +96,10 @@ func (e *external) moveOwnerReferences(ctx context.Context, gvk schema.GroupVers
 			if len(o.stuck) > 0 {
 				return fmt.Errorf("version %s has to stay served: %s", v, someOf(o.stuck))
 			}
-			for r, to := range o.move {
+			if len(o.move) > 0 && len(keep) == 0 {
+				return fmt.Errorf("version %s has to stay served: no other is", v)
+			}
+			for _, r := range o.move {
 				if err := r.MoveTo(ctx, dyn, to); err != nil {
 					return err
 				}

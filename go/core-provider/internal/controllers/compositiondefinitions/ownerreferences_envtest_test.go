@@ -14,6 +14,7 @@ import (
 	compositiondefinitionsv1alpha1 "github.com/krateo-platformops/core-provider/apis/compositiondefinitions/v1alpha1"
 	crdutils "github.com/krateo-platformops/core-provider/internal/tools/crd/generation"
 	rbacv1 "k8s.io/api/rbac/v1"
+	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
@@ -143,6 +144,26 @@ func TestEnvtest_OwnerReferencesMoveBeforeAnAddDropsTheirVersion(t *testing.T) {
 	}
 	if served, _ := servedOf(t, cl, crdName); fmt.Sprint(served) != "[v2-0-0 v3-0-0]" {
 		t.Errorf("served = %v, want [v2-0-0 v3-0-0]", served)
+	}
+	onlyMoved(t, cl, role, "v2-0-0")
+	onlyMoved(t, cl, rb, "v2-0-0")
+}
+
+// Kubernetes watches a kind through the first of its versions, and that is the one a reference has to name:
+// not the newest, and not one that leaves as well.
+func TestEnvtest_OwnerReferencesNameTheVersionKubernetesWatches(t *testing.T) {
+	cl, dyn := startAddEnv(t)
+	ctx := context.Background()
+	curGVK, _, gvrV2, _ := buildTwoVersionCRD(t, ctx, cl, dyn)
+	createInstance(t, ctx, dyn, curGVK, gvrV2, "app", "v2-0-0")
+	role, rb := shareOf(t, cl, curGVK.Kind, "v1-0-0", "app", uidOfInstance(t, dyn, gvrV2, "app"))
+	live := &apiextensionsv1.CustomResourceDefinition{}
+	for _, v := range []string{"v3-0-0", "v1-0-0", "v2-0-0", "v1-5-0", "v4-0-0"} {
+		live.Spec.Versions = append(live.Spec.Versions, apiextensionsv1.CustomResourceDefinitionVersion{Name: v, Served: true})
+	}
+	live.Spec.Versions = append(live.Spec.Versions, apiextensionsv1.CustomResourceDefinitionVersion{Name: "v0-0-1"})
+	if err := newExternal(cl, dyn).moveOwnerReferences(ctx, curGVK, gvrV2, live, map[string]bool{"v1-0-0": true, "v1-5-0": true}); err != nil {
+		t.Fatal(err)
 	}
 	onlyMoved(t, cl, role, "v2-0-0")
 	onlyMoved(t, cl, rb, "v2-0-0")
