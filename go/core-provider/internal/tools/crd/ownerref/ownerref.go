@@ -3,10 +3,10 @@
 //
 // An ownerReference names an API version, and a composition's API versions are chart versions: after an
 // update the old one is no longer served. The garbage collector then does one of two wrong things
-// (Kubernetes 1.36, pkg/controller/garbagecollector: isDangling, apiResource). While its REST mapper still
-// knows the version, the GET of the owner answers 404, which it takes for "the owner is gone", and it
-// deletes the object. Afterwards it cannot map the version, and the object stays for ever, also when the
-// composition is deleted.
+// (Kubernetes 1.36, pkg/controller/garbagecollector: isDangling, apiResource). It cannot map the version, and
+// the object stays for ever, also when the composition is deleted. Or, rarely, its REST mapper still knows the
+// version: then the GET of the owner answers 404, which it takes for "the owner is gone", and it deletes the
+// object. Rarely, because a version that disappears does not make it look at the object.
 //
 // Only Roles and RoleBindings: they are what gives somebody access to a composition, and a reference on any
 // other kind would need a list of every kind in the cluster.
