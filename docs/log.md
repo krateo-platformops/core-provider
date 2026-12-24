@@ -290,3 +290,8 @@ the upstream roadmap and set the direction for everything below.
 
 - **A pass that upgraded the release judged `Ready` by the children of the revision before.** They were all ready, so the composition read `Ready=True` for some seconds, until the update recorded the new children. It is judged by what the release holds now. `status.managed` is still written by the update, so for that one pass `managedChildrenCount` is ahead of it.
 - Found by logging fresh installs of a large umbrella chart second by second.
+
+## A composition can be written with server-side apply after a chart version change (#1058, 2026-12-24)
+
+- **After a composition moved to another chart version, `kubectl apply --server-side` on it was refused for good, also with `--force-conflicts`.** Before a server-side apply, the API server converts the object to the version named in every `managedFields` entry. The entries still named the old chart version, and that fails when the CRD no longer has it (`request to convert CR to an invalid group/version`) or when the composition sets a field that it doesn't declare (`field not declared in schema`). Every other write kept working. The composition controller now brings the entries to the composition's own version at the start of its next pass. Everybody keeps the fields they own: a composition's CRD has no conversion webhook, so a field has the same name in every version.
+- The write is refused when somebody changed the composition in between, and the next pass does it. It never fails a pass.
