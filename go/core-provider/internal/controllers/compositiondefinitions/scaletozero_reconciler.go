@@ -42,6 +42,14 @@ const defaultScaleToZeroHoldDown = 10 * time.Minute
 // generation, so nothing else would requeue it.
 const notDeployedRequeue = 30 * time.Second
 
+const (
+	// restingRecheck is how often a resting controller's Kind is looked at without an event: the watch is what
+	// wakes the controller, and this bounds what an event that did not arrive can cost (#1064).
+	restingRecheck = 5 * time.Minute
+	// waitingRecheck is how soon it is looked at again while compositions wait for the controller.
+	waitingRecheck = 15 * time.Second
+)
+
 // scaleToZeroReconciler scales an opted-in definition's composition controller between zero and the
 // chart's replica count with provider-runtime's scaletozero helper (#393).
 //
@@ -56,7 +64,8 @@ const notDeployedRequeue = 30 * time.Second
 // (generation), on a change of the version it serves (status), on the same changes of a sibling definition's spec changes (one sharing the controller can opt in or
 // out), on the creation and deletion of an INSTANCE of an opted-in Kind (the wake watch, one
 // metadata-only watch per opted-in Kind and version, which only grows: controller-runtime has no
-// unwatch), and on the helper's own RequeueAfter during the hold-down.
+// unwatch), on the helper's own RequeueAfter during the hold-down, every restingRecheck while the controller
+// rests, and every waitingRecheck while compositions wait for it.
 type scaleToZeroReconciler struct {
 	kube  client.Client // the manager's client: definitions
 	live  client.Client // built with client.New, as the helper requires: live reads and the scale patch
@@ -85,9 +94,10 @@ func (r *scaleToZeroReconciler) Reconcile(ctx context.Context, req reconcile.Req
 		return reconcile.Result{}, r.persist(ctx, &cd, nil)
 	}
 	gvr, ok := statusGVR(&cd)
-	if !ok || cd.GetCondition(rtv1.TypeReady).Status != metav1.ConditionTrue {
+	if !ok || (cd.GetCondition(rtv1.TypeReady).Status != metav1.ConditionTrue && !compositionsWait(cd.Status.ScaleToZero)) {
 		// Not deployed, or its CRD not yet served: there is no controller to scale and no Kind to
-		// watch. Ready=True implies the CRD is Established (#269).
+		// watch. Ready=True implies the CRD is Established (#269). A controller that does not wake up makes
+		// Ready False as well, and that is when this has to go on (#1064).
 		return reconcile.Result{RequeueAfter: notDeployedRequeue}, nil
 	}
 	gvk := cd.Status.CurrentGVK()
@@ -110,6 +120,12 @@ func (r *scaleToZeroReconciler) Reconcile(ctx context.Context, req reconcile.Req
 		err = perr
 	}
 	if err != nil {
+		if compositionsWait(decision.status) {
+			// The queue's own delay grows to many minutes, too long for somebody who waits.
+			r.log.Info("The controller could not be woken, trying again", "definition", cd.Namespace+"/"+cd.Name,
+				"gvk", gvk.String(), "waitingSince", decision.status.WaitingSince.UTC().Format(time.RFC3339), "error", err.Error())
+			return reconcile.Result{RequeueAfter: waitingRecheck}, nil
+		}
 		return reconcile.Result{}, err
 	}
 	return reconcile.Result{RequeueAfter: decision.requeueAfter}, nil
@@ -133,6 +149,10 @@ func (r *scaleToZeroReconciler) decide(ctx context.Context, cd *compositiondefin
 	if err != nil {
 		return scaleToZeroDecision{status: unknownStatus(cd)}, err
 	}
+	// The selector is EXACTLY the controller's own (composition-dynamic-controller main.go: one
+	// requirement, the composition-version label equal to its version). A narrower one would miss
+	// instances and scale a controller to zero while it still has work.
+	sel := k8slabels.SelectorFromSet(k8slabels.Set{labels.CompositionVersionLabel: gvk.Version})
 	// A controller core-provider holds at zero because its image cannot enforce spec.chart.digest (#846) is
 	// not woken here: the helper would start an image that renders by version. The hold is the Deployment's
 	// own (annotation = the image it was decided for), so it ends when the template carries another image or
@@ -140,7 +160,14 @@ func (r *scaleToZeroReconciler) decide(ctx context.Context, cd *compositiondefin
 	if held, err := r.heldByChartDigest(ctx, cd, gvr); err != nil {
 		return scaleToZeroDecision{status: unknownStatus(cd)}, err
 	} else if held {
-		return scaleToZeroDecision{status: cd.Status.ScaleToZero.DeepCopy(), requeueAfter: chartDigestHoldRecheck}, nil
+		st := cd.Status.ScaleToZero.DeepCopy()
+		if since := r.waitingSince(ctx, cd, gvr, gvk, sel, nil); st != nil || since != nil {
+			if st == nil {
+				st = &compositiondefinitionsv1alpha1.ScaleToZeroStatus{}
+			}
+			st.WaitingSince = since
+		}
+		return scaleToZeroDecision{status: st, requeueAfter: chartDigestHoldRecheck}, nil
 	}
 	heldBy := notOptedInSiblings(cd, siblings)
 	lastSeen := lastSeenOf(cd)
@@ -151,10 +178,6 @@ func (r *scaleToZeroReconciler) decide(ctx context.Context, cd *compositiondefin
 		// The helper stays the only writer of replicas.
 		lastSeen = r.now()
 	}
-	// The selector is EXACTLY the controller's own (composition-dynamic-controller main.go: one
-	// requirement, the composition-version label equal to its version). A narrower one would miss
-	// instances and scale a controller to zero while it still has work.
-	sel := k8slabels.SelectorFromSet(k8slabels.Set{labels.CompositionVersionLabel: gvk.Version})
 
 	res, err := scaletozero.Reconcile(ctx, r.live, deploy.ControllerDeploymentKey(controllerNamespace(cd), gvr),
 		gvk, sel, lastSeen, holdDown, active)
@@ -178,16 +201,63 @@ func (r *scaleToZeroReconciler) decide(ctx context.Context, cd *compositiondefin
 		// The helper changed nothing and reports replicas that never read as 0. Keep the last
 		// lastSeen so a transient failure does not restart or skip the hold-down.
 		st.LastSeen = storedLastSeen(cd)
+		st.WaitingSince = r.waitingSince(ctx, cd, gvr, gvk, sel, nil)
 		return scaleToZeroDecision{status: st}, err
+	}
+	st.WaitingSince = r.waitingSince(ctx, cd, gvr, gvk, sel, &res.Exists)
+	requeueAfter := res.RequeueAfter
+	switch {
+	case compositionsWait(st):
+		requeueAfter = waitingRecheck
+	case res.Reason == scaletozero.ReasonIdle:
+		requeueAfter = restingRecheck
 	}
 	r.log.Debug("Scale-to-zero decision", "definition", cd.Namespace+"/"+cd.Name, "gvk", gvk.String(),
 		"replicas", res.Replicas, "reason", string(res.Reason), "patched", res.Patched, "heldBy", heldBy,
-		"requeueAfter", res.RequeueAfter.String())
+		"requeueAfter", requeueAfter.String())
 	if res.Patched {
 		r.log.Info("Scaled the composition controller", "definition", cd.Namespace+"/"+cd.Name,
 			"gvk", gvk.String(), "replicas", res.Replicas, "reason", string(res.Reason))
 	}
-	return scaleToZeroDecision{status: st, requeueAfter: res.RequeueAfter}, nil
+	return scaleToZeroDecision{status: st, requeueAfter: requeueAfter}, nil
+}
+
+// compositionsWait says whether st records compositions that wait for the controller.
+func compositionsWait(st *compositiondefinitionsv1alpha1.ScaleToZeroStatus) bool {
+	return st != nil && st.WaitingSince != nil
+}
+
+// waitingSince says since when compositions of gvk have waited for a controller without an available pod, nil
+// when none waits. exists is what the caller knows about them already. What cannot be read changes nothing: an
+// alert counts from this time, so it must not start again while the waiting lasts.
+func (r *scaleToZeroReconciler) waitingSince(ctx context.Context, cd *compositiondefinitionsv1alpha1.CompositionDefinition,
+	gvr schema.GroupVersionResource, gvk schema.GroupVersionKind, sel k8slabels.Selector, exists *bool) *metav1.Time {
+	var stored *metav1.Time
+	if compositionsWait(cd.Status.ScaleToZero) {
+		stored = cd.Status.ScaleToZero.WaitingSince.DeepCopy()
+	}
+	if exists == nil {
+		found, err := scaletozero.Exists(ctx, r.live, gvk, sel)
+		if err != nil {
+			return stored
+		}
+		exists = &found
+	}
+	if !*exists {
+		return nil
+	}
+	var dep appsv1.Deployment
+	if err := r.live.Get(ctx, deploy.ControllerDeploymentKey(controllerNamespace(cd), gvr), &dep); err != nil && !apierrors.IsNotFound(err) {
+		return stored
+	}
+	switch {
+	case dep.Status.AvailableReplicas > 0:
+		return nil
+	case stored != nil:
+		return stored
+	}
+	now := metav1.NewTime(r.now().UTC().Truncate(time.Second))
+	return &now
 }
 
 // chartDigestHoldRecheck is how soon a controller held by the chart-digest stop is looked at again.
@@ -280,7 +350,7 @@ func scaleToZeroPatch(st *compositiondefinitionsv1alpha1.ScaleToZeroStatus) any 
 	if st == nil {
 		return nil
 	}
-	m := map[string]any{"lastSeen": nil, "replicas": nil, "reason": nil, "heldBy": nil}
+	m := map[string]any{"lastSeen": nil, "replicas": nil, "reason": nil, "heldBy": nil, "waitingSince": nil}
 	if st.LastSeen != nil {
 		m["lastSeen"] = st.LastSeen
 	}
@@ -293,11 +363,14 @@ func scaleToZeroPatch(st *compositiondefinitionsv1alpha1.ScaleToZeroStatus) any 
 	if len(st.HeldBy) > 0 {
 		m["heldBy"] = st.HeldBy
 	}
+	if st.WaitingSince != nil {
+		m["waitingSince"] = st.WaitingSince
+	}
 	return m
 }
 
-// scaleToZeroStatusEqual says whether a and b are the same stored state: the four fields the patch
-// writes (lastSeen, replicas, reason, heldBy), compared by VALUE. reflect.DeepEqual is wrong here
+// scaleToZeroStatusEqual says whether a and b are the same stored state: the fields the patch
+// writes, compared by VALUE. reflect.DeepEqual is wrong here
 // (#684): a metav1.Time read back from the apiserver is decoded into the Local location, one built
 // from res.LastSeen.UTC() is not, so DeepEqual called the same instant different and every pass with
 // a lastSeen patched. lastSeen is compared with Time.Equal, and an empty heldBy equals an absent one
@@ -311,6 +384,9 @@ func scaleToZeroStatusEqual(a, b *compositiondefinitionsv1alpha1.ScaleToZeroStat
 		return false
 	}
 	if (a.Replicas == nil) != (b.Replicas == nil) || (a.Replicas != nil && *a.Replicas != *b.Replicas) {
+		return false
+	}
+	if (a.WaitingSince == nil) != (b.WaitingSince == nil) || (a.WaitingSince != nil && !a.WaitingSince.Equal(b.WaitingSince)) {
 		return false
 	}
 	return a.Reason == b.Reason && slices.Equal(a.HeldBy, b.HeldBy)

@@ -228,3 +228,28 @@ func TestAControllerThatDoesNotWakeIsReported(t *testing.T) {
 		}
 	}
 }
+
+// #1064: a controller at 0 that compositions wait for is not idle, and it ends as ControllerNotRunning too.
+func TestAControllerAtZeroThatCompositionsWaitFor(t *testing.T) {
+	yes := true
+	since := metav1.NewTime(time.Date(2026, 12, 24, 18, 0, 0, 0, time.UTC))
+	cd := &compositiondefinitionsv1alpha1.CompositionDefinition{}
+	cd.Spec.Controller = &compositiondefinitionsv1alpha1.ControllerConfig{ScaleToZero: &yes}
+	cd.Status.ScaleToZero = &compositiondefinitionsv1alpha1.ScaleToZeroStatus{WaitingSince: &since}
+	d := rolledOut(0)
+	start := time.Now()
+	for _, c := range []struct {
+		after time.Duration
+		want  string
+	}{{0, "Creating"}, {time.Minute, "Creating"}, {controllerLossMinAge, "ControllerNotRunning"}} {
+		ready, active := controllerReadiness(cd, "FireworksApp", d, nil, nil)
+		ready = trackControllerAvailability(cd, controllerLost(d) || waitsAtZero(cd, d), ready, start.Add(c.after))
+		if string(ready.Reason) != c.want || !strings.Contains(ready.Message, "since 2026-12-24T18:00:00Z") || active.Reason != "Unavailable" {
+			t.Errorf("after %s: Ready = %s (%s), ControllerActive = %s, want %s", c.after, ready.Reason, ready.Message, active.Reason, c.want)
+		}
+	}
+	cd.Status.ScaleToZero.WaitingSince = nil
+	if ready, _ := controllerReadiness(cd, "FireworksApp", d, nil, nil); ready.Reason != "ScaledToZero" || waitsAtZero(cd, d) {
+		t.Errorf("nobody waits: Ready = %s, want ScaledToZero", ready.Reason)
+	}
+}

@@ -313,3 +313,8 @@ the upstream roadmap and set the direction for everything below.
 - **After a version change, the controller of a definition with `spec.controller.scaleToZero` stayed up without instances** until the next change of the spec or a restart of core-provider. The version arrives in the status, after the spec, and only the spec change was followed. Now both are.
 - **While such a controller wakes up, the definition reads `Ready=False/Creating`, not `Unavailable`.** Kubernetes starts no rollout when it scales from 0 to 1, so the wake looked like a lost pod. A controller that doesn't come up still reads `ControllerNotRunning` after 2 minutes.
 - Measured on a cluster: the first instance is ready after 6.2 s with the controller at 0, and after 5.6 s with the controller running.
+
+## A definition says since when compositions wait for a resting controller (#1064, 2026-12-24)
+
+- **If a controller at 0 could not be started, nothing said so.** The compositions got no status, and the definition read `Ready=True/ScaledToZero`, with a composition or without. Now `status.scaleToZero.waitingSince` holds the time since when compositions wait, and `Ready` is `False/Creating`, then `False/ControllerNotRunning` after 2 minutes.
+- **A resting controller's kind is looked at every 5 minutes**, not only when an event arrives. While compositions wait, it is looked at every 15 seconds; before, the time between two attempts grew to many minutes.

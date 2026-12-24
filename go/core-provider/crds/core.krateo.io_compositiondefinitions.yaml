@@ -1220,6 +1220,12 @@ spec:
                       decision: 0 while idle.'
                     format: int32
                     type: integer
+                  waitingSince:
+                    description: Since when compositions of this blueprint have waited
+                      for a controller that has no available pod. Absent when none
+                      waits.
+                    format: date-time
+                    type: string
                 type: object
               schemaDefaults:
                 description: 'Where the chart''s values.schema.json declares a default

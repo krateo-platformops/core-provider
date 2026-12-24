@@ -203,6 +203,7 @@ no counts, so the condition changes only when the state does:
 | running | `True/Available` | `True/Running` |
 | waking up, opted into `scaleToZero` | `False/Creating`; `False/ControllerNotRunning` when it has no available pod for more than 2 minutes and 3 passes | `True/Running` |
 | at 0, opted into `scaleToZero` | `True/ScaledToZero` "idle: no instances since <t>; wakes on the first" | `False/ScaledToZero` |
+| at 0, opted into `scaleToZero`, and compositions wait because it can't be started | `False/Creating`, then `False/ControllerNotRunning` as above | `False/Unavailable` |
 | at 0, **not** opted in (e.g. a manual `kubectl scale`) | `False/ScaledToZeroUndeclared`: nothing reconciles the Kind | `False/Unavailable` |
 | Deployment unreadable | unchanged | `Unknown/NotObserved` |
 
@@ -211,8 +212,15 @@ A follower definition (one sharing another's controller) keeps its own Ready and
 status at all: the wake is the definition's `ControllerActive` going `False` → `True`. Waking
 takes the scale patch (measured ~120ms after the instance is created, on envtest) plus pod
 scheduling and start. `status.scaleToZero` records the last decision: `lastSeen` (only while the
-Kind is empty), `replicas`, `reason` (`Active`, `IdleHoldDown`, `Idle`, `Unknown`) and `heldBy`
-(sharing definitions that have not opted in).
+Kind is empty), `replicas`, `reason` (`Active`, `IdleHoldDown`, `Idle`, `Unknown`) `heldBy`
+(sharing definitions that have not opted in) and `waitingSince`.
+
+**`status.scaleToZero.waitingSince`** (#1064) is the time since when compositions have waited for a controller
+that has no available pod. It is there for some seconds while a controller wakes up. It keeps its value while
+the waiting lasts, also across a restart of core-provider, and goes away when a pod is available, when no
+composition is left, or when the definition opts out. An alert can use one rule for every definition: the
+field is older than some minutes. While a controller rests, core-provider also looks every 5 minutes
+whether there is a composition, so a creation it wasn't told about waits for 5 minutes at most.
 
 **`status.servedVersionsPendingPrune`** (#454) lists the served versions of the Kind's CRD that
 have become prune-eligible (no definition references them, no instance carries their label, no
