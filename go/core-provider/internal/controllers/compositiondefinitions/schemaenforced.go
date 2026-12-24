@@ -3,6 +3,7 @@ package compositiondefinitions
 import (
 	"fmt"
 	"github.com/krateo-platformops/core-provider/internal/cdreason"
+	"slices"
 	"sort"
 	"strings"
 
@@ -154,7 +155,21 @@ func emitSchemaEvents(rec events.EventRecorder, obj runtime.Object, warnings []c
 			"%d constraint(s) from the values schema are not enforced by the generated CRD: %s",
 			len(lost), capJoinPointing(lost, maxWarningsInConditionMessage))
 	}
-	if notes := describeWarnings(warnings, false); len(notes) > 0 {
+	// A narrowing is no loss of enforcement, but it isn't harmless either: the CRD refuses values the chart
+	// accepts. It gets its own sentence (#787).
+	narrowed := narrowedWarnings(warnings)
+	if len(narrowed) > 0 {
+		rec.Eventf(obj, nil, corev1.EventTypeNormal, "SchemaGenerationNotes", "GenerateCRD",
+			"%d value constraint(s) of the generated CRD are narrower than the values schema, so the cluster refuses values the chart accepts: %s",
+			len(narrowed), capJoinPointing(narrowed, maxWarningsInConditionMessage))
+	}
+	var notes []string
+	for _, n := range describeWarnings(warnings, false) {
+		if !slices.Contains(narrowed, n) {
+			notes = append(notes, n)
+		}
+	}
+	if len(notes) > 0 {
 		rec.Eventf(obj, nil, corev1.EventTypeNormal, "SchemaGenerationNotes", "GenerateCRD",
 			"%d note(s) from generating the CRD (nothing is lost): %s",
 			len(notes), capJoinPointing(notes, maxWarningsInConditionMessage))

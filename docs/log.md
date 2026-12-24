@@ -318,3 +318,10 @@ the upstream roadmap and set the direction for everything below.
 
 - **If a controller at 0 could not be started, nothing said so.** The compositions got no status, and the definition read `Ready=True/ScaledToZero`, with a composition or without. Now `status.scaleToZero.waitingSince` holds the time since when compositions wait, and `Ready` is `False/Creating`, then `False/ControllerNotRunning` after 2 minutes.
 - **A resting controller's kind is looked at every 5 minutes**, not only when an event arrives. While compositions wait, it is looked at every 15 seconds; before, the time between two attempts grew to many minutes.
+
+## Four messages and a workflow say what is true (#341, #730, #787, #882, 2026-12-24)
+
+- **"too many definitions" is gone** (#341). A composition whose definition can't be determined now says why: no definition has a status yet, none serves the kind, or several serve it at other versions, with their names.
+- **Right after the install, `Ready=False/Creating` says "the release is installed; its children are checked next"** (#730). It said "Composition is up-to-date", also when a child had failed already.
+- **The Event for a narrower CRD says that the cluster refuses values the chart accepts** (#787). It was listed among the notes with "nothing is lost". The Event's reason stays `SchemaGenerationNotes`.
+- The workflow that publishes the test chart pushes with the shared action (#882).
