@@ -449,7 +449,7 @@ func (e *env644) spokeAt(t *testing.T, cfg *rest.Config, authnURL string) {
 		t.Fatal(err)
 	}
 	kt := &compositiondefinitionsv1alpha1.KubernetesTarget{ObjectMeta: metav1.ObjectMeta{Name: "spoke", Namespace: self642CDNS}}
-	kt.Spec.KubeconfigRef = rtv1.SecretKeySelector{Reference: rtv1.Reference{Name: "spoke", Namespace: self642CDNS}, Key: "kubeconfig"}
+	kt.Spec.KubeconfigRef = rtv1.SecretKeySelector{Name: "spoke", Namespace: self642CDNS, Key: "kubeconfig"}
 	kt.Spec.AuthnURL = authnURL
 	if err := e.c.cl.Create(context.Background(), kt); err != nil {
 		t.Fatal(err)

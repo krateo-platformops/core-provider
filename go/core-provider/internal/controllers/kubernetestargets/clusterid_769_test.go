@@ -37,7 +37,7 @@ func TestReconcileRecordsTheTargetClusterID(t *testing.T) {
 	kt := &compositiondefinitionsv1alpha1.KubernetesTarget{
 		ObjectMeta: metav1.ObjectMeta{Name: "spoke", Namespace: "krateo-system"},
 		Spec: compositiondefinitionsv1alpha1.KubernetesTargetSpec{
-			KubeconfigRef: rtv1.SecretKeySelector{Reference: rtv1.Reference{Name: "spoke-kubeconfig", Namespace: "krateo-system"}, Key: "kubeconfig"},
+			KubeconfigRef: rtv1.SecretKeySelector{Name: "spoke-kubeconfig", Namespace: "krateo-system", Key: "kubeconfig"},
 		},
 	}
 	cl := fake.NewClientBuilder().WithScheme(testScheme(t)).WithObjects(kt, hubNamespace(), tokenSecret(srv.URL)).

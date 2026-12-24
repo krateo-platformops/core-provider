@@ -48,7 +48,7 @@ func probeOwnership(t *testing.T, srv *httptest.Server, withDefinition bool) *co
 	kt := &compositiondefinitionsv1alpha1.KubernetesTarget{
 		ObjectMeta: metav1.ObjectMeta{Name: "spoke", Namespace: "krateo-system"},
 		Spec: compositiondefinitionsv1alpha1.KubernetesTargetSpec{
-			KubeconfigRef: rtv1.SecretKeySelector{Reference: rtv1.Reference{Name: "spoke-kubeconfig", Namespace: "krateo-system"}, Key: "kubeconfig"},
+			KubeconfigRef: rtv1.SecretKeySelector{Name: "spoke-kubeconfig", Namespace: "krateo-system", Key: "kubeconfig"},
 		},
 	}
 	b := fake.NewClientBuilder().WithScheme(testScheme(t)).WithObjects(kt, tokenSecret(srv.URL), hubNamespace()).

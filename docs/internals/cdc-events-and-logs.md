@@ -88,10 +88,12 @@ than one of the framework's action constants.
 | `CompositionCreated` | Normal | `Create` | the helm release was installed |
 | `CompositionUpdated` | Normal | `Update` | the release was upgraded |
 | `CompositionDeleted` | Normal | `Delete` | the release was uninstalled, was already absent, or was handed over to a new GVK version |
+| `WaitingForParentRelease` | Normal | `Delete` | a composition rendered by a parent is deleted while its definition is on another version, and the parent's Helm revision is not finished; it names the parent's release, revision and status (#1027) |
+| `ReleaseKept` | **Warning** | `Delete` | the composition is gone and its release stayed, because the parent's release could not be read, or the composition does not say which release rendered it; uninstall it by hand if the parent really removed the composition (#1027) |
 | `ChildTeardownAbandoned` | **Warning** | `Delete` | finalizer-bearing children outlived `COMPOSITION_CONTROLLER_CHILD_TEARDOWN_GRACE` (default 5m) and the composition uninstalled anyway — external resources may be left behind |
 | `ReconciliationGracefullyPaused` | Normal | `Observe`/`Update`/`Delete` | the graceful-pause annotation is set |
 
-`ChildTeardownAbandoned` is the one Warning the CDC raises in its own right, and it reports a
+`ChildTeardownAbandoned` and `ReleaseKept` are the Warnings the CDC raises in its own right, and each reports a
 consequence that nothing else will tell you about.
 
 ### The framework's reasons — shared, not CDC-specific

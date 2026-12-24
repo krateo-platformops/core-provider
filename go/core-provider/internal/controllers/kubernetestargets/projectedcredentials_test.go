@@ -93,7 +93,7 @@ func newFinalizeEnv(t *testing.T, annotations map[string]string, closed bool) *f
 			Finalizers: []string{deploy.TargetFinalizer, "test.io/hold"},
 		},
 		Spec: compositiondefinitionsv1alpha1.KubernetesTargetSpec{
-			KubeconfigRef: rtv1.SecretKeySelector{Reference: rtv1.Reference{Name: "spoke-kubeconfig", Namespace: "krateo-system"}, Key: "kubeconfig"},
+			KubeconfigRef: rtv1.SecretKeySelector{Name: "spoke-kubeconfig", Namespace: "krateo-system", Key: "kubeconfig"},
 		},
 	}
 	cl := fake.NewClientBuilder().WithScheme(testScheme(t)).WithObjects(kt, tokenSecret(url), hubNamespace()).
@@ -242,7 +242,7 @@ func TestReconcile_NoFinalizerNoCredentialCondition(t *testing.T) {
 	kt := &compositiondefinitionsv1alpha1.KubernetesTarget{
 		ObjectMeta: metav1.ObjectMeta{Name: "spoke", Namespace: "krateo-system"},
 		Spec: compositiondefinitionsv1alpha1.KubernetesTargetSpec{
-			KubeconfigRef: rtv1.SecretKeySelector{Reference: rtv1.Reference{Name: "spoke-kubeconfig", Namespace: "krateo-system"}, Key: "kubeconfig"},
+			KubeconfigRef: rtv1.SecretKeySelector{Name: "spoke-kubeconfig", Namespace: "krateo-system", Key: "kubeconfig"},
 		},
 	}
 	cl := fake.NewClientBuilder().WithScheme(testScheme(t)).WithObjects(kt, tokenSecret(api.URL), hubNamespace()).
@@ -269,7 +269,7 @@ func TestReconcile_ReportsProjectedCredentialsOnALiveTarget(t *testing.T) {
 	kt := &compositiondefinitionsv1alpha1.KubernetesTarget{
 		ObjectMeta: metav1.ObjectMeta{Name: "spoke", Namespace: "krateo-system", Finalizers: []string{deploy.TargetFinalizer}},
 		Spec: compositiondefinitionsv1alpha1.KubernetesTargetSpec{
-			KubeconfigRef: rtv1.SecretKeySelector{Reference: rtv1.Reference{Name: "spoke-kubeconfig", Namespace: "krateo-system"}, Key: "kubeconfig"},
+			KubeconfigRef: rtv1.SecretKeySelector{Name: "spoke-kubeconfig", Namespace: "krateo-system", Key: "kubeconfig"},
 		},
 	}
 	cl := fake.NewClientBuilder().WithScheme(testScheme(t)).WithObjects(kt, tokenSecret(api.URL), hubNamespace()).

@@ -163,20 +163,42 @@ jobs:
           echo "compiled $n module/tag combinations"
           exit $rc
 
-  envtest-cdc:
-    # The composition-dynamic-controller's envtest-tagged tests had NO runner. They prove the
-    # cache-staleness fix end to end — WatchCRDsAndInvalidate keeping the long-lived
-    # DeferredDiscoveryRESTMapper fresh when a CRD is registered mid-run — and they carry their own
-    # negative control: an UNWATCHED mapper must stay stale until an explicit Reset().
-    #
-    # A test with a built-in control that nothing executes is the worst of both worlds: it reads as
-    # coverage and gates nothing. This is the same gap as krateo-platformops/plumbing#51 finding 1,
-    # in this repo.
-    #
-    # envtest rather than kind: these need a real kube-apiserver and nothing else — no cluster, no
-    # CNI, no operators — so this job is a fraction of the e2e job's cost.
-    name: envtest (real apiserver, cdc)
+  envtest-cdc-plan:
+    # SHARDED like core-provider's (see envtest-core-provider-plan for the design and the coverage gate):
+    # internal/composition alone took 869 to 885 s of its 900 s in five runs in a row, and 900.1 s on #1042.
+    # Three shards: on those durations the slowest has about 400 s of tests.
+    name: envtest plan (cdc)
     runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        with:
+          go-version: 'stable'
+      - name: List every envtest test, per package
+        working-directory: go/composition-dynamic-controller
+        run: |
+          set -euo pipefail
+          ../../.github/scripts/envtest-shard.sh plan | tee /tmp/envtest-plan.tsv
+          n=$(wc -l < /tmp/envtest-plan.tsv)
+          if [ "$n" -lt 50 ]; then
+            echo "::error::only $n envtest tests listed, expected about 100"
+            exit 1
+          fi
+          echo "planned $n envtest tests"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: cdc-envtest-plan
+          path: /tmp/envtest-plan.tsv
+          if-no-files-found: error
+
+  envtest-cdc-shard:
+    name: envtest shard ${{ matrix.shard }}/3 (cdc)
+    needs: envtest-cdc-plan
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2]
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
       - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
@@ -203,25 +225,41 @@ jobs:
           go mod download
           go build ./...
 
-      - name: Run the cdc envtest suite
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: cdc-envtest-plan
+          path: /tmp/plan
+      - name: Run this shard's envtests
         working-directory: go/composition-dynamic-controller
         run: |
           set -euo pipefail
           export KUBEBUILDER_ASSETS="$(setup-envtest use 1.36.0 -p path)"
           echo "KUBEBUILDER_ASSETS=$KUBEBUILDER_ASSETS"
+          ../../.github/scripts/envtest-shard.sh run 3 ${{ matrix.shard }} /tmp/plan/envtest-plan.tsv /tmp/ran-${{ matrix.shard }}.tsv
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: cdc-envtest-ran-${{ matrix.shard }}
+          path: /tmp/ran-${{ matrix.shard }}.tsv
+          if-no-files-found: warn
 
-          # -count=1: these read nothing outside the module today, but the suite is cheap and a
-          # cached pass here would be indistinguishable from a real one.
-          go test -tags envtest -count=1 -timeout 15m -v ./... 2>&1 | tee /tmp/envtest.log
-
-          # The tests SKIP when KUBEBUILDER_ASSETS is unset, so a misconfigured job would go green
-          # having executed nothing. Fail on any skip: in this suite a skip means the apiserver
-          # assets were not resolved, which is a broken job rather than an inapplicable test.
-          if grep -q -- "--- SKIP" /tmp/envtest.log; then
-            echo "::error::an envtest test SKIPPED - KUBEBUILDER_ASSETS was not resolved, so this job proved nothing"
-            grep -- "--- SKIP" /tmp/envtest.log
-            exit 1
-          fi
+  envtest-cdc-control:
+    name: envtest control (cdc)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        with:
+          go-version: 'stable'
+      # The same exact setup-envtest pin as the shards, for the same reasons (see there).
+      - name: Install setup-envtest
+        run: go install sigs.k8s.io/controller-runtime/tools/setup-envtest@v0.0.0-20260125163108-a19ec76a3c5d
+      - name: "Pre-build the #310 test provider"
+        working-directory: go/testprovider
+        run: |
+          set -euo pipefail
+          go mod download
+          go build ./...
 
       # THE RESULT-MUTATION CONTROL for #310, which is the one control the Go suite cannot contain:
       # a test cannot change the code it is running. Without this, every NotObserved arm could be
@@ -301,6 +339,43 @@ jobs:
           fi
           echo "control OK: the NotObserved arm fails when and only when its result is mutated"
           grep -- "--- \(FAIL\|PASS\)" /tmp/control.log
+
+  envtest-cdc:
+    # The composition-dynamic-controller's envtest-tagged tests had NO runner. They prove the
+    # cache-staleness fix end to end — WatchCRDsAndInvalidate keeping the long-lived
+    # DeferredDiscoveryRESTMapper fresh when a CRD is registered mid-run — and they carry their own
+    # negative control: an UNWATCHED mapper must stay stale until an explicit Reset().
+    #
+    # A test with a built-in control that nothing executes is the worst of both worlds: it reads as
+    # coverage and gates nothing. This is the same gap as krateo-platformops/plumbing#51 finding 1,
+    # in this repo.
+    #
+    # envtest rather than kind: these need a real kube-apiserver and nothing else — no cluster, no
+    # CNI, no operators — so this job is a fraction of the e2e job's cost.
+    #
+    # The COVERAGE GATE over the shards. It keeps the old job's exact name, so a check or a doc that names it
+    # keeps meaning "the whole envtest suite passed".
+    name: envtest (real apiserver, cdc)
+    needs: [envtest-cdc-plan, envtest-cdc-shard, envtest-cdc-control]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      - name: Plan, every shard and the control must have succeeded
+        run: |
+          echo "plan: ${{ needs.envtest-cdc-plan.result }}  shards: ${{ needs.envtest-cdc-shard.result }}  control: ${{ needs.envtest-cdc-control.result }}"
+          [ "${{ needs.envtest-cdc-plan.result }}" = success ] && [ "${{ needs.envtest-cdc-shard.result }}" = success ] && [ "${{ needs.envtest-cdc-control.result }}" = success ]
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: cdc-envtest-*
+          path: /tmp/art
+      - name: Every listed test ran exactly once
+        run: |
+          ls -R /tmp/art
+          ran=""
+          for i in 0 1 2; do ran="$ran /tmp/art/cdc-envtest-ran-$i/ran-$i.tsv"; done
+          # shellcheck disable=SC2086
+          .github/scripts/envtest-shard.sh gate /tmp/art/cdc-envtest-plan/envtest-plan.tsv $ran
 
   e2e:
     # The e2e suite (internal/tools/crd/*_e2e_test.go, `//go:build e2e`) needs a REAL apiserver and
@@ -387,7 +462,7 @@ jobs:
   #   1800.112s, `panic: test timed out after 30m0s`, on #711, which adds 7 envtests (run 46284701110).
   # Raising -timeout again only moves the cliff and blunts the timeout's real job (catching a hang), so
   # the work is split instead. Three jobs, in this order:
-  #   envtest-core-provider-plan   `go test -list` per package -> one sorted "<package> <test>" plan, an artifact;
+  #   envtest-core-provider-plan   the tests of every envtest-tagged file -> one sorted "<package> <test>" plan, an artifact;
   #   envtest-core-provider-shard  4 shards; shard I runs the plan lines whose 0-based index mod 4 == I, each
   #                                package in one `go test -run '^(A|B|...)$'` with an exact-name regex;
   #   envtest-core-provider        the COVERAGE GATE (needs: every shard), see below.
@@ -424,8 +499,8 @@ jobs:
           ../../.github/scripts/envtest-shard.sh plan | tee /tmp/envtest-plan.tsv
           n=$(wc -l < /tmp/envtest-plan.tsv)
           # A listing that matches nothing is not a plan: the shards would each fail on 0 tests, but say it here.
-          if [ "$n" -lt 3 ]; then
-            echo "::error::only $n envtest tests listed, expected many - the -list filter or the build tag is not matching"
+          if [ "$n" -lt 100 ]; then
+            echo "::error::only $n envtest tests listed, expected about 200 - the build tag is not matching"
             exit 1
           fi
           echo "planned $n envtest tests"
