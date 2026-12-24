@@ -227,8 +227,9 @@ A **Role or RoleBinding that belongs to a composition** names its version in the
 Right before a version is removed, core-provider changes the `apiVersion` of such a reference to a version
 that stays, and nothing else in the object. It does so only when the composition exists with the reference's
 UID. Any other reference is left as it is and holds the version, and `status.servedVersionsHeld` names the
-object. Without this, Kubernetes keeps the object for ever after the composition is deleted, or in a rare case deletes it although the composition exists. The version in the reference is the one
-Kubernetes watches the kind through, so it can be older than the composition's own.
+object. Without this, Kubernetes keeps the object for ever after the composition is deleted, or in a rare
+case deletes it although the composition exists. The version in the reference is the one Kubernetes watches
+the kind through, so it can be older than the composition's own.
 
 A reference whose version is **already gone** is repaired when core-provider starts and then every hour, on
 the cluster core-provider runs on:
