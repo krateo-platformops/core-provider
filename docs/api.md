@@ -230,7 +230,9 @@ against the CRDs (the installer umbrella lists them, then `lookup`s each served 
 never looks up a version pruned mid-render: before this, a prune landing in that gap failed the
 whole render, and through chart-inspector's same render left `RBACComplete` unevaluated. While a
 version waits, the definition stays up to date; it is pruned on the first reconcile after its
-window. The window is 4x the slowest Installer reconcile pass measured on a live cluster (74.5s).
+window. A definition that changes its chart version again within that time gets the new version only
+afterwards. Its `Ready` stays `True/Available`, since the current version keeps serving, and the message
+names the version it waits for (#1068). The window is 4x the slowest Installer reconcile pass measured on a live cluster (74.5s).
 
 A **Role or RoleBinding that belongs to a composition** names its version in the `ownerReference` (#1052).
 Right before a version is removed, core-provider changes the `apiVersion` of such a reference to a version

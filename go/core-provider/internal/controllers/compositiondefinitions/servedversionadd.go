@@ -12,9 +12,11 @@ import (
 	"github.com/krateo-platformops/core-provider/internal/cdreason"
 	crdclient "github.com/krateo-platformops/core-provider/internal/tools/crd"
 	"github.com/krateo-platformops/core-provider/internal/tools/crd/generation"
+	rtv1 "github.com/krateo-platformops/provider-runtime/apis/common/v1"
 	"github.com/krateo-platformops/provider-runtime/pkg/logging"
 	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 )
 
@@ -74,6 +76,12 @@ func (w *servedVersionAddWaits) Error() string {
 		"to finish their %s prune grace (due %s) before adding it, so the CRD never carries more than the "+
 		"current version plus one transitional version",
 		w.gvr.String(), w.waiting, servedVersionPruneGrace, w.dueAt.UTC().Format(time.RFC3339))
+}
+
+// whileAvailable is the wait as the message of Ready=True/Available, for somebody who reads only that.
+func (w *servedVersionAddWaits) whileAvailable() string {
+	return fmt.Sprintf("the current version keeps serving; the update to %s waits until %s is removed, at %s or a little later",
+		w.gvr.Version, strings.Join(w.waiting, ", "), w.dueAt.UTC().Format(time.RFC3339))
 }
 
 // asServedVersionAddWaits reports whether err is (or wraps) the add-waits outcome.
@@ -572,6 +580,12 @@ func servedVersionAddReady(cr *compositiondefinitionsv1alpha1.CompositionDefinit
 	pending := fmt.Sprintf("adding served version %s to crd for %q", gvr.Version, gvr.GroupResource().String())
 	if plan.wait != nil {
 		pending = plan.wait.Error()
+		// Available stays, because the current version keeps serving, and says what the update waits for
+		// (#1068). The message does not change while the wait lasts; the next Available replaces it.
+		if cur := cr.GetCondition(rtv1.TypeReady); cur.Status == metav1.ConditionTrue && cur.Reason == rtv1.ReasonAvailable {
+			cr.SetConditions(cdreason.Available.WithMessage(plan.wait.whileAvailable()))
+			return
+		}
 	}
 	markUpdatePending(cr, pending)
 }
