@@ -107,6 +107,21 @@ func TestEmitSchemaEvents_OnlyOnAFreshRender(t *testing.T) {
 		}
 	}
 
+	// #787: a narrowing refuses values the chart accepts, so it is never among the notes that lose nothing.
+	narrow := crdgen.Warning{Path: "spec.port", Kind: crdgen.KindAcceptanceNarrowed, Message: "accepts only string"}
+	rec = events.NewFakeRecorder(10)
+	emitSchemaEvents(rec, obj, []crdgen.Warning{narrow, wStamp}, true)
+	if len(rec.Events) != 2 {
+		t.Fatalf("want one event for the narrowing and one for the notes, got %d", len(rec.Events))
+	}
+	first, second := <-rec.Events, <-rec.Events
+	if !strings.Contains(first, "the cluster refuses values the chart accepts: spec.port: accepts only string") || strings.Contains(first, "nothing is lost") {
+		t.Errorf("the narrowing reads %q", first)
+	}
+	if !strings.Contains(second, "1 note(s) from generating the CRD (nothing is lost)") || strings.Contains(second, "spec.port") {
+		t.Errorf("the notes read %q", second)
+	}
+
 	clean := events.NewFakeRecorder(10)
 	emitSchemaEvents(clean, obj, nil, true)
 	if n := len(clean.Events); n != 0 {

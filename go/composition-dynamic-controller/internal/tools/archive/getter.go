@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"sort"
 	"strings"
 
 	"github.com/krateo-platformops/composition-dynamic-controller/internal/tools/pullsecret"
@@ -511,12 +512,14 @@ func (g *dynamicGetter) searchCompositionDefinition(gvr schema.GroupVersionResou
 		// Noted here rather than only in helm/core-provider/Chart.yaml because this is where a
 		// reader checking whether the floor is load-bearing actually lands, and the answer this
 		// code appears to give in isolation is the wrong one.
+		var sameKind []*unstructured.Unstructured
+		unread := 0
 		if !found {
-			var sameKind []*unstructured.Unstructured
 			for i := range all.Items {
 				el := &all.Items[i]
 				_, kind, err := getChartVersionKind(el)
 				if err != nil {
+					unread++
 					continue
 				}
 				if kind == mg.GetKind() {
@@ -532,13 +535,33 @@ func (g *dynamicGetter) searchCompositionDefinition(gvr schema.GroupVersionResou
 
 		if !found {
 			return nil,
-				fmt.Errorf("too many definitions [%d] found for '%v' in namespace: %s", tot, gvr.String(), mg.GetNamespace())
+				noDefinitionChosen(mg.GetKind(), instanceLabels[compositionMeta.CompositionVersionLabel], tot, unread, sameKind)
 		}
 	}
 
 	g.logger.Debug("Using composition definition", "compositionDefinitionName", compositionDefinition.GetName(), "compositionDefinitionNamespace", compositionDefinition.GetNamespace(), "gvr", gvr.String())
 
 	return compositionDefinition, nil
+}
+
+// noDefinitionChosen says why none of the tot definitions could be chosen (#341). The text used to be "too
+// many definitions", also when the reason was the opposite: on a fresh install no definition has a status
+// yet, so none says what it serves.
+func noDefinitionChosen(kind, version string, tot, unread int, sameKind []*unstructured.Unstructured) error {
+	unknown := ""
+	if unread > 0 {
+		unknown = fmt.Sprintf("; %d of them don't say yet what they serve (no status.apiVersion or status.kind)", unread)
+	}
+	if len(sameKind) == 0 {
+		return fmt.Errorf("none of the %d composition definitions is known to serve kind %s%s", tot, kind, unknown)
+	}
+	names := make([]string, 0, len(sameKind))
+	for _, d := range sameKind {
+		names = append(names, d.GetNamespace()+"/"+d.GetName())
+	}
+	sort.Strings(names)
+	return fmt.Errorf("%d of %d composition definitions serve kind %s and none of them version %q, so the right one is not known: %s%s",
+		len(sameKind), tot, kind, version, strings.Join(names, ", "), unknown)
 }
 
 // errDefinitionStatusUnset marks a CompositionDefinition whose status core-provider has not written

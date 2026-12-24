@@ -322,3 +322,10 @@ the upstream roadmap and set the direction for everything below.
 ## Ready says when an update waits for the removal of an older version (#1068, 2026-12-24)
 
 - **A definition that changes its chart version twice within about 7 minutes waits with the second change**: the version it left first is removed after 5 minutes, and only then is the new one added. `Ready` stayed `True/Available` with an empty message, and only `status.observedGeneration`, `status.apiVersion` and `status.servedVersionsPendingPrune` showed it. `Ready` still stays `True/Available`, since the current version keeps serving. Its message now names the version it waits for and the time.
+
+## Four messages and a workflow say what is true (#341, #730, #787, #882, 2026-12-24)
+
+- **"too many definitions" is gone** (#341). A composition whose definition can't be determined now says why: no definition has a status yet, none serves the kind, or several serve it at other versions, with their names.
+- **Right after the install, `Ready=False/Creating` says "the release is installed; its children are checked next"** (#730). It said "Composition is up-to-date", also when a child had failed already.
+- **The Event for a narrower CRD says that the cluster refuses values the chart accepts** (#787). It was listed among the notes with "nothing is lost". The Event's reason stays `SchemaGenerationNotes`.
+- The workflow that publishes the test chart pushes with the shared action (#882).

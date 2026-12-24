@@ -3,6 +3,7 @@
 package composition
 
 import (
+	"fmt"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -291,6 +292,17 @@ func TestEnvtest_812_CreateProceedsOnTheMatchingGrant(t *testing.T) {
 	}
 	if got := g.history(); got != "1:deployed" {
 		t.Errorf("history %q, want the install", got)
+	}
+	// #730: nobody has looked at a child yet, so the message says that and not "up-to-date".
+	conds, _, _ := unstructured.NestedSlice(g.get().Object, "status", "conditions")
+	said := ""
+	for _, c := range conds {
+		if m, _ := c.(map[string]any); m["type"] == "Ready" {
+			said = fmt.Sprintf("%v/%v: %v", m["status"], m["reason"], m["message"])
+		}
+	}
+	if want := "False/Creating: the release is installed; its children are checked next"; said != want {
+		t.Errorf("Ready after the install is %q, want %q", said, want)
 	}
 	if got := g.selfGranted(rel); got != "ClusterRole" {
 		t.Errorf("the controller wrote RBAC objects: %q, want only the granter's ClusterRole", got)

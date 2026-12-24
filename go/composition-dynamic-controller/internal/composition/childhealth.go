@@ -774,6 +774,11 @@ func resolveReadyVerdict(p projectedHealth, defaultMsg string, v healthVerdict) 
 // changes without the condition changing destroys the only thing LastTransitionTime is for.
 const readyMessageAvailable = "Composition is up-to-date"
 
+// readyMessageInstalled goes with Ready=False/Creating from the end of Create until the first Observe, which
+// looks at the children for the first time (#730). It said "up-to-date" there, also with a child that had
+// failed already.
+const readyMessageInstalled = "the release is installed; its children are checked next"
+
 // ReasonInventoryNotRecorded is Ready=Unknown where status.managed was NEVER WRITTEN, as opposed to
 // written-and-empty or written-and-unreadable.
 //
