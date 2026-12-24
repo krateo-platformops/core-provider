@@ -301,3 +301,9 @@ the upstream roadmap and set the direction for everything below.
 - **A child composition that an upgrade of its parent removed was uninstalled at once when its definition didn't move.** If that upgrade was interrupted and rolled back, the child came back without what its first release had stored. Until now only a child whose definition moved in the same upgrade waited. Now every child that a parent renders asks the parent's Helm release first, and waits while a revision is unfinished (`WaitingForParentRelease`).
 - **When a later revision has the child again, its release is kept**, and the child that the parent creates again takes it over. The child waits until that revision is 5 minutes old: the recovery of an interrupted upgrade rolls back and upgrades again, and that upgrade may remove the child for good. The event `CompositionDeleted` says so.
 - As before, a child doesn't wait when it is a Helm hook of its parent's chart, or when the parent itself is being uninstalled. A child that somebody deletes by hand is uninstalled at once, unless an upgrade of its parent is running.
+
+## The access to a deleted composition goes for certain (#1061, 2026-12-24)
+
+- **A Role or RoleBinding with the label `krateo.io/shared-composition: "true"` could stay after its composition was deleted, and keep an old API version served.** core-provider moved its reference to a served version and left the deletion to Kubernetes. The garbage collector doesn't look again at an object whose owner only changes its version, so after a restart of kube-controller-manager it never got to it. core-provider now deletes such an object itself, with the event `SharedAccessRemoved`, after two reads minutes apart that find no such composition. An object without the label, or with another owner, is only reported, as before.
+- References no longer move to a version that is about to be removed.
+- Found by a test with left-over roles.

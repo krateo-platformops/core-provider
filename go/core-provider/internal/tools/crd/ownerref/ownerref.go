@@ -39,6 +39,9 @@ type Reference struct {
 	Name      string
 	UID       types.UID
 	Labels    map[string]string
+	// ResourceVersion is the object's when it was read, and Owners how many owner references it had.
+	ResourceVersion string
+	Owners          int
 	// Owner is the reference as it was read.
 	Owner metav1.OwnerReference
 	index int
@@ -74,7 +77,7 @@ func find(ctx context.Context, dyn dynamic.Interface, wanted func(metav1.OwnerRe
 				u := &list.Items[i]
 				for k, o := range u.GetOwnerReferences() {
 					if wanted(o) {
-						out = append(out, Reference{Object: gvr, Namespace: u.GetNamespace(), Name: u.GetName(), UID: u.GetUID(), Labels: u.GetLabels(), Owner: o, index: k})
+						out = append(out, Reference{Object: gvr, Namespace: u.GetNamespace(), Name: u.GetName(), UID: u.GetUID(), Labels: u.GetLabels(), ResourceVersion: u.GetResourceVersion(), Owners: len(u.GetOwnerReferences()), Owner: o, index: k})
 					}
 				}
 			}
@@ -98,6 +101,16 @@ func Preferred(versions []string) string {
 		}
 	}
 	return first
+}
+
+// Delete deletes the object, and fails with a conflict when it is not as it was read any more.
+func (r Reference) Delete(ctx context.Context, dyn dynamic.Interface) error {
+	err := dyn.Resource(r.Object).Namespace(r.Namespace).Delete(ctx, r.Name, metav1.DeleteOptions{
+		Preconditions: &metav1.Preconditions{UID: &r.UID, ResourceVersion: &r.ResourceVersion}})
+	if err != nil {
+		return fmt.Errorf("deleting %s: %w", r, err)
+	}
+	return nil
 }
 
 // MoveTo writes apiVersion into this one reference. It fails when the reference is not the one that was

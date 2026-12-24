@@ -237,11 +237,22 @@ A reference whose version is **already gone** is repaired when core-provider sta
 
 | The composition | What happens | Event on the Role or RoleBinding |
 |---|---|---|
-| exists with the reference's UID | the reference moves to a served version | `OwnerReferenceMoved` |
-| doesn't exist, or its name belongs to another one now, and the object has the label `krateo.io/shared-composition: "true"` | the reference moves and keeps its UID, and Kubernetes then removes the object, after up to about 17 minutes | `OwnerReferenceMoved` |
-| the same, without the label | nothing; delete the object if nobody needs it | `OwnerReferenceDangling` (Warning) |
+| exists with the reference's UID | the reference moves to a served version that isn't about to be removed | `OwnerReferenceMoved` |
+| doesn't exist, or its name belongs to another one now; the object has the label `krateo.io/shared-composition: "true"` and no other owner | the object is deleted, see below | `SharedAccessRemoved` |
+| the same, without the label or with another owner | nothing; delete the object if nobody needs it | `OwnerReferenceDangling` (Warning) |
 | belongs to a kind that isn't served any more | nothing; delete the object if nobody needs it | `OwnerReferenceDangling` (Warning) |
 | can't be read | nothing; the next try is after 5 minutes | none, a log line |
+
+The label `krateo.io/shared-composition: "true"` says that the object gives access to one composition and has no
+other use. Such an object is deleted when its composition doesn't exist any more, also when the version in its
+reference is still served: Kubernetes does that by itself in most cases, but not when it first saw the reference
+after the version was gone, as after a restart of kube-controller-manager (#1061).
+
+- "Doesn't exist" takes two reads of the API server, at least 4 minutes apart, that both find no composition with
+  the reference's name and UID. An answer that can't be read, whatever the reason, starts the time again.
+- The deletion holds only for the object as it was read. RoleBindings go before Roles.
+- After a restore from a backup, a composition has a new UID. The access that was given to the one before goes, as
+  it does with Kubernetes alone, and has to be given again.
 
 | Reason | Meaning |
 |---|---|
