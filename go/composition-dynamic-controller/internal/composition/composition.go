@@ -1983,7 +1983,7 @@ func (h *handler) Delete(ctx context.Context, mg *unstructured.Unstructured) err
 			return nil
 		case parentUnknown:
 			log.Info("The release is kept: whether this composition is removed or replaced cannot be determined", "release", releaseName, "why", why)
-			h.eventRecorder.Event(mg, event.Warning(reasonReleaseKept, "Delete", fmt.Errorf("release %s is kept, because it is not known whether this composition is removed or replaced (%s); if it was removed, uninstall the release by hand", releaseName, why)))
+			h.eventRecorder.Event(mg, event.Warning(reasonReleaseKept, "Delete", errors.New(releaseKept(mg, releaseName, why))))
 			return nil
 		}
 		log.Info("The parent removed this composition while its definition was moving; uninstalling", "release", releaseName, "why", why)

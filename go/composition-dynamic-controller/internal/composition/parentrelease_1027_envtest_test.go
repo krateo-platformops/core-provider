@@ -150,6 +150,13 @@ func TestEnvtest_1027_TheParentsReleaseDecides(t *testing.T) {
 			if !strings.Contains(got, c.event) {
 				t.Errorf("events %q, want %q", got, c.event)
 			}
+			if c.event == reasonReleaseKept {
+				// The composition is gone when this is read, so the text names everything itself.
+				want := "Helm release " + ns + "/probe-1027 is still installed: it is not known whether composition probe (FireworksApp) of CompositionDefinition " + ns + "/fireworks-app was removed or replaced ("
+				if !strings.Contains(got, want) {
+					t.Errorf("events %q, want %q", got, want)
+				}
+			}
 			if kept := strings.Contains(got, reasonReleaseKept); kept != (c.event == reasonReleaseKept) {
 				t.Errorf("events %q: %s is there: %t", got, reasonReleaseKept, kept)
 			}

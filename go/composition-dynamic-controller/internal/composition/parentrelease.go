@@ -97,6 +97,17 @@ func askParent(ctx context.Context, mg *unstructured.Unstructured, get func(ctx 
 	return parentKeeps, fmt.Sprintf("%s contains it at %s", rev, own)
 }
 
+// releaseKept is the text of the event for a release that stays behind. It has to say everything by itself:
+// the composition is gone by the time anybody reads it.
+func releaseKept(mg *unstructured.Unstructured, release, why string) string {
+	of := ""
+	if l := mg.GetLabels(); l[compositionMeta.CompositionDefinitionNameLabel] != "" {
+		of = fmt.Sprintf(" of CompositionDefinition %s/%s", l[compositionMeta.CompositionDefinitionNamespaceLabel], l[compositionMeta.CompositionDefinitionNameLabel])
+	}
+	return fmt.Sprintf("Helm release %s/%s is still installed: it is not known whether composition %s (%s)%s was removed or replaced (%s). "+
+		"If it was removed, uninstall the release by hand", mg.GetNamespace(), release, mg.GetName(), mg.GetKind(), of, why)
+}
+
 // ownVersion is the version isVersionMigrationHandover compares: the origin stamp, else the delivered one.
 func ownVersion(mg *unstructured.Unstructured) string {
 	if v := compositionMeta.GetOriginVersion(mg); v != "" {
