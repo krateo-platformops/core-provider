@@ -66,3 +66,6 @@ Synced/False/ReconcileGracefullyPaused/composition-dynamic-controller	none
 Synced/False/ReconcilePaused/unstructured-runtime	none
 Synced/True/ReconcileSuccess/unstructured-runtime	none
 Synced/Unknown/NotObserved/composition-dynamic-controller	none
+FieldsDeclared/False/UndeclaredFields/composition-dynamic-controller	none
+FieldsDeclared/True/AllDeclared/composition-dynamic-controller	none
+FieldsDeclared/Unknown/NotChecked/composition-dynamic-controller	none

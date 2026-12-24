@@ -65,3 +65,6 @@ Ready/Unknown/ChildrenNotObserved/composition-dynamic-controller	converging
 Ready/Unknown/NotObserved/composition-dynamic-controller	converging
 Ready/Unknown/ReconcileGracefullyPaused/composition-dynamic-controller	healthy
 Synced/Unknown/NotObserved/composition-dynamic-controller	—
+FieldsDeclared/False/UndeclaredFields/composition-dynamic-controller	—
+FieldsDeclared/True/AllDeclared/composition-dynamic-controller	—
+FieldsDeclared/Unknown/NotChecked/composition-dynamic-controller	—

@@ -696,15 +696,15 @@ var (
 var (
 	FieldsAllDeclared = on(TypeFieldsDeclared, ReasonAllDeclared, metav1.ConditionTrue, WriterCDC,
 		"every field the chart's objects set is declared by their kinds in this cluster", Clearance{Steady, "the healthy end state"},
-		Doc{Display: DisplayNone, Since: "unreleased", Action: "Nothing to do: every field the chart sets is declared."})
+		Doc{Display: DisplayNone, Since: "2.13.189", Action: "Nothing to do: every field the chart sets is declared."})
 	FieldsUndeclared = on(TypeFieldsDeclared, ReasonUndeclaredFields, metav1.ConditionFalse, WriterCDC,
 		"the chart sets fields that their kinds do not declare in this cluster; the API server drops them, so they have no effect, and a platform version with Helm 4 refuses the chart for them (message: the objects and the fields)",
 		Clearance{Indefinite, "until the chart no longer sets the fields, or a newer CRD declares them; looked at again every 10 minutes"},
-		Doc{Display: DisplayWarning, Since: "unreleased", Action: "The composition works, without the fields the message names. The chart's maintainers correct them, or an admin installs a version of the kind's CRD that has them.", Actors: []Actor{ActorMaintainers, ActorAdmin}})
+		Doc{Display: DisplayWarning, Since: "2.13.189", Action: "The composition works, without the fields the message names. The chart's maintainers correct them, or an admin installs a version of the kind's CRD that has them.", Actors: []Actor{ActorMaintainers, ActorAdmin}})
 	FieldsNotChecked = on(TypeFieldsDeclared, ReasonNotChecked, metav1.ConditionUnknown, WriterCDC,
 		"no undeclared field was found, but some of the chart's objects could not be checked (message: which, and why), for example because their API version is not served, or a list has two entries with the same key",
 		Clearance{NextPass, "looked at again every 10 minutes; persists while the cause does"},
-		Doc{Display: DisplayInfo, Since: "unreleased", Action: "An admin checks the objects the message names before the platform moves to Helm 4. The composition itself works.", Actors: []Actor{ActorAdmin}})
+		Doc{Display: DisplayInfo, Since: "2.13.189", Action: "An admin checks the objects the message names before the platform moves to Helm 4. The composition itself works.", Actors: []Actor{ActorAdmin}})
 )
 
 // RBACComplete, written by the cdc after applying the chart's derived RBAC (rbaccomplete.go).
