@@ -58,6 +58,12 @@ func TestControllerReadiness(t *testing.T) {
 		c.Status.ScaleToZero = st
 		return c
 	}
+	noPod := func() *appsv1.Deployment {
+		d := rolledOut(1)
+		d.Status.AvailableReplicas = 0
+		setCond(d, appsv1.DeploymentAvailable, corev1.ConditionFalse, "MinimumReplicasUnavailable", "m")
+		return d
+	}
 	for _, c := range []struct {
 		name                       string
 		cd                         *compositiondefinitionsv1alpha1.CompositionDefinition
@@ -74,6 +80,9 @@ func TestControllerReadiness(t *testing.T) {
 			"True", "Available", "True", "Running", "kept running: default/b"},
 		{"declared zero", cd(&yes, &compositiondefinitionsv1alpha1.ScaleToZeroStatus{Reason: "Idle", LastSeen: &seen}), r(0), nil,
 			"True", "ScaledToZero", "False", "ScaledToZero", "since 2026-11-11T09:00:00Z; wakes on the first"},
+		// What Kubernetes reports between 0 and 1: no new rollout, and no available pod (#1063).
+		{"waking up", cd(&yes, nil), noPod(), nil, "False", "Creating", "True", "Running", "controller running"},
+		{"no pod, not opted in", cd(&no, nil), noPod(), nil, "False", "Unavailable", "True", "Running", "controller running"},
 		{"undeclared zero (not opted in)", cd(&no, nil), r(0), nil, "False", "ScaledToZeroUndeclared", "False", "Unavailable", "has not opted into scale-to-zero"},
 		// Unreadable: the caller returns the error from Observe (NotObserved); the Ready here is unused.
 		{"Deployment unreadable", cd(&yes, nil), nil, errors.New("boom"), "False", "Creating", "Unknown", "NotObserved", "could not be read: boom"},
@@ -197,5 +206,25 @@ func TestControllerRollout(t *testing.T) {
 				t.Errorf("not stable across two passes: %q vs %q", ready.Message, again.Message)
 			}
 		})
+	}
+}
+
+// #1063: a controller that does not come up when it is woken still ends as ControllerNotRunning.
+func TestAControllerThatDoesNotWakeIsReported(t *testing.T) {
+	yes := true
+	cd := &compositiondefinitionsv1alpha1.CompositionDefinition{}
+	cd.Spec.Controller = &compositiondefinitionsv1alpha1.ControllerConfig{ScaleToZero: &yes}
+	d := rolledOut(1)
+	d.Status.AvailableReplicas = 0
+	setCond(d, appsv1.DeploymentAvailable, corev1.ConditionFalse, "MinimumReplicasUnavailable", "m")
+	start := time.Now()
+	for _, c := range []struct {
+		after time.Duration
+		want  string
+	}{{0, "Creating"}, {time.Minute, "Creating"}, {controllerLossMinAge, "ControllerNotRunning"}} {
+		ready, _ := controllerReadiness(cd, "FireworksApp", d, nil, nil)
+		if ready = trackControllerAvailability(cd, controllerLost(d), ready, start.Add(c.after)); string(ready.Reason) != c.want {
+			t.Errorf("after %s: Ready = %s/%s, want %s", c.after, ready.Status, ready.Reason, c.want)
+		}
 	}
 }

@@ -45,6 +45,7 @@ func scaleToZeroOptedIn(cr *compositiondefinitionsv1alpha1.CompositionDefinition
 //	replicas > 0, rolling out          Ready False Creating       ControllerActive True  Running
 //	replicas > 0, gave up (rollout)    Ready False ControllerRolloutFailed ControllerActive True Running
 //	replicas > 0, lost availability    Ready False Unavailable, then ControllerNotRunning after 3 passes AND 2 minutes (status.controllerAvailability); ControllerActive True Running
+//	the same, opted in                 Ready False Creating, then ControllerNotRunning as above: it may just be waking up (#1063)
 //	0, opted in (declared)             Ready True ScaledToZero    ControllerActive False ScaledToZero
 //	0, NOT opted in (undeclared)       Ready False ScaledToZeroUndeclared ControllerActive False Unavailable
 //	Deployment absent                  Ready False Creating       ControllerActive Unknown NotObserved
@@ -121,10 +122,18 @@ func controllerReadiness(cr *compositiondefinitionsv1alpha1.CompositionDefinitio
 		return cdreason.ControllerRolloutFailed.WithMessage("the controller Deployment " + name + " gave up its rollout: " + why), running
 	case rolloutLost:
 		msg := "the controller Deployment " + name + " lost availability after a completed rollout: " + why
+		if optedIn {
+			// Kubernetes starts no rollout when it scales from 0 to 1, so a controller that wakes up looks
+			// exactly like one that lost its pod (#1063).
+			msg = "the controller Deployment " + name + " has no available pod yet: " + why
+		}
 		if pods != nil {
 			if cause := podCause(pods()); cause != "" {
 				msg += "; " + cause
 			}
+		}
+		if optedIn {
+			return cdreason.Creating.WithMessage(msg), running
 		}
 		return cdreason.Unavailable.WithMessage(msg), running
 	}

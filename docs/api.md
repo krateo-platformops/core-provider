@@ -201,6 +201,7 @@ no counts, so the condition changes only when the state does:
 | Controller | `Ready` | `ControllerActive` |
 |---|---|---|
 | running | `True/Available` | `True/Running` |
+| waking up, opted into `scaleToZero` | `False/Creating`; `False/ControllerNotRunning` when it has no available pod for more than 2 minutes and 3 passes | `True/Running` |
 | at 0, opted into `scaleToZero` | `True/ScaledToZero` "idle: no instances since <t>; wakes on the first" | `False/ScaledToZero` |
 | at 0, **not** opted in (e.g. a manual `kubectl scale`) | `False/ScaledToZeroUndeclared`: nothing reconciles the Kind | `False/Unavailable` |
 | Deployment unreadable | unchanged | `Unknown/NotObserved` |

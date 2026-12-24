@@ -307,3 +307,9 @@ the upstream roadmap and set the direction for everything below.
 - **A Role or RoleBinding with the label `krateo.io/shared-composition: "true"` could stay after its composition was deleted, and keep an old API version served.** core-provider moved its reference to a served version and left the deletion to Kubernetes. The garbage collector doesn't look again at an object whose owner only changes its version, so after a restart of kube-controller-manager it never got to it. core-provider now deletes such an object itself, with the event `SharedAccessRemoved`, after two reads minutes apart that find no such composition. An object without the label, or with another owner, is only reported, as before.
 - References no longer move to a version that is about to be removed.
 - Found by a test with left-over roles.
+
+## Scale to zero survives a version change (#1063, 2026-12-24)
+
+- **After a version change, the controller of a definition with `spec.controller.scaleToZero` stayed up without instances** until the next change of the spec or a restart of core-provider. The version arrives in the status, after the spec, and only the spec change was followed. Now both are.
+- **While such a controller wakes up, the definition reads `Ready=False/Creating`, not `Unavailable`.** Kubernetes starts no rollout when it scales from 0 to 1, so the wake looked like a lost pod. A controller that doesn't come up still reads `ControllerNotRunning` after 2 minutes.
+- Measured on a cluster: the first instance is ready after 6.2 s with the controller at 0, and after 5.6 s with the controller running.

@@ -35,6 +35,7 @@ import (
 	"k8s.io/utils/ptr"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/config"
 	"sigs.k8s.io/controller-runtime/pkg/envtest"
 	metricsserver "sigs.k8s.io/controller-runtime/pkg/metrics/server"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
@@ -352,4 +353,94 @@ func TestScaleToZeroEnvtestWakeWatch(t *testing.T) {
 	// Measured, not asserted beyond the 30s bound: create -> scale patched, polled every 100ms. It
 	// excludes pod scheduling and start, which envtest does not run.
 	t.Logf("wake latency (instance create -> controller scale 1): %s", time.Since(created).Truncate(10*time.Millisecond))
+}
+
+// #1063: a definition whose controller rests moves to another version. The version arrives in the status, after
+// the spec, and only that write says that the controller of the new version is the one to look after now.
+func TestScaleToZeroEnvtestFollowsTheVersion(t *testing.T) {
+	t.Attr("okf-feature", "scale-to-zero")
+	yes := true
+	e := startStzEnv(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	const next = "v2-0-0"
+	crd := &apiextensionsv1.CustomResourceDefinition{}
+	crdClient, err := client.New(e.cfg.Config, client.Options{Scheme: func() *runtime.Scheme {
+		sc := runtime.NewScheme()
+		_ = apiextensionsv1.AddToScheme(sc)
+		return sc
+	}()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := crdClient.Get(ctx, types.NamespacedName{Name: stzCompositionCRD().Name}, crd); err != nil {
+		t.Fatal(err)
+	}
+	v2 := *crd.Spec.Versions[0].DeepCopy()
+	v2.Name, v2.Storage = next, false
+	crd.Spec.Versions = append(crd.Spec.Versions, v2)
+	if err := crdClient.Update(ctx, crd); err != nil {
+		t.Fatal(err)
+	}
+
+	first := e.controllerDeployment(t, 0)
+	old := time.Now().Add(-time.Hour)
+	cd := e.definition(t, "a", &yes, "2s", &old)
+	mgr, err := ctrl.NewManager(e.cfg.Config, ctrl.Options{Scheme: e.kube.Scheme(), Metrics: metricsserver.Options{BindAddress: "0"},
+		Controller: config.Controller{SkipNameValidation: ptr.To(true)}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	live, err := client.New(e.cfg.Config, client.Options{Scheme: mgr.GetScheme(), Mapper: mgr.GetRESTMapper()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := setupScaleToZero(mgr, live, logging.NewNopLogger(), func(schema.GroupVersionResource) (int32, error) { return 1, nil }, compositiondefinitionsv1alpha1.WrittenBy{}); err != nil {
+		t.Fatal(err)
+	}
+	go func() { _ = mgr.Start(ctx) }()
+	time.Sleep(3 * time.Second) // the passes of the start are over
+	if r := e.replicas(t, first); r != 0 {
+		t.Fatalf("control: replicas=%d with no instance, want 0", r)
+	}
+
+	// The new version's controller is there and runs; then the status names the version.
+	gvr := stzGVR
+	gvr.Version = next
+	key := deploy.ControllerDeploymentKey(stzNS, gvr)
+	d := &appsv1.Deployment{}
+	if err := e.kube.Get(ctx, first, d); err != nil {
+		t.Fatal(err)
+	}
+	d = &appsv1.Deployment{ObjectMeta: metav1.ObjectMeta{Namespace: key.Namespace, Name: key.Name}, Spec: *d.Spec.DeepCopy()}
+	d.Spec.Replicas = ptr.To(int32(1))
+	if err := e.kube.Create(ctx, d); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.kube.Get(ctx, client.ObjectKeyFromObject(cd), cd); err != nil {
+		t.Fatal(err)
+	}
+	cd.Status.ApiVersion = stzGVK.Group + "/" + next
+	if err := e.kube.Status().Update(ctx, cd); err != nil {
+		t.Fatal(err)
+	}
+	until := func(want int32, what string) {
+		t.Helper()
+		for deadline := time.Now().Add(20 * time.Second); e.replicas(t, key) != want; time.Sleep(100 * time.Millisecond) {
+			if time.Now().After(deadline) {
+				t.Fatalf("%s: replicas=%d, want %d", what, e.replicas(t, key), want)
+			}
+		}
+	}
+	until(0, "the new version's controller has nothing to do")
+
+	u := &unstructured.Unstructured{}
+	u.SetGroupVersionKind(schema.GroupVersionKind{Group: stzGVK.Group, Version: next, Kind: stzGVK.Kind})
+	u.SetNamespace("default")
+	u.SetName("first")
+	u.SetLabels(map[string]string{labels.CompositionVersionLabel: next})
+	if err := e.kube.Create(ctx, u); err != nil {
+		t.Fatal(err)
+	}
+	until(1, "the first instance of the new version")
 }
