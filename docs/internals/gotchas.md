@@ -113,11 +113,10 @@ every pair `ChartsNotComparable`, so ship the CRDs chart first.
 
 ## Delete blocks until Compositions are gone (by design)
 
-If Compositions of the version still exist, Delete returns an error to requeue
-rather than force-removing them (`deploy.ErrCompositionStillExist`). A
-`CompositionDefinition` stuck "Deleting" usually means live Compositions remain —
-delete those first (the still-running CDC must finalize them; Undeploy runs only
-after they are gone).
+Unless another definition takes them over, Delete deletes the compositions itself and returns an error to
+requeue (`deploy.ErrCompositionStillExist`) until they are gone: the CDC that is still running has to finalize
+them, and Undeploy runs only after that. Nobody has to delete them by hand. A `CompositionDefinition` that stays
+"Deleting" usually means that one composition cannot finish its own deletion: look at that one.
 
 ## The chart `version` becomes `v<dots-as-dashes>`, and the names derived from it are capped
 
