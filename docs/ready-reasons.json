@@ -2202,7 +2202,7 @@
         "kind": "steady",
         "detail": "the healthy end state"
       },
-      "sinceVersion": "unreleased",
+      "sinceVersion": "2.13.189",
       "action": "Nothing to do: every field the chart sets is declared.",
       "detailFields": [],
       "cases": [
@@ -2213,7 +2213,7 @@
             "kind": "steady",
             "detail": "the healthy end state"
           },
-          "sinceVersion": "unreleased",
+          "sinceVersion": "2.13.189",
           "action": "Nothing to do: every field the chart sets is declared.",
           "detailFields": []
         }
@@ -2232,7 +2232,7 @@
         "kind": "indefinite",
         "detail": "until the chart no longer sets the fields, or a newer CRD declares them; looked at again every 10 minutes"
       },
-      "sinceVersion": "unreleased",
+      "sinceVersion": "2.13.189",
       "action": "The composition works, without the fields the message names. The chart's maintainers correct them, or an admin installs a version of the kind's CRD that has them.",
       "actors": [
         "maintainers",
@@ -2247,7 +2247,7 @@
             "kind": "indefinite",
             "detail": "until the chart no longer sets the fields, or a newer CRD declares them; looked at again every 10 minutes"
           },
-          "sinceVersion": "unreleased",
+          "sinceVersion": "2.13.189",
           "action": "The composition works, without the fields the message names. The chart's maintainers correct them, or an admin installs a version of the kind's CRD that has them.",
           "actors": [
             "maintainers",
@@ -2270,7 +2270,7 @@
         "kind": "next pass",
         "detail": "looked at again every 10 minutes; persists while the cause does"
       },
-      "sinceVersion": "unreleased",
+      "sinceVersion": "2.13.189",
       "action": "An admin checks the objects the message names before the platform moves to Helm 4. The composition itself works.",
       "actors": [
         "admin"
@@ -2284,7 +2284,7 @@
             "kind": "next pass",
             "detail": "looked at again every 10 minutes; persists while the cause does"
           },
-          "sinceVersion": "unreleased",
+          "sinceVersion": "2.13.189",
           "action": "An admin checks the objects the message names before the platform moves to Helm 4. The composition itself works.",
           "actors": [
             "admin"

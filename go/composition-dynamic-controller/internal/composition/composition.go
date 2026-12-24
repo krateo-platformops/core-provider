@@ -126,6 +126,8 @@ const (
 	// reasonReleaseKept: the composition is gone and its release stayed, because nobody could say whether the
 	// parent removed or replaced it (#1027).
 	reasonReleaseKept = "ReleaseKept"
+	// reasonObjectsLeftOut: a rollback did not touch objects whose kind the cluster no longer serves.
+	reasonObjectsLeftOut = "ObjectsLeftOut"
 
 	// Raised when finalizer-bearing children outlive the teardown grace: the composition proceeds to
 	// uninstall, so their external resources may be left behind (#108). A Warning because abandoning
@@ -1971,28 +1973,33 @@ func (h *handler) Delete(ctx context.Context, mg *unstructured.Unstructured) err
 	// "race-free" via the CD's chart version; it was not, it was race-DEPENDENT on whether the CRD
 	// re-point beat the Delete, and silent when it lost (portal 1.8.70 -> 1.8.71 lost it and the
 	// release was uninstalled). The origin stamp is what makes the outcome the same either way.
-	if isVersionMigrationHandover(mg, pkg) {
+	handover := isVersionMigrationHandover(mg, pkg)
+	if handover || definitionMoved(mg, pkg) {
 		// The versions say "handover", and they say the same when the parent removed the composition in the
 		// upgrade that moved the definition. The parent's own release decides (#1027).
 		answer, why := askParent(ctx, mg, func(ctx context.Context, namespace, name string) (*helmconfig.Release, error) {
 			return hc.GetRelease(ctx, name, &helmconfig.GetConfig{Namespace: namespace})
 		}, time.Now())
-		switch answer {
-		case parentNotFinished:
+		switch {
+		case answer == parentNotFinished:
 			// The stuck-operation recovery of the parent's own controller ends a revision whose process died.
 			werr := fmt.Errorf("waiting to know whether this composition is removed or replaced: %s", why)
 			h.eventRecorder.Event(mg, event.Normal(reasonWaitingForParent, "Delete", werr.Error()))
 			return werr
-		case parentKeeps:
+		case !handover:
+			// Its origin stamp is older than the version it is served at (#199), so apart from an unfinished
+			// parent nothing says that it is replaced: a deletion is one. That includes a parent that cannot
+			// be read, or this deletion could never end.
+		case answer == parentKeeps:
 			log.Info("GVK version-migration handover detected; skipping uninstall so the new-version controller upgrades the release in place", "release", releaseName, "why", why)
 			h.eventRecorder.Event(mg, event.Normal(reasonDeleted, "Delete", fmt.Sprintf("GVK migration: release %s handed over to the new version for in-place helm upgrade; uninstall skipped", releaseName)))
 			return nil
-		case parentUnknown:
+		case answer == parentUnknown:
 			log.Info("The release is kept: whether this composition is removed or replaced cannot be determined", "release", releaseName, "why", why)
 			h.eventRecorder.Event(mg, event.Warning(reasonReleaseKept, "Delete", errors.New(releaseKept(mg, releaseName, why))))
 			return nil
 		}
-		log.Info("The parent removed this composition while its definition was moving; uninstalling", "release", releaseName, "why", why)
+		log.Info("The definition moved since this composition was created, and its parent is not in the middle of an upgrade; uninstalling", "handover", handover, "release", releaseName, "why", why)
 	}
 
 	// RBAC FIRST — before the recovery below and the uninstall that follows it. Both run under this
@@ -2050,6 +2057,7 @@ func (h *handler) Delete(ctx context.Context, mg *unstructured.Unstructured) err
 		_, rerr := helmPhase(log, "rollback", releaseName, func() (*helmconfig.Release, error) {
 			op, err := hc.Rollback(ctx, releaseName, rollbackConfig(rel.Revision))
 			h.audit.Record(ctx, auditrec.FromOperation(auditrec.ActionRollback, op, childrenLeft(releaseOf(op), err)), mg)
+			h.reportLeftOut(mg, "Delete", releaseName, op, log)
 			return releaseOf(op), err
 		})
 		mg = settleHelmOperationRecord(ctx, mg, priorRecord, rerr, updateOpts, log) // #461, #520
@@ -2495,6 +2503,22 @@ func isVersionMigrationHandover(mg *unstructured.Unstructured, pkg *archive.Info
 	// migration as a genuine delete).
 	cdVersion := versionname.ForChart(pkg.DefinitionVersion)
 	return cdVersion != crVersion
+}
+
+// definitionMoved reports whether mg's definition is at another version than the one mg was created at.
+// It is isVersionMigrationHandover without the question whether the origin stamp is still current: in the
+// upgrade that moves the definition, the new version's controller may take over a composition that is
+// already being deleted, and its first write makes the stamp look stale. While the parent's release is
+// unfinished, that must not read as a plain deletion: the parent may still be rolled back to a revision
+// that has the composition.
+//
+// A composition that is a hook of its parent's chart is excluded: Helm deletes a hook in the middle of its
+// operation and waits until it is gone, so waiting for that operation here would block both.
+func definitionMoved(mg *unstructured.Unstructured, pkg *archive.Info) bool {
+	if pkg == nil || pkg.DefinitionVersion == "" || !compositionMeta.IsParentRendered(mg) || mg.GetAnnotations()[helmHookAnnotation] != "" {
+		return false
+	}
+	return versionname.ForChart(pkg.DefinitionVersion) != ownVersion(mg)
 }
 
 // isIncompleteHelmOperation reports whether a release status indicates a helm operation that is

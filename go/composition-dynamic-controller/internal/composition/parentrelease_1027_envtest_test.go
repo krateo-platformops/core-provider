@@ -46,6 +46,8 @@ func TestEnvtest_1027_TheParentsReleaseDecides(t *testing.T) {
 		// arrange writes the parent's revisions. finish, when it returns one, ends an unfinished upgrade.
 		arrange   func(t *testing.T, ns, parent string) (finish func())
 		noParent  bool // the composition does not say in which namespace the parent's release is
+		taken     bool // the new version's controller has it already: the origin stamp is older than the version it is served at
+		hook      bool // the composition is a hook of the parent's chart
 		installed bool // after the last Delete
 		event     string
 	}{
@@ -90,6 +92,37 @@ func TestEnvtest_1027_TheParentsReleaseDecides(t *testing.T) {
 					}
 				}
 			}},
+		// The definition is already on the version the composition is served at, so the versions alone say
+		// "plain deletion". The parent may still be rolled back to a revision that has the composition.
+		{name: "taken over, upgrade still running", taken: true,
+			arrange: func(t *testing.T, ns, parent string) func() {
+				first := revision(t, parent, 1, release.StatusDeployed, at(ns, "v1-1-9"))
+				second := revision(t, parent, 2, release.StatusPendingUpgrade, at(ns, "v1-1-9"))
+				return func() {
+					first.Info.Status = release.StatusSuperseded
+					second.Info.Status, second.Manifest = release.StatusDeployed, other
+					for _, r := range []*release.Release{first, second} {
+						if err := parents.Update(r); err != nil {
+							t.Fatal(err)
+						}
+					}
+				}
+			}},
+		// #199: the stamp of a composition that was moved in place stays behind, and a deletion is one.
+		{name: "deleted by hand after a move", taken: true,
+			arrange: func(t *testing.T, ns, parent string) func() {
+				revision(t, parent, 1, release.StatusDeployed, at(ns, "v1-1-10"))
+				return nil
+			}},
+		{name: "deleted by hand, no parent", taken: true, noParent: true,
+			arrange: func(*testing.T, string, string) func() { return nil }},
+		// Helm waits for a deleted hook before its upgrade goes on, so this must not wait for the upgrade.
+		{name: "a hook of a running upgrade", taken: true, hook: true,
+			arrange: func(t *testing.T, ns, parent string) func() {
+				revision(t, parent, 1, release.StatusDeployed, other)
+				revision(t, parent, 2, release.StatusPendingUpgrade, other)
+				return nil
+			}},
 		{name: "the parent is gone", arrange: func(*testing.T, string, string) func() { return nil }},
 		{name: "the parent is gone, but where it was is not known", noParent: true, installed: true, event: reasonReleaseKept,
 			arrange: func(*testing.T, string, string) func() { return nil }},
@@ -112,11 +145,21 @@ func TestEnvtest_1027_TheParentsReleaseDecides(t *testing.T) {
 			key := strings.NewReplacer(" ", "-", ",", "", "'", "").Replace(c.name)
 			ns, parent := "c1027-"+key, "p-"+key
 			e.namespace(t, ns)
-			e.definition(t, ns, "fireworks-app", "1.1.11")
+			definition := "1.1.11"
+			if c.taken {
+				definition = "1.1.10"
+			}
+			e.definition(t, ns, "fireworks-app", definition)
 			annotations := map[string]string{
 				compositionMeta.AnnotationKeyHelmReleaseName:      parent,
 				compositionMeta.AnnotationKeyHelmReleaseNamespace: platform,
 				compositionMeta.AnnotationKeyOriginVersion:        fireGVR419.Version,
+			}
+			if c.taken {
+				annotations[compositionMeta.AnnotationKeyOriginVersion] = "v1-1-9"
+			}
+			if c.hook {
+				annotations[helmHookAnnotation] = "pre-upgrade"
 			}
 			if c.noParent {
 				delete(annotations, compositionMeta.AnnotationKeyHelmReleaseNamespace)

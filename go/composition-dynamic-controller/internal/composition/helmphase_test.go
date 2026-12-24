@@ -2,12 +2,15 @@ package composition
 
 import (
 	"errors"
-	"github.com/krateo-platformops/audit"
-	helmconfig "github.com/krateo-platformops/plumbing/helm"
+	"fmt"
 	"strings"
 	"testing"
 
+	"github.com/krateo-platformops/audit"
+	helmconfig "github.com/krateo-platformops/plumbing/helm"
+	"github.com/krateo-platformops/plumbing/kubeutil/event"
 	"github.com/krateo-platformops/unstructured-runtime/pkg/logging"
+	"k8s.io/client-go/tools/events"
 )
 
 // recordingLogger captures Info calls so the breadcrumbs can be asserted.
@@ -160,5 +163,31 @@ func TestRollbackConfigDeclaresAuthorizationContent(t *testing.T) {
 	}
 	if !equalSets(cfg.ContentAnnotations, audit.AuthorizationAnnotations()) || !equalSets(cfg.ContentLabels, audit.AuthorizationLabels()) || len(cfg.ContentLabels) == 0 {
 		t.Errorf("content keys = %v / %v, want audit's two lists", cfg.ContentAnnotations, cfg.ContentLabels)
+	}
+}
+
+func TestReportLeftOut(t *testing.T) {
+	names := make([]string, 12)
+	for i := range names {
+		names[i] = fmt.Sprintf("x.io/v1/Gone/ns/n%02d", i)
+	}
+	for _, c := range []struct {
+		n    int
+		want string
+	}{
+		{0, ""},
+		{1, "without 1 objects whose kind or version the cluster no longer serves: x.io/v1/Gone/ns/n00"},
+		{12, "n09 and 2 more"},
+	} {
+		rec := events.NewFakeRecorder(5)
+		h := &handler{eventRecorder: *event.NewAPIRecorder(rec)}
+		h.reportLeftOut(srPortal("1", "x"), "Observe", "r", &helmconfig.OperationResult{NotServed: names[:c.n]}, logging.NewNopLogger())
+		got := ""
+		if len(rec.Events) > 0 {
+			got = <-rec.Events
+		}
+		if (c.want == "") != (got == "") || !strings.HasSuffix(got, c.want) {
+			t.Errorf("%d left out: event %q, want it to end in %q", c.n, got, c.want)
+		}
 	}
 }

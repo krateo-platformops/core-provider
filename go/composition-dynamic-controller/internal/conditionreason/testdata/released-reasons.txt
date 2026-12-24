@@ -65,3 +65,6 @@ Ready/Unknown/ChildrenNotObserved/composition-dynamic-controller	2.13.162
 Ready/Unknown/NotObserved/composition-dynamic-controller	2.13.162
 Ready/Unknown/ReconcileGracefullyPaused/composition-dynamic-controller	2.13.162
 Synced/Unknown/NotObserved/composition-dynamic-controller	2.13.162
+FieldsDeclared/False/UndeclaredFields/composition-dynamic-controller	2.13.189
+FieldsDeclared/True/AllDeclared/composition-dynamic-controller	2.13.189
+FieldsDeclared/Unknown/NotChecked/composition-dynamic-controller	2.13.189
