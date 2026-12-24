@@ -156,7 +156,24 @@ func TestEnvtest_OwnerReferencesWhoseVersionIsGoneAreRepaired(t *testing.T) {
 	kindGone, kindGoneRB := shareOf(t, cl, "NoSuchKind", gone, "app", "66666666-6666-6666-6666-666666666666")
 	labelled(t, cl, kindGone, kindGoneRB)
 	soleOwner(t, cl, kindGone, kindGoneRB)
-	kept := []client.Object{living, livingRB, unlabelled, unlabelledRB, owned, ownedRB, kindGone, kindGoneRB}
+	// Access to every composition of the kind has the label too, and no owner.
+	all, allRB := shareOf(t, cl, gvk.Kind, gone, "app", "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa")
+	all.OwnerReferences, allRB.OwnerReferences = nil, nil
+	labelled(t, cl, all, allRB)
+	// A composition that is being deleted still exists.
+	going, err := dyn.Resource(gvr).Namespace("default").Create(ctx, &unstructured.Unstructured{Object: map[string]any{
+		"apiVersion": compositionGroup + "/" + gvr.Version, "kind": gvk.Kind,
+		"metadata": map[string]any{"name": "going", "finalizers": []any{"test.example.org/wait"}}}}, metav1.CreateOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := dyn.Resource(gvr).Namespace("default").Delete(ctx, "going", metav1.DeleteOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	ending, endingRB := shareOf(t, cl, gvk.Kind, "v2-0-0", "going", going.GetUID())
+	labelled(t, cl, ending, endingRB)
+	soleOwner(t, cl, ending, endingRB)
+	kept := []client.Object{living, livingRB, all, allRB, ending, endingRB, unlabelled, unlabelledRB, owned, ownedRB, kindGone, kindGoneRB}
 
 	// Not knowing whether the composition exists changes nothing, however often it happens.
 	for _, readErr := range []error{errRefused, notServed(t, dyn, gvr)} {
