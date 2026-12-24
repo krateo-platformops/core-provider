@@ -981,6 +981,7 @@ func (e *external) pruneStaleServedVersions(ctx context.Context, cr *composition
 		return nil, fmt.Errorf("applying pruned CRD: %w", err)
 	}
 	e.log.Info("Pruned stale served versions from CRD", "gvr", gvr.String(), "pruned", prunable)
+	e.moveLateOwnerReferences(ctx, gvk, gvr, crd, pruneSet)
 	// #885 d: a version that left the CRD has nothing to watch. The retirement of its controller ran
 	// while it was still served, so this is where its composition watches go.
 	for _, v := range prunable {

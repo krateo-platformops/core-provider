@@ -229,7 +229,8 @@ that stays, and nothing else in the object. It does so only when the composition
 UID. Any other reference is left as it is and holds the version, and `status.servedVersionsHeld` names the
 object. Without this, Kubernetes keeps the object for ever after the composition is deleted, or in a rare
 case deletes it although the composition exists. The version in the reference is the one Kubernetes watches
-the kind through, so it can be older than the composition's own.
+the kind through, so it can be older than the composition's own. Right after the version is gone,
+core-provider looks once more and moves what was created in between.
 
 A reference whose version is **already gone** is repaired when core-provider starts and then every
 5 minutes, on the cluster core-provider runs on:

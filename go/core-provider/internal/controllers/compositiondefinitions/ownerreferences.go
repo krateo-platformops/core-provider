@@ -110,6 +110,15 @@ func (e *external) moveOwnerReferences(ctx context.Context, gvk schema.GroupVers
 	return nil
 }
 
+// moveLateOwnerReferences moves what was created after moveOwnerReferences had listed and before the versions
+// were gone: right away, because the garbage collector takes an owner it can't find under a version it still
+// knows for deleted. The versions are gone, so nothing can wait for an error; ownerReferenceRepair tries again.
+func (e *external) moveLateOwnerReferences(ctx context.Context, gvk schema.GroupVersionKind, gvr schema.GroupVersionResource, live *apiextensionsv1.CustomResourceDefinition, drop map[string]bool) {
+	if err := e.moveOwnerReferences(ctx, gvk, gvr, live, drop); err != nil {
+		e.log.Info("An ownerReference still names a version that is gone", "gvk", gvk.String(), "error", err.Error())
+	}
+}
+
 // someOf is up to three of names, and how many more there are.
 func someOf(names []string) string {
 	if len(names) <= 3 {

@@ -232,3 +232,85 @@ func TestEnvtest_OwnerReferencesThatCannotBeReadOrMovedKeepTheVersion(t *testing
 		}
 	}
 }
+
+// afterRoleList runs then after each list of Roles, which ends a look for references.
+type afterRoleList struct {
+	dynamic.Interface
+	then func()
+}
+
+func (a afterRoleList) Resource(gvr schema.GroupVersionResource) dynamic.NamespaceableResourceInterface {
+	r := a.Interface.Resource(gvr)
+	if gvr.Resource != "roles" {
+		return r
+	}
+	return afterList{r, a.then}
+}
+
+type afterList struct {
+	dynamic.NamespaceableResourceInterface
+	then func()
+}
+
+func (a afterList) List(ctx context.Context, o metav1.ListOptions) (*unstructured.UnstructuredList, error) {
+	l, err := a.NamespaceableResourceInterface.List(ctx, o)
+	a.then()
+	return l, err
+}
+
+// A share created between the look for references and the write that removes the version is moved right after it.
+func TestEnvtest_OwnerReferencesCreatedInBetweenMoveToo(t *testing.T) {
+	cl, dyn := startAddEnv(t)
+	ctx := context.Background()
+	curGVK, _, gvrV2, crdName := buildTwoVersionCRD(t, ctx, cl, dyn)
+	createInstance(t, ctx, dyn, curGVK, gvrV2, "app", "v2-0-0")
+	uid := uidOfInstance(t, dyn, gvrV2, "app")
+	gvkV3 := schema.GroupVersionKind{Group: compositionGroup, Version: "v3-0-0", Kind: curGVK.Kind}
+	crdV3, err := crdutils.GenerateCRD(specSchema("baz"), gvkV3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	removals := []struct {
+		name string
+		run  func(e *external, cr *compositiondefinitionsv1alpha1.CompositionDefinition) error
+		gone string
+	}{
+		{"the write that adds the next version", func(e *external, cr *compositiondefinitionsv1alpha1.CompositionDefinition) error {
+			_, err := e.applyCompositionCRD(ctx, cr, gvkV3, crdV3)
+			return err
+		}, "v1-0-0"},
+		{"the clean-up", func(e *external, cr *compositiondefinitionsv1alpha1.CompositionDefinition) error {
+			_, err := e.pruneStaleServedVersions(ctx, cr, curGVK, gvrV2)
+			return err
+		}, "v3-0-0"},
+	}
+	for _, r := range removals {
+		var role *rbacv1.Role
+		var rb *rbacv1.RoleBinding
+		// The first look decides what may go, the second is the one before the write.
+		looks := 0
+		dynHook := afterRoleList{dyn, func() {
+			if looks++; looks == 2 {
+				role, rb = shareOf(t, cl, curGVK.Kind, r.gone, "app", uid)
+			}
+		}}
+		cr := definitionOn("v2-0-0", curGVK.Kind)
+		cr.Status.ServedVersionsPendingPrune = graceOver(r.gone)
+		if err := r.run(newExternal(cl, dynHook), cr); err != nil {
+			t.Fatalf("%s: %v", r.name, err)
+		}
+		if role == nil {
+			t.Fatalf("%s: control: the share was never created", r.name)
+		}
+		if served, _ := servedOf(t, cl, crdName); contains(served, r.gone) {
+			t.Fatalf("%s: control: served = %v, want it without %s", r.name, served, r.gone)
+		}
+		onlyMoved(t, cl, role, "v2-0-0")
+		onlyMoved(t, cl, rb, "v2-0-0")
+		for _, o := range []client.Object{role, rb} {
+			if err := cl.Delete(ctx, o); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+}

@@ -516,6 +516,9 @@ func (e *external) applyCompositionCRD(ctx context.Context, cr *compositiondefin
 	if err := e.applyHubCompositionCRD(ctx, crd, plan.drop); err != nil {
 		return gvr, err
 	}
+	if len(plan.drop) > 0 {
+		e.moveLateOwnerReferences(ctx, gvk, schema.GroupVersionResource{Group: gvk.Group, Version: plan.listVersion, Resource: crd.Spec.Names.Plural}, plan.live, plan.drop)
+	}
 	return gvr, nil
 }
 
