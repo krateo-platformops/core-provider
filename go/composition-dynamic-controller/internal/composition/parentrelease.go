@@ -10,6 +10,8 @@ import (
 
 	compositionMeta "github.com/krateo-platformops/composition-dynamic-controller/pkg/meta"
 	helmconfig "github.com/krateo-platformops/plumbing/helm"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/util/yaml"
@@ -50,6 +52,10 @@ const (
 // edit of its own (a lookup) deletes first and stores the revision after its objects step, seconds later.
 const parentRecordGrace = time.Minute
 
+// parentReadGrace is how long after the composition's deletion a parent's release that cannot be read is asked
+// again. After it the deletion goes on without the answer, or it could never end.
+const parentReadGrace = 2 * time.Minute
+
 // parentSettled is how old a revision that has the composition again must be before its release is kept for it.
 // The recovery of an interrupted upgrade rolls back and then upgrades again, measured 24 to 36 seconds later,
 // and that upgrade removes the composition for good: a release kept in between would belong to nobody.
@@ -76,7 +82,17 @@ func askParent(ctx context.Context, mg *unstructured.Unstructured, get func(ctx 
 	parent := namespace + "/" + name
 	rel, err := get(ctx, namespace, name)
 	if err != nil {
-		return parentUnknown, fmt.Sprintf("the release %s that rendered it cannot be read", parent)
+		why := fmt.Sprintf("the release %s that rendered it cannot be read", parent)
+		// The class of the refusal, never its text: that may repeat what was sent.
+		if r := apierrors.ReasonForError(err); r != metav1.StatusReasonUnknown {
+			why += fmt.Sprintf(" (%s)", r)
+		}
+		// One failed read says nothing about the parent. A composition whose definition did not move was
+		// uninstalled on it, also in the middle of the parent's upgrade.
+		if d := mg.GetDeletionTimestamp(); d != nil && now.Sub(d.Time) < parentReadGrace {
+			return parentNotFinished, why + "; it is asked again"
+		}
+		return parentUnknown, why
 	}
 	if rel == nil {
 		return parentDropped, fmt.Sprintf("the release %s that rendered it is gone", parent)

@@ -329,3 +329,7 @@ the upstream roadmap and set the direction for everything below.
 - **Right after the install, `Ready=False/Creating` says "the release is installed; its children are checked next"** (#730). It said "Composition is up-to-date", also when a child had failed already.
 - **The Event for a narrower CRD says that the cluster refuses values the chart accepts** (#787). It was listed among the notes with "nothing is lost". The Event's reason stays `SchemaGenerationNotes`.
 - The workflow that publishes the test chart pushes with the shared action (#882).
+
+## A child composition asks again when its parent's release cannot be read (2026-12-24)
+
+- **A single failed read of the parent's release was taken for "go on".** A child composition asks its parent before it is uninstalled (#1059). When the parent's release couldn't be read, the child was uninstalled at once, also in the middle of the parent's upgrade. Now it asks again, for 2 minutes after the deletion at most, and the Event `WaitingForParentRelease` says so. After that the deletion goes on as before, so that it can always end.

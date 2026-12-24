@@ -3,14 +3,17 @@ package composition
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
 
 	compositionMeta "github.com/krateo-platformops/composition-dynamic-controller/pkg/meta"
 	helmconfig "github.com/krateo-platformops/plumbing/helm"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 )
 
 // child1027 is a composition at v0-27-0 that its parent rendered, being deleted at deleted.
@@ -79,7 +82,11 @@ func TestAskParent_1027(t *testing.T) {
 		{"the parent's history was kept", rel(helmconfig.StatusUninstalled, atOwn1027), nil, justNow, parentDropped, "is uninstalled"},
 		{"the parent is gone", nil, nil, justNow, parentDropped, "is gone"},
 
-		{"the parent cannot be read", nil, errors.New("secrets is forbidden: password=hunter2"), justNow, parentUnknown, "cannot be read"},
+		// One failed read is no answer: it is asked again for a while.
+		{"the parent cannot be read, just now", nil, errors.New("connection reset: password=hunter2"), justNow, parentNotFinished, "cannot be read; it is asked again"},
+		{"the parent cannot be read, a moment before the end", nil, errors.New("password=hunter2"), now.Add(-parentReadGrace + time.Second), parentNotFinished, "it is asked again"},
+		{"the parent cannot be read for long", nil, errors.New("password=hunter2"), now.Add(-parentReadGrace), parentUnknown, "cannot be read"},
+		{"the parent may not be read", nil, fmt.Errorf("get release failed: %w", apierrors.NewForbidden(schema.GroupResource{Resource: "secrets"}, "x", errors.New("password=hunter2"))), justNow, parentNotFinished, "cannot be read (Forbidden); it is asked again"},
 		{"a manifest that is not YAML", rel(helmconfig.StatusDeployed, "a: [\n"), nil, justNow, parentUnknown, "cannot be read"},
 		{"the latest that can be read is superseded", rel(helmconfig.StatusSuperseded, other1027), nil, justNow, parentUnknown, `"superseded"`},
 		{"a status helm does not define", rel("odd", other1027), nil, justNow, parentUnknown, `"odd"`},
