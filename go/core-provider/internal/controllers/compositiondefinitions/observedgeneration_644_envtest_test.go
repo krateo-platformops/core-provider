@@ -689,10 +689,11 @@ func TestEnvtest_644_SpecChangeWithoutAVersion(t *testing.T) {
 	if d.cd().Status.Digest == digest {
 		t.Fatal("premise: Update must have applied it")
 	}
-	d.want("applied, not observed", 2, 1, "True/Available")
+	// #1073: the write that records the new digest says that the controller is being replaced.
+	d.want("applied, not observed", 2, 1, "False/Creating")
 	d.rest(5)
 	d.want("at rest", 2, 2, "True/Available")
-	if equal, behind := w.holds(); equal < 1 || behind < 2 {
+	if equal, behind := w.holds(); equal < 1 || behind < 1 {
 		t.Errorf("control: %d equal and True, %d behind and True", equal, behind)
 	}
 
