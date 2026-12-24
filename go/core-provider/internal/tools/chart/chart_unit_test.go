@@ -134,6 +134,7 @@ func TestIsRetryableChartError(t *testing.T) {
 		{name: "deadline exceeded", err: context.DeadlineExceeded, want: true},
 		{name: "ErrChartNotFound", err: fmt.Errorf("failed to get chart: %w", getter.ErrChartNotFound), want: false},
 		{name: "ErrUnauthorized", err: fmt.Errorf("failed to get chart: %w", getter.ErrUnauthorized), want: false},
+		{name: "ErrResponseTooLarge", err: fmt.Errorf("failed to read body of https://x/c.tgz: %w", getter.ErrResponseTooLarge), want: false},
 		{name: "http 404", err: httpStatus(404), want: false},
 		{name: "http 401", err: httpStatus(401), want: false},
 		{name: "http 403", err: httpStatus(403), want: false},
@@ -198,6 +199,26 @@ func TestChartInfoFromSpecInnerRetryCount(t *testing.T) {
 			}
 		})
 	}
+
+	// The server states a size above the limit: asked once, and the message says why.
+	t.Run("a chart above the size limit", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Length", fmt.Sprint(getter.MaxResponseSize+1))
+		}))
+		defer srv.Close()
+		attempts := 0
+		chartGetter = func(ctx context.Context, uri string, opts ...getter.Option) (*getter.Result, error) {
+			attempts++
+			return getter.GetResolved(ctx, uri, opts...)
+		}
+		_, _, err := ChartInfoFromSpec(context.Background(), nil, &v1alpha1.ChartInfo{Url: srv.URL + "/c-1.0.0.tgz"}, "")
+		if !errors.Is(err, getter.ErrResponseTooLarge) {
+			t.Fatalf("expected ErrResponseTooLarge, got %v", err)
+		}
+		if attempts != 1 {
+			t.Fatalf("getter called %d times, want 1", attempts)
+		}
+	})
 
 	// The index.yaml path: a version the index does not list is ErrChartNotFound and is asked for once.
 	t.Run("version absent from the index", func(t *testing.T) {

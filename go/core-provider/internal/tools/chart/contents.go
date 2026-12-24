@@ -360,7 +360,7 @@ func (c *contentsLRU) touch(k string) {
 	c.order = append(c.order, k)
 }
 
-// checkDependencies is helm v3.20.2's action.CheckDependencies (pkg/action/install.go), the check
+// checkDependencies is helm v3.22.2's action.CheckDependencies (pkg/action/install.go), the check
 // `helm install` makes: every dependency Chart.yaml declares must be vendored in charts/. It is
 // mirrored rather than imported because helm's action package brings its SQL storage driver,
 // kustomize and containerd into this binary (36 modules, measured with go mod tidy) for a ten-line

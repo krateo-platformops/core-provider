@@ -132,6 +132,7 @@ func TestRetryableChartFetch_834_BareSentinels(t *testing.T) {
 	for name, err := range map[string]error{
 		"ErrChartNotFound":              fmt.Errorf("reading chart: %w", getter.ErrChartNotFound),
 		"ErrUnauthorized":               fmt.Errorf("reading chart: %w", getter.ErrUnauthorized),
+		"ErrResponseTooLarge":           fmt.Errorf("reading chart: %w", getter.ErrResponseTooLarge),
 		"sentinel beside another error": fmt.Errorf("%w: %w", getter.ErrChartNotFound, errors.New("x")),
 	} {
 		t.Run(name, func(t *testing.T) {
