@@ -13,6 +13,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"testing"
+	"testing/iotest"
 	"time"
 
 	"github.com/krateo-platformops/core-provider/apis/compositiondefinitions/v1alpha1"
@@ -217,6 +218,22 @@ func TestChartInfoFromSpecInnerRetryCount(t *testing.T) {
 		}
 		if attempts != 1 {
 			t.Fatalf("getter called %d times, want 1", attempts)
+		}
+	})
+
+	// An OCI chart is streamed: a registry that sends more than it stated is noticed while reading.
+	t.Run("a stream above the size limit", func(t *testing.T) {
+		attempts := 0
+		chartGetter = func(context.Context, string, ...getter.Option) (*getter.Result, error) {
+			attempts++
+			return &getter.Result{Reader: io.MultiReader(strings.NewReader("half a chart"), iotest.ErrReader(getter.ErrResponseTooLarge))}, nil
+		}
+		_, _, err := ChartInfoFromSpec(context.Background(), nil, &v1alpha1.ChartInfo{Url: "oci://registry.example/charts/c", Version: "1.0.0"}, "")
+		if !errors.Is(err, getter.ErrResponseTooLarge) {
+			t.Fatalf("expected ErrResponseTooLarge, got %v", err)
+		}
+		if attempts != 1 {
+			t.Fatalf("the chart was read %d times, want 1", attempts)
 		}
 	})
 
