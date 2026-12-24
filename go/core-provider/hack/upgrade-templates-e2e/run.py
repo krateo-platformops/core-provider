@@ -394,8 +394,17 @@ def converged(target_image, rev, timeout=420):
         if st.get("observedGeneration") != dep["metadata"]["generation"] or st.get("availableReplicas") != 1 or st.get("updatedReplicas") != 1:
             return None
         return cd_condition("Ready").get("status") == "True" and cd_condition("Synced").get("status") == "True"
-    start = time.time()
-    wait(f"core-provider {target_image} and templates rev {rev or '(none)'} everywhere", done, timeout, 3)
+    start, since = time.time(), [None]
+
+    def stays():
+        # Not at one look: the definition's Ready can still be the one from before the roll, and says Creating
+        # a moment later.
+        if not done():
+            since[0] = None
+            return None
+        since[0] = since[0] or time.time()
+        return time.time() - since[0] >= 20
+    wait(f"core-provider {target_image} and templates rev {rev or '(none)'} everywhere", stays, timeout, 3)
     print(f"      converged in {time.time() - start:.0f}s")
 
 
