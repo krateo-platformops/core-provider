@@ -338,3 +338,8 @@ the upstream roadmap and set the direction for everything below.
 
 - **Any CRD that came, went or changed a version made core-provider write every definition**, because `status.chartImages.capabilities.apiVersionsDigest` covers all APIs the cluster serves. Whoever watches definitions was woken for an unchanged image list. The stored digest now stays while the rest of `status.chartImages` does.
 - **An update of core-provider wrote each definition three times**: the new digest beside the old `Ready=True`, then `Creating` while its controller was replaced, then `Available`. The first write now says `Creating` itself, so there are two. A restart without a change writes nothing, as before.
+
+## A remote definition whose target is gone can be released (#1077, 2026-12-25)
+
+- **`core.krateo.io/abandon-remote-seed` did not release the definition**, although the how-to says so. Two controllers hold a finalizer on a remote definition, and only one read the annotation. The one that mirrors the compositions reads it now, by the same rule.
+- Only targets that can't be reached are skipped. The compositions on the hub are deleted as usual, and an Event `RemoteMirrorsAbandoned` names each skipped target.
