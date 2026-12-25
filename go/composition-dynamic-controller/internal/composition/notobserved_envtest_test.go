@@ -112,7 +112,7 @@ var (
 	sharedOnce    sync.Once
 	sharedHarness *harness
 	sharedEnv     *envtest.Environment
-	sharedStop    func()
+	sharedStop    func() error
 	sharedErr     error
 )
 
@@ -123,7 +123,10 @@ var (
 func TestMain(m *testing.M) {
 	code := m.Run()
 	if sharedStop != nil {
-		sharedStop()
+		if err := sharedStop(); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			code = 1
+		}
 	}
 	if sharedEnv != nil {
 		_ = envtestreap.Stop(sharedEnv)
@@ -305,8 +308,12 @@ func installOneCRD(cfg *rest.Config, group, plural, kind string) error {
 // NOTHING HERE MAY HANG OFF THE FIRST TEST'S *testing.T. t.TempDir() is removed when that test
 // ends and t.Cleanup would cancel the provider after it — so the binary and kubeconfig would
 // vanish, and every later arm would fail with the provider gone. The lifetime is the suite's, so
-// the temp dir is explicit and the cancel is returned for TestMain.
-func startTestProvider(t *testing.T, env *envtest.Environment, _ *rest.Config) func() {
+// the temp dir is explicit and the stop is returned for TestMain.
+//
+// The provider ends when its stdin closes, not when this process tells it to: a test run that is
+// killed runs no clean-up, and the provider then went on by itself for days. TestMain ends it the
+// same way, so every ordinary run also proves that way works.
+func startTestProvider(t *testing.T, env *envtest.Environment, _ *rest.Config) func() error {
 	t.Helper()
 
 	dir, err := os.MkdirTemp("", "notobserved-envtest-")
@@ -338,8 +345,7 @@ func startTestProvider(t *testing.T, env *envtest.Environment, _ *rest.Config) f
 		t.Fatalf("writing the provider's kubeconfig: %v", err)
 	}
 
-	ctx, cancel := context.WithCancel(context.Background())
-	cmd := exec.CommandContext(ctx, bin, "-poll", "1s")
+	cmd := exec.Command(bin, "-poll", "1s", "-until-stdin-closes")
 	cmd.Env = append(os.Environ(), "KUBECONFIG="+kcPath)
 	providerLogPath = filepath.Join(dir, "testprovider.log")
 	logFile, err := os.Create(providerLogPath)
@@ -348,15 +354,29 @@ func startTestProvider(t *testing.T, env *envtest.Environment, _ *rest.Config) f
 	}
 	cmd.Stdout = logFile
 	cmd.Stderr = logFile
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		t.Fatalf("the test provider's stdin: %v", err)
+	}
 	if err := cmd.Start(); err != nil {
 		t.Fatalf("starting the test provider: %v", err)
 	}
 
-	return func() {
-		cancel()
-		_ = cmd.Wait()
+	return func() error {
+		_ = stdin.Close()
+		ended := make(chan struct{})
+		go func() { _ = cmd.Wait(); close(ended) }()
+		var stopErr error
+		select {
+		case <-ended:
+		case <-time.After(providerStopTimeout):
+			stopErr = fmt.Errorf("the test provider still ran %s after its stdin closed: a killed test run would leave it behind", providerStopTimeout)
+			_ = cmd.Process.Kill()
+			<-ended
+		}
 		_ = logFile.Close()
 		_ = os.RemoveAll(dir)
+		return stopErr
 	}
 }
 
@@ -365,6 +385,9 @@ func startTestProvider(t *testing.T, env *envtest.Environment, _ *rest.Config) f
 // suite: every arm polls for the condition it needs and, on timeout, says what the provider was
 // doing instead.
 var providerLogPath string
+
+// providerStopTimeout is above the 30 s a controller-runtime manager gives its runnables to finish.
+const providerStopTimeout = 45 * time.Second
 
 func dumpProviderLog(t *testing.T) {
 	t.Helper()
