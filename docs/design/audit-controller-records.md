@@ -135,7 +135,7 @@ Action literals (`internal/tools/auditrec`):
 | `composition.hub.delete` | hub composition deletes on CompositionDefinition teardown |
 | `composition.owner.stamp` | the reflector's one-time stamp of the owner labels on a hub composition of a remote definition (#795): an `update` of the composition. The audit schema's action set does not list it yet |
 | `composition.migrate` | the migration's rewrite of each composition through the target version |
-| `composition.remote.abandon` | a remote CompositionDefinition's finalizer released under `core.krateo.io/abandon-remote-seed` without reaching its target (#779): recorded as an `update` of the definition; nothing on the target is written. The audit schema's action set does not list it yet |
+| `composition.remote.abandon` | a remote CompositionDefinition's finalizer released under `core.krateo.io/abandon-remote-seed` without reaching its target (#779): recorded as an `update` of the definition, once for each of the two finalizers released that way (core-provider's own and `compositionmirror.krateo.io/hub-teardown`, #1077); nothing on the target is written. The audit schema's action set does not list it yet |
 | `composition.remote.orphan` | a remote CompositionDefinition's mirror finalizer (`compositionmirror.krateo.io/hub-teardown`) released because its management decision forbids Delete (`krateo.io/deletion-policy: orphan`, or a value that is not `delete`; #803): recorded as an `update` of the definition; nothing is deleted on the hub or on any spoke. The audit schema's action set does not list it yet (krateo-platformops/audit#53 tracks such additions) |
 
 There is no `secret.delete`: no site deletes a credential Secret.

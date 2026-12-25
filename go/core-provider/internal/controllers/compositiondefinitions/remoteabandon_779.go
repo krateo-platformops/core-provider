@@ -3,7 +3,6 @@ package compositiondefinitions
 import (
 	"context"
 	"fmt"
-	"strings"
 
 	"github.com/krateo-platformops/core-provider/internal/cdreason"
 	"github.com/krateo-platformops/core-provider/internal/tools/auditrec"
@@ -29,13 +28,6 @@ func (h remoteSeedHooks) targetIDOf(ctx context.Context, dyn dynamic.Interface) 
 		return h.targetID(ctx, dyn)
 	}
 	return deploy.TargetClusterID(ctx, dyn)
-}
-
-// abandonRemoteSeedReason is the reason on core.krateo.io/abandon-remote-seed, trimmed. present says
-// the annotation is there at all: a present annotation with an empty reason does not count (#779).
-func abandonRemoteSeedReason(cr *compositiondefinitionsv1alpha1.CompositionDefinition) (reason string, present bool) {
-	v, present := cr.GetAnnotations()[cdreason.AbandonRemoteSeedAnnotation]
-	return strings.TrimSpace(v), present
 }
 
 // remoteDeleteGate runs first in Observe, for a remote definition being deleted. Teardown deletes on
@@ -65,7 +57,7 @@ func (e *external) remoteDeleteGate(ctx context.Context, cr *compositiondefiniti
 		return true, reconciler.ExternalObservation{}, nil
 	}
 
-	reason, present := abandonRemoteSeedReason(cr)
+	reason, present := cdreason.AbandonRemoteSeedReason(cr.GetAnnotations())
 	if reason != "" {
 		msg := fmt.Sprintf("%s: %q; the remote teardown is skipped and nothing is deleted on the target (the target could not be resolved or identified: %v)",
 			cdreason.AbandonRemoteSeedAnnotation, reason, idErr)

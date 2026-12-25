@@ -312,8 +312,11 @@ completes by itself, or annotate the definition with a reason to release it:
 kubectl annotate compositiondefinition -n <ns> <name> core.krateo.io/abandon-remote-seed="cluster decommissioned"
 ```
 
-The finalizer is then released and **nothing is deleted on the target**: whatever core-provider seeded
-there stays. An audit record (`composition.remote.abandon`, on the definition) records the release, and a Warning event records your reason. An
+The definition is then released and **nothing is deleted on the target**: whatever core-provider seeded
+there stays, and so do the mirrors of its compositions. The compositions of this definition on the hub are
+deleted, as in any other deletion. If its compositions run on several targets, only those that cannot be
+reached are skipped; the others are cleaned. Each skipped target is named in a Warning event
+(`RemoteMirrorsAbandoned`). An audit record (`composition.remote.abandon`, on the definition) records the release, and a Warning event records your reason. An
 empty reason does not count, and the condition's message says one is required. The annotation skips only
 this wait: when the target can be reached, the ownership-checked teardown runs exactly as without it. The
 reasons are listed in [cd-ready-reasons.md](../cd-ready-reasons.md).
