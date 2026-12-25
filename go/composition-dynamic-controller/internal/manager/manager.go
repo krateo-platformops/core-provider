@@ -72,6 +72,8 @@ type Process struct {
 	RBACGrantWait bool
 	// RBACPrune is COMPOSITION_CONTROLLER_RBAC_PRUNE (#814): off (the zero value), report or on.
 	RBACPrune rbac.PruneMode
+	// CheckedChartsFile is CHECKED_CHARTS_FILE: the mounted list of charts whose own `fail` sentences may be shown.
+	CheckedChartsFile string
 	// AuditLogs is the audit records' own OTLP provider (nil: none), shared by every member's
 	// recorder.
 	AuditLogs otellog.LoggerProvider
@@ -178,6 +180,7 @@ func (p Process) handlerOptions(m Member, audit *auditrec.Recorder, mx *metrics.
 		WrittenBy:          p.WrittenBy,
 		RBACGrantWait:      p.RBACGrantWait,
 		RBACPrune:          p.RBACPrune,
+		CheckedChartsFile:  p.CheckedChartsFile,
 	}
 }
 

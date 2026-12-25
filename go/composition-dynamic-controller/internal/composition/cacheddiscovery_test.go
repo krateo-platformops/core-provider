@@ -49,7 +49,7 @@ func TestEveryHelmClientPassesTheSharedDiscoveryCache(t *testing.T) {
 	}
 
 	var total, withCache int
-	var missing []string
+	var missing, direct []string
 	inspect := func(file *ast.File) {
 		ast.Inspect(file, func(n ast.Node) bool {
 			call, ok := n.(*ast.CallExpr)
@@ -57,11 +57,14 @@ func TestEveryHelmClientPassesTheSharedDiscoveryCache(t *testing.T) {
 				return true
 			}
 			sel, ok := call.Fun.(*ast.SelectorExpr)
-			if !ok || sel.Sel.Name != "NewClient" {
+			if !ok {
 				return true
 			}
-			pkg, ok := sel.X.(*ast.Ident)
-			if !ok || pkg.Name != "helm" {
+			if pkg, isPkg := sel.X.(*ast.Ident); isPkg && pkg.Name == "helm" && sel.Sel.Name == "NewClient" {
+				direct = append(direct, fset.Position(call.Pos()).String())
+				return true
+			}
+			if sel.Sel.Name != "newHelmClient" {
 				return true
 			}
 			total++
@@ -98,6 +101,11 @@ func TestEveryHelmClientPassesTheSharedDiscoveryCache(t *testing.T) {
 		t.Errorf("%d of %d helm.NewClient calls pass h.helmCacheOpts(); missing at %v. Each one "+
 			"that does not performs a FULL API discovery per call, silently (#202).",
 			withCache, total, missing)
+	}
+	// helm.NewClient itself is called in ONE place, newHelmClient: a client made elsewhere would show what a
+	// chart says when it refuses its values (publicrender.go).
+	if len(direct) != 1 || !strings.HasPrefix(direct[0], "publicrender.go:") {
+		t.Errorf("helm.NewClient is called at %v, want only in newHelmClient", direct)
 	}
 }
 

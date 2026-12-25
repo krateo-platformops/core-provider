@@ -24,8 +24,8 @@ func TestWithVersionHeader_AnnouncesTheChartDigestCapability(t *testing.T) {
 			t.Fatal(err)
 		}
 		_ = resp.Body.Close()
-		if got := resp.Header.Get(CapabilitiesHeader); got != CapabilityChartDigest {
-			t.Errorf("%s (%d): %s = %q, want %q", path, resp.StatusCode, CapabilitiesHeader, got, CapabilityChartDigest)
+		if got := resp.Header.Get(CapabilitiesHeader); got != "chart-digest,public-errors" {
+			t.Errorf("%s (%d): %s = %q, want both capabilities", path, resp.StatusCode, CapabilitiesHeader, got)
 		}
 	}
 }

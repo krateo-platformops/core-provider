@@ -283,3 +283,28 @@ SERVICE_VERSION: {{ .Values.cdc.image.tag | quote }}
 {{- end }}
 {{- end }}
 {{- end }}
+
+{{/*
+The list of checked charts (errorTexts): one ConfigMap, mounted as a file by chart-inspector and by every
+composition controller. The volume is OPTIONAL on purpose: without the ConfigMap (no list, or a controller in
+another namespace or on a remote target) no chart's own sentence is shown, and nothing else changes. The
+programs read the file at every use, so a changed list counts without a restart.
+*/}}
+{{- define "core-provider.checkedChartsName" -}}
+{{- printf "%s-checked-charts" (include "core-provider.fullname" .) -}}
+{{- end -}}
+{{- define "core-provider.checkedChartsEnv" -}}
+- name: CHECKED_CHARTS_FILE
+  value: /etc/krateo/checked-charts/charts
+{{- end -}}
+{{- define "core-provider.checkedChartsMount" -}}
+- name: checked-charts
+  mountPath: /etc/krateo/checked-charts
+  readOnly: true
+{{- end -}}
+{{- define "core-provider.checkedChartsVolume" -}}
+- name: checked-charts
+  configMap:
+    name: {{ include "core-provider.checkedChartsName" . }}
+    optional: true
+{{- end -}}

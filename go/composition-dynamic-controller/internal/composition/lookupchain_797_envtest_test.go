@@ -59,7 +59,7 @@ func TestEnvtest_797_MeasureTheLookupErrorChain(t *testing.T) {
 	if !errors.As(err, &execErr) || !apierrors.IsNotFound(err) {
 		t.Fatalf("the typed chain (template.ExecError, NotFound StatusError) is gone: %v", err)
 	}
-	if !strings.Contains(err.Error(), "unable to get apiresource from unstructured: composition.krateo.io/v9-9-9, Kind=Ghost") {
-		t.Fatalf("helm's GVK-bearing prefix changed: %v", err)
+	if !strings.Contains(execErr.Error(), "unable to get apiresource from unstructured: composition.krateo.io/v9-9-9, Kind=Ghost") {
+		t.Fatalf("helm's GVK-bearing prefix changed: %v", execErr)
 	}
 }
