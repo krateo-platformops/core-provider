@@ -84,7 +84,7 @@ func fetchFails831(t *testing.T, status int) string {
 	t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(status) }))
 	t.Cleanup(srv.Close)
-	return srv.URL + "/p636-0.1.0.tgz"
+	return chartURL(srv, nil, "p636-0.1.0.tgz")
 }
 
 func TestEnvtest_831_ObservedGenerationIsTheGenerationTheConditionsDescribe(t *testing.T) {

@@ -94,7 +94,7 @@ func serveP597Templates(t *testing.T, version string, templates map[string]strin
 		_, _ = w.Write(tgz)
 	}))
 	t.Cleanup(srv.Close)
-	return srv.URL + "/p597-" + version + ".tgz"
+	return chartURL(srv, tgz, "p597-"+version+".tgz")
 }
 
 // p597Getter serves one chart version; the definition's version is the same, so this controller is

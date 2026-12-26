@@ -71,7 +71,7 @@ func serveChartFiles(t *testing.T, files map[string]string) string {
 		_, _ = w.Write(tgz)
 	}))
 	t.Cleanup(srv.Close)
-	return srv.URL + "/stuck-0.1.0.tgz"
+	return chartURL(srv, tgz, "stuck-0.1.0.tgz")
 }
 
 // #563 end to end against real helm storage, as a differential. A release is upgraded (rev 2, its

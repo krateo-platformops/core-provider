@@ -200,6 +200,8 @@ type cluster642 struct {
 	// under test by takeAll (#867: a 200 ms status PUT landing inside a "writes nothing" window failed the
 	// paused subtest of TestEnvtest_642_WithheldDefinitionWritesNothing).
 	rawCl client.Client
+	// rollouts is held by a test that needs a rollout to stay unfinished: simulateAvailability waits for it.
+	rollouts sync.Mutex
 	// cfg is what raw was built from.
 	cfg *rest.Config
 
@@ -215,7 +217,18 @@ type cluster642 struct {
 // client: it is the test's own background writer, never the controller under test, so takeAll must not see
 // its PUTs (see rawCl). TestEnvtest_642_TheAvailabilitySimulatorIsNotAttributed pins it.
 func (c *cluster642) simulateAvailability(ns string, stop <-chan struct{}) {
-	go markAvailable(context.Background(), c.rawCl, ns, stop)
+	go func() {
+		for {
+			select {
+			case <-stop:
+				return
+			case <-time.After(200 * time.Millisecond):
+			}
+			c.rollouts.Lock()
+			markAllAvailable(context.Background(), c.rawCl, ns)
+			c.rollouts.Unlock()
+		}
+	}()
 }
 
 type rec642 struct {
