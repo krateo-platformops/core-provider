@@ -152,9 +152,10 @@ func realChainFixtureOpts(t *testing.T, restCfg *rest.Config, chartURL string, s
 }
 
 type statusBody struct {
-	Code    int    `json:"code"`
-	Reason  string `json:"reason"`
-	Message string `json:"message"`
+	Code    int                     `json:"code"`
+	Reason  string                  `json:"reason"`
+	Message string                  `json:"message"`
+	Details *response.StatusDetails `json:"details"`
 }
 
 func decodeStatus(t *testing.T, rec *httptest.ResponseRecorder) statusBody {

@@ -151,6 +151,7 @@ func detailOrNoBody(se *chartinspector.StatusError) string {
 // BEST-EFFORT, exactly like the failure arm: the condition is a report, and failing to write a
 // report must not turn a successful render into an error.
 func markChartRenderable(ctx context.Context, mg *unstructured.Unstructured) {
+	setRefusedValues(mg, nil)
 	if err := setChartRenderableCondition(mg, conditionreason.ChartRenderable,
 		"chart-inspector rendered the chart against this cluster"); err != nil {
 		xcontext.Logger(ctx).Info("setting ChartRenderable condition", "error", err.Error())

@@ -676,7 +676,7 @@ var (
 	ChartValuesSchemaViolation = on(TypeChartRenderable, ReasonValuesSchemaViolation, metav1.ConditionFalse, WriterCDC,
 		"chart-inspector answered 400: the values do not satisfy the chart's values.schema.json",
 		Clearance{Indefinite, "until the author fixes the values or the schema (#325)"},
-		Doc{Display: DisplayWarning, Since: "2.13.64", Action: "Edit the composition's values so they satisfy the chart's values schema, or fix the schema.", Actors: []Actor{ActorYou, ActorMaintainers}})
+		Doc{Display: DisplayWarning, Since: "2.13.64", Action: "Edit the composition's values so they satisfy the chart's values schema, or fix the schema.", Actors: []Actor{ActorYou, ActorMaintainers}, DetailFields: []string{"status.refusedValues.fields", "status.refusedValues.total"}})
 	ChartTemplateRefused = on(TypeChartRenderable, ReasonTemplateRefused, metav1.ConditionFalse, WriterCDC,
 		"chart-inspector answered 400 TemplateRefused: the chart's own templates refused these values (a fail/required in the chart, or a template error)",
 		Clearance{Indefinite, "until the author changes the values or the chart (#583)"},

@@ -402,3 +402,13 @@ the upstream roadmap and set the direction for everything below.
 ## A new composition gets Ready without waiting for the periodic looks (2026-12-26)
 
 - **With 2,000 compositions of one kind, a new one said `Creating` for almost ten minutes, although its objects were available after two seconds.** The look after a create or update joined the end of the periodic looks' row. unstructured-runtime v1.51.4 gives it normal priority: after changes of a spec and deletions, before the periodic looks (unstructured-runtime#198).
+
+## A refused schema names its fields (#1085, 2026-12-26)
+
+- **`status.refusedValues` lists the fields that the chart's `values.schema.json` refused**, as JSON pointers into the spec with a kind of fault, so a page can mark them in a form. Until now there was only the sentence in `ChartRenderable`.
+- **The paths hold only names that the schema declares.** A key that somebody chose isn't named, and `global`, which Krateo sets, isn't listed.
+- plumbing evaluates the schema a second time after helm has refused, to learn where. chart-inspector sends the list in the `details` of its answer. An older chart-inspector sends none, and the field is absent.
+
+## A pass decodes the API description once (plumbing v1.155.0, 2026-12-26)
+
+- **Before each Helm revision, and on every pass, Helm asks for each kind whether the API server checks unknown fields.** Every pass decoded the documents for that again, under a lock of the whole process. With 2,000 compositions, 9 of 10 workers were found there. The answer is now kept with the hash of its document. How much faster a pass gets is not measured yet.

@@ -330,6 +330,7 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if reason != "" {
 			st.Reason = reason
 		}
+		st.Details = refusedValues(err)
 		response.Encode(w, st)
 		return
 	}

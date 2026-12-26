@@ -4,8 +4,11 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
+	"strings"
 
 	"github.com/krateo-platformops/chart-inspector/internal/checkedcharts"
+	helmconfig "github.com/krateo-platformops/plumbing/helm"
 	"github.com/krateo-platformops/plumbing/helm/getter"
 	"github.com/krateo-platformops/plumbing/http/response"
 	"github.com/krateo-platformops/plumbing/kubeutil/errortext"
@@ -47,6 +50,28 @@ func publicInstallError(err error, reason response.StatusReason, c chartIdentity
 		return errortext.NewError("the chart renders a kind this cluster does not serve: "+noKind.GroupKind.String(), err)
 	}
 	return errortext.With(errortext.Wrap(err, errortext.Object{}, ""), "rendering the chart")
+}
+
+// refusedValues are the fields that the chart's schema refused (#1085), for the composition's status: each cause is a JSON
+// pointer into the values and the kind of fault. nil when none can be named.
+//
+// Nothing about `global` is in it. InjectGlobalValues replaces that key on every render, and Helm hands it on to the
+// subcharts, so it is never what somebody wrote. The text says so (krateoGlobalNote).
+func refusedValues(err error) *response.StatusDetails {
+	var refused *helmconfig.ValuesSchemaError
+	if !errors.As(err, &refused) {
+		return nil
+	}
+	d := &response.StatusDetails{}
+	for _, f := range refused.Fields {
+		if !slices.Contains(strings.Split(f.Path, "/"), "global") {
+			d.Causes = append(d.Causes, response.StatusCause{Type: response.CauseType(f.Fault), Field: f.Path})
+		}
+	}
+	if len(d.Causes) == 0 {
+		return nil
+	}
+	return d
 }
 
 // publicPullSecretError: the messages of pkg/pullsecret are written to be read (the host, the Secret's name, the
