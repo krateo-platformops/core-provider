@@ -232,15 +232,17 @@ func TestHasProviderFinalizer(t *testing.T) {
 // #482: a child with helm.sh/resource-policy: keep is never pre-deleted, whatever its finalizers:
 // helm never deletes it, so the drain deleting it would destroy what the chart asked to keep.
 func TestDrain_NeverPreDeletesAKeptChild(t *testing.T) {
-	kept := child("external-secrets.io/v1", "ExternalSecret", "openstack-credential-identity-admin", []string{"externalsecrets.external-secrets.io/externalsecret-cleanup"}, nil)
-	kept.SetAnnotations(map[string]string{"helm.sh/resource-policy": "keep"})
-	gvr := schema.GroupVersionResource{Group: "external-secrets.io", Version: "v1", Resource: "externalsecrets"}
-	dyn := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{gvr: "ExternalSecretList"}, kept)
-	mg := compositionWithManaged(managedRef("external-secrets.io/v1", "externalsecrets", "openstack-credential-identity-admin"))
-	if pending, _ := (&handler{}).drainFinalizerBoundChildren(context.Background(), dyn, mg); len(pending) != 0 {
-		t.Fatalf("drained %s; a kept child must be left alone", pendingIDs(pending))
-	}
-	if _, err := dyn.Resource(gvr).Namespace("krateo-system").Get(context.Background(), "openstack-credential-identity-admin", metav1.GetOptions{}); err != nil {
-		t.Errorf("the kept child was deleted: %v", err)
+	for _, policy := range []string{"keep", " Keep "} { // Helm reads both as keep
+		kept := child("external-secrets.io/v1", "ExternalSecret", "openstack-credential-identity-admin", []string{"externalsecrets.external-secrets.io/externalsecret-cleanup"}, nil)
+		kept.SetAnnotations(map[string]string{"helm.sh/resource-policy": policy})
+		gvr := schema.GroupVersionResource{Group: "external-secrets.io", Version: "v1", Resource: "externalsecrets"}
+		dyn := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{gvr: "ExternalSecretList"}, kept)
+		mg := compositionWithManaged(managedRef("external-secrets.io/v1", "externalsecrets", "openstack-credential-identity-admin"))
+		if pending, _ := (&handler{}).drainFinalizerBoundChildren(context.Background(), dyn, mg); len(pending) != 0 {
+			t.Fatalf("%q: drained %s; a kept child must be left alone", policy, pendingIDs(pending))
+		}
+		if _, err := dyn.Resource(gvr).Namespace("krateo-system").Get(context.Background(), "openstack-credential-identity-admin", metav1.GetOptions{}); err != nil {
+			t.Errorf("%q: the kept child was deleted: %v", policy, err)
+		}
 	}
 }

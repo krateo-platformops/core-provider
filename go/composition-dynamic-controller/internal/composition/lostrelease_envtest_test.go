@@ -3,6 +3,9 @@
 package composition
 
 import (
+	"bytes"
+	"encoding/json"
+	"io"
 	"net/http"
 	"strings"
 	"testing"
@@ -146,6 +149,8 @@ func TestEnvtest_LostRelease_DeletesWhatIsOurs(t *testing.T) {
 	comp := e.installed(t, ns, "fireworks-app",
 		e.child(t, out, "ours", lostRelease, ns, nil),
 		e.child(t, out, "keep", lostRelease, ns, map[string]string{helmResourcePolicyAnnotation: "keep"}),
+		e.child(t, out, "keep-as-helm-reads-it", lostRelease, ns, map[string]string{helmResourcePolicyAnnotation: " Keep "}),
+		e.child(t, out, "another-policy", lostRelease, ns, map[string]string{helmResourcePolicyAnnotation: "x"}),
 		e.child(t, out, "other-release", "somebody", ns, nil),
 		e.child(t, out, "other-namespace", lostRelease, "elsewhere", nil),
 		e.child(t, out, "unmarked", "", "", nil),
@@ -157,7 +162,7 @@ func TestEnvtest_LostRelease_DeletesWhatIsOurs(t *testing.T) {
 	if err := e.h.Delete(e.ctx, comp); err != nil {
 		t.Fatalf("Delete: %v", err)
 	}
-	for name, want := range map[string]bool{"ours": false, "keep": true, "other-release": true, "other-namespace": true, "unmarked": true} {
+	for name, want := range map[string]bool{"ours": false, "keep": true, "keep-as-helm-reads-it": true, "another-policy": true, "other-release": true, "other-namespace": true, "unmarked": true} {
 		if got := e.exists(t, out, name); got != want {
 			t.Errorf("%s exists = %v, want %v", name, got, want)
 		}
@@ -166,7 +171,7 @@ func TestEnvtest_LostRelease_DeletesWhatIsOurs(t *testing.T) {
 		t.Error("an object in the namespace being deleted was deleted: Kubernetes does that")
 	}
 	got := e.events()
-	for _, want := range []string{"Warning ReleaseLost", "Composition " + ns + "/probe (FireworksApp) was deleted", "1 object(s) were deleted now", "1 object(s) stay, as their chart asks: configmaps " + out + "/keep",
+	for _, want := range []string{"Warning ReleaseLost", "Composition " + ns + "/probe (FireworksApp) was deleted", "1 object(s) were deleted now", "3 object(s) stay, as their chart asks: configmaps " + out + "/keep",
 		"3 object(s) stay, because they do not carry", out + "/other-release", out + "/other-namespace", out + "/unmarked"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("events do not say %q:\n%s", want, got)
@@ -281,8 +286,157 @@ func TestEnvtest_LostRelease_ARefusedRead(t *testing.T) {
 	if err := e.h.Delete(e.ctx, comp); err != nil {
 		t.Fatalf("Delete after the grants were released = %v", err)
 	}
-	if got := e.events(); strings.Contains(got, "ReleaseLost") {
-		t.Errorf("a finished teardown is reported as a lost release: %s", got)
+	if got := e.events(); !strings.Contains(got, "Normal ReleaseLost") || !strings.Contains(got, "could not be looked at again") || !strings.Contains(got, out+"/ours") {
+		t.Errorf("what was not looked at is not named: %s", got)
+	}
+}
+
+// failing lets fail answer a request instead of the API server; nil passes it on.
+func (e *lostEnv) failing(fail func(*http.Request) *metav1.Status) {
+	cfg := rest.CopyConfig(e.cfg)
+	cfg.WrapTransport = func(rt http.RoundTripper) http.RoundTripper {
+		return roundTripper1029(func(r *http.Request) (*http.Response, error) {
+			s := fail(r)
+			if s == nil {
+				return rt.RoundTrip(r)
+			}
+			s.TypeMeta = metav1.TypeMeta{Kind: "Status", APIVersion: "v1"}
+			s.Status = metav1.StatusFailure
+			b, err := json.Marshal(s)
+			if err != nil {
+				return nil, err
+			}
+			return &http.Response{StatusCode: int(s.Code), Status: http.StatusText(int(s.Code)), Proto: "HTTP/1.1", ProtoMajor: 1, ProtoMinor: 1,
+				Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(bytes.NewReader(b)), Request: r}, nil
+		})
+	}
+	e.h.kubeconfig = cfg
+}
+
+func answer(code int32, reason metav1.StatusReason) *metav1.Status {
+	return &metav1.Status{Code: code, Reason: reason, Message: "made up for the test"}
+}
+
+// Whatever cannot be read or decided keeps the finalizer, and nothing is deleted on a guess.
+func TestEnvtest_LostRelease_EveryFailureKeepsTheFinalizer(t *testing.T) {
+	e := startLost(t)
+	is := func(r *http.Request, method, suffix string) bool {
+		return r.Method == method && strings.HasSuffix(r.URL.Path, suffix)
+	}
+	for name, tc := range map[string]struct {
+		fail  func(ns string) func(*http.Request) *metav1.Status
+		wants string
+		stays bool // "a" too
+	}{
+		// None of these compositions has a grant, so what is Forbidden is let go. The other one is not.
+		"one forbidden first, then one that times out": {func(string) func(*http.Request) *metav1.Status {
+			return func(r *http.Request) *metav1.Status {
+				switch {
+				case is(r, http.MethodGet, "/b"):
+					return answer(http.StatusForbidden, metav1.StatusReasonForbidden)
+				case is(r, http.MethodGet, "/c"):
+					return answer(http.StatusGatewayTimeout, metav1.StatusReasonTimeout)
+				}
+				return nil
+			}
+		}, "1 object(s) it installed could not be read", false},
+		"a conversion that fails": {func(string) func(*http.Request) *metav1.Status {
+			return func(r *http.Request) *metav1.Status {
+				if is(r, http.MethodGet, "/b") {
+					return answer(http.StatusInternalServerError, metav1.StatusReasonInternalError)
+				}
+				return nil
+			}
+		}, "could not be read", false},
+		"a deletion that is refused": {func(string) func(*http.Request) *metav1.Status {
+			return func(r *http.Request) *metav1.Status {
+				if is(r, http.MethodDelete, "/a") {
+					return answer(http.StatusForbidden, metav1.StatusReasonForbidden)
+				}
+				return nil
+			}
+		}, "could not be deleted", true},
+		"the namespace cannot be read": {func(ns string) func(*http.Request) *metav1.Status {
+			return func(r *http.Request) *metav1.Status {
+				if is(r, http.MethodGet, "/namespaces/"+ns) {
+					return answer(http.StatusInternalServerError, metav1.StatusReasonInternalError)
+				}
+				return nil
+			}
+		}, "is being deleted", true},
+		"the compositions cannot be listed": {func(string) func(*http.Request) *metav1.Status {
+			return func(r *http.Request) *metav1.Status {
+				if is(r, http.MethodGet, "/fireworksapps") {
+					return answer(http.StatusInternalServerError, metav1.StatusReasonInternalError)
+				}
+				return nil
+			}
+		}, "looking for another composition", true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ns := "f-" + strings.NewReplacer(" ", "-", ",", "").Replace(name)
+			e.namespace(t, ns)
+			e.namespace(t, ns+"-out")
+			e.definition(t, ns, "fireworks-app", "1.1.10")
+			comp := e.installed(t, ns, "fireworks-app", e.child(t, ns+"-out", "b", lostRelease, ns, nil),
+				e.child(t, ns+"-out", "c", lostRelease, ns, nil), e.child(t, ns+"-out", "a", lostRelease, ns, nil))
+			good := e.h.kubeconfig
+			e.failing(tc.fail(ns))
+			err := e.h.Delete(e.ctx, comp)
+			e.h.kubeconfig = good
+			if err == nil || !strings.Contains(err.Error(), tc.wants) {
+				t.Fatalf("Delete = %v, want an error with %q", err, tc.wants)
+			}
+			if e.exists(t, ns+"-out", "a") != tc.stays {
+				t.Errorf("a exists = %v", !tc.stays)
+			}
+			if !strings.Contains(name, "deletion") && !e.exists(t, ns+"-out", "b") {
+				t.Error("an object that was not read was deleted")
+			}
+			if err := e.h.Delete(e.ctx, comp); err != nil {
+				t.Fatalf("the next pass, without the failure: %v", err)
+			}
+			for _, n := range []string{"a", "b", "c"} {
+				if e.exists(t, ns+"-out", n) {
+					t.Errorf("%s was left behind", n)
+				}
+			}
+		})
+	}
+}
+
+// Between the read and the deletion somebody deletes the object and creates another of the same name.
+func TestEnvtest_LostRelease_AReplacedObjectStays(t *testing.T) {
+	e := startLost(t)
+	const ns, out = "lost-replaced", "lost-replaced-outside"
+	e.namespace(t, ns)
+	e.namespace(t, out)
+	e.definition(t, ns, "fireworks-app", "1.1.10")
+	comp := e.installed(t, ns, "fireworks-app", e.child(t, out, "a", lostRelease, ns, nil))
+	good, done := e.h.kubeconfig, false
+	e.failing(func(r *http.Request) *metav1.Status {
+		if r.Method == http.MethodDelete && strings.HasSuffix(r.URL.Path, "/a") && !done {
+			done = true
+			if err := e.kube.CoreV1().ConfigMaps(out).Delete(e.ctx, "a", metav1.DeleteOptions{}); err != nil {
+				t.Error(err)
+			}
+			e.child(t, out, "a", "somebody", out, nil)
+		}
+		return nil
+	})
+	if err := e.h.Delete(e.ctx, comp); err == nil || !done {
+		t.Errorf("Delete = %v (replaced=%v), want it to look again", err, done)
+	}
+	if !e.exists(t, out, "a") {
+		t.Fatal("somebody else's object was deleted")
+	}
+	e.h.kubeconfig = good
+	e.events()
+	if err := e.h.Delete(e.ctx, comp); err != nil {
+		t.Fatal(err)
+	}
+	if got := e.events(); !e.exists(t, out, "a") || !strings.Contains(got, "do not carry this release's marks") {
+		t.Errorf("the next pass: %s", got)
 	}
 }
 
@@ -296,15 +450,29 @@ func TestEnvtest_LostRelease_LeavesASuccessorsObjects(t *testing.T) {
 		e.namespace(t, ns)
 		e.definition(t, ns, "fireworks-app", "1.1.10")
 		e.composition(t, ns, "other", lostRelease, definitionLabels(ns, "fireworks-app"), nil)
-		comp := e.installed(t, ns, "fireworks-app", e.child(t, out, "shared", lostRelease, ns, nil))
-		if err := e.h.Delete(e.ctx, comp); err != nil {
+		comp := e.installed(t, ns, "fireworks-app", e.child(t, out, "shared", lostRelease, ns, nil), e.child(t, out, "unread", lostRelease, ns, nil))
+		good := e.h.kubeconfig
+		e.failing(func(r *http.Request) *metav1.Status {
+			if r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/unread") {
+				return answer(http.StatusGatewayTimeout, metav1.StatusReasonTimeout)
+			}
+			return nil
+		})
+		err := e.h.Delete(e.ctx, comp)
+		e.h.kubeconfig = good
+		if err != nil {
 			t.Fatal(err)
+		}
+		if !e.exists(t, out, "unread") {
+			t.Error("deleted an object that was not read")
 		}
 		if !e.exists(t, out, "shared") {
 			t.Error("deleted an object of another living composition")
 		}
 		if got := e.events(); !strings.Contains(got, "composition other has the same release name") {
 			t.Errorf("events: %s", got)
+		} else if !strings.Contains(got, "Its 2 object(s) stay") {
+			t.Errorf("the object that was not read is not counted: %s", got)
 		}
 	})
 

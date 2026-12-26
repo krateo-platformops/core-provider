@@ -344,9 +344,11 @@ the upstream roadmap and set the direction for everything below.
 - **What:** a composition that is deleted when its Helm release no longer exists deletes the objects its status records.
   Before, "no release" was read as "nothing to uninstall".
 - **Which objects:** those that carry this release's `meta.helm.sh/release-name` and `release-namespace` now, with the uid
-  that was read as a precondition. `helm.sh/resource-policy: keep` stays. Objects in a namespace that is being deleted
+  that was read as a precondition. An object with `helm.sh/resource-policy` stays, in whatever way
+  "keep" is written: Helm's uninstall leaves those too, and the drain before an uninstall and the hook Jobs now compare the same way. Objects in a namespace that is being deleted
   are left to Kubernetes.
 - **Not known is not gone:** an object that can't be read or deleted fails the pass, and the finalizer stays.
+  Only what is refused after the composition's own rights were released, the last step of a deletion, isn't asked again; the event names it.
 - **Order:** objects with a provider's finalizer first, the rest when they are gone or the teardown grace is over. The
   chart's delete hooks can't run: they were in the release.
 - **Nothing is deleted** when another composition has the same release name, when the parent replaces or restores this

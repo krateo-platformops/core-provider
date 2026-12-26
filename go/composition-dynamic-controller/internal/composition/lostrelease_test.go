@@ -49,3 +49,15 @@ func TestRecordedChildren(t *testing.T) {
 		}
 	}
 }
+
+// The values that Helm 3 and Helm 4 read as "keep", and those with which they delete nothing either.
+func TestHelmKeeps(t *testing.T) {
+	for _, v := range []string{"keep", "Keep", " keep ", "KEEP", "x", ""} {
+		if !helmKeeps(map[string]string{helmResourcePolicyAnnotation: v}) {
+			t.Errorf("%q: Helm leaves it", v)
+		}
+	}
+	if helmKeeps(nil) || helmKeeps(map[string]string{"a": "keep"}) {
+		t.Error("without the annotation Helm deletes it")
+	}
+}

@@ -241,7 +241,7 @@ func New(meter metric.Meter, log logging.Logger, deploymentName string) (*Metric
 
 	m.teardownWithoutRelease, err = meter.Int64Counter(
 		"composition_teardown_without_release_objects_total",
-		metric.WithDescription("Objects of compositions that were deleted when their Helm release was already gone, by result: deleted, kept (helm.sh/resource-policy), not_ours (without this release's marks), failed (not read or not deleted, counted on every pass), unfinished (still being deleted after the grace) or successor (left to another composition)"),
+		metric.WithDescription("Objects of compositions that were deleted when their Helm release was already gone, by result: deleted, kept (helm.sh/resource-policy), not_ours (without this release's marks), failed (not read or not deleted, counted on every pass), unchecked (the rights to read them were released already), unfinished (still being deleted after the grace) or successor (left to another composition)"),
 	)
 	if err != nil {
 		return nil, err

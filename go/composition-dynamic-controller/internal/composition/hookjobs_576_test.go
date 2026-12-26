@@ -41,6 +41,7 @@ func TestRecordedHookJobs(t *testing.T) {
 		{Name: "nova-db-sync", Kind: "Job", Manifest: hookJobManifest("nova-db-sync", "", ""), Events: []string{"post-install", "post-upgrade"}},
 		{Name: "nova-ks-user", Kind: "Job", Manifest: hookJobManifest("nova-ks-user", "keystone", ""), Events: []string{"post-install"}},
 		{Name: "nova-bootstrap", Kind: "Job", Manifest: hookJobManifest("nova-bootstrap", "", "    helm.sh/resource-policy: keep\n"), Events: []string{"post-install"}},
+		{Name: "nova-seed", Kind: "Job", Manifest: hookJobManifest("nova-seed", "", "    helm.sh/resource-policy: Keep\n"), Events: []string{"post-install"}},
 		{Name: "nova-hook-cm", Kind: "ConfigMap", Manifest: "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: nova-hook-cm\n"},
 		{Name: "not-batch", Kind: "Job", Manifest: "apiVersion: example.com/v1\nkind: Job\nmetadata:\n  name: not-batch\n"},
 	}}
@@ -51,7 +52,7 @@ func TestRecordedHookJobs(t *testing.T) {
 	want := []hookJobRef{
 		{Namespace: "openstack", Name: "nova-db-sync"}, // no namespace: the release's, as helm applies it
 		{Namespace: "keystone", Name: "nova-ks-user"},  // its own manifest's namespace
-		// nova-bootstrap: resource-policy keep. nova-hook-cm: not a Job. not-batch: a Kind named Job outside batch.
+		// nova-bootstrap, nova-seed: resource-policy keep. nova-hook-cm: not a Job. not-batch: a Kind named Job outside batch.
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("recordedHookJobs = %+v\nwant              %+v", got, want)

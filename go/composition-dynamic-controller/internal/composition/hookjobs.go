@@ -63,7 +63,7 @@ func recordedHookJobs(rel *helmconfig.Release) ([]hookJobRef, error) {
 		if !strings.HasPrefix(doc.APIVersion, "batch/") {
 			continue // a Kind named Job in another group is not ours to delete
 		}
-		if doc.Metadata.Annotations["helm.sh/resource-policy"] == "keep" {
+		if helmKeeps(doc.Metadata.Annotations) {
 			continue
 		}
 		name := doc.Metadata.Name

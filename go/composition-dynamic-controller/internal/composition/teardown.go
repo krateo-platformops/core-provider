@@ -101,7 +101,7 @@ func (h *handler) drainFinalizerBoundChildren(ctx context.Context, dyn dynamic.I
 			continue
 		}
 		reads.live(gv.Group, resource, namespace, name, string(obj.GetUID()))
-		if obj.GetAnnotations()["helm.sh/resource-policy"] == "keep" {
+		if helmKeeps(obj.GetAnnotations()) {
 			// #482: helm never deletes a kept resource, so the drain must not either. Pre-deleting it
 			// would destroy exactly what the chart asked to keep beyond the release (openstack's root
 			// openstack-credential-identity-admin ExternalSecret carries keep).

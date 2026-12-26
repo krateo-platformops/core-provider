@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -32,6 +33,14 @@ const (
 	helmReleaseNamespaceAnnotation = "meta.helm.sh/release-namespace"
 	helmResourcePolicyAnnotation   = "helm.sh/resource-policy"
 )
+
+// helmKeeps reports whether Helm's uninstall leaves an object with these annotations. It compares "keep" without
+// regard to case and surrounding space, and it leaves an object with any other value too (filterManifestsToKeep puts
+// it in neither list). So the annotation alone decides: what Helm would leave is never deleted here.
+func helmKeeps(annotations map[string]string) bool {
+	_, ok := annotations[helmResourcePolicyAnnotation]
+	return ok
+}
 
 // recordedChild is one entry of status.managed.
 type recordedChild struct {
@@ -78,11 +87,22 @@ type lostChild struct {
 
 // lostChildren is what a teardown without a release found.
 type lostChildren struct {
-	ours    []lostChild // carries this release's ownership marks
-	kept    []string    // ours, and marked helm.sh/resource-policy: keep
-	notOurs []string    // the name is taken, by another release's object or by one without marks
-	unread  []string    // could not be read, which is not "gone"
-	cause   error       // the first reason in unread
+	ours    []lostChild   // carries this release's ownership marks
+	kept    []string      // ours, and Helm leaves it (helmKeeps)
+	notOurs []string      // the name is taken, by another release's object or by one without marks
+	unread  []unreadChild // could not be read, which is not "gone"
+}
+
+type unreadChild struct {
+	id  string
+	err error
+}
+
+func ids(unread []unreadChild) (out []string) {
+	for _, u := range unread {
+		out = append(out, u.id)
+	}
+	return out
 }
 
 // findLostChildren reads every recorded child. Children in the composition's own namespace are left out when
@@ -99,10 +119,7 @@ func (h *handler) findLostChildren(ctx context.Context, dyn dynamic.Interface, m
 		}
 		obj, gvr, err := h.readLostChild(ctx, dyn, c)
 		if err != nil {
-			out.unread = append(out.unread, c.String())
-			if out.cause == nil {
-				out.cause = err
-			}
+			out.unread = append(out.unread, unreadChild{id: c.String(), err: err})
 			continue
 		}
 		if obj == nil {
@@ -113,7 +130,7 @@ func (h *handler) findLostChildren(ctx context.Context, dyn dynamic.Interface, m
 		switch {
 		case a[helmReleaseNameAnnotation] != releaseName || a[helmReleaseNamespaceAnnotation] != mg.GetNamespace():
 			out.notOurs = append(out.notOurs, c.String())
-		case a[helmResourcePolicyAnnotation] == "keep":
+		case helmKeeps(a):
 			out.kept = append(out.kept, c.String())
 		default:
 			out.ours = append(out.ours, lostChild{recordedChild: c, obj: obj})
@@ -194,26 +211,37 @@ func (h *handler) teardownWithoutRelease(ctx context.Context, mg *unstructured.U
 	if err != nil {
 		return false, err
 	}
-	if len(found.unread) > 0 && apierrors.IsForbidden(found.cause) {
+	report := lostReport{kept: found.kept, notOurs: found.notOurs}
+	forbidden := func(u unreadChild) bool { return apierrors.IsForbidden(u.err) }
+	if slices.ContainsFunc(found.unread, forbidden) {
 		// The grants go last, so without any the children were dealt with by an earlier pass, which ended
-		// before the finalizer was removed.
+		// before the finalizer was removed. Nothing will ever read what is forbidden now; any other failure
+		// may pass, and is asked again.
 		owns, err := rbac.NewRBACInstaller(dyn).Owns(ctx, mg.GetUID())
 		if err != nil {
 			return false, err
 		}
 		if !owns {
-			log.Info("The recorded objects cannot be read, and this composition's grants are released already: its teardown was complete", "objects", len(found.unread))
-			found.unread = nil
+			var again []unreadChild
+			for _, u := range found.unread {
+				if forbidden(u) {
+					report.unchecked = append(report.unchecked, u.id)
+				} else {
+					again = append(again, u)
+				}
+			}
+			found.unread = again
 		}
 	}
-	report := lostReport{kept: found.kept, notOurs: found.notOurs, unread: found.unread}
+	report.unread = ids(found.unread)
 	if len(found.ours) > 0 {
 		why, unsure, err := h.lostChildrenStay(ctx, mg, dyn, hc, releaseName, log)
 		if err != nil {
 			return false, err
 		}
 		if why != "" {
-			stayed := lostReport{successor: why, unsure: unsure}
+			// What could not be read stays too, whatever it is: it is named and not waited for.
+			stayed := lostReport{successor: why, unsure: unsure, left: slices.Concat(ids(found.unread), report.unchecked)}
 			for _, c := range found.ours {
 				stayed.left = append(stayed.left, c.String())
 			}
@@ -229,10 +257,10 @@ func (h *handler) teardownWithoutRelease(ctx context.Context, mg *unstructured.U
 	case len(failed) > 0:
 		err = fmt.Errorf("the Helm release %s is gone, and %d object(s) it installed could not be deleted (%s): %w", releaseName, len(failed), joinCap(failed, 3), cause)
 	case len(found.unread) > 0:
-		err = fmt.Errorf("the Helm release %s is gone, and %d object(s) it installed could not be read (%s): %w", releaseName, len(found.unread), joinCap(found.unread, 3), found.cause)
+		err = fmt.Errorf("the Helm release %s is gone, and %d object(s) it installed could not be read (%s): %w", releaseName, len(found.unread), joinCap(ids(found.unread), 3), found.unread[0].err)
 	}
 	report.unread = append(report.unread, failed...)
-	if report.deleted > 0 || len(report.notOurs)+len(report.unread)+len(report.unfinished) > 0 {
+	if report.deleted > 0 || len(report.notOurs)+len(report.unread)+len(report.unfinished)+len(report.unchecked) > 0 {
 		h.reportLost(ctx, mg, dyn, report, log)
 	}
 	return false, err
@@ -360,6 +388,7 @@ type lostReport struct {
 	kept       []string
 	notOurs    []string
 	unread     []string // not read or not deleted; asked again
+	unchecked  []string // the rights to read them are released already, so an earlier pass had come to its end
 	unfinished []string // being deleted, past the grace
 	successor  string   // why all the objects stay
 	left       []string // which, with successor
@@ -389,6 +418,7 @@ func (r lostReport) message(mg *unstructured.Unstructured) string {
 		{r.notOurs, "stay, because they do not carry this release's marks; delete them by hand if nobody needs them"},
 		{r.unfinished, "did not finish their deletion in time; check what they manage outside the cluster"},
 		{r.kept, "stay, as their chart asks"},
+		{r.unchecked, "could not be looked at again, because this composition's rights are released already; an earlier pass deleted what was to be deleted"},
 	} {
 		if len(part.names) > 0 {
 			msg += fmt.Sprintf(" %d object(s) %s: %s.", len(part.names), part.what, joinCap(part.names, 5))
@@ -405,10 +435,11 @@ func (h *handler) reportLost(ctx context.Context, mg *unstructured.Unstructured,
 	m.AddTeardownWithoutRelease(ctx, "kept", len(r.kept))
 	m.AddTeardownWithoutRelease(ctx, "not_ours", len(r.notOurs))
 	m.AddTeardownWithoutRelease(ctx, "failed", len(r.unread))
+	m.AddTeardownWithoutRelease(ctx, "unchecked", len(r.unchecked))
 	m.AddTeardownWithoutRelease(ctx, "unfinished", len(r.unfinished))
 	m.AddTeardownWithoutRelease(ctx, "successor", len(r.left))
 	msg := r.message(mg)
-	log.Info(msg, "notOurs", strings.Join(r.notOurs, ", "), "failed", strings.Join(r.unread, ", "), "unfinished", strings.Join(r.unfinished, ", "), "left", strings.Join(r.left, ", "))
+	log.Info(msg, "notOurs", strings.Join(r.notOurs, ", "), "failed", strings.Join(r.unread, ", "), "unchecked", strings.Join(r.unchecked, ", "), "unfinished", strings.Join(r.unfinished, ", "), "left", strings.Join(r.left, ", "))
 
 	l := mg.GetLabels()
 	ns, name := l[compositionMeta.CompositionDefinitionNamespaceLabel], l[compositionMeta.CompositionDefinitionNameLabel]
