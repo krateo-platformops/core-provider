@@ -3,10 +3,13 @@ package composition
 import (
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
 	"text/template"
 	"time"
 
+	"github.com/krateo-platformops/composition-dynamic-controller/internal/checkedcharts"
+	"github.com/krateo-platformops/plumbing/kubeutil/errortext"
 	"github.com/krateo-platformops/unstructured-runtime/pkg/controller"
 	"github.com/krateo-platformops/unstructured-runtime/pkg/logging"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -57,6 +60,12 @@ func TestLookupOnUnservedKind_797(t *testing.T) {
 			t.Fatalf("discovery asked %v: the re-check must ask for the group-version the render asked about", d.asked)
 		}
 	})
+	t.Run("the error of a pass, whose text does not repeat helm's", func(t *testing.T) {
+		err := fmt.Errorf("reconciling helm chart: %w", errortext.NewError("The blueprint refused these values", lookupErr797(gvkText797, notServed797)))
+		if gvk, _, ok := lookupOnUnservedKind(err, &fakeGVDiscovery{err: notServed797}); !ok || gvk != gvk797 {
+			t.Fatalf("gvk %v ok %v", gvk, ok)
+		}
+	})
 	t.Run("a served group-version without the kind is transient", func(t *testing.T) {
 		if _, servedNow, ok := lookupOnUnservedKind(lookupErr797(gvkText797, notServed797), &fakeGVDiscovery{list: otherKinds}); !ok || servedNow {
 			t.Fatalf("servedNow %v ok %v", servedNow, ok)
@@ -94,6 +103,23 @@ func TestLookupOnUnservedKind_797(t *testing.T) {
 	t.Run("not transient: NotFound outside a template error", func(t *testing.T) {
 		if _, _, ok := lookupOnUnservedKind(fmt.Errorf("unable to get apiresource from unstructured: %s: %w", gvkText797, notServed797), &fakeGVDiscovery{err: notServed797}); ok {
 			t.Fatal("the gate is a template.ExecError AND NotFound")
+		}
+	})
+	t.Run("not transient, and not repeated: a text that has not the form of a kind", func(t *testing.T) {
+		for _, s := range []string{"v1, Kind=s3cret/part", "v1, Kind=lower", "Pass Word/v1, Kind=Thing"} {
+			err := lookupErr797(s, notServed797)
+			if _, _, ok := lookupOnUnservedKind(err, &fakeGVDiscovery{err: notServed797}); ok {
+				t.Errorf("%q was read as a kind", s)
+			}
+			if got := (*checkedcharts.List)(nil).TemplateRefused(err, "", "", "", nil); strings.Contains(got, "s3cret") || strings.Contains(got, "Pass Word") {
+				t.Errorf("repeated: %s", got)
+			}
+		}
+	})
+	t.Run("the text names the kind", func(t *testing.T) {
+		got := (*checkedcharts.List)(nil).TemplateRefused(lookupErr797(gvkText797, notServed797), "", "", "", nil)
+		if want := "The blueprint looks up a kind this cluster does not serve: " + gvkText797; got != want {
+			t.Errorf("got %q, want %q", got, want)
 		}
 	})
 	t.Run("not transient: the message does not carry a GVK", func(t *testing.T) {

@@ -289,6 +289,44 @@ CPU (`requests: 1`, `limits: 2`) because it renders whole umbrellas inside
 core-provider's ~30s `/rbac` timeout. `env.HOME=/tmp` works around Helm's
 writable-home requirement.
 
+## `errorTexts.*` — what a composition says when its chart refuses the values
+
+When a chart refuses a composition's values, `ChartRenderable` is `False`, and its message says what happened
+and where. It does not repeat what the chart or helm wrote.
+
+| The chart refuses with | Reason | The message |
+|---|---|---|
+| its `values.schema.json` | `ValuesSchemaViolation` | The values do not satisfy the schema. To see which one: `helm template` with the same values. |
+| `fail`, `required`, or a template error | `TemplateRefused` | The file and the line, for example `The blueprint refused these values, in web/templates/cm.yaml:3; its own text is not shown here`. |
+| `fail` or `required`, chart on the list | `TemplateRefused` | The author's sentence, for example `The blueprint refused these values: choose a size (web/templates/cm.yaml:3)`. |
+
+| Key | Default | Notes |
+|---|---|---|
+| `errorTexts.checkedCharts` | `[]` | Charts whose own sentences are shown. List a chart when all its sentences are fixed text, so none prints a value. |
+| `errorTexts.additionalCheckedCharts` | `[]` | Joined to the first list, so a platform adds its own charts without repeating it. |
+
+One entry per line:
+
+```yaml
+errorTexts:
+  checkedCharts:
+    - oci://ghcr.io/example/charts/web >=1.2.0 <=1.4.0
+    - oci://ghcr.io/example/charts/web =1.5.0-rc.1
+    - oci://ghcr.io/example/charts/shop >=0.3.0 <=0.5.0 values-without-templates
+```
+
+- **Address and limits:** the chart's OCI address without a version, then limits that must all hold. **An entry needs
+  an upper limit** (`<=`, `<` or `=`): end it at the last version whose sentences somebody has read. An entry without
+  one does not count. Several lines for one address are alternatives. A pre-release counts only when an entry names exactly that version.
+- **`values-without-templates`:** for a chart that runs `tpl` on a value: its sentence may be shown only when no
+  value, the chart's own defaults included, contains template text. After a failed render the defaults are not at
+  hand, so for now such a chart shows the file and the line, as if it were not listed.
+- **An entry that cannot be read is left out,** with a line in the log at start. A template error, as opposed to
+  `fail` or `required`, is never shown, listed or not.
+- **The list is the ConfigMap `<fullname>-checked-charts`,** mounted into chart-inspector and the composition
+  controllers. It is in core-provider's own namespace, so a composition controller that runs in another namespace doesn't
+  have it and shows the file and the line. A change counts without a restart, as soon as the kubelet has updated the file.
+
 ## `cdc.*` — defaults for every spawned composition controller
 
 | Value | Default | Notes |

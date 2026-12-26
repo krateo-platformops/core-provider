@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/krateo-platformops/composition-dynamic-controller/internal/chartinspector"
 	compositionMeta "github.com/krateo-platformops/composition-dynamic-controller/pkg/meta"
 	"github.com/krateo-platformops/unstructured-runtime/pkg/controller"
 	unstructuredtools "github.com/krateo-platformops/unstructured-runtime/pkg/tools/unstructured"
@@ -55,6 +56,7 @@ func (a *arm636) inspector646(first *failure646) *inspector646 {
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set(chartinspector.CapabilitiesHeader, chartinspector.CapabilityPublicErrors)
 		w.WriteHeader(f.code)
 		_, _ = w.Write([]byte(f.body))
 	}))

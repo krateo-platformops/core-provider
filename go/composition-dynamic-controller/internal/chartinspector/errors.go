@@ -7,8 +7,10 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"strings"
 
 	"github.com/krateo-platformops/plumbing/http/response"
+	"github.com/krateo-platformops/plumbing/kubeutil/errortext"
 )
 
 // StatusError carries chart-inspector's HTTP status so a caller can tell WHOSE fault a failure is.
@@ -18,11 +20,14 @@ import (
 // making (core-provider#265).
 type StatusError struct {
 	Code int
+	// Body is the answer as it came. To be shown is Detail, not this.
 	Body string
+	// Public: the inspector announced CapabilityPublicErrors with this answer.
+	Public bool
 }
 
 func (e *StatusError) Error() string {
-	return fmt.Sprintf("unexpected status code: %d - response body: %s", e.Code, e.Body)
+	return fmt.Sprintf("chart-inspector answered HTTP %d: %s", e.Code, e.Detail())
 }
 
 // Unprocessable reports a 422: the request was well-formed and chart-inspector cannot render it
@@ -80,24 +85,32 @@ func (e *StatusError) ClientSide() bool { return e.Code >= 400 && e.Code < 500 }
 // implicated.
 func (e *StatusError) ServerSide() bool { return e.Code >= 500 }
 
-// Detail is what chart-inspector SAID, in the form a person reads it.
+// Detail is what chart-inspector SAID, in the form a person reads it in a condition, an event or a log.
 //
-// chart-inspector answers every failure with plumbing's response.Status, a JSON object whose
-// `message` is the sentence (for a values-schema 400, helm's own explanation). Quoting Body verbatim
-// put that sentence inside a JSON string, escaped quotes and all, which is the burying #325 is
-// about. So the message is extracted when the body is a Status that carries one.
-//
-// DEFENSIVE, AND IT NEVER DROPS THE BODY. Anything else in front of chart-inspector can answer too
-// (net/http's ServeMux answers a wrong path with the text "404 page not found"), and an older or
-// newer chart-inspector may shape its body differently. A body that is not a JSON object, or is one
-// without a string `message`, comes back verbatim: an unparsed sentence is less readable, a dropped
-// one is lost.
+// Two things decide. An answer marked by CapabilityPublicErrors has a text made to be read by others: the
+// `message` of plumbing's response.Status comes back as it is (a JSON body quoted verbatim would bury the
+// sentence in escaped quotes, #325). Any other answer has another form (an older
+// chart-inspector sent helm's own text; whatever else stands in front of it may answer anything), so
+// only what is recognised in it is named: for a template failure the file and the line.
 func (e *StatusError) Detail() string {
 	var st response.Status
-	if err := json.Unmarshal([]byte(e.Body), &st); err == nil && st.Message != "" {
+	parsed := json.Unmarshal([]byte(e.Body), &st) == nil && st.Message != ""
+	if e.Public && parsed {
 		return st.Message
 	}
-	return e.Body
+	if e.Body == "" {
+		return ""
+	}
+	const hidden = "its text is not shown here"
+	if parsed {
+		if s := errortext.PublicText(errors.New(st.Message), errortext.Object{}, ""); strings.HasPrefix(s, "chart template failed at ") {
+			return s
+		}
+	}
+	if e.Public {
+		return hidden + ", because it is not one of chart-inspector's answers"
+	}
+	return hidden + ", because this chart-inspector is of an older version"
 }
 
 // AsStatusError unwraps to a *StatusError if the chain carries one.

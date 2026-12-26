@@ -21,6 +21,10 @@ type HandlerOptions struct {
 	RestConfig      *rest.Config
 	HelmClient      helmconfig.Client
 
+	// CheckedChartsFile is the mounted list of charts whose own `fail` sentences may be shown
+	// (internal/checkedcharts). Empty: none.
+	CheckedChartsFile string
+
 	// Version is the build version, the first field of every request's User-Agent.
 	Version string
 	// DynamicFor builds the dynamic client for ONE render from that render's copy of RestConfig, which
