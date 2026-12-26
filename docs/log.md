@@ -339,6 +339,11 @@ the upstream roadmap and set the direction for everything below.
 - **Any CRD that came, went or changed a version made core-provider write every definition**, because `status.chartImages.capabilities.apiVersionsDigest` covers all APIs the cluster serves. Whoever watches definitions was woken for an unchanged image list. The stored digest now stays while the rest of `status.chartImages` does.
 - **An update of core-provider wrote each definition three times**: the new digest beside the old `Ready=True`, then `Creating` while its controller was replaced, then `Available`. The first write now says `Creating` itself, so there are two. A restart without a change writes nothing, as before.
 
+## A composition forgets an object that is gone and no longer rendered (#1083, 2026-12-26)
+
+- **Such an object kept a composition at `Ready=False/Creating` until the next change of its values or chart.** Something else deleted it, and the chart stopped rendering it, for instance because of a `lookup`. The pass found nothing to delete, wrote no revision, and the release went on listing the object. Now one new revision is written without it.
+- An absent object that is still rendered is created again, as before. One whose existence can't be read stays in the release. Needs plumbing v1.152.0.
+
 ## Error messages when a chart refuses the values are shorter and uniform (2026-12-26)
 
 - **What a composition shows when its chart refuses the values:** `ChartRenderable` names the file and the line, or says that the values do not satisfy the chart's schema. The sentence the chart's author wrote is shown for charts on a list (`errorTexts.checkedCharts`, `errorTexts.additionalCheckedCharts`). Conditions, events, logs and traces carry the same text.

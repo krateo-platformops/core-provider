@@ -105,6 +105,16 @@ Upgrades: `helm upgrade` with the new `--version`; the CDC and chart-inspector i
 tags track the chart `appVersion`, so every spawned controller rolls to the matching
 build on the next reconcile.
 
+## When the Kubernetes API server is away
+
+Nothing has to be done afterwards. While the API server can't be reached, no pass can finish and nothing is changed.
+The controllers may restart meanwhile; that is expected. When it answers again, compositions can read `Ready=False`
+until their next pass. In a test with an outage of eight minutes in the middle of installs and updates, all of them
+were Ready again within 90 seconds. An upgrade that the outage interrupted is recovered, which can take more than one
+Helm revision.
+
+A change that the API server didn't confirm was not stored: send it again.
+
 ## Upgrading to 2.13.159 or later (provider-runtime v1.28.0)
 
 2.13.159 bumps provider-runtime to v1.28.0 (#788). From that version the runtime writes the finalizer

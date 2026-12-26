@@ -55,7 +55,7 @@ func chartOf(t *testing.T, more map[string]string) string {
 	tgz := buf.Bytes()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write(tgz) }))
 	t.Cleanup(srv.Close)
-	return srv.URL + "/degr534-1.0.0.tgz"
+	return chartURL(srv, tgz, "degr534-1.0.0.tgz")
 }
 
 // readyWrites records the Ready each status write of the composition carries, in order.

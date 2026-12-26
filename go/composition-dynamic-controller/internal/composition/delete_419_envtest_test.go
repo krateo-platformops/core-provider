@@ -67,7 +67,7 @@ func serve419Chart(t *testing.T) string {
 	tgz := buf.Bytes()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write(tgz) }))
 	t.Cleanup(srv.Close)
-	return srv.URL + "/fireworks419-1.1.10.tgz"
+	return chartURL(srv, tgz, "fireworks419-1.1.10.tgz")
 }
 
 type env419 struct {

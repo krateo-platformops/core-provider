@@ -53,7 +53,7 @@ func serveHookJobsChart(t *testing.T) string {
 	tgz := buf.Bytes()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write(tgz) }))
 	t.Cleanup(srv.Close)
-	return srv.URL + "/hookjobs-0.1.0.tgz"
+	return chartURL(srv, tgz, "hookjobs-0.1.0.tgz")
 }
 
 // completeJobs plays the Job controller envtest does not run: it marks every Job in ns Complete, so

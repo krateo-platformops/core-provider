@@ -308,13 +308,17 @@ func markAvailable(ctx context.Context, cl client.Client, ns string, stop <-chan
 			return
 		case <-time.After(200 * time.Millisecond):
 		}
-		var list appsv1.DeploymentList
-		if err := cl.List(ctx, &list, client.InNamespace(ns)); err != nil {
-			continue
-		}
-		for i := range list.Items {
-			markOneAvailable(ctx, cl, &list.Items[i])
-		}
+		markAllAvailable(ctx, cl, ns)
+	}
+}
+
+func markAllAvailable(ctx context.Context, cl client.Client, ns string) {
+	var list appsv1.DeploymentList
+	if err := cl.List(ctx, &list, client.InNamespace(ns)); err != nil {
+		return
+	}
+	for i := range list.Items {
+		markOneAvailable(ctx, cl, &list.Items[i])
 	}
 }
 
