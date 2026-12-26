@@ -389,3 +389,16 @@ the upstream roadmap and set the direction for everything below.
 
 - **`helm uninstall core-provider-crds` deleted the CRDs, and with them every CompositionDefinition and what it had installed.** The three CRDs now carry `helm.sh/resource-policy: keep`. The same release name in the same namespace takes them back; Helm refuses them under another name.
 - The policy takes effect once this version of the chart is installed: Helm reads it from the release that it uninstalls.
+
+## A self-heal leaves Ready alone, and says when it never ends (#1091, #1092, 2026-12-26)
+
+- **Every self-heal wrote `Ready=False/HelmOperationInProgress` and, a second later, `True` again.** It writes only `status.helmOperation` now. An operation for a new generation or another chart version still shows in `Ready`.
+- **Two programs that fight over one field were seen by nobody**, because each repair is a success. The event `RepairedAgain`, a log line and `composition_repeated_repairs_total` say so from the fifth repair of a path within an hour. A span of time and not passes in a row, so the resync interval doesn't matter.
+
+## A parent says when a child won't get ready by itself (#1088, 2026-12-26)
+
+- **A child whose chart refused its values looked like one that is still starting.** Its parent said only "managed children not healthy" with the child's name, and people waited. Now the reason stands beside the name, with "does not resolve by itself", and such children come first. The parent's `Ready` keeps its status and reason. The child's own message isn't repeated.
+
+## A new composition gets Ready without waiting for the periodic looks (2026-12-26)
+
+- **With 2,000 compositions of one kind, a new one said `Creating` for almost ten minutes, although its objects were available after two seconds.** The look after a create or update joined the end of the periodic looks' row. unstructured-runtime v1.51.4 gives it normal priority: after changes of a spec and deletions, before the periodic looks (unstructured-runtime#198).

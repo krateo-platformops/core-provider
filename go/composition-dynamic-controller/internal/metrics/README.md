@@ -22,6 +22,7 @@ This document describes how to integrate the metrics instrumentation into the Co
 
 ### Field Check Metrics
 - `composition_fields_declared{reason}` - Gauge of the compositions by the reason of their condition `FieldsDeclared` (#734): `AllDeclared`, `UndeclaredFields` (the chart sets fields its kinds do not have), `NotChecked`. Each controller reports the ones it observes.
+- `composition_repeated_repairs_total` - Counter of the passes that repaired a path for at least the fifth time within an hour (#1092). It rises as long as another program, or the chart itself, keeps changing the path; it is exported with 0 from the start.
 - `composition_shared_objects{owner}` - Gauge of the objects of the compositions' charts that carry another Helm release's ownership marks (#1075), by what is known about that release: `exists`, `gone`, `unknown` (it could not be looked up); `unread` counts objects that could not be read themselves.
 
 ### RBAC Apply Metrics

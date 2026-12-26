@@ -111,7 +111,7 @@ func TestOperationRecorder(t *testing.T) {
 		})
 		mg := srPortal("1", "stale")
 		var prior map[string]interface{}
-		if err := operationRecorder(&mg, &prior, srOpts(dyn), logging.NewNopLogger())(ctx); err == nil {
+		if err := operationRecorder(&mg, &prior, false, srOpts(dyn), logging.NewNopLogger())(ctx); err == nil {
 			t.Fatal("a conflicted record must be returned, so plumbing aborts the revision")
 		}
 	})
@@ -121,7 +121,7 @@ func TestOperationRecorder(t *testing.T) {
 		dyn := srFakeDyn(obj.DeepCopy())
 		mg := obj.DeepCopy()
 		var prior map[string]interface{}
-		if err := operationRecorder(&mg, &prior, srOpts(dyn), logging.NewNopLogger())(ctx); err != nil {
+		if err := operationRecorder(&mg, &prior, false, srOpts(dyn), logging.NewNopLogger())(ctx); err != nil {
 			t.Fatal(err)
 		}
 		if prior["startedBy"] != "ns/old" {

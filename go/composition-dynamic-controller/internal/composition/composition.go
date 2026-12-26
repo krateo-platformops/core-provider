@@ -208,6 +208,7 @@ type APIResolver interface {
 }
 
 func NewHandler(opts *HandlerOptions) controller.ExternalClient {
+	opts.Metrics.StartRepeatedRepairs(context.Background())
 	return &handler{
 		kubeconfig:         opts.Kubeconfig,
 		pluralizer:         opts.Pluralizer,
@@ -279,6 +280,9 @@ type handler struct {
 	fields fieldChecks
 	// shared is the last answer about objects another release owns too, for each composition (sharedobjects.go).
 	shared sharedObjects
+
+	// repairs is what had to be repaired lately (#1092).
+	repairs repairs
 	// lookupDiscoveryOverride replaces the fresh discovery client of the re-check; tests only.
 	lookupDiscoveryOverride groupVersionDiscovery
 	// audit records every helm child write (core-provider#423); nil records nothing.
@@ -896,7 +900,7 @@ func (h *handler) Observe(ctx context.Context, mg *unstructured.Unstructured) (o
 	if failed.plan == planLeave {
 		return controller.ExternalObservation{ResourceExists: true, ResourceUpToDate: true}, nil
 	}
-	withheld := ""
+	withheld, repair := "", false
 	var reconcileRes *helmconfig.ReconcileResult
 	if failed.plan == planInstallAgain {
 		var installed *helmconfig.Release
@@ -912,7 +916,8 @@ func (h *handler) Observe(ctx context.Context, mg *unstructured.Unstructured) (o
 	} else {
 		// #461: record the starter pod just before a revision is written (never on a steady reconcile).
 		var priorRecord map[string]interface{}
-		recordRevision := operationRecorder(&mg, &priorRecord, updateOpts, log)
+		repair = isRepair(mg, installedChartVersion(rel), pkg.Version)
+		recordRevision := operationRecorder(&mg, &priorRecord, repair, updateOpts, log)
 		reconcileRes, err = helmPhase(log, "reconcile", releaseName, func() (*helmconfig.ReconcileResult, error) {
 			cfg := reconcileConfig(actionConfig, recordRevision, retiring, updateWithheld)
 			// #697 step c: the rollup below reuses what this pass read (reconcileReadsOf) instead of
@@ -1025,6 +1030,9 @@ func (h *handler) Observe(ctx context.Context, mg *unstructured.Unstructured) (o
 		log.Info("Composition render dropped objects that were already gone; the release now records the change", "package", pkg.URL,
 			"goneDeletions", reconcileRes.GoneDeletions,
 			"goneDeletionsOmitted", reconcileRes.GoneDeletionsOmitted, "changed", reconcileRes.Changed)
+	}
+	if repair {
+		h.noteRepair(ctx, mg, reconcileRes)
 	}
 	if reconcileRes.Changed {
 		// Info, not Debug (#175). This is the ONLY line that says a composition drifted and what
@@ -1762,7 +1770,7 @@ func (h *handler) Update(ctx context.Context, mg *unstructured.Unstructured) err
 		}
 		// #461: record the starter pod just before a revision is written, as Observe does.
 		var priorRecord map[string]interface{}
-		recordRevision := operationRecorder(&mg, &priorRecord, updateOpts, log)
+		recordRevision := operationRecorder(&mg, &priorRecord, isRepair(mg, installedChartVersion(rel), pkg.Version), updateOpts, log)
 		upgradedRel, err = helmPhase(log, "upgrade", releaseName, func() (*helmconfig.Release, error) {
 			return helmMetrics.TimedUpgradeWithResult(func() (*helmconfig.Release, error) {
 				res, rerr := hc.Reconcile(ctx, releaseName, pkg.URL, reconcileConfig(actionConfig, recordRevision, retiring, false)) // the runtime dispatches Update only when the policy allows it
@@ -1895,6 +1903,7 @@ func (h *handler) Delete(ctx context.Context, mg *unstructured.Unstructured) err
 	// #697: the composition is going; so is what was remembered of its derived RBAC.
 	h.derivedRBAC.forget(mg.GetUID())
 	h.forgetShared(ctx, mg.GetUID())
+	h.repairs.forget(mg.GetUID())
 	markOperation(ctx, operationDelete)
 
 	// RESOLVED HERE TOO (#335), for the same reason as Update -- and with a guard, because this is

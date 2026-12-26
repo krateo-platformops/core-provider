@@ -334,6 +334,13 @@ composition CRD that predates it prunes it), means: read the table at `HEAD` and
 - `version` is written as the build carries it: release images are built with the bare git tag;
   it is never rewritten to look like one.
 
+### A child whose chart refused its values (#1088)
+
+A child composition with `ChartRenderable=False` and the reason `TemplateRefused` or `ValuesSchemaViolation` never gets
+ready by itself: its values or its chart have to change. The parent's message says so, and names such children first, e.g.
+`managed children not healthy: webs/ns/shop (TemplateRefused: does not resolve by itself)`.
+What exactly was refused is on the child: whoever may read the parent may not be allowed to read the child.
+
 ### `status.childProgress`: the no-progress clock of a converging workload (#498)
 
 A StatefulSet, DaemonSet or ReplicaSet child that is not ready yet is bounded like a Deployment: one that
