@@ -8,8 +8,11 @@ import (
 	"strings"
 	"time"
 
+	"github.com/krateo-platformops/composition-dynamic-controller/internal/tools/archive"
 	compositionMeta "github.com/krateo-platformops/composition-dynamic-controller/pkg/meta"
 	helmconfig "github.com/krateo-platformops/plumbing/helm"
+	"github.com/krateo-platformops/plumbing/kubeutil/event"
+	"github.com/krateo-platformops/unstructured-runtime/pkg/logging"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -29,8 +32,10 @@ type parentAnswer int
 const (
 	// parentKeeps: the revision renders the composition, so the parent brings it back.
 	parentKeeps parentAnswer = iota
-	// parentDropped: the revision is finished and does not render it, or the parent's release is gone or going.
+	// parentDropped: the revision is finished and does not render it, or the parent is being uninstalled.
 	parentDropped
+	// parentGone: the parent has no release. It was uninstalled, or its record was lost.
+	parentGone
 	// parentNotFinished: a revision is in progress, the answer is not there yet.
 	parentNotFinished
 	// parentMayFollow: the finished revision still renders the composition at the version being deleted, and
@@ -95,7 +100,7 @@ func askParent(ctx context.Context, mg *unstructured.Unstructured, get func(ctx 
 		return parentUnknown, why
 	}
 	if rel == nil {
-		return parentDropped, fmt.Sprintf("the release %s that rendered it is gone", parent)
+		return parentGone, fmt.Sprintf("the release %s that rendered it is gone", parent)
 	}
 	rev := fmt.Sprintf("revision %d of %s", rel.Revision, parent)
 	switch rel.Status {
@@ -216,4 +221,60 @@ func renderedVersions(manifest, releaseNamespace string, mg *unstructured.Unstru
 			return nil, err
 		}
 	}
+}
+
+// successor says what comes after a composition that is being deleted.
+type successor int
+
+const (
+	successorNone      successor = iota // nothing: it is a deletion
+	successorUnsettled                  // the parent's own operation has not ended; ask again
+	successorRestored                   // the parent brings this composition back
+	successorTakesOver                  // the same composition at the definition's new version
+	successorUnknown                    // the versions say "takes over", and the parent cannot be asked
+	// successorGone: the versions say "takes over", and the parent has no release. That ends a composition whose
+	// own release is there: its parent was uninstalled. When its own is missing too, the records were lost
+	// together, as after a restore without them, and say nothing about who needs the objects.
+	successorGone
+)
+
+// successorOf decides whether a deletion is one, or the end of an old version whose release lives on.
+func (h *handler) successorOf(ctx context.Context, mg *unstructured.Unstructured, pkg *archive.Info, hc helmconfig.Client, releaseName string, log logging.Logger) (successor, string) {
+	handover := isVersionMigrationHandover(mg, pkg)
+	moved := handover || definitionMoved(mg, pkg)
+	if !moved && !asksParent(mg) {
+		return successorNone, ""
+	}
+	// The versions say "handover", and they say the same when the parent removed the composition in the
+	// upgrade that moved the definition. The parent's own release decides (#1027). A child whose definition
+	// did not move asks too: the upgrade that removed it may be rolled back, and then it comes back (#1059).
+	answer, why := askParent(ctx, mg, func(ctx context.Context, namespace, name string) (*helmconfig.Release, error) {
+		return hc.GetRelease(ctx, name, &helmconfig.GetConfig{Namespace: namespace})
+	}, time.Now())
+	switch {
+	case answer == parentNotFinished, moved && answer == parentMayFollow:
+		// The stuck-operation recovery of the parent's own controller ends a revision whose process died.
+		return successorUnsettled, why
+	case answer == parentRestores:
+		return successorRestored, why
+	case !handover:
+		// Its origin stamp is older than the version it is served at (#199), so apart from an unfinished
+		// parent nothing says that it is replaced: a deletion is one. That includes a parent that cannot
+		// be read, or this deletion could never end.
+	case answer == parentKeeps:
+		return successorTakesOver, why
+	case answer == parentUnknown:
+		return successorUnknown, why
+	}
+	if handover && answer == parentGone {
+		return successorGone, why
+	}
+	log.Info("The parent of this composition is not in the middle of an upgrade and does not bring it back; uninstalling", "definitionMoved", moved, "handover", handover, "release", releaseName, "why", why)
+	return successorNone, why
+}
+
+func (h *handler) waitForParent(mg *unstructured.Unstructured, why string) error {
+	err := fmt.Errorf("waiting to know whether this composition is removed or replaced: %s", why)
+	h.eventRecorder.Event(mg, event.Normal(reasonWaitingForParent, "Delete", err.Error()))
+	return err
 }

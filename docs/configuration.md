@@ -317,7 +317,10 @@ errorTexts:
 
 - **Address and limits:** the chart's OCI address without a version, then limits that must all hold. **An entry needs
   an upper limit** (`<=`, `<` or `=`): end it at the last version whose sentences somebody has read. An entry without
-  one does not count. Several lines for one address are alternatives. A pre-release counts only when an entry names exactly that version.
+  one does not count. The address is
+  compared with the definition's `spec.chart.url` (joined with `spec.chart.repo`), not with where the chart really comes
+  from: with a mirror behind the address the entry stays as it is, with a mirror written into the definition it names the mirror.
+  Several lines for one address are alternatives. A pre-release counts only when an entry names exactly that version.
 - **`values-without-templates`:** for a chart that runs `tpl` on a value: its sentence may be shown only when no
   value, the chart's own defaults included, contains template text. After a failed render the defaults are not at
   hand, so for now such a chart shows the file and the line, as if it were not listed.

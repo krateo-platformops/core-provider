@@ -104,6 +104,14 @@ const (
 	AbandonRemoteSeedAnnotation = "core.krateo.io/abandon-remote-seed"
 )
 
+// AbandonRemoteSeedReason is the reason on core.krateo.io/abandon-remote-seed, trimmed. present says
+// the annotation is there at all: a present annotation with an empty reason does not count (#779).
+// Two controllers hold a finalizer on a remote definition and both read the annotation here (#1077).
+func AbandonRemoteSeedReason(annotations map[string]string) (reason string, present bool) {
+	v, present := annotations[AbandonRemoteSeedAnnotation]
+	return strings.TrimSpace(v), present
+}
+
 // Writer is who writes a reason on a CompositionDefinition.
 type Writer string
 

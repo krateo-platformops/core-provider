@@ -13,6 +13,7 @@ import (
 
 	"github.com/krateo-platformops/composition-dynamic-controller/internal/conditionreason"
 	"github.com/krateo-platformops/unstructured-runtime/pkg/controller/builder"
+	"github.com/krateo-platformops/unstructured-runtime/pkg/logging"
 	"github.com/krateo-platformops/unstructured-runtime/pkg/workqueue"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -60,8 +61,13 @@ func (a *arm636) watch636(ctx context.Context) func() []observed636 {
 // run636 runs the REAL runtime over the arm's handler, as main.go does, until stop is called.
 func (a *arm636) run636() (stop func()) {
 	a.t.Helper()
+	return a.runLogging(logging.NewNopLogger())
+}
+
+func (a *arm636) runLogging(log logging.Logger) (stop func()) {
+	a.t.Helper()
 	c, err := builder.Build(a.e.ctx, builder.Configuration{Config: a.e.cfg, GVR: gvr636, ProviderName: "composition-dynamic-controller"},
-		builder.WithNamespace(a.ns), builder.WithPluralizer(p597Pluralizer{}), builder.WithResyncInterval(time.Hour), builder.WithMaxRetries(1000),
+		builder.WithNamespace(a.ns), builder.WithPluralizer(p597Pluralizer{}), builder.WithResyncInterval(time.Hour), builder.WithMaxRetries(1000), builder.WithLogger(log),
 		builder.WithGracefulShutdownTimeout(10*time.Second),
 		builder.WithGlobalRateLimiter(workqueue.NewExponentialTimedFailureRateLimiter[any](200*time.Millisecond, 500*time.Millisecond)))
 	if err != nil {

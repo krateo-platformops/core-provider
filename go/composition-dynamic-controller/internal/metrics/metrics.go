@@ -58,11 +58,15 @@ type Metrics struct {
 	rbacGenerationDecisions metric.Int64Counter
 	rbacPrune               metric.Int64Counter
 
+	// Objects of compositions deleted after their release was gone
+	teardownWithoutRelease metric.Int64Counter
+
 	// Health rollup reads (#697 step c)
 	healthRollupReads metric.Int64Counter
 
 	// Compositions by FieldsDeclared (#734)
 	fieldsDeclared metric.Int64Gauge
+	sharedObjects  metric.Int64Gauge
 
 	// RBAC Apply metrics
 	rbacApplyDuration metric.Float64Histogram
@@ -235,6 +239,14 @@ func newMetrics(meter metric.Meter, log logging.Logger, deploymentName string) (
 		return nil, err
 	}
 
+	m.teardownWithoutRelease, err = meter.Int64Counter(
+		"composition_teardown_without_release_objects_total",
+		metric.WithDescription("Objects of compositions that were deleted when their Helm release was already gone, by result: deleted, kept (helm.sh/resource-policy), not_ours (without this release's marks), failed (not read or not deleted, counted on every pass), unfinished (still being deleted after the grace) or successor (left to another composition)"),
+	)
+	if err != nil {
+		return nil, err
+	}
+
 	m.healthRollupReads, err = meter.Int64Counter(
 		"composition_health_rollup_reads_total",
 		metric.WithDescription("Children the health rollup read, by source (#697): source=reused took the object Reconcile already confirmed this pass; source=get made its own GET"),
@@ -246,6 +258,14 @@ func newMetrics(meter metric.Meter, log logging.Logger, deploymentName string) (
 	m.fieldsDeclared, err = meter.Int64Gauge(
 		"composition_fields_declared",
 		metric.WithDescription("Compositions by the reason of their condition FieldsDeclared (#734): AllDeclared, UndeclaredFields (the chart sets fields its kinds do not have), NotChecked"),
+	)
+	if err != nil {
+		return nil, err
+	}
+
+	m.sharedObjects, err = meter.Int64Gauge(
+		"composition_shared_objects",
+		metric.WithDescription("Objects of the compositions' charts that carry another Helm release's ownership marks (#1075), by what is known about that release: owner=exists, gone, unknown; owner=unread counts objects that could not be read"),
 	)
 	if err != nil {
 		return nil, err
@@ -472,6 +492,14 @@ func (m *Metrics) AddRBACPrune(ctx context.Context, result, reason string, n int
 	m.rbacPrune.Add(ctx, int64(n), metric.WithAttributes(append(m.instanceAttrs(), attribute.String("result", result), attribute.String("reason", reason))...))
 }
 
+// AddTeardownWithoutRelease counts n objects by result; see composition_teardown_without_release_objects_total.
+func (m *Metrics) AddTeardownWithoutRelease(ctx context.Context, result string, n int) {
+	if m == nil || m.teardownWithoutRelease == nil || n <= 0 {
+		return
+	}
+	m.teardownWithoutRelease.Add(ctx, int64(n), metric.WithAttributes(append(m.instanceAttrs(), attribute.String("result", result))...))
+}
+
 // AddHealthRollupReads counts n children the health rollup read from source ("reused" or "get").
 func (m *Metrics) AddHealthRollupReads(ctx context.Context, source string, n int) {
 	if m == nil || m.healthRollupReads == nil || n <= 0 {
@@ -486,6 +514,14 @@ func (m *Metrics) SetFieldsDeclared(ctx context.Context, reason string, n int) {
 		return
 	}
 	m.fieldsDeclared.Record(ctx, int64(n), metric.WithAttributes(append(m.instanceAttrs(), attribute.String("reason", reason))...))
+}
+
+// SetSharedObjects records how many objects carry another release's marks, by what is known about that release.
+func (m *Metrics) SetSharedObjects(ctx context.Context, owner string, n int) {
+	if m == nil || m.sharedObjects == nil {
+		return
+	}
+	m.sharedObjects.Record(ctx, int64(n), metric.WithAttributes(append(m.instanceAttrs(), attribute.String("owner", owner))...))
 }
 
 func (m *Metrics) IncRBACGenerationErrors(ctx context.Context) {

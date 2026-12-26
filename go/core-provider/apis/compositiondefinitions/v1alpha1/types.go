@@ -733,6 +733,7 @@ type UsedByDefinition struct {
 //+kubebuilder:object:root=true
 //+kubebuilder:subresource:status
 //+kubebuilder:resource:scope=Namespaced,categories={krateo,core}
+//+kubebuilder:metadata:annotations="helm.sh/resource-policy=keep"
 //+kubebuilder:printcolumn:name="CONNECTION",type="string",JSONPath=".status.connectionStatus"
 //+kubebuilder:printcolumn:name="USED-BY",type="integer",JSONPath=".status.usedBy.definitionCount"
 //+kubebuilder:printcolumn:name="VERSION",type="string",JSONPath=".status.version"
@@ -1480,6 +1481,7 @@ type ApiRefClusterWideRow struct {
 //+kubebuilder:object:root=true
 //+kubebuilder:subresource:status
 //+kubebuilder:resource:scope=Namespaced,categories={krateo,defs,core}
+//+kubebuilder:metadata:annotations="helm.sh/resource-policy=keep"
 //+kubebuilder:printcolumn:name="READY",type="string",JSONPath=".status.conditions[?(@.type=='Ready')].status"
 //+kubebuilder:printcolumn:name="SYNCED",type="string",JSONPath=".status.conditions[?(@.type=='Synced')].status"
 //+kubebuilder:printcolumn:name="AGE",type="date",JSONPath=".metadata.creationTimestamp"

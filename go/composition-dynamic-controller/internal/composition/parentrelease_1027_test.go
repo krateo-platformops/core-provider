@@ -80,7 +80,7 @@ func TestAskParent_1027(t *testing.T) {
 
 		{"the parent is uninstalled with it", rel(helmconfig.StatusUninstalling, atOwn1027), nil, justNow, parentDropped, "is uninstalled"},
 		{"the parent's history was kept", rel(helmconfig.StatusUninstalled, atOwn1027), nil, justNow, parentDropped, "is uninstalled"},
-		{"the parent is gone", nil, nil, justNow, parentDropped, "is gone"},
+		{"the parent is gone", nil, nil, justNow, parentGone, "is gone"},
 
 		// One failed read is no answer: it is asked again for a while.
 		{"the parent cannot be read, just now", nil, errors.New("connection reset: password=hunter2"), justNow, parentNotFinished, "cannot be read; it is asked again"},

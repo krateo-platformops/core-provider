@@ -17,10 +17,12 @@ This document describes how to integrate the metrics instrumentation into the Co
 - `composition_rbac_generation_decisions_total{reason}` - Counter of Observe passes by what the derived-RBAC cache decided (#697): `skipped` re-applied the cached rules without asking chart-inspector; `lookup` (the chart calls `lookup`), `key_changed` and `unscannable` asked it. `composition_rbac_generation_total` counts the calls
 
 ### Health Rollup Metrics
+- `composition_teardown_without_release_objects_total{result}` - Counter of the objects of compositions that were deleted when their Helm release was already gone: `deleted`, `kept` (`helm.sh/resource-policy: keep`), `not_ours` (without this release's marks), `failed` (not read or not deleted, counted on every pass), `unfinished` (still being deleted after the teardown grace), `successor` (left to another composition)
 - `composition_health_rollup_reads_total{source}` - Counter of children the health rollup read (#697): `reused` took the object Reconcile already confirmed in the same pass, `get` made its own GET. Their sum is the rollup's child count; `get` is what reaches the apiserver (and its audit log)
 
 ### Field Check Metrics
 - `composition_fields_declared{reason}` - Gauge of the compositions by the reason of their condition `FieldsDeclared` (#734): `AllDeclared`, `UndeclaredFields` (the chart sets fields its kinds do not have), `NotChecked`. Each controller reports the ones it observes.
+- `composition_shared_objects{owner}` - Gauge of the objects of the compositions' charts that carry another Helm release's ownership marks (#1075), by what is known about that release: `exists`, `gone`, `unknown` (it could not be looked up); `unread` counts objects that could not be read themselves.
 
 ### RBAC Apply Metrics
 - `composition_rbac_apply_duration_seconds` - Histogram of RBAC apply duration

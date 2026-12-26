@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	helmconfig "github.com/krateo-platformops/plumbing/helm"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -96,7 +97,7 @@ func TestDeleteHookJobs(t *testing.T) {
 		return u
 	}
 	dyn := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), jobsGVRList,
-		job("openstack", "nova-db-sync"), job("openstack", "locked"))
+		job("openstack", "nova-db-sync"), job("openstack", "locked"), frNamespace("openstack", false))
 	var propagation []string
 	dyn.PrependReactor("delete", "jobs", func(a k8stesting.Action) (bool, runtime.Object, error) {
 		d := a.(k8stesting.DeleteActionImpl)
@@ -162,7 +163,7 @@ func TestFinishTeardown_AFailedHookJobDeleteIsRecordedAndRetried(t *testing.T) {
 		{Group: "rbac.authorization.k8s.io", Version: "v1", Resource: "rolebindings"}:        "RoleBindingList",
 		{Group: "rbac.authorization.k8s.io", Version: "v1", Resource: "clusterroles"}:        "ClusterRoleList",
 		{Group: "rbac.authorization.k8s.io", Version: "v1", Resource: "clusterrolebindings"}: "ClusterRoleBindingList",
-	}, portal.DeepCopy(), ownedRole, jobObj("db-sync"), jobObj("locked"))
+	}, portal.DeepCopy(), ownedRole, jobObj("db-sync"), jobObj("locked"), frNamespace("krateo-system", false))
 	locked := true
 	dyn.PrependReactor("delete", "jobs", func(a k8stesting.Action) (bool, runtime.Object, error) {
 		if a.(k8stesting.DeleteActionImpl).Name == "locked" && locked {
@@ -208,4 +209,48 @@ func TestFinishTeardown_AFailedHookJobDeleteIsRecordedAndRetried(t *testing.T) {
 	if roleExists() {
 		t.Error("pass 2 did not release the derived RBAC")
 	}
+}
+
+// Deleting a namespace takes the right to delete its Jobs away before the composition in it is done. The Job is
+// Kubernetes' to delete then; the composition must not wait for it, or the namespace never goes.
+func TestDeleteHookJobs_InANamespaceBeingDeleted(t *testing.T) {
+	refs := []hookJobRef{{Namespace: "krateo-system", Name: "bye"}}
+	for _, tc := range []struct {
+		name  string
+		exist []runtime.Object
+		left  int
+	}{
+		{"control: the namespace stays", []runtime.Object{frJob("bye"), frNamespace("krateo-system", false)}, 1},
+		{"it is being deleted", []runtime.Object{frJob("bye"), frNamespace("krateo-system", true)}, 0},
+		{"it is gone", nil, 0},
+		{"that cannot be read", []runtime.Object{frJob("bye"), frNamespace("krateo-system", true)}, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dyn := frFakeDyn(tc.exist...)
+			refuse := func(k8stesting.Action) (bool, runtime.Object, error) {
+				return true, nil, apierrors.NewForbidden(jobsGVR.GroupResource(), "bye", errors.New("no right"))
+			}
+			dyn.PrependReactor("delete", "jobs", refuse)
+			if tc.name == "that cannot be read" {
+				dyn.PrependReactor("get", "namespaces", refuse)
+			}
+			deleted, left, err := deleteHookJobs(context.Background(), dyn, refs)
+			if deleted != 0 || len(left) != tc.left || (err != nil) != (tc.left > 0) {
+				t.Errorf("%d deleted, %d left, %v; want 0, %d", deleted, len(left), err, tc.left)
+			}
+		})
+	}
+}
+
+func frNamespace(name string, ending bool) *unstructured.Unstructured {
+	u := &unstructured.Unstructured{}
+	u.SetAPIVersion("v1")
+	u.SetKind("Namespace")
+	u.SetName(name)
+	if ending {
+		now := metav1.Now()
+		u.SetDeletionTimestamp(&now)
+		u.SetFinalizers([]string{"kubernetes"})
+	}
+	return u
 }

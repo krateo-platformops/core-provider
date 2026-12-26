@@ -24,6 +24,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/krateo-platformops/core-provider/internal/cdreason"
 	"github.com/krateo-platformops/core-provider/internal/controllers/compositiondefinitions/helpers/getters"
 	"github.com/krateo-platformops/core-provider/internal/tools/auditrec"
 	"github.com/krateo-platformops/plumbing/kubeutil/objectclient"
@@ -33,6 +34,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/client-go/tools/record"
 	"reflect"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -40,6 +42,7 @@ import (
 
 	compositiondefinitionsv1alpha1 "github.com/krateo-platformops/core-provider/apis/compositiondefinitions/v1alpha1"
 	"github.com/krateo-platformops/core-provider/internal/tools/clusterkube"
+	"github.com/krateo-platformops/core-provider/internal/tools/deploy"
 	"github.com/krateo-platformops/plumbing/kubeutil/dynamicwatch"
 	"github.com/krateo-platformops/provider-runtime/pkg/controller"
 	"github.com/krateo-platformops/provider-runtime/pkg/logging"
@@ -101,6 +104,16 @@ const (
 	// reasonTeardownOrphaned is the Event reason on a CompositionDefinition released without deleting
 	// anything because its management decision forbids Delete (#803). An Event, not a Ready reason.
 	reasonTeardownOrphaned = "TeardownOrphaned"
+
+	// reasonMirrorsAbandoned is the Event reason on a CompositionDefinition whose teardown left the
+	// mirrors on a spoke that cannot be reached, because an operator recorded a reason in
+	// core.krateo.io/abandon-remote-seed (#1077). An Event, not a Ready reason.
+	reasonMirrorsAbandoned = "RemoteMirrorsAbandoned"
+
+	// identifyTimeout bounds one attempt to identify one spoke under that annotation. It is per spoke,
+	// and outside reconcileTimeout, so a dead spoke cannot use up the time of a healthy one and make it
+	// look dead too.
+	identifyTimeout = 15 * time.Second
 )
 
 // Options configures the compositionmirror reconciler.
@@ -320,6 +333,9 @@ func remoteSpokeDiscovery(ctx context.Context, mgmt client.Client, ns, target st
 //
 // A definition whose management decision forbids Delete (deletion-policy orphan) skips all of this:
 // see releaseOrphaned (#803).
+//
+// A definition with a reason in core.krateo.io/abandon-remote-seed skips only the spokes that cannot be
+// reached or identified: see unreachableTargets (#1077).
 func (r *Reconciler) reconcileDelete(ctx context.Context, cd *compositiondefinitionsv1alpha1.CompositionDefinition) (reconcile.Result, error) {
 	if !controllerutil.ContainsFinalizer(cd, cdFinalizer) {
 		return reconcile.Result{}, nil
@@ -331,6 +347,7 @@ func (r *Reconciler) reconcileDelete(ctx context.Context, cd *compositiondefinit
 	if !meta.ManagementDecision(cd).May(managementpolicy.Delete) {
 		return r.releaseOrphaned(ctx, cd)
 	}
+	var abandoned map[string]error
 	if cd.Status.ApiVersion != "" && cd.Status.Kind != "" && cd.Status.Resource != "" {
 		gv, err := schema.ParseGroupVersion(cd.Status.ApiVersion)
 		if err != nil {
@@ -355,21 +372,29 @@ func (r *Reconciler) reconcileDelete(ctx context.Context, cd *compositiondefinit
 		// Bounded + spoke-dependent: an unreachable spoke keeps the CD Terminating and retries, the same
 		// failure mode as that teardown. We do NOT release the finalizer until every live target succeeds.
 		if clusterkube.IsRemote(cd.Spec.Deploy) {
-			tctx, cancel := context.WithTimeout(ctx, reconcileTimeout)
-			defer cancel()
-
 			// This CD's live targets: the current-annotation targets + the default, read from the live hub
 			// Compositions BEFORE they are deleted (below). These MUST be torn down — they are the spokes
 			// this CD is actively mirroring to — so a failure here keeps the CD Terminating and retries.
-			liveTargets, ownedNames, err := mirrorTargets(tctx, r.hubDynamic, gvr, cd.Namespace, cd.Spec.Deploy.TargetRef.Name, own)
+			liveTargets, ownedNames, err := mirrorTargets(ctx, r.hubDynamic, gvr, cd.Namespace, cd.Spec.Deploy.TargetRef.Name, own)
 			if err != nil {
 				return reconcile.Result{}, fmt.Errorf("compositionmirror: enumerating spoke targets for %s/%s: %w", cd.Namespace, cd.Name, err)
 			}
 
 			resolve := r.spokeResolverFor(cd.Namespace)
+			if reason, _ := cdreason.AbandonRemoteSeedReason(cd.GetAnnotations()); reason != "" {
+				if abandoned, err = unreachableTargets(ctx, resolve, liveTargets); err != nil {
+					return reconcile.Result{}, fmt.Errorf("compositionmirror: identifying spoke targets for %s/%s: %w", cd.Namespace, cd.Name, err)
+				}
+			}
+
+			tctx, cancel := context.WithTimeout(ctx, reconcileTimeout)
+			defer cancel()
 			live := make(map[string]struct{}, len(liveTargets))
 			for _, target := range liveTargets {
 				live[target] = struct{}{}
+				if _, skip := abandoned[target]; skip {
+					continue
+				}
 				spoke, err := resolve(tctx, target)
 				if err != nil {
 					return reconcile.Result{}, fmt.Errorf("compositionmirror: reaching spoke %q to tear down %s/%s: %w", target, cd.Namespace, cd.Name, err)
@@ -417,7 +442,61 @@ func (r *Reconciler) reconcileDelete(ctx context.Context, cd *compositiondefinit
 	if err := r.hub.Update(ctx, cd); err != nil {
 		return reconcile.Result{}, err
 	}
+	if len(abandoned) > 0 {
+		r.reportAbandoned(ctx, cd, abandoned)
+	}
 	return reconcile.Result{}, nil
+}
+
+// unreachableTargets says which of targets cannot be reached or identified, with the error of each. It
+// asks what the definition's own teardown asks before it accepts the same annotation (#779): the UID of
+// the spoke's kube-system Namespace. A spoke that answers is not in the result, so its mirrors are
+// cleaned as without the annotation. It returns an error only when ctx itself ended: a pass that was cut
+// short says nothing about a spoke.
+func unreachableTargets(ctx context.Context, resolve spokeResolver, targets []string) (map[string]error, error) {
+	out := map[string]error{}
+	for _, target := range targets {
+		err := func() error {
+			ictx, cancel := context.WithTimeout(ctx, identifyTimeout)
+			defer cancel()
+			spoke, err := resolve(ictx, target)
+			if err != nil {
+				return err
+			}
+			_, err = deploy.TargetClusterID(ictx, spoke)
+			return err
+		}()
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		if err != nil {
+			out[target] = err
+		}
+	}
+	return out, nil
+}
+
+// reportAbandoned records the release of a definition whose mirrors stay on the abandoned spokes
+// (#1077): a log line, an audit record of the released finalizer and a Warning Event per spoke.
+func (r *Reconciler) reportAbandoned(ctx context.Context, cd *compositiondefinitionsv1alpha1.CompositionDefinition, abandoned map[string]error) {
+	auditrec.RecordAbandon(ctx, auditrec.ActionRemoteSeedAbandon, auditrec.Target{
+		GVR: orphanedDefinitionGVR, Kind: "CompositionDefinition", Namespace: cd.Namespace, Name: cd.Name,
+	}, string(cd.UID))
+	reason, _ := cdreason.AbandonRemoteSeedReason(cd.GetAnnotations())
+	names := make([]string, 0, len(abandoned))
+	for target := range abandoned {
+		names = append(names, target)
+	}
+	sort.Strings(names)
+	for _, target := range names {
+		r.log.Info("compositionmirror: releasing a remote definition without cleaning a target that cannot be reached",
+			"cd", cd.Namespace+"/"+cd.Name, "target", target, "reason", reason, "targetError", abandoned[target].Error())
+		if r.rec != nil {
+			r.rec.Eventf(cd, corev1.EventTypeWarning, reasonMirrorsAbandoned,
+				"%s: %q; the mirrors on target %q stay, nothing is deleted there (it could not be reached or identified: %v)",
+				cdreason.AbandonRemoteSeedAnnotation, reason, target, abandoned[target])
+		}
+	}
 }
 
 // orphanedDefinitionGVR is the definition's own resource, the object_ref of the orphan audit record.

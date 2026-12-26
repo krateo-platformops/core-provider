@@ -224,6 +224,7 @@ func (h *handler) recoverStuckOperation(ctx context.Context, mg *unstructured.Un
 		op, err := hc.Rollback(ctx, releaseName, rollbackConfig(plan.revision))
 		h.audit.Record(ctx, auditrec.FromOperation(auditrec.ActionRollback, op, childrenLeft(releaseOf(op), err)), mg)
 		h.reportLeftOut(mg, "Observe", releaseName, op, log)
+		h.reportSharedAfter(ctx, mg, op)
 		return releaseOf(op), err
 	})
 	markWrote(ctx, writeRollback) // the rollback ran, which writes, whether or not it then failed

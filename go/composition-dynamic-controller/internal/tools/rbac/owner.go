@@ -3,10 +3,12 @@ package rbac
 import (
 	"context"
 	"fmt"
+	"reflect"
 	"strings"
 
 	"k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/dynamic"
@@ -96,6 +98,63 @@ var ownedRBACResources = []struct {
 	{schema.GroupVersionResource{Group: "rbac.authorization.k8s.io", Version: "v1", Resource: "clusterroles"}, false},
 	{schema.GroupVersionResource{Group: "rbac.authorization.k8s.io", Version: "v1", Resource: "rolebindings"}, true},
 	{schema.GroupVersionResource{Group: "rbac.authorization.k8s.io", Version: "v1", Resource: "roles"}, true},
+}
+
+// Owns reports whether any derived RBAC object records uid as an owner.
+func (i *RBACInstaller) Owns(ctx context.Context, uid types.UID) (bool, error) {
+	if uid == "" {
+		return false, fmt.Errorf("looking for the RBAC of an empty composition UID")
+	}
+	for _, res := range ownedRBACResources {
+		// Without a namespace this lists all of them.
+		list, err := i.DynamicClient.Resource(res.gvr).List(ctx, metav1.ListOptions{LabelSelector: OwnerLabelKey(uid), Limit: 1})
+		if err != nil {
+			return false, fmt.Errorf("listing %s owned by %s: %w", res.gvr.Resource, uid, err)
+		}
+		if len(list.Items) > 0 {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// RebindOwned gives the grants recorded for uid to the ServiceAccount namespace/name, without the chart, and returns
+// how many bindings it changed. The bindings are of the release and stay; the ServiceAccount is of the controller, and a
+// definition that changes its version or its controller gets another. Applying the derived RBAC rebinds them too, but
+// that needs an answer from the chart. A binding with another owner is left alone: that one's controller holds it.
+func (i *RBACInstaller) RebindOwned(ctx context.Context, uid types.UID, namespace, name string) (int, error) {
+	if uid == "" || namespace == "" || name == "" {
+		return 0, fmt.Errorf("rebinding RBAC needs a composition UID and a ServiceAccount")
+	}
+	want := []any{map[string]any{"kind": "ServiceAccount", "name": name, "namespace": namespace}}
+	changed := 0
+	for _, res := range ownedRBACResources {
+		if res.gvr.Resource != "clusterrolebindings" && res.gvr.Resource != "rolebindings" {
+			continue
+		}
+		list, err := i.DynamicClient.Resource(res.gvr).List(ctx, metav1.ListOptions{LabelSelector: OwnerLabelKey(uid)})
+		if err != nil {
+			return changed, fmt.Errorf("listing %s owned by %s: %w", res.gvr.Resource, uid, err)
+		}
+		for idx := range list.Items {
+			u := &list.Items[idx]
+			if have, _, _ := unstructured.NestedSlice(u.Object, "subjects"); reflect.DeepEqual(have, want) ||
+				otherOwners(u.GetLabels(), uid) > 0 || errIfHelmOwned(u, res.gvr.Resource) != nil {
+				continue
+			}
+			if err := unstructured.SetNestedSlice(u.Object, want, "subjects"); err != nil {
+				return changed, err
+			}
+			// With the resourceVersion of the list: whoever changed the binding meanwhile knows better.
+			if _, err := i.client(res.gvr, u.GetNamespace()).Update(ctx, u, metav1.UpdateOptions{}); errors.IsNotFound(err) {
+				continue
+			} else if err != nil {
+				return changed, fmt.Errorf("rebinding %s %s: %w", res.gvr.Resource, describe(u.GetNamespace(), u.GetName()), err)
+			}
+			changed++
+		}
+	}
+	return changed, nil
 }
 
 // UninstallOwned releases uid's ownership of every derived RBAC object that records it, with no
