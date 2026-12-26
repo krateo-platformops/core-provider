@@ -412,3 +412,7 @@ the upstream roadmap and set the direction for everything below.
 ## A pass decodes the API description once (plumbing v1.155.0, 2026-12-26)
 
 - **Before each Helm revision, and on every pass, Helm asks for each kind whether the API server checks unknown fields.** Every pass decoded the documents for that again, under a lock of the whole process. With 2,000 compositions, 9 of 10 workers were found there. The answer is now kept with the hash of its document. How much faster a pass gets is not measured yet.
+
+## CI: a failed download of the test API server says so (#1095, 2026-12-26)
+
+- **`export X="$(setup-envtest …)"` hid a failed download**, and the job ended in an error about something else. `.github/scripts/envtest-assets.sh` tries four times and then fails with its own message.
