@@ -1002,6 +1002,11 @@ func (h *handler) Observe(ctx context.Context, mg *unstructured.Unstructured) (o
 			"keptDeletions", reconcileRes.KeptDeletions,
 			"keptDeletionsOmitted", reconcileRes.KeptDeletionsOmitted, "changed", reconcileRes.Changed)
 	}
+	if gone := len(reconcileRes.GoneDeletions) + reconcileRes.GoneDeletionsOmitted; gone > 0 {
+		log.Info("Composition render dropped objects that were already gone; the release now records the change", "package", pkg.URL,
+			"goneDeletions", reconcileRes.GoneDeletions,
+			"goneDeletionsOmitted", reconcileRes.GoneDeletionsOmitted, "changed", reconcileRes.Changed)
+	}
 	if reconcileRes.Changed {
 		// Info, not Debug (#175). This is the ONLY line that says a composition drifted and what
 		// was done about it, and at Debug it was invisible on every cluster that runs at Info —
@@ -2586,16 +2591,18 @@ func withGracefulPausePending(mg *unstructured.Unstructured, obs controller.Exte
 }
 
 // failedIntendedDeletions is how many objects the render asked to delete that were neither deleted
-// nor kept (helm.sh/resource-policy: keep, reported by plumbing v1.35.0 as KeptDeletions): deletions
-// that FAILED, so a child that should be gone is still alive (#304). It counts the omitted tails too,
-// so a truncated list cannot hide a shortfall.
+// nor kept (helm.sh/resource-policy: keep, reported by plumbing v1.35.0 as KeptDeletions) nor already
+// gone (GoneDeletions, plumbing v1.152.0, #1083): deletions that FAILED, so a child that should be
+// gone is still alive (#304). It counts the omitted tails too, so a truncated list cannot hide a
+// shortfall.
 func failedIntendedDeletions(res *helmconfig.ReconcileResult) int {
 	if res == nil {
 		return 0
 	}
 	intended := len(res.IntendedDeletions) + res.IntendedDeletionsOmitted
 	kept := len(res.KeptDeletions) + res.KeptDeletionsOmitted
-	if short := intended - res.Deleted - kept; short > 0 {
+	gone := len(res.GoneDeletions) + res.GoneDeletionsOmitted
+	if short := intended - res.Deleted - kept - gone; short > 0 {
 		return short
 	}
 	return 0

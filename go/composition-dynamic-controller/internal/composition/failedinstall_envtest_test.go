@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
+	"crypto/sha256"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -96,7 +97,13 @@ func serveChart636(t *testing.T, version string, override map[string]string) str
 	tgz := buf.Bytes()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write(tgz) }))
 	t.Cleanup(srv.Close)
-	return srv.URL + "/p636-" + version + ".tgz"
+	return chartURL(srv, tgz, "p636-"+version+".tgz")
+}
+
+// chartURL names a test's chart by its content as well. The controller stores charts by their URL in the temporary
+// folder, so a test that got an earlier test's port would otherwise get that test's chart.
+func chartURL(srv *httptest.Server, tgz []byte, file string) string {
+	return fmt.Sprintf("%s/%x/%s", srv.URL, sha256.Sum256(tgz), file)
 }
 
 type getter636 struct {

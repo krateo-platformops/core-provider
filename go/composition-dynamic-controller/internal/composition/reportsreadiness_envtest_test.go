@@ -46,7 +46,7 @@ func chartWithFiles(t *testing.T, files map[string]string) string {
 	tgz := buf.Bytes()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write(tgz) }))
 	t.Cleanup(srv.Close)
-	return srv.URL + "/p636-0.1.0.tgz"
+	return chartURL(srv, tgz, "p636-0.1.0.tgz")
 }
 
 func condStr(c *metav1.Condition) string {

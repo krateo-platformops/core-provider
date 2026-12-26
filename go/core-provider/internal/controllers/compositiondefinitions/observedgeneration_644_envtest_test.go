@@ -683,7 +683,11 @@ func TestEnvtest_644_SpecChangeWithoutAVersion(t *testing.T) {
 		n := int32(7)
 		cd.Spec.Controller = &compositiondefinitionsv1alpha1.ControllerConfig{Workers: &n}
 	})
-	if _, err := d.pass(); err != nil {
+	// The stand-in for the Deployment controller waits, or it may finish the rollout before Update reads it.
+	d.e.c.rollouts.Lock()
+	_, err := d.pass()
+	d.e.c.rollouts.Unlock()
+	if err != nil {
 		t.Fatal(err)
 	}
 	if d.cd().Status.Digest == digest {
