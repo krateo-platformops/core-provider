@@ -402,7 +402,7 @@ func (r lostReport) message(mg *unstructured.Unstructured) string {
 	if r.successor != "" {
 		msg := fmt.Sprintf("%s was deleted after its Helm release was gone. Its %d object(s) stay", of, len(r.left))
 		if r.unsure {
-			return msg + fmt.Sprintf(", because it is not known whether it was removed or replaced (%s); delete them by hand if nobody needs them: %s", r.successor, joinCap(r.left, 5))
+			return msg + fmt.Sprintf(", because it is not known whether it was removed or replaced (%s); check whose they are, and delete them by hand if nobody needs them: %s", r.successor, joinCap(r.left, 5))
 		}
 		return msg + ": " + r.successor
 	}
@@ -418,7 +418,7 @@ func (r lostReport) message(mg *unstructured.Unstructured) string {
 		{r.notOurs, "stay, because they do not carry this release's marks; delete them by hand if nobody needs them"},
 		{r.unfinished, "did not finish their deletion in time; check what they manage outside the cluster"},
 		{r.kept, "stay, as their chart asks"},
-		{r.unchecked, "could not be looked at again, because this composition's rights are released already; an earlier pass deleted what was to be deleted"},
+		{r.unchecked, "could not be looked at again, because this composition's rights are released already, which is the last step of a deletion; look for them if in doubt"},
 	} {
 		if len(part.names) > 0 {
 			msg += fmt.Sprintf(" %d object(s) %s: %s.", len(part.names), part.what, joinCap(part.names, 5))

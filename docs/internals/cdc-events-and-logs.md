@@ -93,6 +93,7 @@ than one of the framework's action constants.
 | `ReleaseLost` | Normal / **Warning** | `Delete` | written on the **CompositionDefinition**: one of its compositions was deleted when its Helm release was already gone, and the controller deleted what its status records. It says how many objects were deleted, and names those that were kept, that do not carry the release's marks, that could not be read or deleted, that did not finish in time, or that could not be looked at again because the rights were released by an earlier pass. Warning when it names any but kept ones and those not looked at again |
 | `ObjectsLeftOut` | **Warning** | `Observe`/`Delete` | an interrupted Helm operation was rolled back without objects whose kind or version the cluster no longer serves; it names up to 10 of them. The next upgrade goes forward from there. An object that is still wanted comes back when its kind does |
 | `ObjectsShared` | **Warning** | `Reconcile` | objects of this chart carry the ownership marks of another Helm release that exists, or that could not be looked up (the text says which); it names up to 5 of them, and the other release only when it is in the same namespace: the log line of the same pass has the full names. Raised when the list changes (#1075) |
+| `RepairedAgain` | **Warning** | `Reconcile` | the same path had to be repaired five times within an hour: another program writes it too, or the chart renders another value each time. It names up to 3 paths with their object, never a value or a key of a Secret's data; repeated once an hour while it lasts. `Ready` stays, because each repair works (#1092) |
 | `ChildTeardownAbandoned` | **Warning** | `Delete` | finalizer-bearing children outlived `COMPOSITION_CONTROLLER_CHILD_TEARDOWN_GRACE` (default 5m) and the composition uninstalled anyway — external resources may be left behind |
 | `ReconciliationGracefullyPaused` | Normal | `Observe`/`Update`/`Delete` | the graceful-pause annotation is set |
 
@@ -216,6 +217,20 @@ INFO, over 2 days — the lifecycle narration:
 A restart is visible either as `starting composition-dynamic-controller` appearing, or as the
 startup/shutdown pair; `Shutting down worker` fires once per worker (10 by default), so it counts
 workers, not restarts.
+
+### `composition repaired again`: a line an alert may match
+
+A **contract** like `composition refused` below, pinned by `repeatedrepair_test.go`. It is written together with the
+event `RepairedAgain`, once per object and for up to 3 objects.
+
+| key | value |
+|---|---|
+| `msg` | `composition repaired again` |
+| `level` | `WARN` |
+| `object` | the object that was repaired, as `apiVersion/Kind/namespace/name` |
+| `paths` | its paths that were repaired again and again, never a value; none when the whole object is created or deleted each time. The keys of a Secret's data are left out |
+| `repairs` | how many repairs within an hour it takes to be named |
+| `kind`, `apiVersion`, `namespace`, `name`, `traceId` | the composition and the pass, as below |
 
 ### `composition refused`: a line an alert may match
 

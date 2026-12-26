@@ -122,6 +122,26 @@ type childEval struct {
 	detail string
 }
 
+// noWayByItself ends the detail of a child that waiting does not help.
+const noWayByItself = ": does not resolve by itself"
+
+// refusedForGood is the detail of a child composition whose chart refused its values, "" for any other: without it the
+// parent reads like something that is still starting (#1088). The reason only, never the child's message: who may read
+// the parent may not be allowed to read the child, and the message can be about its values.
+func refusedForGood(conds []any) string {
+	for _, c := range conds {
+		cm, _ := c.(map[string]any)
+		if stringField(cm, "type") != conditionreason.TypeChartRenderable || stringField(cm, "status") != "False" {
+			continue
+		}
+		switch r := stringField(cm, "reason"); r {
+		case conditionreason.ReasonTemplateRefused, conditionreason.ReasonValuesSchemaViolation:
+			return r + noWayByItself
+		}
+	}
+	return ""
+}
+
 func is(s childState) childEval { return childEval{state: s} }
 
 func unevaluatedBecause(c unevaluatedCause) childEval {
@@ -303,7 +323,7 @@ func (h *handler) rollupManagedChildrenFrom(ctx context.Context, dyn dynamic.Int
 		}
 	}
 
-	var failing, converging []string
+	var refused, failing, converging []string // refused is the part of failing that waiting does not help (#1088)
 	var absent, unreadable, unobservable []string
 	bound := newProgressBound(mg)
 	defer func() { verdict.childProgress, verdict.childProgressTracked = bound.next, true }()
@@ -321,6 +341,10 @@ func (h *handler) rollupManagedChildrenFrom(ctx context.Context, dyn dynamic.Int
 			id := childID(ref)
 			if ev.detail != "" {
 				id += " (" + ev.detail + ")"
+			}
+			if strings.HasSuffix(ev.detail, noWayByItself) {
+				refused = append(refused, id)
+				continue
 			}
 			failing = append(failing, id)
 		case childConverging:
@@ -356,6 +380,7 @@ func (h *handler) rollupManagedChildrenFrom(ctx context.Context, dyn dynamic.Int
 		}
 	}
 
+	failing = append(refused, failing...) // the message names three
 	switch {
 	case len(failing) > 0:
 		return healthVerdict{
@@ -1255,7 +1280,7 @@ func krateoEval(obj *unstructured.Unstructured) childEval {
 			// at plumbingTableClass.
 			return *plumbingTableClass(cm)
 		case stringField(cm, "reason") == "Unavailable":
-			return is(childFailed)
+			return childEval{state: childFailed, detail: refusedForGood(conds)}
 		case stringField(cm, "status") == "False" && stringField(cm, "reason") == "DispatchedButNotObserved":
 			// KEPT, NOT ON plumbing's TABLE (#847): plumbing v1.135.0 removed DispatchedButNotObserved from
 			// the terminal table (plumbing#287: rest-dynamic-controller keeps observing, a later pass that finds

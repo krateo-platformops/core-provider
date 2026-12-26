@@ -60,6 +60,7 @@ type Metrics struct {
 
 	// Objects of compositions deleted after their release was gone
 	teardownWithoutRelease metric.Int64Counter
+	repeatedRepairs        metric.Int64Counter
 
 	// Health rollup reads (#697 step c)
 	healthRollupReads metric.Int64Counter
@@ -234,6 +235,14 @@ func New(meter metric.Meter, log logging.Logger, deploymentName string) (*Metric
 	m.rbacPrune, err = meter.Int64Counter(
 		"composition_rbac_prune_total",
 		metric.WithDescription("Stale derived-RBAC rules (#814): result=removed (pruned), would_remove (report mode, nothing written), held (reason says why nothing was removed) or released (a departing owner's rules); the value is the number of rules, and 1 per held pass"),
+	)
+	if err != nil {
+		return nil, err
+	}
+
+	m.repeatedRepairs, err = meter.Int64Counter(
+		"composition_repeated_repairs_total",
+		metric.WithDescription("Repairs of a path that was already repaired four times within the last hour (#1092)"),
 	)
 	if err != nil {
 		return nil, err
@@ -498,6 +507,22 @@ func (m *Metrics) AddTeardownWithoutRelease(ctx context.Context, result string, 
 		return
 	}
 	m.teardownWithoutRelease.Add(ctx, int64(n), metric.WithAttributes(append(m.instanceAttrs(), attribute.String("result", result))...))
+}
+
+// StartRepeatedRepairs writes the counter's 0, so that its first count is an increase.
+func (m *Metrics) StartRepeatedRepairs(ctx context.Context) {
+	if m == nil || m.repeatedRepairs == nil {
+		return
+	}
+	m.repeatedRepairs.Add(ctx, 0, metric.WithAttributes(m.instanceAttrs()...))
+}
+
+// IncRepeatedRepairs counts a pass that repaired something that keeps being changed back (#1092).
+func (m *Metrics) IncRepeatedRepairs(ctx context.Context) {
+	if m == nil || m.repeatedRepairs == nil {
+		return
+	}
+	m.repeatedRepairs.Add(ctx, 1, metric.WithAttributes(m.instanceAttrs()...))
 }
 
 // AddHealthRollupReads counts n children the health rollup read from source ("reused" or "get").

@@ -35,9 +35,8 @@ func helmOperationInProgress(phase string, started time.Time, bound time.Duratio
 // recordHelmOperation writes helmOperationInProgress to mg's status and returns the updated object,
 // so the caller's later writes start from the current resourceVersion.
 //
-// Only for install (Create) and uninstall (Delete). Update and Observe's reconcile run on live
-// compositions every time something drifts, and writing Ready=False before each of those would make
-// Ready flap on every self-heal; their operations are still bounded by helmOperationTimeout.
+// Not for a repair: that runs on a live composition every time something drifts, and Ready would turn
+// False and back on every self-heal (#1091). operationRecorder writes only the record then.
 //
 // A status conflict is returned (the runtime requeues quietly and the next pass writes it), any other
 // write failure is logged and the operation goes ahead: the condition is a report, not a gate. Same
@@ -52,7 +51,13 @@ func recordHelmOperation(ctx context.Context, mg *unstructured.Unstructured, pha
 		}
 	}
 	unstructuredtools.SetConditions(mg, cond)
-	setHelmOperationRecord(mg, phase, started) // #461: who started it, in the same write
+	return writeHelmOperationRecord(ctx, mg, phase, started, opts, log)
+}
+
+// writeHelmOperationRecord writes status.helmOperation, with whatever condition the caller has set on mg.
+func writeHelmOperationRecord(ctx context.Context, mg *unstructured.Unstructured, phase string, started time.Time,
+	opts tools.UpdateOptions, log logging.Logger) (*unstructured.Unstructured, error) {
+	setHelmOperationRecord(mg, phase, started) // #461: who started it
 	// #964: written BEFORE the operation runs, so it is never the write that ends the pass: no echo.
 	updated, err := updateStatus(withoutReconcileRequestEcho(ctx), mg, opts)
 	if err != nil {
@@ -313,6 +318,13 @@ func orphanedOperation(ctx context.Context, mg *unstructured.Unstructured, rel *
 	}
 }
 
+// isRepair says whether a reconcile of mg can only be bringing back what something else changed: this generation was
+// judged already, and the release runs the chart version that is wanted ("" when the definition pins none).
+func isRepair(mg *unstructured.Unstructured, installed, wanted string) bool {
+	judged, found, err := unstructured.NestedInt64(mg.Object, "status", "observedGeneration")
+	return err == nil && found && judged == mg.GetGeneration() && installed != "" && (wanted == "" || installed == wanted)
+}
+
 // operationRecorder is the BeforeRevision hook both reconciles pass to plumbing (#461): it records
 // the operation, as this pod's, just before Reconcile writes a revision, keeping the record it
 // replaces in *prior for settleHelmOperationRecord (#520).
@@ -323,10 +335,16 @@ func orphanedOperation(ctx context.Context, mg *unstructured.Unstructured, rel *
 // upgrade past exactly that conflict, the drain cancelled it, and the release sat pending with no
 // record for the full grace (krateo-057, installer-platform, 2026-11-15). Other write failures are
 // not returned by recordHelmOperation (a report must not gate the operation), as on Create.
-func operationRecorder(mg **unstructured.Unstructured, prior *map[string]interface{}, opts tools.UpdateOptions, log logging.Logger) func(context.Context) error {
+//
+// repair: the operation brings nothing new, so Ready stays what it is (#1091).
+func operationRecorder(mg **unstructured.Unstructured, prior *map[string]interface{}, repair bool, opts tools.UpdateOptions, log logging.Logger) func(context.Context) error {
 	return func(ctx context.Context) error {
 		*prior = priorHelmOperationRecord(*mg)
-		updated, err := recordHelmOperation(ctx, *mg, "reconcile", time.Now(), opts, log)
+		record := recordHelmOperation
+		if repair {
+			record = writeHelmOperationRecord
+		}
+		updated, err := record(ctx, *mg, "reconcile", time.Now(), opts, log)
 		*mg = updated
 		if err != nil {
 			log.Info("Could not record the reconcile's helm operation; not starting it", "error", err.Error())
