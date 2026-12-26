@@ -24,6 +24,8 @@ func TestFailedIntendedDeletions(t *testing.T) {
 		"all kept (krateo-autopilot): no failure": {&helmconfig.ReconcileResult{IntendedDeletions: []string{"Agent/k8s-agent", "Agent/helm-agent", "RemoteMCPServer/clickhouse-mcp-server"}, KeptDeletions: []string{"Agent/k8s-agent", "Agent/helm-agent", "RemoteMCPServer/clickhouse-mcp-server"}, Changed: true}, 0},
 		"one kept, one failed":                    {&helmconfig.ReconcileResult{IntendedDeletions: []string{"a", "b"}, KeptDeletions: []string{"a"}}, 1},
 		"the kept omitted tail counts as kept":    {&helmconfig.ReconcileResult{IntendedDeletions: []string{"a"}, IntendedDeletionsOmitted: 2, KeptDeletions: []string{"a"}, KeptDeletionsOmitted: 2}, 0},
+		"already gone (#1083): no failure":        {&helmconfig.ReconcileResult{IntendedDeletions: []string{"a"}, IntendedDeletionsOmitted: 1, GoneDeletions: []string{"a"}, GoneDeletionsOmitted: 1, Changed: true}, 0},
+		"one gone, one failed":                    {&helmconfig.ReconcileResult{IntendedDeletions: []string{"a", "b"}, GoneDeletions: []string{"a"}}, 1},
 	} {
 		if got := failedIntendedDeletions(tc.res); got != tc.want {
 			t.Errorf("%s: failedIntendedDeletions = %d, want %d", name, got, tc.want)
