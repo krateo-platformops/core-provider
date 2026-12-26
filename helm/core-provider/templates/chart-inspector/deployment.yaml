@@ -50,6 +50,7 @@ spec:
             # #582: chart-inspector's shutdown deadline, derived from the pod's termination budget.
             - name: SHUTDOWN_TIMEOUT
               value: "{{ $drain }}s"
+            {{- include "core-provider.checkedChartsEnv" . | nindent 12 }}
           securityContext:
             {{- toYaml .Values.chartInspector.securityContext | nindent 12 }}
           ports:
@@ -96,10 +97,12 @@ spec:
           {{- end }}
 
           volumeMounts:
+            {{- include "core-provider.checkedChartsMount" . | nindent 12 }}
             {{- with .Values.chartInspector.volumeMounts }}
             {{- toYaml . | nindent 12 }}
             {{- end }}
       volumes:
+        {{- include "core-provider.checkedChartsVolume" . | nindent 8 }}
           {{- with .Values.chartInspector.volumes }}
           {{- toYaml . | nindent 8 }}
           {{- end }}

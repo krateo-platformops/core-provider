@@ -101,6 +101,11 @@ func realChainFixture(t *testing.T, chartURL string, spec map[string]any) http.H
 // BEFORE it renders, so a closed port never reaches a template).
 func realChainFixtureAt(t *testing.T, restCfg *rest.Config, chartURL string, spec map[string]any) http.Handler {
 	t.Helper()
+	return realChainFixtureOpts(t, restCfg, chartURL, spec, func(*handlers.HandlerOptions) {})
+}
+
+func realChainFixtureOpts(t *testing.T, restCfg *rest.Config, chartURL string, spec map[string]any, set func(*handlers.HandlerOptions)) http.Handler {
+	t.Helper()
 	// Keep helm away from the developer's kubeconfig and any real cluster: settings.Namespace()
 	// reads KUBECONFIG, and the memory driver keeps release storage in-process.
 	t.Setenv("KUBECONFIG", t.TempDir()+"/absent")
@@ -134,14 +139,16 @@ func realChainFixtureAt(t *testing.T, restCfg *rest.Config, chartURL string, spe
 	}
 	dyn := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(scheme, gvrToKind, cd, comp)
 
-	return GetResources(handlers.HandlerOptions{
+	opts := handlers.HandlerOptions{
 		Log:             slog.Default(),
 		DynamicClient:   dyn,
 		KrateoNamespace: "krateo-system",
 		Plurarizer:      stubPluralizer{},
 		RestConfig:      restCfg,
 		HelmClient:      hc,
-	})
+	}
+	set(&opts)
+	return GetResources(opts)
 }
 
 type statusBody struct {
@@ -192,11 +199,7 @@ func topLevel(t *testing.T, schemaJSON string) []byte {
 const strictSchemaDeclaringGlobal = `{"type":"object","additionalProperties":false,"properties":{` +
 	`"replicas":{"type":"integer"},"global":{"type":"object"}}}`
 
-// helm's own words for the rejection. Asserted to prove the body carries HELM's explanation, not
-// only a sentence this service or plumbing wrote around it.
-const helmRejectsGlobal = "additional properties 'global' not allowed"
-
-func require400WithHelmsMessage(t *testing.T, rec *httptest.ResponseRecorder, helmSays string) statusBody {
+func require400SchemaViolation(t *testing.T, rec *httptest.ResponseRecorder) statusBody {
 	t.Helper()
 	b := decodeStatus(t, rec)
 	if rec.Code != http.StatusBadRequest {
@@ -211,25 +214,20 @@ func require400WithHelmsMessage(t *testing.T, rec *httptest.ResponseRecorder, he
 		t.Errorf("body code/reason = %d/%q, want 400/ValuesSchemaViolation. Without the reason a "+
 			"caller can tell this 400 from the parameter 400s only by ruling them out", b.Code, b.Reason)
 	}
-	if !strings.Contains(b.Message, helmSays) {
-		t.Errorf("the message does not carry helm's explanation %q; the status is right and the one "+
-			"sentence that resolves it is missing. message: %s", helmSays, b.Message)
+	if !strings.HasPrefix(b.Message, "the values do not satisfy the chart's values.schema.json") {
+		t.Errorf("the message does not say what happened: %s", b.Message)
 	}
 	return b
 }
 
 // #325, the reported case. Status code first: it is what a caller branches on.
-func TestHandler_SubchartValuesSchemaViolationIs400WithHelmsMessage(t *testing.T) {
+func TestHandler_SubchartValuesSchemaViolationIs400(t *testing.T) {
 	rec := doRequest(t, realChainFixture(t, serveChart(t, subchartStrict(t)), map[string]any{}))
-	b := require400WithHelmsMessage(t, rec, helmRejectsGlobal)
+	b := require400SchemaViolation(t, rec)
 
-	// The `global` case is named, and the advice is to remove the prohibition rather than to add
-	// a property (#325 item 2). This text is plumbing's; asserted so a regression there is seen
-	// here, where the author reads it.
-	for _, want := range []string{`subchart "sub"`, "remove `additionalProperties: false`"} {
-		if !strings.Contains(b.Message, want) {
-			t.Errorf("message does not contain %q: %s", want, b.Message)
-		}
+	// The `global` case is the one an author cannot guess, so the note about it is always there (#325 item 2).
+	if !strings.Contains(b.Message, krateoGlobalNote) {
+		t.Errorf("message does not carry the note about `global`: %s", b.Message)
 	}
 }
 
@@ -245,15 +243,11 @@ func TestHandler_TopLevelSchemaRejectingKrateosGlobalIs400AndSaysKrateoAddedIt(t
 	}
 
 	rec := doRequest(t, realChainFixture(t, serveChart(t, topLevel(t, strictSchema)), spec))
-	b := require400WithHelmsMessage(t, rec, helmRejectsGlobal)
+	b := require400SchemaViolation(t, rec)
 
 	if !strings.Contains(b.Message, krateoGlobalNote) {
 		t.Errorf("the 400 does not say Krateo injects `global`, so the author is left with advice to "+
 			"drop a key their spec does not contain. message: %s", b.Message)
-	}
-	// The note FOLLOWS the error and does not replace it.
-	if !strings.HasPrefix(b.Message, helmconfig.ErrValuesSchema.Error()) {
-		t.Errorf("message does not start with the classification's own sentence: %s", b.Message)
 	}
 }
 
@@ -262,7 +256,7 @@ func TestHandler_ValueTypeSchemaViolationIs400(t *testing.T) {
 	t.Attr("okf-feature", "chart-inspector-render")
 	spec := map[string]any{"replicas": "two"}
 	rec := doRequest(t, realChainFixture(t, serveChart(t, topLevel(t, strictSchemaDeclaringGlobal)), spec))
-	require400WithHelmsMessage(t, rec, "/replicas")
+	require400SchemaViolation(t, rec)
 }
 
 // ORDER. A schema failure whose text ALSO satisfies the REST-mapping detector, which falls back to
@@ -274,12 +268,12 @@ func TestHandler_SchemaViolationWhoseTextLooksLikeAnUnservedKindIs400Not422(t *t
 	spec := map[string]any{"replicas": int64(1), crdPhrase: true}
 	rec := doRequest(t, realChainFixture(t, serveChart(t, topLevel(t, strictSchemaDeclaringGlobal)), spec))
 
-	// Calibration: the input really does carry the detector's phrase, or this asserts nothing.
-	if !strings.Contains(rec.Body.String(), crdPhrase) {
-		t.Fatalf("VACUOUS: helm's message does not quote the property, so the REST-mapping detector "+
-			"cannot fire and the order is untested. body: %s", rec.Body.String())
+	// The property is somebody's text, so the answer does not repeat it. That the error the handler
+	// classifies does carry the phrase is TestInstallFailureStatus's "sentinel AND detector text".
+	if strings.Contains(rec.Body.String(), crdPhrase) {
+		t.Errorf("the answer repeats the property's name: %s", rec.Body.String())
 	}
-	require400WithHelmsMessage(t, rec, "additional properties '"+crdPhrase+"' not allowed")
+	require400SchemaViolation(t, rec)
 }
 
 // CONTROL. The same real chain, with a chart that SATISFIES its schema: validation passes, the
@@ -293,7 +287,7 @@ func TestHandler_SchemaSatisfiedButClusterUnreachableStillAnswers500(t *testing.
 
 	// Vacuity guard: the response came from the INSTALL, past validation. This is also the
 	// measurement that krateoGlobalNote's advice (declare `global` under `properties`) works.
-	if !strings.Contains(b.Message, "install failed") || strings.Contains(b.Message, helmconfig.ErrValuesSchema.Error()) {
+	if !strings.HasPrefix(b.Message, "rendering the chart: connection refused") {
 		t.Fatalf("VACUOUS: the response did not come from an install that passed schema validation. "+
 			"status=%d message=%s", rec.Code, b.Message)
 	}
@@ -310,7 +304,7 @@ func TestHandler_ChartServerUnreachableStillAnswers500(t *testing.T) {
 
 	rec := doRequest(t, realChainFixture(t, url, map[string]any{}))
 	b := decodeStatus(t, rec)
-	if !strings.Contains(b.Message, "failed to load chart") {
+	if !strings.HasPrefix(b.Message, "rendering the chart: ") {
 		t.Fatalf("VACUOUS: the response did not come from fetching the chart. status=%d message=%s",
 			rec.Code, b.Message)
 	}
@@ -339,7 +333,7 @@ func TestInstallFailureStatus(t *testing.T) {
 		{"the sentinel itself", sentinel, http.StatusBadRequest},
 		{"wrapped once, as plumbing returns it", fmt.Errorf("%w: chart \"c\": - at '/replicas': got string", sentinel), http.StatusBadRequest},
 		{"wrapped twice", fmt.Errorf("outer: %w", fmt.Errorf("%w: detail", sentinel)), http.StatusBadRequest},
-		{"wrapped with the Krateo note", withKrateoGlobalNote(fmt.Errorf("%w: detail", sentinel)), http.StatusBadRequest},
+		{"as the public text, which keeps the original", publicInstallError(fmt.Errorf("%w: detail", sentinel), ReasonValuesSchemaViolation, chartIdentity{}, nil), http.StatusBadRequest},
 		{"joined with an unrelated error", errors.Join(errors.New("connection refused"), fmt.Errorf("%w: detail", sentinel)), http.StatusBadRequest},
 		{"sentinel AND detector text", fmt.Errorf("%w: additional properties 'no matches for kind' not allowed", sentinel), http.StatusBadRequest},
 

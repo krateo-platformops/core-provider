@@ -32,11 +32,9 @@ func TestEveryHelmClientIsClosed(t *testing.T) {
 	ast.Inspect(file, func(n ast.Node) bool {
 		switch node := n.(type) {
 		case *ast.CallExpr:
-			// helm.NewClient(...)
-			if sel, ok := node.Fun.(*ast.SelectorExpr); ok && sel.Sel.Name == "NewClient" {
-				if pkg, ok := sel.X.(*ast.Ident); ok && pkg.Name == "helm" {
-					newClients = append(newClients, fset.Position(node.Pos()))
-				}
+			// h.newHelmClient(...); TestEveryHelmClientPassesTheSharedDiscoveryCache holds everybody to it.
+			if sel, ok := node.Fun.(*ast.SelectorExpr); ok && sel.Sel.Name == "newHelmClient" {
+				newClients = append(newClients, fset.Position(node.Pos()))
 			}
 		case *ast.DeferStmt:
 			// defer hc.Close()
@@ -50,7 +48,7 @@ func TestEveryHelmClientIsClosed(t *testing.T) {
 	})
 
 	if len(newClients) == 0 {
-		t.Fatal("found no helm.NewClient call sites — this guard is not looking at the right file")
+		t.Fatal("found no newHelmClient call sites — this guard is not looking at the right file")
 	}
 	if len(closes) < len(newClients) {
 		t.Errorf("every helm.NewClient must be matched by `defer hc.Close()` (#99 goroutine leak): "+

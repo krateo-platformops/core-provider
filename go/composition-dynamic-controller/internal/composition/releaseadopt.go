@@ -224,7 +224,7 @@ func (h *handler) resolveReleaseName(ctx context.Context, mg *unstructured.Unstr
 	// arrive upgrades the first one's release with its own chart. There is nothing to adopt and
 	// something to REFUSE, and the early return skipped the check that could refuse it.
 
-	hc, err := helm.NewClient(h.kubeconfig, append(h.helmCacheOpts(),
+	hc, err := h.newHelmClient(h.kubeconfig, append(h.helmCacheOpts(),
 		helm.WithNamespace(mg.GetNamespace()),
 		helm.WithCache(),
 	)...)

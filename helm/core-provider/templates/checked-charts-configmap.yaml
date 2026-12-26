@@ -1,0 +1,16 @@
+{{- $charts := concat (.Values.errorTexts.checkedCharts | default list) (.Values.errorTexts.additionalCheckedCharts | default list) }}
+{{- if $charts }}
+# Not immutable: a changed list reaches the running pods as a changed file.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "core-provider.checkedChartsName" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "core-provider.labels" . | nindent 4 }}
+data:
+  charts: |
+    {{- range $charts }}
+    {{ . }}
+    {{- end }}
+{{- end }}

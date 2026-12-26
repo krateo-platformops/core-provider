@@ -24,6 +24,7 @@ import (
 	"github.com/krateo-platformops/composition-dynamic-controller/internal/auditrec"
 	"github.com/krateo-platformops/composition-dynamic-controller/internal/authn"
 	"github.com/krateo-platformops/composition-dynamic-controller/internal/chartinspector"
+	"github.com/krateo-platformops/composition-dynamic-controller/internal/checkedcharts"
 	"github.com/krateo-platformops/composition-dynamic-controller/internal/composition"
 	"github.com/krateo-platformops/composition-dynamic-controller/internal/health"
 	"github.com/krateo-platformops/composition-dynamic-controller/internal/manager"
@@ -224,6 +225,14 @@ func main() {
 	}
 
 	flag.Parse()
+
+	// Read again at every refused render, so this is only what somebody who looks for a missing sentence needs.
+	checkedChartsFile := env.String(composition.CheckedChartsFileEnvvar, "")
+	checked, unreadable := checkedcharts.FromFile(checkedChartsFile)
+	log.Printf("charts whose own sentences are shown when they refuse values: %d entries", checked.Len())
+	for _, e := range unreadable {
+		log.Printf("an entry of the list of checked charts does not count: %v", e)
+	}
 
 	// #814: the stale-rule removal switch. Anything but off, report or on is refused here, before any
 	// controller starts, so a typo can never be read as "on" (or silently as "off").
@@ -490,6 +499,7 @@ func main() {
 		SafeReleaseName:         *safeReleaseName,
 		RBACGrantWait:           rbacgrant.ParseMode(*rbacGrant) == rbacgrant.ModeWait,
 		RBACPrune:               rbacPrune,
+		CheckedChartsFile:       checkedChartsFile,
 		AuditLogs:               auditLogs,
 		TelemetryMetrics:        telemetryMetrics,
 		Governor:                gov,

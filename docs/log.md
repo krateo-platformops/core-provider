@@ -343,3 +343,10 @@ the upstream roadmap and set the direction for everything below.
 
 - **Such an object kept a composition at `Ready=False/Creating` until the next change of its values or chart.** Something else deleted it, and the chart stopped rendering it, for instance because of a `lookup`. The pass found nothing to delete, wrote no revision, and the release went on listing the object. Now one new revision is written without it.
 - An absent object that is still rendered is created again, as before. One whose existence can't be read stays in the release. Needs plumbing v1.152.0.
+
+## Error messages when a chart refuses the values are shorter and uniform (2026-12-26)
+
+- **What a composition shows when its chart refuses the values:** `ChartRenderable` names the file and the line, or says that the values do not satisfy the chart's schema. The sentence the chart's author wrote is shown for charts on a list (`errorTexts.checkedCharts`, `errorTexts.additionalCheckedCharts`). Conditions, events, logs and traces carry the same text.
+- **chart-inspector words its errors itself, and the composition controller treats its own render the same way.** `publicerror.go` and `publicrender.go` are the two places; the controller gets its helm client from one function, and a test refuses a second one. Reasons, codes and everything that decides on an error are unchanged.
+- **During an update an older chart-inspector may still answer.** It does not announce the capability `public-errors`, so the controller does not pass its text on.
+- `docs/configuration.md` describes the setting.

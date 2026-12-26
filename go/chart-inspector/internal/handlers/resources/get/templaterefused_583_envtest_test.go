@@ -41,7 +41,7 @@ func TestEnvtest_TemplateRefused(t *testing.T) {
 	rec := doRequest(t, realChainFixtureAt(t, cfg, serveChart(t, refusing), map[string]any{}))
 	b := decodeStatus(t, rec)
 	t.Logf("status=%d reason=%q message=%s", rec.Code, b.Reason, b.Message)
-	if !strings.Contains(b.Message, "kinds omits Repository") {
+	if !strings.HasPrefix(b.Message, "The blueprint refused these values, in refusing/templates/cm.yaml:1") {
 		t.Fatalf("VACUOUS: the response did not come from the chart's own fail. status=%d message=%s", rec.Code, b.Message)
 	}
 	if rec.Code != http.StatusBadRequest || b.Reason != string(ReasonTemplateRefused) {

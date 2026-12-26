@@ -65,6 +65,7 @@ spec:
               valueFrom:
                 fieldRef:
                   fieldPath: metadata.namespace
+            {{- include "core-provider.checkedChartsEnv" . | nindent 12 }}
             # core-provider#846: the image this pod runs, the same value as the container's image above. The
             # controller announces it on its ownership Lease with the capabilities of its build, and
             # core-provider compares it with the Deployment's current image, so an announcement left by
@@ -169,6 +170,7 @@ spec:
               mountPath: /var/run/secrets/krateo.io/serviceaccount
               readOnly: true
           {{ "{{" }}- end {{ "}}" }}
+            {{- include "core-provider.checkedChartsMount" . | nindent 12 }}
           {{- with .Values.cdc.volumeMounts }}
             {{- toYaml . | nindent 12 }}
           {{- end }}
@@ -182,6 +184,7 @@ spec:
                   audience: authn
                   expirationSeconds: 3600
       {{ "{{" }}- end {{ "}}" }}
+        {{- include "core-provider.checkedChartsVolume" . | nindent 8 }}
       {{- with .Values.cdc.volumes }}
         {{- toYaml . | nindent 8 }}
       {{- end }}

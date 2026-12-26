@@ -101,11 +101,11 @@ func doRequest(t *testing.T, h http.Handler) *httptest.ResponseRecorder {
 // requireReachedRender fails the test unless the response came FROM the render step. Without it
 // both tests below pass on a fixture that never gets that far: a composition the fake client
 // cannot find also produces 500, which is exactly what the control asserts — so the control was
-// green while exercising nothing. The discriminator is the body: helm's own wrapper text.
+// green while exercising nothing. The discriminator is the body: the words publicInstallError sets.
 func requireReachedRender(t *testing.T, rec *httptest.ResponseRecorder) {
 	t.Helper()
 	body := rec.Body.String()
-	if !strings.Contains(body, "install failed") && !strings.Contains(body, "dialing the registry") {
+	if !strings.Contains(body, "rendering the chart: ") && !strings.Contains(body, "the chart renders a kind this cluster does not serve: ") {
 		t.Fatalf("VACUOUS: the response did not come from the render step, so this test asserts "+
 			"nothing about the classification. status=%d body=%s", rec.Code, body)
 	}

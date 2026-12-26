@@ -294,6 +294,28 @@ cdcRBACPolicy:
 rbacGranter:
   mode: "off"
   prune: "off"
+# errorTexts: what a composition says when its chart refuses the values.
+#
+# A chart's author can refuse values with a sentence of their own (`fail`, `required`). The sentence is shown
+# only for a chart on this list; for every other chart the composition names the file and the line. List a
+# chart when its sentences are fixed text, that is, when none of them prints a value.
+#
+# One entry per line: the chart's OCI address without a version, then limits that must all hold, then optionally
+# values-without-templates (for a chart that runs `tpl` on a value; for now it shows the file and the line, see
+# docs/configuration.md). An entry needs an upper limit (<=, < or =): end it at the last version whose sentences
+# were read. Several lines for one address are alternatives. A pre-release counts only when an entry names exactly
+# that version. An entry that cannot be read is left out, with a line in the log at start.
+#
+#   checkedCharts:
+#     - oci://ghcr.io/example/charts/web >=1.2.0 <=1.4.0
+#     - oci://ghcr.io/example/charts/web =1.5.0-rc.1
+#     - oci://ghcr.io/example/charts/shop >=0.3.0 <=0.5.0 values-without-templates
+#
+# additionalCheckedCharts is joined to it, so a platform can add charts without repeating the first list. A
+# change of either counts without a restart.
+errorTexts:
+  checkedCharts: []
+  additionalCheckedCharts: []
 # apiRefRBAC — auto-generate the RBAC that authorizes a CompositionDefinition's apiRef RESTAction
 # reads. When enabled, core-provider's pod gets a projected authn-audience token and an authn
 # allowlist mapping, and calls snowplow's /rbac (authenticated) to grant the per-composition group

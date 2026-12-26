@@ -17,3 +17,11 @@ func TestEveryMembersHandlerCarriesTheProcessStamp(t *testing.T) {
 		}
 	}
 }
+
+// The list of checked charts belongs to the process: every member's handler has it.
+func TestEveryHandlerHasTheListOfCheckedCharts(t *testing.T) {
+	p := Process{CheckedChartsFile: "/the/list"}
+	if got := p.handlerOptions(Member{}, nil, nil).CheckedChartsFile; got != "/the/list" {
+		t.Errorf("HandlerOptions.CheckedChartsFile = %q", got)
+	}
+}

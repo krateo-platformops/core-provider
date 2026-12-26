@@ -257,8 +257,8 @@ func TestChartInspectorReferencesNoTemplateConfigMap(t *testing.T) {
 			t.Fatal(err)
 		}
 		cms, _ := referencedConfig(&dep.Spec.Template.Spec)
-		if !slices.Equal(cms, []string{"installer-core-provider-chart-inspector"}) {
-			t.Errorf("%s: chart-inspector references %v, want only its own env ConfigMap", r.name, cms)
+		if !slices.Equal(cms, []string{"installer-core-provider-chart-inspector", "installer-core-provider-checked-charts"}) {
+			t.Errorf("%s: chart-inspector references %v, want only its own env ConfigMap and the list of checked charts", r.name, cms)
 		}
 	}
 }

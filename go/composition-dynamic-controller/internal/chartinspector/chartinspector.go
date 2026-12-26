@@ -106,6 +106,11 @@ const CapabilitiesHeader = "X-Chart-Inspector-Capabilities"
 // by tag, and refuses one it cannot fetch that way.
 const CapabilityChartDigest = "chart-digest"
 
+// CapabilityPublicErrors: the error text of every answer of this chart-inspector is worded there and
+// made to be shown (handlers.CapabilityPublicErrors there, pinned by a test on
+// each side). Without it StatusError.Detail shows only what happened.
+const CapabilityPublicErrors = "public-errors"
+
 type ChartInspector struct {
 	server     string
 	httpClient *http.Client
@@ -212,12 +217,17 @@ func (c *ChartInspector) Capabilities(ctx context.Context) (capabilities []strin
 	}
 	defer resp.Body.Close()
 	_, _ = io.Copy(io.Discard, resp.Body)
-	for _, f := range strings.Split(resp.Header.Get(CapabilitiesHeader), ",") {
+	return announced(resp.Header), resp.Header.Get(VersionHeader), nil
+}
+
+// announced is the list in CapabilitiesHeader.
+func announced(h http.Header) (capabilities []string) {
+	for _, f := range strings.Split(h.Get(CapabilitiesHeader), ",") {
 		if f = strings.TrimSpace(f); f != "" {
 			capabilities = append(capabilities, f)
 		}
 	}
-	return capabilities, resp.Header.Get(VersionHeader), nil
+	return capabilities
 }
 
 func (c *ChartInspector) Resources(ctx context.Context, params Parameters) ([]Resource, error) {
@@ -285,7 +295,7 @@ func (c *ChartInspector) Resources(ctx context.Context, params Parameters) ([]Re
 			return nil, unreachableIfCut(fmt.Errorf("reading response body: %w", err))
 		}
 
-		return nil, &StatusError{Code: resp.StatusCode, Body: string(bbody)}
+		return nil, &StatusError{Code: resp.StatusCode, Body: string(bbody), Public: slices.Contains(announced(resp.Header), CapabilityPublicErrors)}
 	}
 
 	dec := json.NewDecoder(resp.Body)

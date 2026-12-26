@@ -10,6 +10,7 @@ import (
 	coreprovv1 "github.com/krateo-platformops/core-provider/apis/compositiondefinitions/v1alpha1"
 	"github.com/krateo-platformops/unstructured-runtime/pkg/meta"
 
+	"github.com/krateo-platformops/chart-inspector/internal/checkedcharts"
 	"github.com/krateo-platformops/chart-inspector/internal/getter"
 	"github.com/krateo-platformops/chart-inspector/internal/handlers"
 	"github.com/krateo-platformops/chart-inspector/internal/handlers/resources"
@@ -20,6 +21,7 @@ import (
 	helmutils "github.com/krateo-platformops/plumbing/helm/utils"
 	helmv3 "github.com/krateo-platformops/plumbing/helm/v3"
 	"github.com/krateo-platformops/plumbing/http/response"
+	"github.com/krateo-platformops/plumbing/kubeutil/errortext"
 	v1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
@@ -60,6 +62,8 @@ var _ http.Handler = (*handler)(nil)
 // @Router /resources [get]
 func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
+	// Every error below goes into the log and into the answer as the same, public text (publicerror.go):
+	// handlers.CapabilityPublicErrors promises that to the caller.
 
 	compositionName := r.URL.Query().Get("compositionName")
 	compositionNamespace := r.URL.Query().Get("compositionNamespace")
@@ -129,6 +133,7 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		var derr error
 		dyn, derr = h.DynamicFor(reqCfg)
 		if derr != nil {
+			derr = errortext.With(errortext.Wrap(derr, errortext.Object{}, ""), "building the client")
 			log.ErrorContext(ctx, "unable to build the dynamic client", slog.Any("err", derr))
 			response.InternalError(w, derr)
 			return
@@ -157,6 +162,7 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		Namespace(compositionNamespace).
 		Get(ctx, compositionName, v1.GetOptions{})
 	if err != nil {
+		err = errortext.With(errortext.Wrap(err, errortext.Object{Group: compositionGroup, Kind: compositionResource, Namespace: compositionNamespace, Name: compositionName}, ""), "reading the composition")
 		log.ErrorContext(ctx, "unable to get composition",
 			slog.String("compositionName", compositionName),
 			slog.String("compositionNamespace", compositionNamespace),
@@ -172,6 +178,7 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// NOTE: bValues are extracted and injected with composition context
 	bValuesMap, err := helmutils.ValuesFromSpec(composition)
 	if err != nil {
+		err = errortext.With(errortext.Wrap(err, errortext.Object{Group: compositionGroup, Kind: compositionResource, Namespace: compositionNamespace, Name: compositionName}, ""), "reading the values")
 		log.ErrorContext(ctx, "unable to extract values from composition",
 			slog.Any("err", err),
 		)
@@ -180,6 +187,7 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	err = bValuesMap.InjectGlobalValues(composition, h.Plurarizer, h.KrateoNamespace)
 	if err != nil {
+		err = errortext.With(errortext.Wrap(err, errortext.Object{Group: compositionGroup, Kind: compositionResource, Namespace: compositionNamespace, Name: compositionName}, ""), "adding the global values")
 		log.ErrorContext(ctx, "unable to inject global values",
 			slog.Any("err", err),
 		)
@@ -196,6 +204,7 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		Namespace(compositionDefinitionNamespace).
 		Get(ctx, compositionDefinitionName, v1.GetOptions{})
 	if err != nil {
+		err = errortext.With(errortext.Wrap(err, errortext.Object{Group: compositionDefinitionGroup, Kind: compositionDefinitionResource, Namespace: compositionDefinitionNamespace, Name: compositionDefinitionName}, ""), "reading the definition")
 		log.ErrorContext(ctx, "unable to get composition definition",
 			slog.Any("err", err),
 		)
@@ -205,6 +214,7 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	var compositionDefinition coreprovv1.CompositionDefinition
 	err = runtime.DefaultUnstructuredConverter.FromUnstructured(compositionDefinitionU.Object, &compositionDefinition)
 	if err != nil {
+		err = errortext.With(errortext.Wrap(err, errortext.Object{Group: compositionDefinitionGroup, Kind: compositionDefinitionResource, Namespace: compositionDefinitionNamespace, Name: compositionDefinitionName}, ""), "reading the definition")
 		log.ErrorContext(ctx, "unable to convert composition definition",
 			slog.Any("err", err),
 		)
@@ -248,13 +258,14 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		// spec.chart.credentials.pullSecretRef: the cluster's dockerconfigjson pull secret. The
 		// credential is never logged here; the error names the host, the Secret and the auths keys.
 		if cr.Credentials.PasswordRef != nil || cr.Credentials.Username != "" {
-			err := errors.New("spec.chart.credentials sets pullSecretRef together with username/passwordRef: set one form")
+			err := errortext.New("spec.chart.credentials sets pullSecretRef together with username/passwordRef: set one form")
 			log.ErrorContext(ctx, "invalid chart credentials", slog.Any("err", err))
 			response.InternalError(w, err)
 			return
 		}
 		cred, err := k8scli.GetPullSecretCredential(*cr.Credentials.PullSecretRef, compositionDefinition.Namespace, cr.Url, cr.InsecureSkipVerifyTLS)
 		if err != nil {
+			err = publicPullSecretError(err)
 			log.ErrorContext(ctx, "unable to resolve the chart pull secret", slog.Any("err", err))
 			response.InternalError(w, err)
 			return
@@ -267,6 +278,7 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		// Retrieve password from secret
 		passwd, err := k8scli.GetSecret(*compositionDefinition.Spec.Chart.Credentials.PasswordRef)
 		if err != nil {
+			err = errortext.With(errortext.Wrap(err, errortext.Object{Kind: "Secret", Namespace: compositionDefinition.Spec.Chart.Credentials.PasswordRef.Namespace, Name: compositionDefinition.Spec.Chart.Credentials.PasswordRef.Name}, ""), "reading the chart's password")
 			log.ErrorContext(ctx, "unable to get secret",
 				slog.Any("err", err),
 			)
@@ -286,15 +298,19 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		rel = op.Release // plumbing v1.50.0: Install returns an OperationResult
 	}
 	if err != nil {
-		log.ErrorContext(ctx, "unable to template chart",
-			slog.Any("err", err),
-		)
 		// Answered with the code that says WHOSE fault this is; see installFailureStatus for the
 		// three classes and why each gets the code it does (#265, #325).
 		code, reason := installFailureStatus(err)
+		list, _ := checkedcharts.FromFile(h.CheckedChartsFile) // what it cannot read is logged at start
+		err = publicInstallError(err, reason, chartIdentity{
+			url: compositionDefinition.Spec.Chart.Url, repo: compositionDefinition.Spec.Chart.Repo,
+			version: compositionDefinition.Spec.Chart.Version, values: bValuesMap,
+		}, list)
+		log.ErrorContext(ctx, "unable to template chart",
+			slog.Any("err", err),
+		)
 		switch reason {
 		case ReasonValuesSchemaViolation:
-			err = withKrateoGlobalNote(err)
 			log.ErrorContext(ctx, "chart values do not satisfy the chart's values.schema.json",
 				slog.Any("err", err),
 			)
@@ -338,7 +354,7 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		rendered, rerr := renderedObjects(rel.GetManifest(), composition.GetNamespace(), h.Plurarizer)
 		if rerr != nil {
 			log.WarnContext(ctx, "could not read the rendered manifest; leaving observed verbs unnarrowed",
-				slog.Any("err", rerr))
+				slog.Any("err", errortext.With(errortext.Wrap(rerr, errortext.Object{}, ""), "reading the rendered manifest")))
 		} else {
 			// LIFECYCLE HOOKS, which neither half of the evidence above can see (core-provider#311).
 			//
@@ -357,12 +373,14 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			// the chart made.
 			scoper, serr := newDiscoveryScoper(reqCfg)
 			if serr != nil {
+				serr = errortext.With(errortext.Wrap(serr, errortext.Object{}, ""), "building the scope resolver")
 				log.ErrorContext(ctx, "unable to build the scope resolver", slog.Any("err", serr))
 				response.InternalError(w, serr)
 				return
 			}
 			hookRes, hookKeys, hookUnresolved, herr := hookObjects(rel.GetHooks(), composition.GetNamespace(), h.Plurarizer, scoper)
 			if herr != nil {
+				herr = errortext.With(errortext.Wrap(herr, errortext.Object{}, ""), "resolving the scope of a hook object")
 				log.ErrorContext(ctx, "unable to resolve the scope of a lifecycle hook object; failing the request so the caller retries",
 					slog.Any("err", herr))
 				response.InternalError(w, herr)
@@ -406,7 +424,7 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		b, err := json.Marshal(resLi)
 		if err != nil {
 			log.ErrorContext(ctx, "unable to marshal resources for logging",
-				slog.Any("err", err),
+				slog.Any("err", errortext.With(errortext.Wrap(err, errortext.Object{}, ""), "encoding the answer")),
 			)
 		} else {
 			log.DebugContext(ctx, "Retrieved resources",
@@ -420,6 +438,7 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	enc := json.NewEncoder(w)
 	err = enc.Encode(resLi)
 	if err != nil {
+		err = errortext.With(errortext.Wrap(err, errortext.Object{}, ""), "encoding the answer")
 		log.ErrorContext(ctx, "unable to marshal resources",
 			slog.Any("err", err),
 		)
@@ -487,8 +506,7 @@ func tracedConfig(reqCfg *rest.Config, tr *tracer.Tracer) *rest.Config {
 //	    latched, because a CRD can arrive (see below). A schema violation is a property of the chart
 //	    and the values the caller sent: nothing on the cluster changes it, and only the author can.
 //	    That is a request the caller must change, which is what 400 says.
-//	The message is err.Error() unchanged: the sentinel's sentence, then plumbing's description with
-//	helm's own wording after "helm said:". It is the Status `message`, at the top of the body.
+//	The Status `message` is publicInstallError's text.
 //
 // 422 — the chart references a kind this cluster does not serve (#265).
 //
@@ -541,9 +559,3 @@ const krateoGlobalNote = "Note: Krateo adds a top-level `global` key (compositio
 	"`global` in the composition's spec, so it is always present and cannot be dropped from the " +
 	"values. A top-level values.schema.json with `additionalProperties: false` must declare `global` " +
 	"under `properties`, or drop the prohibition."
-
-// withKrateoGlobalNote keeps err in the chain, so errors.Is still finds the sentinel, and keeps its
-// text first and unchanged; the note follows.
-func withKrateoGlobalNote(err error) error {
-	return fmt.Errorf("%w. %s", err, krateoGlobalNote)
-}
