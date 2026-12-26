@@ -343,3 +343,9 @@ the upstream roadmap and set the direction for everything below.
 
 - **Such an object kept a composition at `Ready=False/Creating` until the next change of its values or chart.** Something else deleted it, and the chart stopped rendering it, for instance because of a `lookup`. The pass found nothing to delete, wrote no revision, and the release went on listing the object. Now one new revision is written without it.
 - An absent object that is still rendered is created again, as before. One whose existence can't be read stays in the release. Needs plumbing v1.152.0.
+
+## The ownership Lease goes with its controller (#1076)
+
+- **The Lease of a removed controller stayed**, one per kind and version. It is now owned by the Role that grants it. core-provider deletes that Role after the controller has stopped, and Kubernetes then removes the Lease.
+- The controller sets the owner itself, beside its announcement. For that, it may read that one Role. core-provider still has no right to delete Leases.
+- A Lease that an earlier version left has no owner, and stays. It has no effect and can be deleted by hand.

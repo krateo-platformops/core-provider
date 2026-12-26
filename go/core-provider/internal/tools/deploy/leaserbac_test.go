@@ -104,8 +104,17 @@ func TestShippedLeaseGrant_NamesTheControllersLease(t *testing.T) {
 	if role.Namespace != dep.Namespace || role.Namespace != cm.Namespace {
 		t.Fatalf("lease Role in %q, controller Deployment in %q, ConfigMap in %q: the controller takes the Lease in its OWN namespace", role.Namespace, dep.Namespace, cm.Namespace)
 	}
-	var canCreate, canGetUpdate bool
+	var canCreate, canGetUpdate, canReadItself bool
 	for _, r := range role.Rules {
+		// The controller names this Role as the Lease's owner (#1076; announce.RoleName holds the same form).
+		if slices.Equal(r.APIGroups, []string{rbacv1.GroupName}) {
+			if !slices.Equal(r.Resources, []string{"roles"}) || !slices.Equal(r.Verbs, []string{"get"}) ||
+				!slices.Equal(r.ResourceNames, []string{role.Name}) || role.Name != "kubernetesclusters-v0-13-23-lease" {
+				t.Fatalf("lease Role %s may read another Role than itself: %+v", role.Name, r)
+			}
+			canReadItself = true
+			continue
+		}
 		if !slices.Equal(r.APIGroups, []string{"coordination.k8s.io"}) || !slices.Equal(r.Resources, []string{"leases"}) {
 			t.Fatalf("lease Role grants more than leases: %+v", r)
 		}
@@ -120,6 +129,9 @@ func TestShippedLeaseGrant_NamesTheControllersLease(t *testing.T) {
 		default:
 			t.Fatalf("unexpected lease Role rule %+v", r)
 		}
+	}
+	if !canReadItself {
+		t.Fatalf("lease Role %s cannot read itself, so the Lease gets no owner: %+v", role.Name, role.Rules)
 	}
 	if !canCreate || !canGetUpdate {
 		t.Fatalf("lease Role must grant create, and get+update on %q: %+v", lease, role.Rules)
