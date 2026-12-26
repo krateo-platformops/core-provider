@@ -106,7 +106,7 @@ jobs:
           NAME: ${{ matrix.name }}
         run: |
           set -euo pipefail
-          KUBEBUILDER_ASSETS="$(setup-envtest use 1.36.0 -p path)"
+          KUBEBUILDER_ASSETS="$("$GITHUB_WORKSPACE/.github/scripts/envtest-assets.sh" 1.36.0)"
           export KUBEBUILDER_ASSETS
           echo "KUBEBUILDER_ASSETS=$KUBEBUILDER_ASSETS"
           python3 -I .github/scripts/okf-tests.py run --module "$MODULE" --tag envtest --out "$RESULTS/envtest--$NAME.json" --timeout 40m

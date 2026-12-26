@@ -233,7 +233,8 @@ jobs:
         working-directory: go/composition-dynamic-controller
         run: |
           set -euo pipefail
-          export KUBEBUILDER_ASSETS="$(setup-envtest use 1.36.0 -p path)"
+          KUBEBUILDER_ASSETS="$("$GITHUB_WORKSPACE/.github/scripts/envtest-assets.sh" 1.36.0)"
+          export KUBEBUILDER_ASSETS
           echo "KUBEBUILDER_ASSETS=$KUBEBUILDER_ASSETS"
           ../../.github/scripts/envtest-shard.sh run 3 ${{ matrix.shard }} /tmp/plan/envtest-plan.tsv /tmp/ran-${{ matrix.shard }}.tsv
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -278,7 +279,8 @@ jobs:
         working-directory: go/composition-dynamic-controller
         run: |
           set -euo pipefail
-          export KUBEBUILDER_ASSETS="$(setup-envtest use 1.36.0 -p path)"
+          KUBEBUILDER_ASSETS="$("$GITHUB_WORKSPACE/.github/scripts/envtest-assets.sh" 1.36.0)"
+          export KUBEBUILDER_ASSETS
           F=internal/composition/childhealth.go
           cp "$F" /tmp/childhealth.orig.go
 
@@ -535,7 +537,8 @@ jobs:
         working-directory: go/core-provider
         run: |
           set -euo pipefail
-          export KUBEBUILDER_ASSETS="$(setup-envtest use 1.36.0 -p path)"
+          KUBEBUILDER_ASSETS="$("$GITHUB_WORKSPACE/.github/scripts/envtest-assets.sh" 1.36.0)"
+          export KUBEBUILDER_ASSETS
           echo "KUBEBUILDER_ASSETS=$KUBEBUILDER_ASSETS"
           ../../.github/scripts/envtest-shard.sh run 4 ${{ matrix.shard }} /tmp/plan/envtest-plan.tsv /tmp/ran-${{ matrix.shard }}.tsv
       # Upload even when the run failed: the gate reports what each shard did.
@@ -589,7 +592,8 @@ jobs:
         working-directory: go/chart-inspector
         run: |
           set -euo pipefail
-          export KUBEBUILDER_ASSETS="$(setup-envtest use 1.36.0 -p path)"
+          KUBEBUILDER_ASSETS="$("$GITHUB_WORKSPACE/.github/scripts/envtest-assets.sh" 1.36.0)"
+          export KUBEBUILDER_ASSETS
           echo "KUBEBUILDER_ASSETS=$KUBEBUILDER_ASSETS"
           go test -tags envtest -count=1 -timeout 15m -v ./... 2>&1 | tee /tmp/envtest.log
           # The suite FAILS without KUBEBUILDER_ASSETS rather than skipping, but guard skips anyway:
@@ -622,7 +626,8 @@ jobs:
         working-directory: go/core-provider
         run: |
           set -euo pipefail
-          export KUBEBUILDER_ASSETS="$(setup-envtest use 1.37.0 -p path)"
+          KUBEBUILDER_ASSETS="$("$GITHUB_WORKSPACE/.github/scripts/envtest-assets.sh" 1.37.0)"
+          export KUBEBUILDER_ASSETS
           echo "KUBEBUILDER_ASSETS=$KUBEBUILDER_ASSETS"
           go test -tags envtest -count=1 -timeout 15m -v -run 'TestCompositionVersionPolicyOnK8s136And137Envtest$' ./internal/tools/policy/ 2>&1 | tee /tmp/envtest.log
           # The test logs the apiserver version it ran against; it must be 1.37, and it must have run.
