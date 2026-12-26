@@ -139,6 +139,17 @@ func (h *handler) reportShared(ctx context.Context, mg *unstructured.Unstructure
 		xcontext.Logger(ctx).Warn(text)
 		h.eventRecorder.Event(mg, event.Warning(reasonObjectsShared, "Reconcile", errors.New(sharedText(shown))))
 	}
+	h.writeSharedCounts(ctx)
+}
+
+// forgetShared takes a composition that is being deleted out of the counts. They are written here as well: when it is
+// the controller's last one, no other pass writes them.
+func (h *handler) forgetShared(ctx context.Context, uid types.UID) {
+	h.shared.forget(uid)
+	h.writeSharedCounts(ctx)
+}
+
+func (h *handler) writeSharedCounts(ctx context.Context) {
 	m := metrics.FromContext(ctx)
 	for state, n := range h.shared.counts() {
 		m.SetSharedObjects(ctx, state, n)

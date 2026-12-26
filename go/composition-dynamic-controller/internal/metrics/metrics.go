@@ -152,7 +152,7 @@ func Setup(ctx context.Context, log logging.Logger, cfg Config) (*Metrics, func(
 	)
 
 	meter := provider.Meter("github.com/krateo-platformops/composition-dynamic-controller")
-	m, err := newMetrics(meter, log, cfg.DeploymentName)
+	m, err := New(meter, log, cfg.DeploymentName)
 	if err != nil {
 		_ = provider.Shutdown(ctx)
 		return nil, nil, err
@@ -164,7 +164,7 @@ func Setup(ctx context.Context, log logging.Logger, cfg Config) (*Metrics, func(
 	return m, provider.Shutdown, nil
 }
 
-func newMetrics(meter metric.Meter, log logging.Logger, deploymentName string) (*Metrics, error) {
+func New(meter metric.Meter, log logging.Logger, deploymentName string) (*Metrics, error) {
 	var err error
 	m := &Metrics{
 		log:            log,

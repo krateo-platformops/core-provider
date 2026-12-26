@@ -5,6 +5,11 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/krateo-platformops/composition-dynamic-controller/internal/metrics"
+	"github.com/krateo-platformops/unstructured-runtime/pkg/logging"
+	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
+	"go.opentelemetry.io/otel/sdk/metric/metricdata"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/types"
 )
 
@@ -26,6 +31,50 @@ func TestSharedObjectsRemember(t *testing.T) {
 	s.forget("a")
 	if s.counts()[ownerExists] != 1 || !s.remember("a", one, "y") {
 		t.Error("a deleted composition is still remembered")
+	}
+}
+
+// The last composition of a controller leaves no count behind.
+func TestSharedCountsEndWithTheComposition(t *testing.T) {
+	reader := sdkmetric.NewManualReader()
+	m, err := metrics.New(sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader)).Meter("test"), logging.NewNopLogger(), "ctrl")
+	if err != nil {
+		t.Fatal(err)
+	}
+	exported := func() (n int64) {
+		t.Helper()
+		var rm metricdata.ResourceMetrics
+		if err := reader.Collect(context.Background(), &rm); err != nil {
+			t.Fatal(err)
+		}
+		n = -1
+		for _, sm := range rm.ScopeMetrics {
+			for _, mt := range sm.Metrics {
+				if mt.Name != "composition_shared_objects" {
+					continue
+				}
+				for _, p := range mt.Data.(metricdata.Gauge[int64]).DataPoints {
+					if s, _ := p.Attributes.Value("owner"); s.AsString() == ownerExists {
+						n = p.Value
+					}
+				}
+			}
+		}
+		return n
+	}
+	h, ctx := &handler{metrics: m}, metrics.NewContext(context.Background(), m)
+	h.shared.remember("a", map[string]int{ownerExists: 2}, "x")
+	h.writeSharedCounts(ctx)
+	if n := exported(); n != 2 {
+		t.Fatalf("control: %d", n)
+	}
+	// Whatever becomes of the deletion itself: this one ends at the missing client configuration.
+	func() {
+		defer func() { _ = recover() }()
+		_ = h.Delete(ctx, &unstructured.Unstructured{Object: map[string]any{"metadata": map[string]any{"uid": "a"}}})
+	}()
+	if n := exported(); n != 0 {
+		t.Errorf("after the deletion: %d", n)
 	}
 }
 

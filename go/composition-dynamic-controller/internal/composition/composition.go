@@ -1894,6 +1894,7 @@ func (h *handler) Delete(ctx context.Context, mg *unstructured.Unstructured) err
 	mg = mg.DeepCopy()
 	// #697: the composition is going; so is what was remembered of its derived RBAC.
 	h.derivedRBAC.forget(mg.GetUID())
+	h.forgetShared(ctx, mg.GetUID())
 	markOperation(ctx, operationDelete)
 
 	// RESOLVED HERE TOO (#335), for the same reason as Update -- and with a guard, because this is
@@ -2296,7 +2297,6 @@ func (h *handler) finishTeardown(ctx context.Context, mg *unstructured.Unstructu
 	h.eventRecorder.Event(mg, event.Normal(reasonDeleted, "Delete", fmt.Sprintf("Deleted composition: %s", mg.GetName())))
 	log.Debug("Composition package removed.", "package", pkg.URL)
 	h.fields.forget(mg.GetUID())
-	h.shared.forget(mg.GetUID())
 	meta.RemoveAnnotations(mg, compositionMeta.AnnotationKeyReconciliationGracefullyPausedTime)
 	notePassAnnotation(ctx, mg, compositionMeta.AnnotationKeyReconciliationGracefullyPausedTime) // #843
 
