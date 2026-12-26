@@ -315,8 +315,9 @@ func Run(ctx context.Context, p Process, built []Built) error {
 					p.Log.Error(derr, "cannot announce the controller image: no dynamic client", "lease", b.Member.LeaseName)
 				}
 			} else {
-				go announce.Run(runCtx, dyn, p.PodNamespace, b.Member.LeaseName, p.PodName,
-					announce.Current(p.Image, p.WrittenBy.Version), announce.DefaultInterval, p.Log)
+				a := announce.Current(p.Image, p.WrittenBy.Version)
+				a.Role = announce.RoleName(b.Member.GVR)
+				go announce.Run(runCtx, dyn, p.PodNamespace, b.Member.LeaseName, p.PodName, a, announce.DefaultInterval, p.Log)
 			}
 		}
 		go func(b Built) {

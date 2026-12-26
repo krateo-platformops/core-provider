@@ -3,6 +3,8 @@ package announce
 import (
 	"context"
 	"errors"
+	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -36,7 +38,7 @@ func lease(holder string, annotations map[string]string) *unstructured.Unstructu
 
 func client(objs ...runtime.Object) *dynamicfake.FakeDynamicClient {
 	return dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(),
-		map[schema.GroupVersionResource]string{leaseGVR: "LeaseList"}, objs...)
+		map[schema.GroupVersionResource]string{leaseGVR: "LeaseList", roleGVR: "RoleList"}, objs...)
 }
 
 func writes(c *dynamicfake.FakeDynamicClient) int {
@@ -139,6 +141,86 @@ func TestRun_EmptyImageAnnouncesNothing(t *testing.T) {
 	Run(context.Background(), c, ns, name, "pod-1", Current("", "x"), 0, logging.NewNopLogger())
 	if len(c.Actions()) != 0 {
 		t.Errorf("an empty image still touched the API: %v", c.Actions())
+	}
+}
+
+func role(uid string) *unstructured.Unstructured {
+	return &unstructured.Unstructured{Object: map[string]any{
+		"apiVersion": "rbac.authorization.k8s.io/v1", "kind": "Role",
+		"metadata": map[string]any{"name": "fireworksapps-v1-0-0-lease", "namespace": ns, "uid": uid},
+	}}
+}
+
+// core-provider#1076: the Lease is owned by the Role that grants it, so that it goes with it.
+func TestOnce_TheRoleOwnsTheLease(t *testing.T) {
+	a := Current(img, "x")
+	a.Role = RoleName(schema.GroupVersionResource{Group: "composition.krateo.io", Version: "v1-0-0", Resource: "fireworksapps"})
+	mine := metav1.OwnerReference{APIVersion: "rbac.authorization.k8s.io/v1", Kind: "Role", Name: "fireworksapps-v1-0-0-lease", UID: "u1"}
+	other := metav1.OwnerReference{APIVersion: "v1", Kind: "ConfigMap", Name: "x", UID: "u2"}
+	reads := func(c *dynamicfake.FakeDynamicClient) (n int) {
+		for _, x := range c.Actions() {
+			if x.GetResource() == roleGVR {
+				n++
+			}
+		}
+		return n
+	}
+	for _, tc := range []struct {
+		what      string
+		announced bool
+		owners    []metav1.OwnerReference
+	}{
+		{"a new Lease", false, nil},
+		{"one an earlier controller announced on", true, nil},
+		{"another owner stays", true, []metav1.OwnerReference{other}},
+	} {
+		l := lease("pod-1", nil)
+		if tc.announced {
+			l.SetAnnotations(a.Annotations())
+		}
+		l.SetOwnerReferences(tc.owners)
+		c := client(l, role("u1"))
+		for range 3 {
+			if err := Once(context.Background(), c, ns, name, "pod-1", a); err != nil {
+				t.Fatal(err)
+			}
+		}
+		got, err := c.Resource(leaseGVR).Namespace(ns).Get(context.Background(), name, metaGet())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if want := append(slices.Clone(tc.owners), mine); !reflect.DeepEqual(got.GetOwnerReferences(), want) || got.GetAnnotations()[AnnotationImage] != img {
+			t.Errorf("%s: owners %+v, want %+v; annotations %v", tc.what, got.GetOwnerReferences(), want, got.GetAnnotations())
+		}
+		if w, r := writes(c), reads(c); w != 1 || r != 1 {
+			t.Errorf("%s: three attempts made %d writes and read the Role %d times, want 1 and 1", tc.what, w, r)
+		}
+	}
+
+	c := client(lease("pod-2", nil), role("u1"))
+	if err := Once(context.Background(), c, ns, name, "pod-1", a); err != nil || writes(c) != 0 {
+		t.Errorf("a pod that does not hold the Lease: error %v, %d writes", err, writes(c))
+	}
+}
+
+// The announcement does not depend on the owner.
+func TestOnce_WithoutTheRoleTheAnnouncementIsStillMade(t *testing.T) {
+	a := Current(img, "x")
+	a.Role = "fireworksapps-v1-0-0-lease"
+	for _, denied := range []bool{false, true} {
+		c := client(lease("pod-1", nil))
+		if denied {
+			c.PrependReactor("get", "roles", func(clienttesting.Action) (bool, runtime.Object, error) {
+				return true, nil, apierrors.NewForbidden(roleGVR.GroupResource(), a.Role, errors.New("denied"))
+			})
+		}
+		if err := Once(context.Background(), c, ns, name, "pod-1", a); (err != nil) != denied {
+			t.Errorf("denied %v: error %v", denied, err)
+		}
+		got, err := c.Resource(leaseGVR).Namespace(ns).Get(context.Background(), name, metaGet())
+		if err != nil || got.GetAnnotations()[AnnotationImage] != img || len(got.GetOwnerReferences()) != 0 {
+			t.Errorf("denied %v: %v, annotations %v, owners %v", denied, err, got.GetAnnotations(), got.GetOwnerReferences())
+		}
 	}
 }
 

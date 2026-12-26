@@ -300,6 +300,7 @@ func TestCDCRBACPolicyOnARealApiserverEnvtest_812(t *testing.T) {
 	leaseRole := &rbacv1.Role{ObjectMeta: metav1.ObjectMeta{Name: "fireworksapps-v1-0-0-lease", Namespace: "tenant-ada"}, Rules: []rbacv1.PolicyRule{
 		{APIGroups: []string{"coordination.k8s.io"}, Resources: []string{"leases"}, Verbs: []string{"create"}},
 		{APIGroups: []string{"coordination.k8s.io"}, Resources: []string{"leases"}, Verbs: []string{"get", "update"}, ResourceNames: []string{"v1-0-0.fireworksapps.composition.krateo.io"}},
+		{APIGroups: []string{"rbac.authorization.k8s.io"}, Resources: []string{"roles"}, Verbs: []string{"get"}, ResourceNames: []string{"fireworksapps-v1-0-0-lease"}},
 	}}
 	allowed := []write{
 		{"selfservice-krateo etcd-snapshots Role", createRole(etcdRole), ""},
