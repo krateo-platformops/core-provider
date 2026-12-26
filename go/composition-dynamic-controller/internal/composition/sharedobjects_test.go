@@ -89,11 +89,11 @@ func TestSharedTextNamesFive(t *testing.T) {
 }
 
 func TestReleaseForEvent(t *testing.T) {
-	owner := types.NamespacedName{Namespace: "n", Name: "other"}
-	if s := releaseForEvent(owner, "n"); s != "release other" {
+	owner := types.NamespacedName{Namespace: "n", Name: "peer"}
+	if s := releaseForEvent(owner, "n"); s != "release peer" {
 		t.Error(s)
 	}
-	if s := releaseForEvent(owner, "m"); strings.Contains(s, "other") {
+	if s := releaseForEvent(owner, "m"); strings.Contains(s, "peer") {
 		t.Errorf("names a release of another namespace: %s", s)
 	}
 }
