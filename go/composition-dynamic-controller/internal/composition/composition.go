@@ -1345,6 +1345,7 @@ func (h *handler) Create(ctx context.Context, mg *unstructured.Unstructured) (er
 	// "installing rbac") and nothing matches on it -- checked, no test or consumer greps either
 	// string.
 	var rbacErr error
+	hadRefusedValues := hasRefusedValues(mg)
 	if h.grant != nil {
 		// #812 stage 2: no RBAC is applied here. Waiting or refused ends the Create before any helm call.
 		if gerr := h.createOnGrant(ctx, mg, pkg, dyn, releaseName); gerr != nil {
@@ -1370,6 +1371,9 @@ func (h *handler) Create(ctx context.Context, mg *unstructured.Unstructured) (er
 			// API server refused). The runtime writes it and has no hook for observedGeneration, so it is
 			// persisted here; a chart-inspector that gave no answer is not a verdict and stamps nothing.
 			recordJudgedGeneration(ctx, mg, computed, updateOpts)
+		} else if hadRefusedValues && !hasRefusedValues(mg) {
+			// The runtime writes the conditions onto the stored object, which still has the list of another verdict.
+			_, _ = updateStatus(ctx, mg, updateOpts) // best effort, like the line above
 		}
 		return err
 	}
@@ -2443,6 +2447,7 @@ func (h *handler) generateDerivedRBAC(ctx context.Context, mg *unstructured.Unst
 		if cerr := setChartRenderableCondition(mg, reason, message); cerr != nil {
 			xcontext.Logger(ctx).Info("setting ChartRenderable condition", "error", cerr.Error())
 		}
+		setRefusedValues(mg, err)
 		noteChartRefused(ctx, mg, reason, err)
 		// #577: an unreachable chart-inspector leaves RBACComplete as last assessed here. Inside the
 		// grace that stands (the grants applied then are still in place); once it ends,

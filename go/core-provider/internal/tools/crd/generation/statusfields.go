@@ -95,6 +95,9 @@ var reservedStatusFields = map[string]struct{}{
 	// tell an operation still running from one whose starter died. Reserved because the controller
 	// writes and clears it around every helm write.
 	"helmOperation": {},
+	// #1085: the fields that the chart's schema refused. Reserved because the controller sets and removes it with
+	// ChartRenderable.
+	"refusedValues": {},
 	// #636: the durable record that the controller recovered a first install by itself. Reserved because
 	// the controller owns it and nothing resets it.
 	"installRecovery": {},

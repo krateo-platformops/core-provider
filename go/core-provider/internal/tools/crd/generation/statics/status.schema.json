@@ -114,6 +114,33 @@
       "type": "integer",
       "description": "How many managed children this controller's ServiceAccount was REFUSED a read of (HTTP 403). Non-zero is a gap in the generated RBAC, not a problem with the children; the child names are in the Ready condition message."
     },
+    "refusedValues": {
+      "type": "object",
+      "description": "The fields of the spec that the chart's values.schema.json refused (#1085). Present only with ChartRenderable=False/ValuesSchemaViolation, and only when a field can be named; never an empty list. What Krateo adds itself (global) is not listed. The values are checked merged with the chart's defaults, and up to the first chart of the tree that refuses. NO DEFAULT.",
+      "properties": {
+        "total": {
+          "type": "integer",
+          "description": "How many entries there are; fields has at most 20 of them. It counts up to 100."
+        },
+        "fields": {
+          "type": "array",
+          "description": "Ordered by path, then fault. One entry per fault.",
+          "items": {
+            "type": "object",
+            "properties": {
+              "path": {
+                "type": "string",
+                "description": "A JSON pointer (RFC 6901) into the spec; a subchart's field starts with the subchart's name. It holds only names that the schema declares and ends at the parent of any other key. notAllowed names the parent, missing the missing field."
+              },
+              "fault": {
+                "type": "string",
+                "description": "wrongType, missing, notAllowed, outOfRange, wrongFormat, notInList or other. Treat an unknown word like other."
+              }
+            }
+          }
+        }
+      }
+    },
     "unrefreshedFields": {
       "type": "array",
       "items": {

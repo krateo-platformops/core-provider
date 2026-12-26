@@ -66,6 +66,24 @@ func (e *StatusError) Reason() string {
 	return string(st.Reason)
 }
 
+// RefusedValue is one field that the chart's schema refused: a JSON pointer into the composition's spec, and the
+// kind of fault (helm.RefusedFault).
+type RefusedValue struct{ Path, Fault string }
+
+// RefusedValues are the fields a ValuesSchemaViolation is about (#1085), in chart-inspector's order. nil when it named
+// none, for any other answer, and for one that is not marked by CapabilityPublicErrors: its form is not known.
+func (e *StatusError) RefusedValues() []RefusedValue {
+	var st response.Status
+	if !e.Public || !e.ValuesSchemaViolation() || json.Unmarshal([]byte(e.Body), &st) != nil || st.Details == nil {
+		return nil
+	}
+	var out []RefusedValue
+	for _, c := range st.Details.Causes {
+		out = append(out, RefusedValue{Path: c.Field, Fault: string(c.Type)})
+	}
+	return out
+}
+
 // ReasonTemplateRefused is the Status reason chart-inspector puts on the 400 for a render that
 // failed INSIDE the chart's templates (core-provider#583): a `fail`/`required` the chart calls, or a
 // template error. A CONTRACT like ReasonValuesSchemaViolation: chart-inspector declares the same

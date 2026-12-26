@@ -296,7 +296,7 @@ and where. It does not repeat what the chart or helm wrote.
 
 | The chart refuses with | Reason | The message |
 |---|---|---|
-| its `values.schema.json` | `ValuesSchemaViolation` | The values do not satisfy the schema. To see which one: `helm template` with the same values. |
+| its `values.schema.json` | `ValuesSchemaViolation` | The values do not satisfy the schema. `status.refusedValues` names the fields, when they can be named; `helm template` with the same values shows helm's own text. |
 | `fail`, `required`, or a template error | `TemplateRefused` | The file and the line, for example `The blueprint refused these values, in web/templates/cm.yaml:3; its own text is not shown here`. |
 | `fail` or `required`, chart on the list | `TemplateRefused` | The author's sentence, for example `The blueprint refused these values: choose a size (web/templates/cm.yaml:3)`. |
 

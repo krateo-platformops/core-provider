@@ -1471,7 +1471,10 @@
         "you",
         "maintainers"
       ],
-      "detailFields": [],
+      "detailFields": [
+        "status.refusedValues.fields",
+        "status.refusedValues.total"
+      ],
       "cases": [
         {
           "writer": "composition-dynamic-controller",
@@ -1486,7 +1489,10 @@
             "you",
             "maintainers"
           ],
-          "detailFields": []
+          "detailFields": [
+            "status.refusedValues.fields",
+            "status.refusedValues.total"
+          ]
         }
       ]
     },

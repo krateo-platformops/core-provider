@@ -45,6 +45,8 @@ func baselineStatusWrites() map[string]any {
 		"healthyChildrenCount": int64(4),
 		// The consecutive failed attempts of a first install (#636).
 		"installFailures": map[string]any{"count": int64(3), "lastAt": "2026-11-23T21:00:00Z", "lastError": "failed post-install"},
+		// The fields that the chart's schema refused (#1085).
+		"refusedValues": map[string]any{"total": int64(1), "fields": []any{map[string]any{"path": "/image/tag", "fault": "wrongType"}}},
 		// The durable record of an automatic first-install recovery (#629, #636).
 		"installRecovery": map[string]any{"kind": "Retried", "lastAt": "2026-11-23T21:00:00Z", "count": int64(2), "reason": "Failed", "message": "the first install failed (revision 1)", "revision": int64(1)},
 		// The binary that made the last status write (#669): the cdc stamps it on every status write.
