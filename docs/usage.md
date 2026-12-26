@@ -74,8 +74,9 @@ compositions are reconciled — that flag belongs to the installer chart, not th
 
 ## Direct install (standalone)
 
-The `core-provider` chart does **not** contain the two owned CRDs
-(`compositiondefinitions.core.krateo.io`, `kubernetestargets.core.krateo.io`). They ship
+The `core-provider` chart does **not** contain the owned CRDs
+(`compositiondefinitions.core.krateo.io`, `kubernetestargets.core.krateo.io`,
+`controllerprofiles.core.krateo.io`). They ship
 in the `core-provider-crds` chart, published from this repo (`helm/core-provider-crds/`,
 `oci://ghcr.io/krateo-platformops/charts/core-provider-crds`) and released **at the same
 version** as `core-provider` on every tag (#157). Install it first, at the same version:
@@ -87,6 +88,12 @@ helm upgrade --install core-provider-crds oci://ghcr.io/krateo-platformops/chart
 helm upgrade --install core-provider oci://ghcr.io/krateo-platformops/charts/core-provider \
   --version "$VERSION" --namespace krateo-system
 ```
+
+**Removing `core-provider-crds` leaves the definitions in place** (`helm.sh/resource-policy: keep`). Deleting them
+would delete every `CompositionDefinition`, `KubernetesTarget` and `ControllerProfile` in the cluster, and with the
+definitions everything that they installed. To install the chart again, use the same release name and namespace: Helm
+then takes the kept definitions back, and it refuses them under another name. To remove them for good, delete the
+three CRDs yourself after the chart.
 
 Pin both to **one** resolved version. Two independently resolved charts are only
 coincidentally in step.

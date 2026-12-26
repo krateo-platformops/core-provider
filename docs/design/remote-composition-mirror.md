@@ -266,6 +266,13 @@ and the spoke cdc are all unchanged.
    read). There is no Ready reason or condition for it. What is kept is no longer managed by anything:
    the hub compositions and spoke mirrors stay until someone removes them.
 
+   **Abandoned target (#1077).** The mirror reads `core.krateo.io/abandon-remote-seed` by the same rule as
+   the definition's own teardown (#779): a non-empty reason counts, and only for a target whose
+   `kube-system` Namespace cannot be read. Such a target is skipped and its mirrors stay; every target that
+   answers is cleaned, and the hub compositions the definition owns are deleted. Each skipped target gets
+   a Warning Event `RemoteMirrorsAbandoned`; the released finalizer is recorded with audit action
+   `composition.remote.abandon`. Without the annotation an unreachable target holds the finalizer.
+
 2. **Mirror-CR vs direct-render.** *Recommended: mirror-CR* — reflect hub → a spoke `Composition`,
    let the spoke cdc render it. It reuses the entire projection stack and keeps the spoke
    self-healing. The alternative, *direct-render* (a hub reconciler renders the Helm release straight

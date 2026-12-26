@@ -63,7 +63,7 @@ func recordedHookJobs(rel *helmconfig.Release) ([]hookJobRef, error) {
 		if !strings.HasPrefix(doc.APIVersion, "batch/") {
 			continue // a Kind named Job in another group is not ours to delete
 		}
-		if doc.Metadata.Annotations["helm.sh/resource-policy"] == "keep" {
+		if helmKeeps(doc.Metadata.Annotations) {
 			continue
 		}
 		name := doc.Metadata.Name
@@ -137,8 +137,33 @@ func setPendingHookJobs(mg *unstructured.Unstructured, refs []hookJobRef) {
 // every phase, so most of a half-finished install's never existed. Any other failure keeps that Job in
 // remaining and is returned, so the caller records what is left and fails the pass rather than reading a
 // failed delete as a deleted Job.
+//
+// A Job in a namespace that is being deleted, or is gone, is done as well: Kubernetes deletes it, and the right to
+// delete it may be gone already. Failing on it kept the composition, and with it the namespace, for good. Asked only
+// after a failed delete.
 func deleteHookJobs(ctx context.Context, dyn dynamic.Interface, refs []hookJobRef) (deleted int, remaining []hookJobRef, err error) {
-	return deleteHookJobsWith(ctx, dyn, refs, metav1.DeletePropagationBackground)
+	deleted, failed, err := deleteHookJobsWith(ctx, dyn, refs, metav1.DeletePropagationBackground)
+	if err == nil {
+		return deleted, nil, nil
+	}
+	ending := map[string]bool{}
+	for _, r := range failed {
+		e, asked := ending[r.Namespace]
+		if !asked {
+			var nerr error
+			if e, nerr = namespaceEnding(ctx, dyn, r.Namespace); nerr != nil {
+				err = errors.Join(err, nerr) // not known: the Job stays in remaining
+			}
+			ending[r.Namespace] = e
+		}
+		if !e {
+			remaining = append(remaining, r)
+		}
+	}
+	if len(remaining) == 0 {
+		return deleted, nil, nil
+	}
+	return deleted, remaining, err
 }
 
 func deleteHookJobsWith(ctx context.Context, dyn dynamic.Interface, refs []hookJobRef, propagation metav1.DeletionPropagation) (deleted int, remaining []hookJobRef, err error) {

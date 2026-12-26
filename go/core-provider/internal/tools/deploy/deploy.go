@@ -911,8 +911,9 @@ func Undeploy(ctx context.Context, kube client.Client, opts UndeployOptions) err
 	}
 
 	// The ownership Lease grant goes with the ServiceAccount it was for (deleted just above), after
-	// the drain. The Lease object itself is left: it names only a holder that no longer exists, and
-	// the next controller for this Kind x version takes it over once it expires.
+	// the drain. The Lease object itself is owned by that Role (the controller sets it, #1076), so
+	// Kubernetes removes it. One that a controller before 2.13.197 left has no owner and stays: it names only a
+	// holder that no longer exists, and the next controller for this Kind x version takes it over.
 	leaseRole, leaseBinding, err := renderLeaseRBAC(opts.GVR, getCDCrbacNN(namespacedName), opts.RBACFolderPath, sa.Name, sa.Namespace)
 	if err != nil {
 		return err

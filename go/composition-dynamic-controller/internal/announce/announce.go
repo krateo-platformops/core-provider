@@ -15,11 +15,16 @@
 // holding it (get and update on this one name, assets/cdc/rbac/lease-role.yaml), so announcing adds no
 // RBAC: a controller that may hold its Lease may announce on it, and one that cannot is not
 // reconciling at all.
+//
+// The same write names the owner of the Lease (core-provider#1076): the Role that lets this controller hold it
+// (RoleName). core-provider deletes that Role once the controller has stopped, and Kubernetes then removes the
+// Lease. The Deployment would be the wrong owner: it is deleted while its pod still finishes its work.
 package announce
 
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -51,6 +56,14 @@ const (
 	DefaultInterval = 10 * time.Second
 )
 
+// RoleName is the Role that grants a controller its Lease, as core-provider renders it (a CONTRACT with
+// assets/cdc/rbac/lease-role.yaml, which also lets the controller read that one Role).
+func RoleName(gvr schema.GroupVersionResource) string {
+	return gvr.Resource + "-" + gvr.Version + "-lease"
+}
+
+var roleGVR = schema.GroupVersionResource{Group: "rbac.authorization.k8s.io", Version: "v1", Resource: "roles"}
+
 var leaseGVR = schema.GroupVersionResource{Group: "coordination.k8s.io", Version: "v1", Resource: "leases"}
 
 // Announcement is what one pod announces.
@@ -58,6 +71,8 @@ type Announcement struct {
 	Image        string
 	Build        string
 	Capabilities []string
+	// Role is the Lease's owner, RoleName; empty sets none.
+	Role string
 }
 
 // Annotations is the announcement as Lease annotations.
@@ -123,8 +138,10 @@ func Once(ctx context.Context, dyn dynamic.Interface, namespace, name, holder st
 			same = false
 		}
 	}
-	if same {
-		return nil
+	// Without the owner the announcement is still made: what cannot be read is reported at the end.
+	owners, owned, ownerErr := withOwner(ctx, dyn, l, a.Role)
+	if same && owned {
+		return ownerErr
 	}
 	if have == nil {
 		have = map[string]string{}
@@ -133,8 +150,30 @@ func Once(ctx context.Context, dyn dynamic.Interface, namespace, name, holder st
 		have[k] = v
 	}
 	l.SetAnnotations(have)
+	l.SetOwnerReferences(owners)
 	if _, err := dyn.Resource(leaseGVR).Namespace(namespace).Update(ctx, l, metav1.UpdateOptions{}); err != nil {
 		return fmt.Errorf("writing the announcement: %w", err)
 	}
-	return nil
+	return ownerErr
+}
+
+// withOwner returns the Lease's owners with the Role named role among them, and whether l has them already. Other
+// owners stay. The Role is read only while the Lease does not name it, so at rest this costs no request. If the
+// Role is replaced by a new one of that name, Kubernetes removes the Lease, the controller takes it again at its
+// next renewal, and the new Lease gets the new owner. A Role that does not exist or cannot be read changes nothing.
+func withOwner(ctx context.Context, dyn dynamic.Interface, l *unstructured.Unstructured, role string) ([]metav1.OwnerReference, bool, error) {
+	have, want := l.GetOwnerReferences(), roleGVR.GroupVersion().String()
+	if role == "" || slices.ContainsFunc(have, func(o metav1.OwnerReference) bool {
+		return o.APIVersion == want && o.Kind == "Role" && o.Name == role
+	}) {
+		return have, true, nil
+	}
+	r, err := dyn.Resource(roleGVR).Namespace(l.GetNamespace()).Get(ctx, role, metav1.GetOptions{})
+	if apierrors.IsNotFound(err) {
+		return have, true, nil
+	}
+	if err != nil {
+		return have, true, fmt.Errorf("reading the Role %s, the Lease's owner: %w", role, err)
+	}
+	return append(have, metav1.OwnerReference{APIVersion: want, Kind: "Role", Name: role, UID: r.GetUID()}), false, nil
 }

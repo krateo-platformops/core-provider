@@ -127,6 +127,9 @@ const (
 	// reasonReleaseKept: the composition is gone and its release stayed, because nobody could say whether the
 	// parent removed or replaced it (#1027).
 	reasonReleaseKept = "ReleaseKept"
+	// reasonReleaseLost: on the CompositionDefinition, what became of the objects of a composition that was
+	// deleted when its Helm release was already gone.
+	reasonReleaseLost = "ReleaseLost"
 	// reasonObjectsLeftOut: a rollback did not touch objects whose kind the cluster no longer serves.
 	reasonObjectsLeftOut = "ObjectsLeftOut"
 
@@ -274,6 +277,8 @@ type handler struct {
 	lookupGrace lookupGrace
 	// fields is the last answer about undeclared fields for each composition (fieldsdeclared.go).
 	fields fieldChecks
+	// shared is the last answer about objects another release owns too, for each composition (sharedobjects.go).
+	shared sharedObjects
 	// lookupDiscoveryOverride replaces the fresh discovery client of the re-check; tests only.
 	lookupDiscoveryOverride groupVersionDiscovery
 	// audit records every helm child write (core-provider#423); nil records nothing.
@@ -361,7 +366,12 @@ func (h *handler) Observe(ctx context.Context, mg *unstructured.Unstructured) (o
 	input := mg.DeepCopy()
 	defer func() { rerr = h.persistResumeReset(ctx, resumed, input, rerr) }()
 	ctx = withPassGeneration(ctx, mg) // #831: the generation this pass judges
-	ctx = withPassDigest(ctx, mg)     // #843: the annotations this pass judges
+	if mg.GetDeletionTimestamp() == nil {
+		var refusal *chartRefusal
+		ctx, refusal = withChartRefusal(ctx)
+		defer func(ctx context.Context) { refusal.log(ctx, rerr, time.Now()) }(ctx) // #1020
+	}
+	ctx = withPassDigest(ctx, mg) // #843: the annotations this pass judges
 	mg = mg.DeepCopy()
 
 	log := xcontext.Logger(ctx)
@@ -938,6 +948,7 @@ func (h *handler) Observe(ctx context.Context, mg *unstructured.Unstructured) (o
 		reportFailedReleaseHeal(mg, reconcileRes, releaseName, log)
 		// Recorded on both outcomes: a partial apply returns its verdicts with the error (#276).
 		h.audit.Record(ctx, auditrec.FromReconcile(auditrec.ActionReconcile, reconcileRes, childrenLeft(reconcileRelease(reconcileRes), err)), mg)
+		h.reportSharedAfterPass(ctx, mg, reconcileRes)
 		if err != nil {
 			// #797: a lookup on a kind the apiserver is adding or pruning under the render is
 			// transient. Nothing is recorded and the runtime asks again soon; see lookupunserved.go for
@@ -1234,6 +1245,11 @@ func (h *handler) Create(ctx context.Context, mg *unstructured.Unstructured) (er
 	ctx = withPassGeneration(ctx, mg)   // #831
 	ctx = withPassDigest(ctx, mg)       // #843: the annotations this pass judges
 	ctx = withReconcileRequest(ctx, mg) // #964: the request token this pass reads, echoed in its status write
+	if mg.GetDeletionTimestamp() == nil {
+		var refusal *chartRefusal
+		ctx, refusal = withChartRefusal(ctx)
+		defer func(ctx context.Context) { refusal.log(ctx, err, time.Now()) }(ctx) // #1020
+	}
 	mg = mg.DeepCopy()
 	markOperation(ctx, operationCreate)
 
@@ -1451,6 +1467,7 @@ func (h *handler) Create(ctx context.Context, mg *unstructured.Unstructured) (er
 			return helmMetrics.TimedUpgradeWithResult(func() (*helmconfig.Release, error) {
 				op, err := hc.Upgrade(ctx, releaseName, pkg.URL, upgradeConfig(actionConfig))
 				h.audit.Record(ctx, auditrec.FromOperation(auditrec.ActionUpgrade, op, childrenLeft(releaseOf(op), err)), mg)
+				h.reportSharedAfter(ctx, mg, op)
 				return releaseOf(op), err
 			})
 		})
@@ -1473,6 +1490,7 @@ func (h *handler) Create(ctx context.Context, mg *unstructured.Unstructured) (er
 					ActionConfig: actionConfig,
 				})
 				h.audit.Record(ctx, auditrec.FromOperation(auditrec.ActionInstall, op, childrenLeft(releaseOf(op), err)), mg)
+				h.reportSharedAfter(ctx, mg, op)
 				return releaseOf(op), err
 			})
 		})
@@ -1750,6 +1768,7 @@ func (h *handler) Update(ctx context.Context, mg *unstructured.Unstructured) err
 				res, rerr := hc.Reconcile(ctx, releaseName, pkg.URL, reconcileConfig(actionConfig, recordRevision, retiring, false)) // the runtime dispatches Update only when the policy allows it
 				// Recorded on both outcomes: a partial apply returns its verdicts with the error (#276).
 				h.audit.Record(ctx, auditrec.FromReconcile(auditrec.ActionReconcile, res, childrenLeft(reconcileRelease(res), rerr)), mg)
+				h.reportSharedAfterPass(ctx, mg, res)
 				reportFailedReleaseHeal(mg, res, releaseName, log) // #640, on both outcomes, as in Observe
 				if rerr != nil {
 					return nil, rerr
@@ -1875,6 +1894,7 @@ func (h *handler) Delete(ctx context.Context, mg *unstructured.Unstructured) err
 	mg = mg.DeepCopy()
 	// #697: the composition is going; so is what was remembered of its derived RBAC.
 	h.derivedRBAC.forget(mg.GetUID())
+	h.forgetShared(ctx, mg.GetUID())
 	markOperation(ctx, operationDelete)
 
 	// RESOLVED HERE TOO (#335), for the same reason as Update -- and with a guard, because this is
@@ -1958,6 +1978,17 @@ func (h *handler) Delete(ctx context.Context, mg *unstructured.Unstructured) err
 		return fmt.Errorf("finding helm release: %w", err)
 	}
 	if rel == nil {
+		children, err := recordedChildren(mg)
+		if err != nil {
+			return err
+		}
+		if len(children) > 0 {
+			h.rebindRBAC(ctx, mg, dyn, log)
+			stay, err := h.teardownWithoutRelease(ctx, mg, dyn, hc, releaseName, children, log)
+			if err != nil || stay {
+				return err
+			}
+		}
 		// #576: a previous Delete uninstalled the release and then failed to delete some of its
 		// hook Jobs. The release is gone, so the list recorded on the composition is the only
 		// record of them: finish that teardown rather than returning as if nothing remained.
@@ -1972,6 +2003,11 @@ func (h *handler) Delete(ctx context.Context, mg *unstructured.Unstructured) err
 			}
 			log.Info("Release already uninstalled; finishing its teardown", "hookJobsToDelete", len(pending))
 			return h.finishTeardown(ctx, mg, dyn, pkg, updateOpts, log)
+		}
+		if len(children) > 0 {
+			if err := h.releaseOwnedRBAC(ctx, mg, dyn); err != nil {
+				return err
+			}
 		}
 		log.Debug("Release not found, nothing to uninstall.")
 		h.eventRecorder.Event(mg, event.Normal(reasonDeleted, "Delete", fmt.Sprintf("Release not found, nothing to uninstall: %s", mg.GetName())))
@@ -2004,38 +2040,22 @@ func (h *handler) Delete(ctx context.Context, mg *unstructured.Unstructured) err
 	// "race-free" via the CD's chart version; it was not, it was race-DEPENDENT on whether the CRD
 	// re-point beat the Delete, and silent when it lost (portal 1.8.70 -> 1.8.71 lost it and the
 	// release was uninstalled). The origin stamp is what makes the outcome the same either way.
-	handover := isVersionMigrationHandover(mg, pkg)
-	if moved := handover || definitionMoved(mg, pkg); moved || asksParent(mg) {
-		// The versions say "handover", and they say the same when the parent removed the composition in the
-		// upgrade that moved the definition. The parent's own release decides (#1027). A child whose definition
-		// did not move asks too: the upgrade that removed it may be rolled back, and then it comes back (#1059).
-		answer, why := askParent(ctx, mg, func(ctx context.Context, namespace, name string) (*helmconfig.Release, error) {
-			return hc.GetRelease(ctx, name, &helmconfig.GetConfig{Namespace: namespace})
-		}, time.Now())
-		switch {
-		case answer == parentNotFinished, moved && answer == parentMayFollow:
-			// The stuck-operation recovery of the parent's own controller ends a revision whose process died.
-			werr := fmt.Errorf("waiting to know whether this composition is removed or replaced: %s", why)
-			h.eventRecorder.Event(mg, event.Normal(reasonWaitingForParent, "Delete", werr.Error()))
-			return werr
-		case answer == parentRestores:
-			log.Info("The parent brings this composition back; its release is kept", "release", releaseName, "why", why)
-			h.eventRecorder.Event(mg, event.Normal(reasonDeleted, "Delete", fmt.Sprintf("The release %s is kept for the composition that comes back: %s", releaseName, why)))
-			return nil
-		case !handover:
-			// Its origin stamp is older than the version it is served at (#199), so apart from an unfinished
-			// parent nothing says that it is replaced: a deletion is one. That includes a parent that cannot
-			// be read, or this deletion could never end.
-		case answer == parentKeeps:
-			log.Info("GVK version-migration handover detected; skipping uninstall so the new-version controller upgrades the release in place", "release", releaseName, "why", why)
-			h.eventRecorder.Event(mg, event.Normal(reasonDeleted, "Delete", fmt.Sprintf("GVK migration: release %s handed over to the new version for in-place helm upgrade; uninstall skipped", releaseName)))
-			return nil
-		case answer == parentUnknown:
-			log.Info("The release is kept: whether this composition is removed or replaced cannot be determined", "release", releaseName, "why", why)
-			h.eventRecorder.Event(mg, event.Warning(reasonReleaseKept, "Delete", errors.New(releaseKept(mg, releaseName, why))))
-			return nil
-		}
-		log.Info("The parent of this composition is not in the middle of an upgrade and does not bring it back; uninstalling", "definitionMoved", moved, "handover", handover, "release", releaseName, "why", why)
+	switch next, why := h.successorOf(ctx, mg, pkg, hc, releaseName, log); next {
+	case successorUnsettled:
+		return h.waitForParent(mg, why)
+	case successorRestored:
+		log.Info("The parent brings this composition back; its release is kept", "release", releaseName, "why", why)
+		h.eventRecorder.Event(mg, event.Normal(reasonDeleted, "Delete", fmt.Sprintf("The release %s is kept for the composition that comes back: %s", releaseName, why)))
+		return nil
+	case successorTakesOver:
+		log.Info("GVK version-migration handover detected; skipping uninstall so the new-version controller upgrades the release in place", "release", releaseName, "why", why)
+		h.eventRecorder.Event(mg, event.Normal(reasonDeleted, "Delete", fmt.Sprintf("GVK migration: release %s handed over to the new version for in-place helm upgrade; uninstall skipped", releaseName)))
+		return nil
+	case successorUnknown:
+		log.Info("The release is kept: whether this composition is removed or replaced cannot be determined", "release", releaseName, "why", why)
+		h.eventRecorder.Event(mg, event.Warning(reasonReleaseKept, "Delete", errors.New(releaseKept(mg, releaseName, why))))
+		return nil
+	case successorNone, successorGone:
 	}
 
 	// RBAC FIRST — before the recovery below and the uninstall that follows it. Both run under this
@@ -2057,6 +2077,7 @@ func (h *handler) Delete(ctx context.Context, mg *unstructured.Unstructured) err
 			log.Info("Could not refresh derived RBAC before teardown; continuing with the grants already in place",
 				"release", releaseName, "error", err.Error())
 			h.eventRecorder.Event(mg, event.Warning(reasonRBACRefreshSkipped, "Delete", err))
+			h.rebindRBAC(ctx, mg, dyn, log)
 		}
 	}
 
@@ -2153,12 +2174,14 @@ func (h *handler) Delete(ctx context.Context, mg *unstructured.Unstructured) err
 	}
 
 	helmMetrics := metrics.NewHelmMetrics(ctx)
+	uninstalled := false // helm found the release and deleted its objects
 	err = helmPhaseErr(log, "uninstall", releaseName, func() error {
 		return helmMetrics.TimedUninstall(func() error {
 			op, err := hc.Uninstall(ctx, releaseName, &helmconfig.UninstallConfig{
 				IgnoreNotFound: true,
 				Timeout:        helmOperationTimeout,
 			})
+			uninstalled = releaseOf(op) != nil
 			// An uninstall leaves no release, so no child is counted unchanged (-1).
 			// #1016: with the uids this pass read, and without the children it found already gone.
 			audited, alreadyGone := reads.correct(op)
@@ -2187,6 +2210,18 @@ func (h *handler) Delete(ctx context.Context, mg *unstructured.Unstructured) err
 	}
 	if rel != nil {
 		return fmt.Errorf("composition not deleted, release %s still exists", releaseName)
+	}
+	if !uninstalled {
+		// Helm found no release and reports success (IgnoreNotFound). It was there at the top of this pass:
+		// the deletion of the namespace took it in between, and helm deleted nothing.
+		children, err := recordedChildren(mg)
+		if err != nil {
+			return err
+		}
+		stay, err := h.teardownWithoutRelease(ctx, mg, dyn, hc, releaseName, children, log)
+		if err != nil || stay {
+			return err
+		}
 	}
 
 	return h.finishTeardown(ctx, mg, dyn, pkg, updateOpts, log)
@@ -2399,6 +2434,7 @@ func (h *handler) generateDerivedRBAC(ctx context.Context, mg *unstructured.Unst
 		if cerr := setChartRenderableCondition(mg, reason, message); cerr != nil {
 			xcontext.Logger(ctx).Info("setting ChartRenderable condition", "error", cerr.Error())
 		}
+		noteChartRefused(ctx, mg, reason, err)
 		// #577: an unreachable chart-inspector leaves RBACComplete as last assessed here. Inside the
 		// grace that stands (the grants applied then are still in place); once it ends,
 		// failObserveOnDerivedRBAC records this same NotEvaluated, so after the grace nothing differs

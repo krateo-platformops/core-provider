@@ -90,11 +90,13 @@ than one of the framework's action constants.
 | `CompositionDeleted` | Normal | `Delete` | the release was uninstalled, was already absent, or was handed over to a new GVK version |
 | `WaitingForParentRelease` | Normal | `Delete` | a composition rendered by a parent is deleted while the parent's Helm revision is not finished; it names the parent's release, revision and status (#1027, #1059). It also waits while the parent's release cannot be read, for 2 minutes after the deletion at most, and names the class of the refusal. When a later revision has the composition again, for example after a rollback, it waits until that revision is 5 minutes old, and then the release is kept for the composition that comes back (`CompositionDeleted` says so) |
 | `ReleaseKept` | **Warning** | `Delete` | the composition is gone and its release stayed, because the parent's release could not be read, or the composition does not say which release rendered it; uninstall it by hand if the parent really removed the composition (#1027) |
+| `ReleaseLost` | Normal / **Warning** | `Delete` | written on the **CompositionDefinition**: one of its compositions was deleted when its Helm release was already gone, and the controller deleted what its status records. It says how many objects were deleted, and names those that were kept, that do not carry the release's marks, that could not be read or deleted, that did not finish in time, or that could not be looked at again because the rights were released by an earlier pass. Warning when it names any but kept ones and those not looked at again |
 | `ObjectsLeftOut` | **Warning** | `Observe`/`Delete` | an interrupted Helm operation was rolled back without objects whose kind or version the cluster no longer serves; it names up to 10 of them. The next upgrade goes forward from there. An object that is still wanted comes back when its kind does |
+| `ObjectsShared` | **Warning** | `Reconcile` | objects of this chart carry the ownership marks of another Helm release that exists, or that could not be looked up (the text says which); it names up to 5 of them, and the other release only when it is in the same namespace: the log line of the same pass has the full names. Raised when the list changes (#1075) |
 | `ChildTeardownAbandoned` | **Warning** | `Delete` | finalizer-bearing children outlived `COMPOSITION_CONTROLLER_CHILD_TEARDOWN_GRACE` (default 5m) and the composition uninstalled anyway — external resources may be left behind |
 | `ReconciliationGracefullyPaused` | Normal | `Observe`/`Update`/`Delete` | the graceful-pause annotation is set |
 
-`ChildTeardownAbandoned` and `ReleaseKept` are the Warnings the CDC raises in its own right, and each reports a
+`ChildTeardownAbandoned`, `ReleaseKept` and `ReleaseLost` are the Warnings the CDC raises in its own right, and each reports a
 consequence that nothing else will tell you about.
 
 ### The framework's reasons — shared, not CDC-specific
@@ -214,6 +216,29 @@ INFO, over 2 days — the lifecycle narration:
 A restart is visible either as `starting composition-dynamic-controller` appearing, or as the
 startup/shutdown pair; `Shutting down worker` fires once per worker (10 by default), so it counts
 workers, not restarts.
+
+### `composition refused`: a line an alert may match
+
+The other messages on this page are diagnostics and may change. This one is a **contract**, pinned by
+`refusedline_test.go` and `refusedline_envtest_test.go`; changing it is announced first.
+
+| key | value |
+|---|---|
+| `msg` | `composition refused` |
+| `level` | `INFO` |
+| `reason` | the reason of `ChartRenderable=False`, for instance `ValuesSchemaViolation`; the list is in [ready-reasons.md](../ready-reasons.md) |
+| `generation` | the composition's generation the pass judged |
+| `kind`, `apiVersion`, `namespace`, `name` | the composition |
+| `traceId` | the pass; it is a trace's id only with tracing on, otherwise a short generated one |
+
+It is written once per pass that fails because the chart can't be rendered with the composition's values, so
+it repeats with every retry. It carries no message: the condition has it.
+
+It is not written:
+
+- while the composition is being deleted, which needs no render;
+- when a pass that found the chart refused still ends without an error;
+- while chart-inspector gives no answer, for the first 5 minutes: that is normal while it is replaced.
 
 ## Selecting these rows in ClickHouse
 

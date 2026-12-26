@@ -36,6 +36,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"os"
 	"os/signal"
 	"syscall"
@@ -59,18 +60,31 @@ import (
 
 func main() {
 	var pollInterval time.Duration
+	var untilStdinCloses bool
 	flag.DurationVar(&pollInterval, "poll", 2*time.Second, "reconcile poll interval")
+	flag.BoolVar(&untilStdinCloses, "until-stdin-closes", false,
+		"stop when standard input closes, which the operating system does when the parent process ends, however it ends")
 	flag.Parse()
 
-	if err := run(pollInterval); err != nil {
+	if err := run(pollInterval, untilStdinCloses); err != nil {
 		fmt.Fprintf(os.Stderr, "testprovider: %v\n", err)
 		os.Exit(1)
 	}
 }
 
-func run(poll time.Duration) error {
+func run(poll time.Duration, untilStdinCloses bool) error {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
+
+	// A test run that is killed runs no clean-up, and nobody signals this process: it then polled an
+	// apiserver that was gone for days. The parent holds the other end of stdin, so its end is seen
+	// here in every case.
+	if untilStdinCloses {
+		go func() {
+			_, _ = io.Copy(io.Discard, os.Stdin)
+			stop()
+		}()
+	}
 
 	scheme := runtime.NewScheme()
 	if err := v1alpha1.AddToScheme(scheme); err != nil {

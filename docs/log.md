@@ -339,6 +339,25 @@ the upstream roadmap and set the direction for everything below.
 - **Any CRD that came, went or changed a version made core-provider write every definition**, because `status.chartImages.capabilities.apiVersionsDigest` covers all APIs the cluster serves. Whoever watches definitions was woken for an unchanged image list. The stored digest now stays while the rest of `status.chartImages` does.
 - **An update of core-provider wrote each definition three times**: the new digest beside the old `Ready=True`, then `Creating` while its controller was replaced, then `Available`. The first write now says `Creating` itself, so there are two. A restart without a change writes nothing, as before.
 
+## A composition whose release is gone still deletes what it installed (2026-12-25)
+
+- **What:** a composition that is deleted when its Helm release no longer exists deletes the objects its status records.
+  Before, "no release" was read as "nothing to uninstall".
+- **Which objects:** those that carry this release's `meta.helm.sh/release-name` and `release-namespace` now, with the uid
+  that was read as a precondition. An object with `helm.sh/resource-policy` stays, in whatever way
+  "keep" is written: Helm's uninstall leaves those too, and the drain before an uninstall and the hook Jobs now compare the same way. Objects in a namespace that is being deleted
+  are left to Kubernetes.
+- **Not known is not gone:** an object that can't be read or deleted fails the pass, and the finalizer stays.
+  Only what is refused after the composition's own rights were released, the last step of a deletion, isn't asked again; the event names it.
+- **Order:** objects with a provider's finalizer first, the rest when they are gone or the teardown grace is over. The
+  chart's delete hooks can't run: they were in the release.
+- **Nothing is deleted** when another composition has the same release name, when the parent replaces or restores this
+  one, or when that can't be known because the parent's release is missing too.
+- **Where it's reported:** the event `ReleaseLost` on the CompositionDefinition, the log, and
+  `composition_teardown_without_release_objects_total`.
+- **Also:** a hook Job in a namespace that is being deleted is left to Kubernetes. The controller had often lost the right to delete it by then, asked again on every pass, and kept the composition, and so the namespace, for good.
+- **A deletion could wait for ever after the definition changed its version or its controller.** The rights a composition was given for its chart name the controller's ServiceAccount, and only a rendered chart moved them to the new one. When the chart refused its values or couldn't be read, the new controller had no rights to what lies outside the namespace. A deletion now moves the recorded rights without the chart.
+
 ## A composition forgets an object that is gone and no longer rendered (#1083, 2026-12-26)
 
 - **Such an object kept a composition at `Ready=False/Creating` until the next change of its values or chart.** Something else deleted it, and the chart stopped rendering it, for instance because of a `lookup`. The pass found nothing to delete, wrote no revision, and the release went on listing the object. Now one new revision is written without it.
@@ -350,3 +369,23 @@ the upstream roadmap and set the direction for everything below.
 - **chart-inspector words its errors itself, and the composition controller treats its own render the same way.** `publicerror.go` and `publicrender.go` are the two places; the controller gets its helm client from one function, and a test refuses a second one. Reasons, codes and everything that decides on an error are unchanged.
 - **During an update an older chart-inspector may still answer.** It does not announce the capability `public-errors`, so the controller does not pass its text on.
 - `docs/configuration.md` describes the setting.
+## A refused composition has its own log line (#1020, 2026-12-26)
+
+- **`composition refused` is written once per pass that fails because the chart can't be rendered**, with the condition's reason and the generation. An alert can match it instead of the text of an error. The keys and the cases without a line are in [cdc-events-and-logs.md](./internals/cdc-events-and-logs.md).
+## A remote definition whose target is gone can be released (#1077, 2026-12-25)
+
+- **`core.krateo.io/abandon-remote-seed` did not release the definition**, although the how-to says so. Two controllers hold a finalizer on a remote definition, and only one read the annotation. The one that mirrors the compositions reads it now, by the same rule.
+- Only targets that can't be reached are skipped. The compositions on the hub are deleted as usual, and an Event `RemoteMirrorsAbandoned` names each skipped target.
+## The ownership Lease goes with its controller (#1076)
+
+- **The Lease of a removed controller stayed**, one per kind and version. It is now owned by the Role that grants it. core-provider deletes that Role after the controller has stopped, and Kubernetes then removes the Lease.
+- The controller sets the owner itself, beside its announcement. For that, it may read that one Role. core-provider still has no right to delete Leases.
+- A Lease that an earlier version left has no owner, and stays. It has no effect and can be deleted by hand.
+## Objects that two applications share are named (#1075, 2026-12-26)
+
+- **Two Helm releases can render the same object; each then overwrites what the other wrote, and deleting either deletes it for both.** The composition controller now says so: the Event `ObjectsShared` on the composition names the object, the log line also the other release, and `composition_shared_objects{owner}` counts such objects.
+- **Nothing else changes.** An object whose former release is gone isn't reported. When the other release can't be looked up, the Event says that.
+## Removing the core-provider-crds chart no longer removes the definitions (2026-12-26)
+
+- **`helm uninstall core-provider-crds` deleted the CRDs, and with them every CompositionDefinition and what it had installed.** The three CRDs now carry `helm.sh/resource-policy: keep`. The same release name in the same namespace takes them back; Helm refuses them under another name.
+- The policy takes effect once this version of the chart is installed: Helm reads it from the release that it uninstalls.

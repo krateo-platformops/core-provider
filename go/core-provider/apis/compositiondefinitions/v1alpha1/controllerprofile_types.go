@@ -31,6 +31,7 @@ type ControllerProfileList struct {
 //
 // +kubebuilder:object:root=true
 // +kubebuilder:resource:scope=Cluster,categories={krateo,defs,core}
+// +kubebuilder:metadata:annotations="helm.sh/resource-policy=keep"
 // +kubebuilder:printcolumn:name="AGE",type="date",JSONPath=".metadata.creationTimestamp"
 type ControllerProfile struct {
 	metav1.TypeMeta   `json:",inline"`

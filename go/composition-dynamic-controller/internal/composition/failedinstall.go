@@ -278,6 +278,7 @@ func (h *handler) installAgain(ctx context.Context, mg *unstructured.Unstructure
 		return metrics.NewHelmMetrics(ctx).TimedInstallWithResult(func() (*helmconfig.Release, error) {
 			op, err := retrier.RetryFailedInstall(ctx, hc, releaseName, chartURL, ac, retryMaxHistory(helmMaxHistory))
 			h.audit.Record(ctx, auditrec.FromOperation(auditrec.ActionInstall, op, childrenLeft(releaseOf(op), err)), mg)
+			h.reportSharedAfter(ctx, mg, op)
 			return releaseOf(op), err
 		})
 	})

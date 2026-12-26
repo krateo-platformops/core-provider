@@ -14,7 +14,7 @@ import (
 // leaves no "get" point rather than a zero one.
 func TestAddHealthRollupReads_CountsBySource(t *testing.T) {
 	reader := sdkmetric.NewManualReader()
-	m, err := newMetrics(sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader)).Meter("test"), logging.NewNopLogger(), "ctrl")
+	m, err := New(sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader)).Meter("test"), logging.NewNopLogger(), "ctrl")
 	if err != nil {
 		t.Fatal(err)
 	}

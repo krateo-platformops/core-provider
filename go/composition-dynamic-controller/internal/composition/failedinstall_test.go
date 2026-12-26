@@ -597,7 +597,7 @@ func TestDeletedHookJobsAreCountedByTheDelete(t *testing.T) {
 		{"control: all exist", []runtime.Object{frJob("a"), frJob("b"), frJob("c")}, "", 3, 0},
 		{"two absent", []runtime.Object{frJob("b")}, "", 1, 0},
 		{"none exist", nil, "", 0, 0},
-		{"one refused, one absent", []runtime.Object{frJob("a"), frJob("b")}, "b", 1, 1},
+		{"one refused, one absent", []runtime.Object{frJob("a"), frJob("b"), frNamespace("krateo-system", false)}, "b", 1, 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			client := func() *dynamicfake.FakeDynamicClient {

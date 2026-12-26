@@ -16,3 +16,9 @@ rules:
   resources: ["leases"]
   verbs: ["get", "update"]
   resourceNames: ["{{ .controllerLease }}"]
+# This Role itself, read only: the controller names it as the owner of its Lease, so that the Lease goes when
+# core-provider deletes the Role, after the controller has stopped.
+- apiGroups: ["rbac.authorization.k8s.io"]
+  resources: ["roles"]
+  verbs: ["get"]
+  resourceNames: ["{{ .resource }}-{{ .apiVersion }}-lease"]

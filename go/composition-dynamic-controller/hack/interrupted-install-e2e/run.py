@@ -9,9 +9,11 @@ kind: the SIGKILL arms reach the node through `docker exec`. Standard library on
   KUBECONFIG=... run.py --version 2.13.128 --node <kind node container> --chart <dir> [--image-tag ci-abc]
 
 Every arm decides the result; any failure exits 1.
-  sigkill, force-delete, lease-stolen   first install, controller killed mid post-install hook, which must
+  sigkill, force-delete                 first install, controller killed mid post-install hook, which must
                                         leave pending-install: settled as failed and installed again, the
                                         objects kept, every install hook run, nothing uninstalled.
+  lease-stolen                          the same with the Lease taken away: leaves pending-install or failed,
+                                        and the recovery must name the one it left.
   graceful-delete                       the same kill with a drain, which must leave failed: installed again.
   failing-hook                          nothing killed, hook 1 exits 1: never Ready=True, InstallFailing from
                                         the 3rd failure, and it recovers once the hook passes.
@@ -323,7 +325,8 @@ def retried_checks(fails, a, cause, sec1, job1, app1):
 
 
 def fresh_install_arm(how, node, version, cause):
-    """Kill the controller mid post-install hook. cause: what the kill must have left, or the arm is void."""
+    """Kill the controller mid post-install hook. cause: what the kill must have left, or the arm is void;
+    None: either is possible, and it is read after the kill."""
     log(f"=== {how}: first install, controller killed mid post-install hook")
     pod = fresh_controller()
     a = Arm(how, version).create()
@@ -336,6 +339,15 @@ def fresh_install_arm(how, node, version, cause):
         raise RuntimeError(f"{how}: not mid-install at the kill: {sec1}")
     kill(how, node, pod)
     print(f"      killed: {proof_of_death(how, pod)}")
+    if cause is None:
+        # Losing the Lease cancels the install and ends the process at once, so helm may or may not still
+        # record it as failed. Read now: the restarted controller cannot have settled anything yet, because it
+        # waits for the Lease the intruder took. What it reports later must match what is read here.
+        left = a.secrets()
+        cause = {"failed": "Failed", "pending-install": "Interrupted"}.get(left[0][1]) if len(left) == 1 else None
+        print(f"      the stopped controller left: {left}")
+        if cause is None:
+            raise RuntimeError(f"{how}: neither pending-install nor failed after the kill: {left}")
     seen, early = watch_ready(a, lambda r, both: r[0] == "True" and both, 420)
     a.show_timeline()
     print(f"      Ready over time: {seen}")
@@ -623,7 +635,7 @@ def run():
         if once:
             arm("witness", lambda: witness_arm(once))
         arm("force-delete", lambda: fresh_install_arm("force-delete", o.node, v, "Interrupted"))
-        arm("lease-stolen", lambda: fresh_install_arm("lease-stolen", o.node, v, "Interrupted"))
+        arm("lease-stolen", lambda: fresh_install_arm("lease-stolen", o.node, v, None))
         arm("graceful-delete", lambda: fresh_install_arm("graceful-delete", o.node, v, "Failed"))
         arm("failing-hook", lambda: failing_hook_arm(v))
     log(f"=== results, core-provider {o.image_tag or o.version}")

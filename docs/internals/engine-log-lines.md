@@ -12,8 +12,8 @@ timestamp: 2026-11-29T00:00:00Z
 The engine's other log lines are diagnostics and may change. The lines on this page are a
 **consumer contract**: the message, the key names and the reason values are pinned by tests in
 `go/core-provider/internal/controllers/compositiondefinitions/refusallog_test.go`, and changing
-one is a breaking change to be announced. The cdc's lines are in
-[cdc-events-and-logs.md](./cdc-events-and-logs.md).
+one is a breaking change to be announced. The composition controller has
+one such line, `composition refused`, described in [cdc-events-and-logs.md](./cdc-events-and-logs.md).
 
 ## `definition refused`
 
