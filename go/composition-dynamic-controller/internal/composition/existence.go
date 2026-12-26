@@ -58,7 +58,7 @@ func (h *handler) Exists(ctx context.Context, mg *unstructured.Unstructured) (bo
 	// and recovery requeues every 15s through a 2-minute grace period, so an incomplete create
 	// paid for roughly eight full discoveries per object, during incident recovery, which is the
 	// worst moment to be slow.
-	hc, err := helm.NewClient(h.kubeconfig, append(h.helmCacheOpts(),
+	hc, err := h.newHelmClient(h.kubeconfig, append(h.helmCacheOpts(),
 		helm.WithNamespace(mg.GetNamespace()),
 		helm.WithLogger(h.getHelmLogger(meta.IsVerbose(mg))),
 		helm.WithCache(),

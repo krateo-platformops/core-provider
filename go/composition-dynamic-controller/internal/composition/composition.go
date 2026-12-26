@@ -16,6 +16,7 @@ import (
 	xcontext "github.com/krateo-platformops/unstructured-runtime/pkg/context"
 
 	"github.com/krateo-platformops/composition-dynamic-controller/internal/chartinspector"
+	"github.com/krateo-platformops/composition-dynamic-controller/internal/checkedcharts"
 	"github.com/krateo-platformops/composition-dynamic-controller/internal/metrics"
 	"github.com/krateo-platformops/composition-dynamic-controller/internal/snowplow"
 	compositionMeta "github.com/krateo-platformops/composition-dynamic-controller/pkg/meta"
@@ -191,6 +192,9 @@ type HandlerOptions struct {
 	// RBACPrune is COMPOSITION_CONTROLLER_RBAC_PRUNE (#814): off (the zero value), report or on. See
 	// rbacprune.go.
 	RBACPrune rbac.PruneMode
+	// CheckedChartsFile is CHECKED_CHARTS_FILE: the mounted list of charts whose own `fail` sentences may be
+	// shown. Empty: none.
+	CheckedChartsFile string
 }
 
 // APIResolver resolves the apiRef's RESTAction (via snowplow, under the CDC's authn identity)
@@ -221,6 +225,7 @@ func NewHandler(opts *HandlerOptions) controller.ExternalClient {
 		derivedRBAC:        newProductionDerivedRBACCache(derivedRBACEnabled),
 		grant:              grantGateFor(opts.RBACGrantWait),
 		rbacPrune:          opts.RBACPrune,
+		checkedChartsFile:  opts.CheckedChartsFile,
 	}
 }
 
@@ -240,6 +245,9 @@ func newHelmCachedClients(cfg *rest.Config) *helm.CachedClients {
 }
 
 type handler struct {
+	// checkedChartsFile is the mounted list of charts whose own `fail` sentences may be shown (checkedcharts).
+	checkedChartsFile string
+
 	kubeconfig    *rest.Config
 	pluralizer    pluralizer.PluralizerInterface
 	eventRecorder event.APIRecorder
@@ -512,7 +520,7 @@ func (h *handler) Observe(ctx context.Context, mg *unstructured.Unstructured) (o
 	decision := meta.ManagementDecision(mg)
 	updateWithheld := !decision.May(managementpolicy.Update)
 
-	hc, err := helm.NewClient(h.kubeconfig, append(h.helmCacheOpts(),
+	hc, err := h.newHelmClient(h.kubeconfig, append(h.helmCacheOpts(),
 		helm.WithNamespace(mg.GetNamespace()),
 		helm.WithLogger(h.getHelmLogger(meta.IsVerbose(mg))),
 		helm.WithCache(),
@@ -762,7 +770,7 @@ func (h *handler) Observe(ctx context.Context, mg *unstructured.Unstructured) (o
 	// shared discovery cache is correct here. One consequence worth knowing: that cache was built
 	// from the untraced config, so discovery requests do not appear in the trace -- which keeps
 	// the trace about the release rather than about API discovery.
-	hc, err = helm.NewClient(cfg, append(h.helmCacheOpts(),
+	hc, err = h.newHelmClient(cfg, append(h.helmCacheOpts(),
 		helm.WithNamespace(mg.GetNamespace()),
 		helm.WithCache(),
 	)...)
@@ -1337,7 +1345,7 @@ func (h *handler) Create(ctx context.Context, mg *unstructured.Unstructured) (er
 		return err
 	}
 
-	hc, err := helm.NewClient(h.kubeconfig, append(h.helmCacheOpts(),
+	hc, err := h.newHelmClient(h.kubeconfig, append(h.helmCacheOpts(),
 		helm.WithNamespace(mg.GetNamespace()),
 		helm.WithLogger(h.getHelmLogger(meta.IsVerbose(mg))),
 	)...)
@@ -1651,7 +1659,7 @@ func (h *handler) Update(ctx context.Context, mg *unstructured.Unstructured) err
 	// Same values, global-value injection, post-render labels + traceparent and TakeOwnership as
 	// the Observe reconcile, so the two agree on the desired state and the second genuinely is a
 	// no-op.
-	hc, err := helm.NewClient(h.kubeconfig, append(h.helmCacheOpts(),
+	hc, err := h.newHelmClient(h.kubeconfig, append(h.helmCacheOpts(),
 		helm.WithNamespace(mg.GetNamespace()),
 		helm.WithLogger(h.getHelmLogger(meta.IsVerbose(mg))),
 	)...)
@@ -1911,7 +1919,7 @@ func (h *handler) Delete(ctx context.Context, mg *unstructured.Unstructured) err
 		return fmt.Errorf("helm chart package info getter must be specified")
 	}
 
-	hc, err := helm.NewClient(h.kubeconfig, append(h.helmCacheOpts(),
+	hc, err := h.newHelmClient(h.kubeconfig, append(h.helmCacheOpts(),
 		helm.WithNamespace(mg.GetNamespace()),
 		helm.WithLogger(h.getHelmLogger(meta.IsVerbose(mg))),
 	)...)
@@ -2563,7 +2571,7 @@ func isIncompleteHelmOperation(status helmconfig.Status) bool {
 func (h *handler) getHelmLogger(verbose bool) func(format string, v ...interface{}) {
 	if verbose {
 		return func(format string, v ...interface{}) {
-			slog.Debug(fmt.Sprintf(format, v...))
+			slog.Debug(checkedcharts.HelmLine(format, v...))
 		}
 	}
 	return func(format string, v ...interface{}) {}

@@ -20,8 +20,13 @@ const CapabilitiesHeader = "X-Chart-Inspector-Capabilities"
 // tag (ActionConfig.Digest), and refuses the render when it cannot.
 const CapabilityChartDigest = "chart-digest"
 
+// CapabilityPublicErrors: the error text of every answer of this inspector is worded here and made to be
+// shown. The cdc shows the text of an inspector that says so, and of an
+// older one only what happened. A CONTRACT WITH the cdc (chartinspector.CapabilityPublicErrors).
+const CapabilityPublicErrors = "public-errors"
+
 // Capabilities is what this build announces.
-const Capabilities = CapabilityChartDigest
+const Capabilities = CapabilityChartDigest + "," + CapabilityPublicErrors
 
 // WithVersionHeader sets VersionHeader to version on every response next handler writes.
 func WithVersionHeader(version string, next http.Handler) http.Handler {

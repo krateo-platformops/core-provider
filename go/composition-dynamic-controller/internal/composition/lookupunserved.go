@@ -1,12 +1,10 @@
 package composition
 
 import (
-	"errors"
-	"regexp"
 	"sync"
-	"text/template"
 	"time"
 
+	"github.com/krateo-platformops/composition-dynamic-controller/internal/checkedcharts"
 	"github.com/krateo-platformops/unstructured-runtime/pkg/controller"
 	"github.com/krateo-platformops/unstructured-runtime/pkg/logging"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -52,14 +50,6 @@ type groupVersionDiscovery interface {
 	ServerResourcesForGroupVersion(groupVersion string) (*metav1.APIResourceList, error)
 }
 
-// lookupGVKPattern is the GVK in helm's lookup error. helm does NOT carry it in a typed field: it is
-// only in the message (`errors.Wrapf(err, "unable to get apiresource from unstructured: %s",
-// gvk.String())`, gvk.String() = "group/version, Kind=kind"), so it is read from that fixed prefix.
-// It is a LOCATOR, never the verdict: it is applied only to an error that is already typed (a
-// template.ExecError whose chain holds a NotFound StatusError), and the discovery re-check decides. A
-// message that does not match leaves the error on today's path.
-var lookupGVKPattern = regexp.MustCompile(`unable to get apiresource from unstructured: ([^\s,:]*), Kind=([^\s:,]+)`)
-
 // lookupOnUnservedKind reports whether err is a chart `lookup` that failed because the apiserver did
 // not serve the kind it asked about at render time, and which kind. All of:
 //
@@ -67,7 +57,7 @@ var lookupGVKPattern = regexp.MustCompile(`unable to get apiresource from unstru
 //   - the chain holds a NotFound StatusError. helm's lookup swallows an object NotFound itself, so a
 //     NotFound that reaches the render error is the discovery of the group-version answering "no such
 //     resource" (measured, #797);
-//   - the GVK can be read from the error (lookupGVKPattern);
+//   - the GVK can be read from the error (checkedcharts.UnservedLookup);
 //   - a FRESH discovery for that group-version ANSWERS: either the kind is not served now (the prune
 //     is still in effect), or it is served now, in which case the served set CHANGED between the
 //     render and this check (the add race, installer#1150: the render saw a version in the CRD list
@@ -79,20 +69,11 @@ func lookupOnUnservedKind(err error, d groupVersionDiscovery) (gvk schema.GroupV
 	if err == nil || d == nil {
 		return none, false, false
 	}
-	var execErr template.ExecError
-	if !errors.As(err, &execErr) || !apierrors.IsNotFound(err) {
+	gvk, ok = checkedcharts.UnservedLookup(err)
+	if !ok {
 		return none, false, false
 	}
-	m := lookupGVKPattern.FindStringSubmatch(err.Error())
-	if m == nil {
-		return none, false, false
-	}
-	gv, perr := schema.ParseGroupVersion(m[1])
-	if perr != nil {
-		return none, false, false
-	}
-	gvk = gv.WithKind(m[2])
-	list, derr := d.ServerResourcesForGroupVersion(gv.String())
+	list, derr := d.ServerResourcesForGroupVersion(gvk.GroupVersion().String())
 	switch {
 	case derr == nil:
 		for _, r := range list.APIResources {

@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/krateo-platformops/composition-dynamic-controller/internal/chartinspector"
 	"github.com/krateo-platformops/composition-dynamic-controller/internal/conditionreason"
 	"github.com/krateo-platformops/unstructured-runtime/pkg/controller"
 	"github.com/krateo-platformops/unstructured-runtime/pkg/pluralizer"
@@ -46,6 +47,7 @@ func answer646(t *testing.T, code int, body string) string {
 	t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set(chartinspector.CapabilitiesHeader, chartinspector.CapabilityPublicErrors)
 		w.WriteHeader(code)
 		_, _ = w.Write([]byte(body))
 	}))

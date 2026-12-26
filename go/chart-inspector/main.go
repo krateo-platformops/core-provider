@@ -16,6 +16,7 @@ import (
 	"time"
 
 	_ "github.com/krateo-platformops/chart-inspector/docs"
+	"github.com/krateo-platformops/chart-inspector/internal/checkedcharts"
 	"github.com/krateo-platformops/chart-inspector/internal/discoverycache"
 	"github.com/krateo-platformops/chart-inspector/internal/handlers"
 	"github.com/krateo-platformops/chart-inspector/internal/handlers/health"
@@ -94,6 +95,7 @@ func main() {
 	kubeconfig := flag.String("kubeconfig", env.String("KUBECONFIG", ""),
 		"absolute path to the kubeconfig file")
 	krateoNamespace := env.String("KRATEO_NAMESPACE", "krateo-system")
+	checkedChartsFile := env.String(checkedChartsFileEnv, "")
 
 	flag.Parse()
 
@@ -179,14 +181,22 @@ func main() {
 		os.Exit(1)
 	}
 
+	// Read again at every refused render, so this is only what somebody who looks for a missing sentence needs.
+	checked, unreadable := checkedcharts.FromFile(checkedChartsFile)
+	log.Info("charts whose own sentences are shown when they refuse values", slog.Int("entries", checked.Len()))
+	for _, e := range unreadable {
+		log.Warn("an entry of the list of checked charts does not count", slog.Any("error", e))
+	}
+
 	opts := handlers.HandlerOptions{
-		Log:             log,
-		DynamicClient:   dyn,
-		KrateoNamespace: krateoNamespace,
-		RestConfig:      cfg,
-		Plurarizer:      pluralizer,
-		HelmClient:      helmClient,
-		Version:         buildVersion,
+		Log:               log,
+		DynamicClient:     dyn,
+		KrateoNamespace:   krateoNamespace,
+		RestConfig:        cfg,
+		Plurarizer:        pluralizer,
+		HelmClient:        helmClient,
+		Version:           buildVersion,
+		CheckedChartsFile: checkedChartsFile,
 		DynamicFor: func(c *rest.Config) (dynamic.Interface, error) {
 			return dynamic.NewForConfig(c)
 		},
@@ -285,7 +295,7 @@ func setupDiscoveryCache(cfg *rest.Config, log *slog.Logger) ([]interface{ Reset
 func helmClientOptions(cfg *rest.Config, log *slog.Logger, crdAlso []interface{ Reset() }) []helmv3.ClientOption {
 	return []helmv3.ClientOption{
 		helmv3.WithLogger(func(format string, v ...interface{}) {
-			log.Debug(fmt.Sprintf(format, v...))
+			log.Debug(checkedcharts.HelmLine(format, v...))
 		}),
 		helmv3.WithCache(
 			cache.WithCleanupInterval(5*time.Minute),
@@ -304,6 +314,10 @@ const discoveryCacheTTLEnv = "DISCOVERY_CACHE_TTL"
 // before the kubelet's SIGKILL rather than being cut by it. A CONTRACT with the chart
 // (templates/chart-inspector/deployment.yaml); each side pins the literal in a test.
 const shutdownTimeoutEnv = "SHUTDOWN_TIMEOUT"
+
+// checkedChartsFileEnv names the mounted list of charts whose own `fail` sentences may be shown
+// (internal/checkedcharts). A CONTRACT with the chart; each side pins the literal in a test.
+const checkedChartsFileEnv = "CHECKED_CHARTS_FILE"
 
 // shutdownTimeout is how long Shutdown waits for in-flight renders. 30 s when the chart does not
 // set it (an older chart), which is what this process always used.

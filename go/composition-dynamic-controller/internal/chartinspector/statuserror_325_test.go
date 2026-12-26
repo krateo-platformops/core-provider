@@ -153,26 +153,27 @@ func statusBody(t *testing.T, code int, msg string) string {
 	return string(b)
 }
 
-// Detail extracts a Status message, and returns everything else verbatim.
+// Detail extracts the message of an answer that announces public texts, and repeats nothing else.
 func TestStatusErrorDetail(t *testing.T) {
 	// Quotes and a newline, so the parsed and the raw forms differ visibly: the raw JSON escapes
 	// both.
 	const helmSaid = "values don't meet the specifications of the schema(s) in the following " +
 		"chart(s):\nprobe:\n- (root): Additional property \"global\" is not allowed"
+	const hidden = "its text is not shown here, because it is not one of chart-inspector's answers"
 
 	for _, tc := range []struct {
 		name, body, want string
 	}{
 		{"a Status with a message yields the message", statusBody(t, 400, helmSaid), helmSaid},
-		{"plain text yields the text", "404 page not found\n", "404 page not found\n"},
-		{"a JSON array yields the body", `["not","a","status"]`, `["not","a","status"]`},
-		{"a Status without a message yields the body", `{"kind":"Status","code":400}`, `{"kind":"Status","code":400}`},
-		{"a non-string message yields the body", `{"message":5}`, `{"message":5}`},
-		{"JSON null yields the body", `null`, `null`},
+		{"plain text is not repeated", "404 page not found\n", hidden},
+		{"a JSON array is not repeated", `["not","a","status"]`, hidden},
+		{"a Status without a message", `{"kind":"Status","code":400}`, hidden},
+		{"a non-string message", `{"message":5}`, hidden},
+		{"JSON null", `null`, hidden},
 		{"an empty body yields nothing, and nothing is lost", "", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			got := (&StatusError{Code: 400, Body: tc.body}).Detail()
+			got := (&StatusError{Code: 400, Body: tc.body, Public: true}).Detail()
 			if got != tc.want {
 				t.Errorf("Detail() = %q, want %q", got, tc.want)
 			}

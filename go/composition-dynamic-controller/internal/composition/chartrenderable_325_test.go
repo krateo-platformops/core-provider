@@ -74,7 +74,7 @@ func TestChartRenderableFailureInputStates(t *testing.T) {
 	}{
 		{
 			name:        "400 MARKED ValuesSchemaViolation: helm's sentence parsed out",
-			err:         fmt.Errorf("getting resources: %w", &chartinspector.StatusError{Code: 400, Body: status400}),
+			err:         fmt.Errorf("getting resources: %w", &chartinspector.StatusError{Code: 400, Body: status400, Public: true}),
 			wantReason:  reasonValuesSchemaViolation,
 			mustHave:    []string{helmSaid, "values.schema.json", "HTTP 400"},
 			mustNotHave: []string{`"kind":"Status"`, `\"global\"`, `\n`},
@@ -83,7 +83,7 @@ func TestChartRenderableFailureInputStates(t *testing.T) {
 			// #583: chart-inspector's 400 MARKED TemplateRefused is the chart's own refusal, and must
 			// name the chart and the values, not the schema and not chart-inspector.
 			name:        "400 MARKED TemplateRefused: the chart's templates refused the values",
-			err:         fmt.Errorf("getting resources: %w", &chartinspector.StatusError{Code: 400, Body: templateRefusedBody(t, "install failed: the chart's templates failed on these values: execution error at (c/templates/x.yaml:1:3): kinds omits Repository")}),
+			err:         fmt.Errorf("getting resources: %w", &chartinspector.StatusError{Code: 400, Body: templateRefusedBody(t, "install failed: the chart's templates failed on these values: execution error at (c/templates/x.yaml:1:3): kinds omits Repository"), Public: true}),
 			wantReason:  reasonTemplateRefused,
 			mustHave:    []string{"templates refused these values", "change the values or the chart", "kinds omits Repository", "HTTP 400"},
 			mustNotHave: []string{"values.schema.json", "install the missing CRD", `"kind":"Status"`},
@@ -92,22 +92,24 @@ func TestChartRenderableFailureInputStates(t *testing.T) {
 			// THE CONTROL for the marker: chart-inspector's OTHER 400s (parameters) carry reason
 			// BadRequest, and must not be reported as the author's values being wrong.
 			name:        "400 Status WITHOUT the marker (a parameter 400): a refusal, not a schema violation",
-			err:         &chartinspector.StatusError{Code: 400, Body: param400},
+			err:         &chartinspector.StatusError{Code: 400, Body: param400, Public: true},
 			wantReason:  reasonInspectorRejected,
 			mustHave:    []string{"refused the request (HTTP 400)", "missing required query parameters"},
 			mustNotHave: []string{"values.schema.json"},
 		},
 		{
-			name:       "400 with a non-JSON body: unmarked, so a refusal, the body verbatim",
-			err:        &chartinspector.StatusError{Code: 400, Body: "Bad Request: something in front of chart-inspector"},
-			wantReason: reasonInspectorRejected,
-			mustHave:   []string{"Bad Request: something in front of chart-inspector"},
+			name:        "400 with a non-JSON body: unmarked, so a refusal, the body not repeated",
+			err:         &chartinspector.StatusError{Code: 400, Body: "Bad Request: something in front of chart-inspector"},
+			wantReason:  reasonInspectorRejected,
+			mustHave:    []string{"its text is not shown here"},
+			mustNotHave: []string{"something in front"},
 		},
 		{
-			name:       "400 with a JSON body that is not a Status: unmarked, the body verbatim",
-			err:        &chartinspector.StatusError{Code: 400, Body: `{"error":"x"}`},
-			wantReason: reasonInspectorRejected,
-			mustHave:   []string{`{"error":"x"}`},
+			name:        "400 with a JSON body that is not a Status: unmarked, the body not repeated",
+			err:         &chartinspector.StatusError{Code: 400, Body: `{"error":"x"}`},
+			wantReason:  reasonInspectorRejected,
+			mustHave:    []string{"its text is not shown here"},
+			mustNotHave: []string{`"error"`},
 		},
 		{
 			name:       "400 with no body: unmarked, says so",
@@ -131,11 +133,10 @@ func TestChartRenderableFailureInputStates(t *testing.T) {
 			mustNotHave: []string{"values.schema.json", "no matches for kind"},
 		},
 		{
-			// CONTROL. The 5xx arm is unchanged: the raw body, as before.
-			name:       "500: InspectorUnavailable, unchanged",
-			err:        &chartinspector.StatusError{Code: 500, Body: status500},
+			name:       "500: InspectorUnavailable, with the message",
+			err:        &chartinspector.StatusError{Code: 500, Body: status500, Public: true},
 			wantReason: reasonInspectorUnavailable,
-			mustHave:   []string{"chart-inspector failed to render the chart (HTTP 500): " + status500},
+			mustHave:   []string{"chart-inspector failed to render the chart (HTTP 500): unable to fetch the chart"},
 		},
 		{
 			name:       "no response: InspectorUnavailable, could not reach",
@@ -153,22 +154,23 @@ func TestChartRenderableFailureInputStates(t *testing.T) {
 		},
 		{
 			name:        "403 with a Status body: a refusal, message parsed",
-			err:         &chartinspector.StatusError{Code: 403, Body: status403},
+			err:         &chartinspector.StatusError{Code: 403, Body: status403, Public: true},
 			wantReason:  reasonInspectorRejected,
 			mustHave:    []string{"refused the request (HTTP 403)", "forbidden by the mesh"},
 			mustNotHave: []string{`"kind":"Status"`, "unavailable"},
 		},
 		{
-			name:       "404 from the mux: a refusal, text verbatim",
+			name:       "404 from the mux: a refusal, text not repeated",
 			err:        &chartinspector.StatusError{Code: 404, Body: "404 page not found\n"},
 			wantReason: reasonInspectorRejected,
-			mustHave:   []string{"404 page not found", "/resources"},
+			mustHave:   []string{"HTTP 404", "/resources"},
 		},
 		{
-			name:       "a status outside the protocol is chart-inspector's",
-			err:        &chartinspector.StatusError{Code: 302, Body: "Found"},
-			wantReason: reasonInspectorUnavailable,
-			mustHave:   []string{"HTTP 302", "Found"},
+			name:        "a status outside the protocol is chart-inspector's",
+			err:         &chartinspector.StatusError{Code: 302, Body: "Found"},
+			wantReason:  reasonInspectorUnavailable,
+			mustHave:    []string{"HTTP 302"},
+			mustNotHave: []string{"Found"},
 		},
 		{
 			name:        "a request Validate refused was never sent, so it is not 'could not reach'",
@@ -204,6 +206,7 @@ func TestChartRenderableFailureInputStates(t *testing.T) {
 // reads the same way, so a change to how the client captures the body cannot pass both.
 func TestValuesSchema400ThroughTheClient(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set(chartinspector.CapabilitiesHeader, chartinspector.CapabilityPublicErrors)
 		_ = response.Encode(w, schemaViolationStatus(helmSaid))
 	}))
 	defer srv.Close()
@@ -230,10 +233,10 @@ func TestValuesSchema400ThroughTheClient(t *testing.T) {
 		t.Errorf("message does not carry helm's sentence unescaped:\n%s", msg)
 	}
 
-	// CONTROL: the error the client returned DOES carry the raw JSON, so the assertion above is
-	// about the classifier parsing it and not about the body never having been JSON.
-	if !strings.Contains(err.Error(), `"kind":"Status"`) {
-		t.Errorf("control: the client's error should carry the raw Status body, got %v", err)
+	// CONTROL: the body the client kept IS the raw JSON, so the assertion above is about the classifier
+	// parsing it and not about the body never having been JSON.
+	if se, ok := chartinspector.AsStatusError(err); !ok || !strings.Contains(se.Body, `"kind":"Status"`) {
+		t.Errorf("control: the client should keep the raw Status body, got %v", err)
 	}
 }
 
