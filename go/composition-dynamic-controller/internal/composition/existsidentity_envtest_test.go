@@ -4,11 +4,17 @@ package composition
 
 import (
 	"errors"
+	"fmt"
+	"strings"
 	"testing"
 
+	"github.com/krateo-platformops/composition-dynamic-controller/internal/tools/rbac"
 	compositionMeta "github.com/krateo-platformops/composition-dynamic-controller/pkg/meta"
 	helmconfig "github.com/krateo-platformops/plumbing/helm"
 	helmv3 "github.com/krateo-platformops/plumbing/helm/v3"
+	"github.com/krateo-platformops/unstructured-runtime/pkg/logging"
+	rbacv1 "k8s.io/api/rbac/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 )
@@ -51,7 +57,9 @@ func labelledArm(t *testing.T) *arm636 {
 }
 
 // installAs installs labelledRelease recording this identity; nil records none.
-func (a *arm636) installAs(id map[string]any) {
+func (a *arm636) installAs(id map[string]any) { a.installNamed(labelledRelease, id) }
+
+func (a *arm636) installNamed(name string, id map[string]any) {
 	a.t.Helper()
 	hc, err := helmv3.NewClient(a.e.cfg, helmv3.WithNamespace(a.ns))
 	if err != nil {
@@ -62,7 +70,7 @@ func (a *arm636) installAs(id map[string]any) {
 	if id != nil {
 		vals["id"] = id
 	}
-	if _, err := hc.Install(a.e.ctx, labelledRelease, a.h.packageInfoGetter.(getter636).url, &helmconfig.InstallConfig{Namespace: a.ns,
+	if _, err := hc.Install(a.e.ctx, name, a.h.packageInfoGetter.(getter636).url, &helmconfig.InstallConfig{Namespace: a.ns,
 		ActionConfig: &helmconfig.ActionConfig{Values: vals}}); err != nil {
 		a.t.Fatalf("control: install: %v", err)
 	}
@@ -170,7 +178,11 @@ func TestEnvtest_LabelledForeignRelease_IsNeverWrittenTo(t *testing.T) {
 		{"Observe", func() error { _, err := a.h.Observe(a.e.ctx, a.get()); return err }},
 		{"Create", func() error { return a.h.Create(a.e.ctx, a.get()) }},
 		{"Update", func() error { return a.h.Update(a.e.ctx, a.get()) }},
-		{"Delete", func() error { return a.h.Delete(a.e.ctx, a.get()) }},
+		{"Delete with children of its own", func() error {
+			mg := a.get()
+			setManagedResources(mg, []any{map[string]any{"apiVersion": "v1", "resource": "configmaps", "namespace": a.ns, "name": "mine"}})
+			return a.h.Delete(a.e.ctx, mg)
+		}},
 	} {
 		if err := op.run(); !errors.Is(err, ErrReleaseNameTaken) {
 			t.Errorf("%s: err = %v, want ErrReleaseNameTaken", op.name, err)
@@ -184,8 +196,78 @@ func TestEnvtest_LabelledForeignRelease_IsNeverWrittenTo(t *testing.T) {
 	}
 }
 
+// #1102: a composition that was refused because another one holds the release name can be deleted. The
+// other one's release and objects stay as they are; RBAC the refused one owns goes, the other one's stays.
+func TestEnvtest_DeleteBesideAHeldRelease(t *testing.T) {
+	for _, labelled := range []bool{true, false} {
+		t.Run(fmt.Sprintf("labelled=%v", labelled), func(t *testing.T) {
+			a := labelledArm(t)
+			mg, name := a.get(), labelledRelease
+			if !labelled { // the name is then the composition's own, and the refusal comes from resolving it
+				mg.SetLabels(nil)
+				name = "fw"
+			}
+			a.installNamed(name, a.identity("sparklers", "fw"))
+			cm := a.cmGet("app")
+			if cm == nil {
+				t.Fatal("control: the other composition's object is not there")
+			}
+			other := mg.DeepCopy()
+			other.SetUID("another-composition")
+			a.ownedRole("mine", mg)
+			a.ownedRole("theirs", other)
+
+			if err := a.h.Delete(a.e.ctx, mg); err != nil {
+				t.Fatalf("Delete = %v; the finalizer would stay for as long as the other composition lives", err)
+			}
+
+			if last, err := a.storage().Last(name); err != nil || last.Version != 1 || last.Info.Status != "deployed" {
+				t.Errorf("the other composition's release was touched: %+v, %v", last, err)
+			}
+			if c := a.cmGet("app"); c == nil || c.UID != cm.UID || c.ResourceVersion != cm.ResourceVersion {
+				t.Errorf("the other composition's object was touched: %+v", c)
+			}
+			if a.roleExists("mine") {
+				t.Error("the refused composition's own RBAC stayed")
+			}
+			if !a.roleExists("theirs") {
+				t.Error("the other composition's RBAC went")
+			}
+			if ev := a.drainEvents(); !strings.Contains(ev, "never installed anything") {
+				t.Errorf("no event says why nothing was uninstalled: %q", ev)
+			}
+		})
+	}
+}
+
+// Whose release it is cannot be read: the deletion does what it always did for a release found by name.
+// And an error that is not "another composition holds it" is never read as "nothing to uninstall".
+func TestDeleteBesideHeldRelease_OtherErrorsStay(t *testing.T) {
+	boom := errors.New("the API server did not answer")
+	if err := (&handler{}).deleteBesideHeldRelease(t.Context(), &unstructured.Unstructured{Object: map[string]any{}}, boom, logging.NewNopLogger()); !errors.Is(err, boom) {
+		t.Fatalf("err = %v, want the error as it came", err)
+	}
+}
+
 // storageHistory is the history of labelledRelease, "rev:status ..." in revision order.
 func (a *arm636) storageHistory() string {
 	a.t.Helper()
 	return a.history() // relName() reads the CR's label, which is labelledRelease
+}
+
+func (a *arm636) ownedRole(name string, owner *unstructured.Unstructured) {
+	a.t.Helper()
+	if _, err := a.e.kube.RbacV1().Roles(a.ns).Create(a.e.ctx, &rbacv1.Role{ObjectMeta: metav1.ObjectMeta{Name: name,
+		Labels: map[string]string{rbac.OwnerLabelKey(owner.GetUID()): "true"}}}, metav1.CreateOptions{}); err != nil {
+		a.t.Fatal(err)
+	}
+}
+
+func (a *arm636) roleExists(name string) bool {
+	a.t.Helper()
+	_, err := a.e.kube.RbacV1().Roles(a.ns).Get(a.e.ctx, name, metav1.GetOptions{})
+	if err != nil && !apierrors.IsNotFound(err) {
+		a.t.Fatal(err)
+	}
+	return err == nil
 }
