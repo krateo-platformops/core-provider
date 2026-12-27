@@ -143,12 +143,11 @@ spec:
                       a public chart.
                     properties:
                       passwordRef:
-                        description: 'The Secret key that holds the password for username.
-                          The Secret may be in any namespace and core-provider reads
-                          it with its own permissions, without checking that you may
-                          read it; the password is sent to whatever url says. So the
-                          right to create or edit definitions is as powerful as the
-                          right to read Secrets in the whole cluster: grant it accordingly.'
+                        description: The Secret key that holds the password for username.
+                          Keep the Secret in the definition's own namespace; with
+                          secretReferences.namespace on, another one is refused. Give
+                          the right to create or change definitions only to people
+                          you trust like an administrator.
                         properties:
                           key:
                             description: The key inside the Secret.
@@ -957,14 +956,12 @@ spec:
                                 Leave out for a public chart.
                               properties:
                                 passwordRef:
-                                  description: 'The Secret key that holds the password
-                                    for username. The Secret may be in any namespace
-                                    and core-provider reads it with its own permissions,
-                                    without checking that you may read it; the password
-                                    is sent to whatever url says. So the right to
-                                    create or edit definitions is as powerful as the
-                                    right to read Secrets in the whole cluster: grant
-                                    it accordingly.'
+                                  description: The Secret key that holds the password
+                                    for username. Keep the Secret in the definition's
+                                    own namespace; with secretReferences.namespace
+                                    on, another one is refused. Give the right to
+                                    create or change definitions only to people you
+                                    trust like an administrator.
                                   properties:
                                     key:
                                       description: The key inside the Secret.

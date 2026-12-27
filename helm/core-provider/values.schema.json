@@ -1089,6 +1089,25 @@
         }
       }
     },
+    "secretReferences": {
+      "type": "object",
+      "title": "Which Secrets a CompositionDefinition and a KubernetesTarget may name",
+      "additionalProperties": false,
+      "properties": {
+        "namespace": {
+          "type": "string",
+          "title": "on: a Secret is used only in the namespace of the object that names it. report (default): as before, with a Warning event and a log line for each reference that on would refuse. off: as before.",
+          "enum": ["off", "report", "on"],
+          "default": "report"
+        },
+        "server": {
+          "type": "string",
+          "title": "on: a password or a token is sent only to the server that its Secret names, over https. report: as before, with a Warning event and a log line for each reference that on would refuse. off (default): as before.",
+          "enum": ["off", "report", "on"],
+          "default": "off"
+        }
+      }
+    },
     "errorTexts": {
       "type": "object",
       "title": "What a composition says when its chart refuses the values",

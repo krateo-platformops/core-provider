@@ -7,6 +7,7 @@ import (
 	compositiondefinitionsv1alpha1 "github.com/krateo-platformops/core-provider/apis/compositiondefinitions/v1alpha1"
 	"github.com/krateo-platformops/core-provider/internal/tools/auditrec"
 	kubecli "github.com/krateo-platformops/core-provider/internal/tools/kube"
+	"github.com/krateo-platformops/core-provider/pkg/pullsecret"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
@@ -55,10 +56,26 @@ func chartCredentialRef(chart *compositiondefinitionsv1alpha1.ChartInfo) (ns, na
 // A hub Secret that cannot be read is an error and nothing is written. A Secret already on the spoke
 // WITHOUT our label was provided by the operator: it is left alone (not overwritten, not an error).
 // Nothing is written when the copy already holds the same data.
-func ProjectChartCredential(ctx context.Context, hubDynamic, spokeDynamic dynamic.Interface, chart *compositiondefinitionsv1alpha1.ChartInfo) error {
+//
+// While pullsecret.ServerRule is not off, the Secret's pullsecret.ChartRegistryAnnotation travels with it: the
+// controller on the target finds it there when the rule goes from report to on. A reference that a rule which is on
+// refuses is not copied, and a copy made before is removed unless another definition on the target still uses it.
+func ProjectChartCredential(ctx context.Context, hubDynamic, spokeDynamic dynamic.Interface, cdNamespace, cdName string, chart *compositiondefinitionsv1alpha1.ChartInfo) error {
 	ns, name, key, ok := chartCredentialRef(chart)
 	if !ok {
 		return nil
+	}
+	refuse := func(refusal *pullsecret.Refusal, annotations map[string]string) error {
+		if err := releaseChartCredential(ctx, spokeDynamic, cdNamespace, cdName, chart, annotations); err != nil {
+			return fmt.Errorf("%w; removing the copy on the target also failed: %v", refusal, err)
+		}
+		return refusal
+	}
+	if r := pullsecret.PasswordNamespace(ns, cdNamespace).IfOn(); r != nil {
+		return refuse(r, nil)
+	}
+	if r := pullsecret.PasswordAddress(chart.Url, chart.InsecureSkipVerifyTLS).IfOn(); r != nil {
+		return refuse(r, nil)
 	}
 
 	hub, err := hubDynamic.Resource(secretGVR).Namespace(ns).Get(ctx, name, metav1.GetOptions{})
@@ -68,6 +85,14 @@ func ProjectChartCredential(ctx context.Context, hubDynamic, spokeDynamic dynami
 	src := &corev1.Secret{}
 	if err := runtime.DefaultUnstructuredConverter.FromUnstructured(hub.Object, src); err != nil {
 		return fmt.Errorf("decoding chart credential Secret %s/%s: %w", ns, name, err)
+	}
+	registry, hasRegistry := src.Annotations[pullsecret.ChartRegistryAnnotation]
+	if r := pullsecret.PasswordRegistry(src.Annotations, chart.Url).IfOn(); r != nil {
+		// Never nil: the Secret was read, so another definition is judged by what it says too.
+		return refuse(r, map[string]string{pullsecret.ChartRegistryAnnotation: registry})
+	}
+	if pullsecret.ServerRule.Mode() == pullsecret.ModeOff {
+		registry, hasRegistry = "", false
 	}
 	val, found := src.Data[key]
 	if !found {
@@ -90,7 +115,8 @@ func ProjectChartCredential(ctx context.Context, hubDynamic, spokeDynamic dynami
 		if err := runtime.DefaultUnstructuredConverter.FromUnstructured(live.Object, cur); err != nil {
 			return fmt.Errorf("decoding projected chart credential Secret %s/%s on target: %w", ns, name, err)
 		}
-		if len(cur.Data) == 1 && string(cur.Data[key]) == string(val) {
+		curRegistry, curHas := cur.Annotations[pullsecret.ChartRegistryAnnotation]
+		if len(cur.Data) == 1 && string(cur.Data[key]) == string(val) && curRegistry == registry && curHas == hasRegistry {
 			return nil // unchanged: no write
 		}
 	case apierrors.IsNotFound(err):
@@ -107,6 +133,9 @@ func ProjectChartCredential(ctx context.Context, hubDynamic, spokeDynamic dynami
 		Type: corev1.SecretTypeOpaque,
 		Data: map[string][]byte{key: val},
 	}
+	if hasRegistry {
+		dst.Annotations = map[string]string{pullsecret.ChartRegistryAnnotation: registry}
+	}
 	if _, err := applyRecorded(ctx, spokeDynamic, secretGVR, "Secret", auditrec.ActionSecretApply, dst, kubecli.ApplyOptions{}); err != nil {
 		return fmt.Errorf("projecting chart credential Secret %s/%s to target: %w", ns, name, err)
 	}
@@ -122,6 +151,13 @@ func ProjectChartCredential(ctx context.Context, hubDynamic, spokeDynamic dynami
 // "Could not determine" never deletes: a failed LIST of the shadows or a failed read of the Secret is
 // an error. A missing shadow CRD is determinable (there are no shadows), so it counts as none.
 func DeleteProjectedChartCredential(ctx context.Context, spokeDynamic dynamic.Interface, namespace, cdName string, chart *compositiondefinitionsv1alpha1.ChartInfo) error {
+	return releaseChartCredential(ctx, spokeDynamic, namespace, cdName, chart, nil)
+}
+
+// releaseChartCredential is DeleteProjectedChartCredential. annotations are those of the Secret on the hub, nil
+// when they were not read. A definition whose own reference is refused does not hold the
+// copy: two refused ones would otherwise hold it for each other for ever.
+func releaseChartCredential(ctx context.Context, spokeDynamic dynamic.Interface, namespace, cdName string, chart *compositiondefinitionsv1alpha1.ChartInfo, annotations map[string]string) error {
 	ns, name, _, ok := chartCredentialRef(chart)
 	if !ok {
 		return nil
@@ -142,7 +178,7 @@ func DeleteProjectedChartCredential(ctx context.Context, spokeDynamic dynamic.In
 			}
 			rn, _, _ := unstructured.NestedString(it.Object, "spec", "chart", "credentials", "passwordRef", "name")
 			rns, _, _ := unstructured.NestedString(it.Object, "spec", "chart", "credentials", "passwordRef", "namespace")
-			if rn == name && rns == ns {
+			if rn == name && rns == ns && !shadowRefused(it, annotations) {
 				return nil // another remote definition on this spoke still pulls with it
 			}
 		}
@@ -163,4 +199,19 @@ func DeleteProjectedChartCredential(ctx context.Context, spokeDynamic dynamic.In
 		return fmt.Errorf("deleting projected chart credential Secret %s/%s on target: %w", ns, name, err)
 	}
 	return nil
+}
+
+// shadowRefused reports whether a rule of pullsecret that is on refuses the Secret reference of a shadow definition.
+// annotations are the Secret's, nil when they are not known: then only what needs no Secret is judged, and the
+// definition counts as a user.
+func shadowRefused(it *unstructured.Unstructured, annotations map[string]string) bool {
+	chartURL, _, _ := unstructured.NestedString(it.Object, "spec", "chart", "url")
+	insecure, _, _ := unstructured.NestedBool(it.Object, "spec", "chart", "insecureSkipVerifyTLS")
+	if ns, _, _ := unstructured.NestedString(it.Object, "spec", "chart", "credentials", "pullSecretRef", "namespace"); ns != "" {
+		return pullsecret.PullSecretNamespace(ns, it.GetNamespace()).IfOn() != nil
+	}
+	ns, _, _ := unstructured.NestedString(it.Object, "spec", "chart", "credentials", "passwordRef", "namespace")
+	return pullsecret.PasswordNamespace(ns, it.GetNamespace()).IfOn() != nil ||
+		pullsecret.PasswordAddress(chartURL, insecure).IfOn() != nil ||
+		(annotations != nil && pullsecret.PasswordRegistry(annotations, chartURL).IfOn() != nil)
 }

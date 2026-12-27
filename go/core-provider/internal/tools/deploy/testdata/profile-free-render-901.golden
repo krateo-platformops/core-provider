@@ -175,6 +175,8 @@ data:
   COMPOSITION_CONTROLLER_OWNERSHIP_LEASE_DURATION: "30s"
   COMPOSITION_CONTROLLER_OWNERSHIP_LEASE_RENEW_DEADLINE: "20s"
   COMPOSITION_CONTROLLER_OWNERSHIP_LEASE_RETRY_PERIOD: "5s"
+  # secretReferences: which Secrets a definition and a target may name.
+  SECRET_REFERENCES_NAMESPACE: "report"
   # #410: bound on every helm operation, hooks included (values.yaml cdc.helmTimeout).
   COMPOSITION_CONTROLLER_HELM_TIMEOUT: "15m"
   COMPOSITION_CONTROLLER_DEBUG: "false"
@@ -373,6 +375,8 @@ data:
   COMPOSITION_CONTROLLER_OWNERSHIP_LEASE_DURATION: "30s"
   COMPOSITION_CONTROLLER_OWNERSHIP_LEASE_RENEW_DEADLINE: "20s"
   COMPOSITION_CONTROLLER_OWNERSHIP_LEASE_RETRY_PERIOD: "5s"
+  # secretReferences: which Secrets a definition and a target may name.
+  SECRET_REFERENCES_NAMESPACE: "report"
   # #410: bound on every helm operation, hooks included (values.yaml cdc.helmTimeout).
   COMPOSITION_CONTROLLER_HELM_TIMEOUT: "15m"
   COMPOSITION_CONTROLLER_DEBUG: "false"
@@ -433,6 +437,8 @@ data:
   COMPOSITION_CONTROLLER_OWNERSHIP_LEASE_DURATION: "30s"
   COMPOSITION_CONTROLLER_OWNERSHIP_LEASE_RENEW_DEADLINE: "20s"
   COMPOSITION_CONTROLLER_OWNERSHIP_LEASE_RETRY_PERIOD: "5s"
+  # secretReferences: which Secrets a definition and a target may name.
+  SECRET_REFERENCES_NAMESPACE: "report"
   # #410: bound on every helm operation, hooks included (values.yaml cdc.helmTimeout).
   COMPOSITION_CONTROLLER_HELM_TIMEOUT: "15m"
   COMPOSITION_CONTROLLER_DEBUG: "false"
@@ -622,6 +628,8 @@ data:
   COMPOSITION_CONTROLLER_OWNERSHIP_LEASE_DURATION: "30s"
   COMPOSITION_CONTROLLER_OWNERSHIP_LEASE_RENEW_DEADLINE: "20s"
   COMPOSITION_CONTROLLER_OWNERSHIP_LEASE_RETRY_PERIOD: "5s"
+  # secretReferences: which Secrets a definition and a target may name.
+  SECRET_REFERENCES_NAMESPACE: "report"
   # #410: bound on every helm operation, hooks included (values.yaml cdc.helmTimeout).
   COMPOSITION_CONTROLLER_HELM_TIMEOUT: "15m"
   COMPOSITION_CONTROLLER_DEBUG: "false"
@@ -918,6 +926,8 @@ data:
   COMPOSITION_CONTROLLER_OWNERSHIP_LEASE_DURATION: "30s"
   COMPOSITION_CONTROLLER_OWNERSHIP_LEASE_RENEW_DEADLINE: "20s"
   COMPOSITION_CONTROLLER_OWNERSHIP_LEASE_RETRY_PERIOD: "5s"
+  # secretReferences: which Secrets a definition and a target may name.
+  SECRET_REFERENCES_NAMESPACE: "report"
   # #410: bound on every helm operation, hooks included (values.yaml cdc.helmTimeout).
   COMPOSITION_CONTROLLER_HELM_TIMEOUT: "15m"
   COMPOSITION_CONTROLLER_DEBUG: "false"
@@ -1116,6 +1126,8 @@ data:
   COMPOSITION_CONTROLLER_OWNERSHIP_LEASE_DURATION: "30s"
   COMPOSITION_CONTROLLER_OWNERSHIP_LEASE_RENEW_DEADLINE: "20s"
   COMPOSITION_CONTROLLER_OWNERSHIP_LEASE_RETRY_PERIOD: "5s"
+  # secretReferences: which Secrets a definition and a target may name.
+  SECRET_REFERENCES_NAMESPACE: "report"
   # #410: bound on every helm operation, hooks included (values.yaml cdc.helmTimeout).
   COMPOSITION_CONTROLLER_HELM_TIMEOUT: "15m"
   COMPOSITION_CONTROLLER_DEBUG: "false"
@@ -1176,6 +1188,8 @@ data:
   COMPOSITION_CONTROLLER_OWNERSHIP_LEASE_DURATION: "30s"
   COMPOSITION_CONTROLLER_OWNERSHIP_LEASE_RENEW_DEADLINE: "20s"
   COMPOSITION_CONTROLLER_OWNERSHIP_LEASE_RETRY_PERIOD: "5s"
+  # secretReferences: which Secrets a definition and a target may name.
+  SECRET_REFERENCES_NAMESPACE: "report"
   # #410: bound on every helm operation, hooks included (values.yaml cdc.helmTimeout).
   COMPOSITION_CONTROLLER_HELM_TIMEOUT: "15m"
   COMPOSITION_CONTROLLER_DEBUG: "false"
@@ -1363,6 +1377,8 @@ data:
   COMPOSITION_CONTROLLER_OWNERSHIP_LEASE_DURATION: "30s"
   COMPOSITION_CONTROLLER_OWNERSHIP_LEASE_RENEW_DEADLINE: "20s"
   COMPOSITION_CONTROLLER_OWNERSHIP_LEASE_RETRY_PERIOD: "5s"
+  # secretReferences: which Secrets a definition and a target may name.
+  SECRET_REFERENCES_NAMESPACE: "report"
   # #410: bound on every helm operation, hooks included (values.yaml cdc.helmTimeout).
   COMPOSITION_CONTROLLER_HELM_TIMEOUT: "15m"
   COMPOSITION_CONTROLLER_DEBUG: "false"
@@ -1659,6 +1675,8 @@ data:
   COMPOSITION_CONTROLLER_OWNERSHIP_LEASE_DURATION: "30s"
   COMPOSITION_CONTROLLER_OWNERSHIP_LEASE_RENEW_DEADLINE: "20s"
   COMPOSITION_CONTROLLER_OWNERSHIP_LEASE_RETRY_PERIOD: "5s"
+  # secretReferences: which Secrets a definition and a target may name.
+  SECRET_REFERENCES_NAMESPACE: "report"
   # #410: bound on every helm operation, hooks included (values.yaml cdc.helmTimeout).
   COMPOSITION_CONTROLLER_HELM_TIMEOUT: "15m"
   COMPOSITION_CONTROLLER_DEBUG: "true"
@@ -1858,6 +1876,8 @@ data:
   COMPOSITION_CONTROLLER_OWNERSHIP_LEASE_DURATION: "30s"
   COMPOSITION_CONTROLLER_OWNERSHIP_LEASE_RENEW_DEADLINE: "20s"
   COMPOSITION_CONTROLLER_OWNERSHIP_LEASE_RETRY_PERIOD: "5s"
+  # secretReferences: which Secrets a definition and a target may name.
+  SECRET_REFERENCES_NAMESPACE: "report"
   # #410: bound on every helm operation, hooks included (values.yaml cdc.helmTimeout).
   COMPOSITION_CONTROLLER_HELM_TIMEOUT: "15m"
   COMPOSITION_CONTROLLER_DEBUG: "true"
@@ -1919,6 +1939,8 @@ data:
   COMPOSITION_CONTROLLER_OWNERSHIP_LEASE_DURATION: "30s"
   COMPOSITION_CONTROLLER_OWNERSHIP_LEASE_RENEW_DEADLINE: "20s"
   COMPOSITION_CONTROLLER_OWNERSHIP_LEASE_RETRY_PERIOD: "5s"
+  # secretReferences: which Secrets a definition and a target may name.
+  SECRET_REFERENCES_NAMESPACE: "report"
   # #410: bound on every helm operation, hooks included (values.yaml cdc.helmTimeout).
   COMPOSITION_CONTROLLER_HELM_TIMEOUT: "15m"
   COMPOSITION_CONTROLLER_DEBUG: "true"
@@ -2107,6 +2129,8 @@ data:
   COMPOSITION_CONTROLLER_OWNERSHIP_LEASE_DURATION: "30s"
   COMPOSITION_CONTROLLER_OWNERSHIP_LEASE_RENEW_DEADLINE: "20s"
   COMPOSITION_CONTROLLER_OWNERSHIP_LEASE_RETRY_PERIOD: "5s"
+  # secretReferences: which Secrets a definition and a target may name.
+  SECRET_REFERENCES_NAMESPACE: "report"
   # #410: bound on every helm operation, hooks included (values.yaml cdc.helmTimeout).
   COMPOSITION_CONTROLLER_HELM_TIMEOUT: "15m"
   COMPOSITION_CONTROLLER_DEBUG: "true"
@@ -2404,6 +2428,8 @@ data:
   COMPOSITION_CONTROLLER_OWNERSHIP_LEASE_DURATION: "30s"
   COMPOSITION_CONTROLLER_OWNERSHIP_LEASE_RENEW_DEADLINE: "20s"
   COMPOSITION_CONTROLLER_OWNERSHIP_LEASE_RETRY_PERIOD: "5s"
+  # secretReferences: which Secrets a definition and a target may name.
+  SECRET_REFERENCES_NAMESPACE: "report"
   # #410: bound on every helm operation, hooks included (values.yaml cdc.helmTimeout).
   COMPOSITION_CONTROLLER_HELM_TIMEOUT: "15m"
   COMPOSITION_CONTROLLER_DEBUG: "false"
@@ -2602,6 +2628,8 @@ data:
   COMPOSITION_CONTROLLER_OWNERSHIP_LEASE_DURATION: "30s"
   COMPOSITION_CONTROLLER_OWNERSHIP_LEASE_RENEW_DEADLINE: "20s"
   COMPOSITION_CONTROLLER_OWNERSHIP_LEASE_RETRY_PERIOD: "5s"
+  # secretReferences: which Secrets a definition and a target may name.
+  SECRET_REFERENCES_NAMESPACE: "report"
   # #410: bound on every helm operation, hooks included (values.yaml cdc.helmTimeout).
   COMPOSITION_CONTROLLER_HELM_TIMEOUT: "15m"
   COMPOSITION_CONTROLLER_DEBUG: "false"
@@ -2662,6 +2690,8 @@ data:
   COMPOSITION_CONTROLLER_OWNERSHIP_LEASE_DURATION: "30s"
   COMPOSITION_CONTROLLER_OWNERSHIP_LEASE_RENEW_DEADLINE: "20s"
   COMPOSITION_CONTROLLER_OWNERSHIP_LEASE_RETRY_PERIOD: "5s"
+  # secretReferences: which Secrets a definition and a target may name.
+  SECRET_REFERENCES_NAMESPACE: "report"
   # #410: bound on every helm operation, hooks included (values.yaml cdc.helmTimeout).
   COMPOSITION_CONTROLLER_HELM_TIMEOUT: "15m"
   COMPOSITION_CONTROLLER_DEBUG: "false"
@@ -2849,6 +2879,8 @@ data:
   COMPOSITION_CONTROLLER_OWNERSHIP_LEASE_DURATION: "30s"
   COMPOSITION_CONTROLLER_OWNERSHIP_LEASE_RENEW_DEADLINE: "20s"
   COMPOSITION_CONTROLLER_OWNERSHIP_LEASE_RETRY_PERIOD: "5s"
+  # secretReferences: which Secrets a definition and a target may name.
+  SECRET_REFERENCES_NAMESPACE: "report"
   # #410: bound on every helm operation, hooks included (values.yaml cdc.helmTimeout).
   COMPOSITION_CONTROLLER_HELM_TIMEOUT: "15m"
   COMPOSITION_CONTROLLER_DEBUG: "false"
@@ -3141,6 +3173,8 @@ data:
   COMPOSITION_CONTROLLER_OWNERSHIP_LEASE_DURATION: "30s"
   COMPOSITION_CONTROLLER_OWNERSHIP_LEASE_RENEW_DEADLINE: "20s"
   COMPOSITION_CONTROLLER_OWNERSHIP_LEASE_RETRY_PERIOD: "5s"
+  # secretReferences: which Secrets a definition and a target may name.
+  SECRET_REFERENCES_NAMESPACE: "report"
   # #410: bound on every helm operation, hooks included (values.yaml cdc.helmTimeout).
   COMPOSITION_CONTROLLER_HELM_TIMEOUT: "15m"
   COMPOSITION_CONTROLLER_DEBUG: "false"
@@ -3335,6 +3369,8 @@ data:
   COMPOSITION_CONTROLLER_OWNERSHIP_LEASE_DURATION: "30s"
   COMPOSITION_CONTROLLER_OWNERSHIP_LEASE_RENEW_DEADLINE: "20s"
   COMPOSITION_CONTROLLER_OWNERSHIP_LEASE_RETRY_PERIOD: "5s"
+  # secretReferences: which Secrets a definition and a target may name.
+  SECRET_REFERENCES_NAMESPACE: "report"
   # #410: bound on every helm operation, hooks included (values.yaml cdc.helmTimeout).
   COMPOSITION_CONTROLLER_HELM_TIMEOUT: "15m"
   COMPOSITION_CONTROLLER_DEBUG: "false"
@@ -3395,6 +3431,8 @@ data:
   COMPOSITION_CONTROLLER_OWNERSHIP_LEASE_DURATION: "30s"
   COMPOSITION_CONTROLLER_OWNERSHIP_LEASE_RENEW_DEADLINE: "20s"
   COMPOSITION_CONTROLLER_OWNERSHIP_LEASE_RETRY_PERIOD: "5s"
+  # secretReferences: which Secrets a definition and a target may name.
+  SECRET_REFERENCES_NAMESPACE: "report"
   # #410: bound on every helm operation, hooks included (values.yaml cdc.helmTimeout).
   COMPOSITION_CONTROLLER_HELM_TIMEOUT: "15m"
   COMPOSITION_CONTROLLER_DEBUG: "false"
@@ -3578,6 +3616,8 @@ data:
   COMPOSITION_CONTROLLER_OWNERSHIP_LEASE_DURATION: "30s"
   COMPOSITION_CONTROLLER_OWNERSHIP_LEASE_RENEW_DEADLINE: "20s"
   COMPOSITION_CONTROLLER_OWNERSHIP_LEASE_RETRY_PERIOD: "5s"
+  # secretReferences: which Secrets a definition and a target may name.
+  SECRET_REFERENCES_NAMESPACE: "report"
   # #410: bound on every helm operation, hooks included (values.yaml cdc.helmTimeout).
   COMPOSITION_CONTROLLER_HELM_TIMEOUT: "15m"
   COMPOSITION_CONTROLLER_DEBUG: "false"
@@ -3848,6 +3888,8 @@ data:
   COMPOSITION_CONTROLLER_OWNERSHIP_LEASE_DURATION: "30s"
   COMPOSITION_CONTROLLER_OWNERSHIP_LEASE_RENEW_DEADLINE: "20s"
   COMPOSITION_CONTROLLER_OWNERSHIP_LEASE_RETRY_PERIOD: "5s"
+  # secretReferences: which Secrets a definition and a target may name.
+  SECRET_REFERENCES_NAMESPACE: "report"
   # #410: bound on every helm operation, hooks included (values.yaml cdc.helmTimeout).
   COMPOSITION_CONTROLLER_HELM_TIMEOUT: "15m"
   COMPOSITION_CONTROLLER_DEBUG: "false"
@@ -4024,6 +4066,8 @@ data:
   COMPOSITION_CONTROLLER_OWNERSHIP_LEASE_DURATION: "30s"
   COMPOSITION_CONTROLLER_OWNERSHIP_LEASE_RENEW_DEADLINE: "20s"
   COMPOSITION_CONTROLLER_OWNERSHIP_LEASE_RETRY_PERIOD: "5s"
+  # secretReferences: which Secrets a definition and a target may name.
+  SECRET_REFERENCES_NAMESPACE: "report"
   # #410: bound on every helm operation, hooks included (values.yaml cdc.helmTimeout).
   COMPOSITION_CONTROLLER_HELM_TIMEOUT: "15m"
   COMPOSITION_CONTROLLER_DEBUG: "false"
@@ -4084,6 +4128,8 @@ data:
   COMPOSITION_CONTROLLER_OWNERSHIP_LEASE_DURATION: "30s"
   COMPOSITION_CONTROLLER_OWNERSHIP_LEASE_RENEW_DEADLINE: "20s"
   COMPOSITION_CONTROLLER_OWNERSHIP_LEASE_RETRY_PERIOD: "5s"
+  # secretReferences: which Secrets a definition and a target may name.
+  SECRET_REFERENCES_NAMESPACE: "report"
   # #410: bound on every helm operation, hooks included (values.yaml cdc.helmTimeout).
   COMPOSITION_CONTROLLER_HELM_TIMEOUT: "15m"
   COMPOSITION_CONTROLLER_DEBUG: "false"
@@ -4249,6 +4295,8 @@ data:
   COMPOSITION_CONTROLLER_OWNERSHIP_LEASE_DURATION: "30s"
   COMPOSITION_CONTROLLER_OWNERSHIP_LEASE_RENEW_DEADLINE: "20s"
   COMPOSITION_CONTROLLER_OWNERSHIP_LEASE_RETRY_PERIOD: "5s"
+  # secretReferences: which Secrets a definition and a target may name.
+  SECRET_REFERENCES_NAMESPACE: "report"
   # #410: bound on every helm operation, hooks included (values.yaml cdc.helmTimeout).
   COMPOSITION_CONTROLLER_HELM_TIMEOUT: "15m"
   COMPOSITION_CONTROLLER_DEBUG: "false"
@@ -4539,6 +4587,8 @@ data:
   COMPOSITION_CONTROLLER_OWNERSHIP_LEASE_DURATION: "30s"
   COMPOSITION_CONTROLLER_OWNERSHIP_LEASE_RENEW_DEADLINE: "20s"
   COMPOSITION_CONTROLLER_OWNERSHIP_LEASE_RETRY_PERIOD: "5s"
+  # secretReferences: which Secrets a definition and a target may name.
+  SECRET_REFERENCES_NAMESPACE: "report"
   # #410: bound on every helm operation, hooks included (values.yaml cdc.helmTimeout).
   COMPOSITION_CONTROLLER_HELM_TIMEOUT: "30m"
   COMPOSITION_CONTROLLER_DEBUG: "false"
@@ -4737,6 +4787,8 @@ data:
   COMPOSITION_CONTROLLER_OWNERSHIP_LEASE_DURATION: "30s"
   COMPOSITION_CONTROLLER_OWNERSHIP_LEASE_RENEW_DEADLINE: "20s"
   COMPOSITION_CONTROLLER_OWNERSHIP_LEASE_RETRY_PERIOD: "5s"
+  # secretReferences: which Secrets a definition and a target may name.
+  SECRET_REFERENCES_NAMESPACE: "report"
   # #410: bound on every helm operation, hooks included (values.yaml cdc.helmTimeout).
   COMPOSITION_CONTROLLER_HELM_TIMEOUT: "30m"
   COMPOSITION_CONTROLLER_DEBUG: "false"
@@ -4797,6 +4849,8 @@ data:
   COMPOSITION_CONTROLLER_OWNERSHIP_LEASE_DURATION: "30s"
   COMPOSITION_CONTROLLER_OWNERSHIP_LEASE_RENEW_DEADLINE: "20s"
   COMPOSITION_CONTROLLER_OWNERSHIP_LEASE_RETRY_PERIOD: "5s"
+  # secretReferences: which Secrets a definition and a target may name.
+  SECRET_REFERENCES_NAMESPACE: "report"
   # #410: bound on every helm operation, hooks included (values.yaml cdc.helmTimeout).
   COMPOSITION_CONTROLLER_HELM_TIMEOUT: "30m"
   COMPOSITION_CONTROLLER_DEBUG: "false"
@@ -4984,6 +5038,8 @@ data:
   COMPOSITION_CONTROLLER_OWNERSHIP_LEASE_DURATION: "30s"
   COMPOSITION_CONTROLLER_OWNERSHIP_LEASE_RENEW_DEADLINE: "20s"
   COMPOSITION_CONTROLLER_OWNERSHIP_LEASE_RETRY_PERIOD: "5s"
+  # secretReferences: which Secrets a definition and a target may name.
+  SECRET_REFERENCES_NAMESPACE: "report"
   # #410: bound on every helm operation, hooks included (values.yaml cdc.helmTimeout).
   COMPOSITION_CONTROLLER_HELM_TIMEOUT: "30m"
   COMPOSITION_CONTROLLER_DEBUG: "false"

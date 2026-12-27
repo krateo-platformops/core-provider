@@ -25,6 +25,9 @@ data:
   SERVICE_VERSION: {{ .Chart.AppVersion | quote }}
   {{- end }}
   {{- include "core-provider.ownershipLeaseEnv" . | nindent 2 }}
+  {{- with include "core-provider.secretReferencesEnv" . }}
+  {{- . | nindent 2 }}
+  {{- end }}
   # #414: false is a dry run; core-provider logs the bindings it would remove.
   CORE_PROVIDER_REMOVE_DANGLING_CONTROLLER_RBAC: "{{ .Values.danglingControllerRBAC.remove }}"
   # #812 stage 2: the RBAC granter (off, or shadow: computes and compares, writes nothing) and the clamp's

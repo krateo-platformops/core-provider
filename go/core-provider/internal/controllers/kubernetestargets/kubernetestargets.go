@@ -15,8 +15,11 @@ import (
 	"github.com/krateo-platformops/core-provider/internal/targetreason"
 	"github.com/krateo-platformops/core-provider/internal/tools/clusterkube"
 	"github.com/krateo-platformops/core-provider/internal/tools/deploy"
+	"github.com/krateo-platformops/core-provider/internal/tools/secretreference"
+	"github.com/krateo-platformops/core-provider/pkg/pullsecret"
 	"github.com/krateo-platformops/provider-runtime/pkg/controller"
 	"github.com/krateo-platformops/provider-runtime/pkg/logging"
+	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
@@ -74,6 +77,7 @@ func Setup(mgr ctrl.Manager, o Options) error {
 		poll:      poll,
 		inspector: o.ChartInspector,
 		rec:       mgr.GetEventRecorderFor("kubernetestarget"),
+		notices:   secretreference.NewNotices(),
 	}
 	return ctrl.NewControllerManagedBy(mgr).
 		For(&compositiondefinitionsv1alpha1.KubernetesTarget{}).
@@ -165,8 +169,11 @@ type Reconciler struct {
 	hub  client.Reader
 	log  logging.Logger
 	poll time.Duration
-	// rec records the event of an abandoned deletion; nil in tests that do not look at events.
+	// rec records the event of an abandoned deletion and of a reference that would be refused; nil in tests
+	// that do not look at events.
 	rec record.EventRecorder
+	// notices is what was said about the references that would be refused; nil says nothing.
+	notices *secretreference.Notices
 	// inspector resolves the chart-inspector's coordinates for the SeedOwnership scan; nil scans the CRD
 	// and the shadow definitions only.
 	inspector func() (deploy.ChartInspectorCoords, error)
@@ -180,6 +187,9 @@ type Reconciler struct {
 func (r *Reconciler) Reconcile(ctx context.Context, req reconcile.Request) (reconcile.Result, error) {
 	kt := &compositiondefinitionsv1alpha1.KubernetesTarget{}
 	if err := r.client.Get(ctx, req.NamespacedName, kt); err != nil {
+		if apierrors.IsNotFound(err) {
+			r.notices.Forget(req.NamespacedName)
+		}
 		return reconcile.Result{}, client.IgnoreNotFound(err)
 	}
 	if kt.DeletionTimestamp != nil {
@@ -196,19 +206,25 @@ func (r *Reconciler) Reconcile(ctx context.Context, req reconcile.Request) (reco
 	dt := &compositiondefinitionsv1alpha1.DeploymentTarget{
 		TargetRef: &compositiondefinitionsv1alpha1.TargetReference{Name: kt.Name},
 	}
+	r.reportReference(kt, pullsecret.NamespaceRule, pullsecret.RefKubeconfig, pullsecret.KubeconfigNamespace(kt.Spec.KubeconfigRef.Namespace, kt.Namespace))
 	clients, err := clusterkube.Remote(ctx, r.client, kt.Namespace, dt)
 	if err != nil {
 		// Every error Remote returns is a failure to obtain usable credentials or a client for them
 		// (KubernetesTarget or Secret unreadable, key missing, kubeconfig unparseable, neither Secret
 		// shape present, client construction refused); none involves a call to the target.
-		r.credentialsUnknown(kt, fmt.Sprintf("cannot build target clients: %v", err))
-		r.ownershipUnknown(kt, "cannot build target clients", err)
-		reason := targetreason.CredentialsUnreadable
+		reason, detail := targetreason.CredentialsUnreadable, fmt.Sprintf("cannot build target clients: %v", err)
 		if errors.Is(err, clusterkube.ErrCredentialsNotExplicit) {
 			reason = targetreason.CredentialsNotExplicit
 		}
-		return r.record(ctx, kt, reason, fmt.Sprintf("cannot build target clients: %v", err), nil, "")
+		if refusal := pullsecret.AsRefusal(err); refusal != nil {
+			// The refusal alone: a page that shows only the start of a message must show the condition.
+			reason, detail = targetreason.SecretReferenceRefused, refusal.Error()
+		}
+		r.credentialsUnknown(kt, detail)
+		r.ownershipUnknown(kt, detail, nil)
+		return r.record(ctx, kt, reason, detail, nil, "")
 	}
+	r.reportReference(kt, pullsecret.ServerRule, pullsecret.RefAuthnURL, clients.AuthnURLRefusal)
 	ver, err := clients.Clientset.Discovery().ServerVersion()
 	if err != nil {
 		// A non-2xx answer surfaces as a *apierrors.StatusError, possibly wrapped; IsUnauthorized and
@@ -262,7 +278,31 @@ func (r *Reconciler) Reconcile(ctx context.Context, req reconcile.Request) (reco
 			fmt.Sprintf("target runs Kubernetes %s; a target needs %d.%d or newer", ver.GitVersion, targetreason.MinMajor, targetreason.MinMinor),
 			ver, clients.SecretResourceVersion)
 	}
+	if clients.AuthnURLRefusal.IfOn() != nil {
+		// The target answered, and its clusterID and copies are recorded above: only the URL is not used.
+		refused := targetreason.SecretReferenceRefused
+		refused.Connection = targetreason.ConnectionHealthy
+		return r.record(ctx, kt, refused, clients.AuthnURLRefusal.Error()+"; the controllers on the target use the authn there", ver, clients.SecretResourceVersion)
+	}
 	return r.record(ctx, kt, targetreason.Available, "", ver, clients.SecretResourceVersion)
+}
+
+// reportReference says, while rule is in pullsecret.ModeReport, that it would refuse a reference of the target: a
+// Warning event and a log line when that changes.
+func (r *Reconciler) reportReference(kt *compositiondefinitionsv1alpha1.KubernetesTarget, rule *pullsecret.Rule, field string, refusal *pullsecret.Refusal) {
+	if !rule.Reporting() {
+		return
+	}
+	r.notices.Say(client.ObjectKeyFromObject(kt), rule, field, refusal,
+		func(text string) {
+			if r.rec != nil {
+				r.rec.Event(kt, corev1.EventTypeWarning, secretreference.EventReason, text)
+			}
+			r.log.Warn("A Secret reference would be refused", "namespace", kt.Namespace, "name", kt.Name, "reference", field, "setting", rule.Setting, "detail", text)
+		},
+		func() {
+			r.log.Info("A Secret reference would no longer be refused", "namespace", kt.Namespace, "name", kt.Name, "reference", field, "setting", rule.Setting)
+		})
 }
 
 // record writes the probe's verdict. The requeue follows the connection, not the reason: a Down

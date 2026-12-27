@@ -87,7 +87,7 @@ func TestProjectChartInspector_AbsentNamespaceIsCreatedWithTheHubLabel_768(t *te
 func TestProjectChartCredential_ExistingNamespaceIsNotModified_768(t *testing.T) {
 	hub := credFake(secretObj("creds", "chart-pw", nil, map[string]any{"token": b64Secret}))
 	spoke := credFake(existingNS("creds"))
-	if err := ProjectChartCredential(context.Background(), hub, spoke, credChart("creds", "chart-pw", "token")); err != nil {
+	if err := ProjectChartCredential(context.Background(), hub, spoke, "team", "a", credChart("creds", "chart-pw", "token")); err != nil {
 		t.Fatal(err)
 	}
 	if _, ok := getSpokeSecret(spoke, "creds", "chart-pw"); !ok {
@@ -112,7 +112,7 @@ func TestProjectPullSecret_ExistingNamespaceIsNotModified_768(t *testing.T) {
 func TestProjectCredentialAndPullSecret_AbsentNamespaceIsCreatedUnlabelled_768(t *testing.T) {
 	spoke := credFake()
 	hub := credFake(secretObj("creds", "chart-pw", nil, map[string]any{"token": b64Secret}))
-	if err := ProjectChartCredential(context.Background(), hub, spoke, credChart("creds", "chart-pw", "token")); err != nil {
+	if err := ProjectChartCredential(context.Background(), hub, spoke, "team", "a", credChart("creds", "chart-pw", "token")); err != nil {
 		t.Fatal(err)
 	}
 	got, err := spoke.Resource(namespaceGVR).Get(context.Background(), "creds", metav1.GetOptions{})

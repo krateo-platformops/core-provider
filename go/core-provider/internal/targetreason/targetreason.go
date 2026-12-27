@@ -77,6 +77,12 @@ var (
 		Action:  "Store the credential in the Secret itself (a token, or a client certificate and its key) and remove the field the message names.",
 		Since:   "2.13.183",
 	}
+	SecretReferenceRefused = Reason{
+		Name: "SecretReferenceRefused", Status: metav1.ConditionFalse, Connection: ConnectionDown,
+		Meaning: "Only with secretReferences.namespace or secretReferences.server on: the target names a Secret, or an authn, that it may not use. With the first, spec.kubeconfigRef must be in the target's own namespace; otherwise the Secret is not read, the target is never called and connectionStatus is Down. With the second, spec.authnUrl must be https and its host must be the one in the annotation core.krateo.io/authn-host of the kubeconfig Secret; otherwise only the URL is not used: the target is probed as usual, connectionStatus is Healthy, and the controllers on it use the authn there. The message names the setting, the reference and the condition that does not hold, never a value.",
+		Action:  "Correct the reference the message names: move the kubeconfig Secret into the target's namespace, or use an https authn URL whose host the Secret's annotation names.",
+		Since:   Unreleased,
+	}
 	AuthFailed = Reason{
 		Name: "AuthFailed", Status: metav1.ConditionFalse, Connection: ConnectionDown,
 		Meaning: "The target's API answered 401 or 403: the credential was read and sent, and the target refused it (an expired or revoked token, or an identity that may not read /version).",
@@ -160,7 +166,7 @@ var SeedOwnershipUnknown = Reason{
 // Table is every reason, in the order the docs list them: the Ready reasons, then the
 // ProjectedCredentials reasons.
 func Table() []Reason {
-	return []Reason{Available, CredentialsUnreadable, CredentialsNotExplicit, AuthFailed, Unreachable, VersionTooOld, TargetIsHub,
+	return []Reason{Available, CredentialsUnreadable, CredentialsNotExplicit, SecretReferenceRefused, AuthFailed, Unreachable, VersionTooOld, TargetIsHub,
 		NoProjectedCredentials, ProjectedCredentialsLive, ProjectedCredentialsUnknown, ProjectedCredentialsAbandoned,
 		SeedObjectsOwned, SeedObjectsNotOwned, SeedOwnershipUnknown}
 }

@@ -202,13 +202,13 @@ func exerciseSeedAndProjections(ctx context.Context, spokeCfg *rest.Config, sche
 		}
 	}
 	add("seed", SeedRemoteTarget(ctx, kube, dyn, opts(chart)))
-	add("project credential", ProjectChartCredential(ctx, hubSecrets("one"), dyn, chart))
+	add("project credential", ProjectChartCredential(ctx, hubSecrets("one"), dyn, cdNS, "app", chart))
 	add("project pull secret", ProjectPullSecret(ctx, hubSecrets("one"), dyn, cdNS, "app", pullChart))
 	// A changed chart and changed hub Secrets: the shadow is updated, the copies are updated.
 	changed := chart.DeepCopy()
 	changed.Version = "1.0.1"
 	add("seed again", SeedRemoteTarget(ctx, kube, dyn, opts(changed)))
-	add("project credential again", ProjectChartCredential(ctx, hubSecrets("two"), dyn, changed))
+	add("project credential again", ProjectChartCredential(ctx, hubSecrets("two"), dyn, cdNS, "app", changed))
 	add("project pull secret again", ProjectPullSecret(ctx, hubSecrets("two"), dyn, cdNS, "app", pullChart))
 
 	add("delete credential", DeleteProjectedChartCredential(ctx, dyn, cdNS, "app", changed))

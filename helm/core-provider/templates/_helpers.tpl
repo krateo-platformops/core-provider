@@ -242,10 +242,38 @@ COMPOSITION_CONTROLLER_OWNERSHIP_LEASE_RENEW_DEADLINE: {{ $r | quote }}
 COMPOSITION_CONTROLLER_OWNERSHIP_LEASE_RETRY_PERIOD: {{ $p | quote }}
 {{- end }}
 
+{{- /*
+core-provider.secretReferencesEnv: secretReferences.namespace and .server under the names core-provider,
+chart-inspector and every composition controller read. One that is off renders nothing, so that an update renders what
+it did before. A key set by hand in one of the env maps would let the programs disagree, so it is refused.
+*/ -}}
+{{- define "core-provider.secretReferencesEnv" -}}
+{{- $lines := list -}}
+{{- range $rule := list "namespace" "server" -}}
+{{- $key := printf "SECRET_REFERENCES_%s" (upper $rule) -}}
+{{- range $where, $env := dict "env" $.Values.env "cdc.env" $.Values.cdc.env "chartInspector.env" $.Values.chartInspector.env -}}
+{{- if hasKey ($env | default dict) $key -}}
+{{- fail (printf "%s.%s: remove it and set secretReferences.%s, which gives every program the same value" $where $key $rule) -}}
+{{- end -}}
+{{- end -}}
+{{- $mode := get ($.Values.secretReferences | default dict) $rule | default "off" -}}
+{{- if ne $mode "off" -}}
+{{- $lines = append $lines (printf "%s: %s" $key ($mode | quote)) -}}
+{{- end -}}
+{{- end -}}
+{{- if $lines -}}
+# secretReferences: which Secrets a definition and a target may name.
+{{ join "\n" $lines }}
+{{- end -}}
+{{- end }}
+
 {{- define "core-provider.cdcProcessEnvTail" -}}
 # Must match the container port named "health" in assets/cdc/deployment.yaml, which the probes use.
 COMPOSITION_CONTROLLER_HEALTH_PROBE_PORT: "{{ .Values.cdc.healthProbe.port }}"
 {{ include "core-provider.ownershipLeaseEnv" . }}
+{{- with include "core-provider.secretReferencesEnv" . }}
+{{ . }}
+{{- end }}
 # #410: bound on every helm operation, hooks included (values.yaml cdc.helmTimeout).
 {{- /* #901: a ControllerProfile's helm.timeout (.helmTimeout, rendered per definition) beats the chart's value; so does helm.maxHistory over HELM_MAX_HISTORY, below (when cdc.env sets it) or here (when it does not). */}}
 COMPOSITION_CONTROLLER_HELM_TIMEOUT: {{ "{{" }} (.helmTimeout | default {{ .Values.cdc.helmTimeout | quote }}) | quote {{ "}}" }}

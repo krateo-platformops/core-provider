@@ -24,6 +24,7 @@ import (
 	"github.com/krateo-platformops/chart-inspector/internal/telemetry"
 	"github.com/krateo-platformops/chart-inspector/internal/tools/secretstatus"
 	"github.com/krateo-platformops/chart-inspector/internal/useragent"
+	"github.com/krateo-platformops/core-provider/pkg/pullsecret"
 	"github.com/krateo-platformops/plumbing/env"
 	"github.com/krateo-platformops/plumbing/helm/getter/cache"
 	helmv3 "github.com/krateo-platformops/plumbing/helm/v3"
@@ -137,6 +138,12 @@ func main() {
 			log.Error("pprof server stopped", slog.Any("error", err))
 		}
 	}()
+
+	// Which Secrets a definition may name for its chart (chart values secretReferences.namespace and .server).
+	if err := pullsecret.Configure(os.Getenv); err != nil {
+		log.Error("invalid setting for Secret references", slog.Any("error", err))
+		os.Exit(1)
+	}
 
 	// Kubernetes configuration
 	var cfg *rest.Config

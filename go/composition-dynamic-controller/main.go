@@ -34,6 +34,7 @@ import (
 	"github.com/krateo-platformops/composition-dynamic-controller/internal/snowplow"
 	"github.com/krateo-platformops/composition-dynamic-controller/internal/tools/archive"
 	"github.com/krateo-platformops/composition-dynamic-controller/internal/tools/dynamic"
+	"github.com/krateo-platformops/composition-dynamic-controller/internal/tools/pullsecret"
 	"github.com/krateo-platformops/composition-dynamic-controller/internal/tools/rbac"
 	"github.com/krateo-platformops/composition-dynamic-controller/internal/tools/secretstatus"
 	"github.com/krateo-platformops/composition-dynamic-controller/internal/writtenby"
@@ -239,6 +240,12 @@ func main() {
 	rbacPrune, err := rbac.ParsePruneMode(env.String(composition.RBACPruneEnvvar, "off"))
 	if err != nil {
 		log.Printf("invalid %s: %v", composition.RBACPruneEnvvar, err)
+		os.Exit(1)
+	}
+
+	// Which Secrets a definition may name for its chart (chart values secretReferences.namespace and .server).
+	if err := pullsecret.Configure(os.Getenv); err != nil {
+		log.Print(err)
 		os.Exit(1)
 	}
 
