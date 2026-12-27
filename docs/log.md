@@ -423,13 +423,6 @@ the upstream roadmap and set the direction for everything below.
 
 - **`export X="$(setup-envtest …)"` hid a failed download**, and the job ended in an error about something else. `.github/scripts/envtest-assets.sh` tries four times and then fails with its own message.
 
-## Deleting a definition also deletes what it holds on an older version (#1096, 2026-12-26)
-
-- **With `upgradePolicy: Manual` or `Paused`, compositions on an older chart version were left behind.** The deletion took only those on the current version and removed the older version's controller all the same. The held ones were then neither deleted nor looked after, and the definition stayed in deletion.
-- The deletion now covers every version the definition serves and waits for all of them. `Synced` says how many are left on which version. Compositions that another definition takes over stay, as before.
-- **An older version's controller goes only when no composition is left on its version.** Before, it also went when another definition had compositions there.
-- A definition that was moved to a chart version and deleted before that version was served waited for ever too. It now deletes the compositions on the version it had.
-
 ## ApiResolved goes when the apiRef goes (#1099, 2026-12-26)
 
 - **After `spec.apiRef` was removed from a definition, its compositions kept the last `ApiResolved`**, also a `False` one, because only a pass with an `apiRef` wrote the condition and nothing removed it. The next pass without an `apiRef` removes it now.

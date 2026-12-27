@@ -171,10 +171,7 @@ reusing the object the migration already listed.
 Sets `Deleting`. If this is the **last** `CompositionDefinition` for that version,
 it deletes that version's Compositions first and waits for them to be gone
 (returning an error to requeue while any remain — the still-running CDC finalizes
-them; `deploy.ErrCompositionStillExist` also requeues). The compositions held on an
-older version go in the same way, unless another live definition of the Kind takes
-them over (`uninstallOlderVersions`). The older versions' controllers go only after
-that, and one stays while a composition is left on its version. It only deletes the CRD when
+them; `deploy.ErrCompositionStillExist` also requeues). It only deletes the CRD when
 **no other** `CompositionDefinition` shares the group/kind (`SkipCRD` otherwise),
 then `deploy.Undeploy`. For remote targets, discovery runs against the **spoke**
 (the generated CRD lives there) and the seeded assets are torn down ref-counted

@@ -116,13 +116,7 @@ every pair `ChartsNotComparable`, so ship the CRDs chart first.
 Unless another definition takes them over, Delete deletes the compositions itself and returns an error to
 requeue (`deploy.ErrCompositionStillExist`) until they are gone: the CDC that is still running has to finalize
 them, and Undeploy runs only after that. Nobody has to delete them by hand. A `CompositionDefinition` that stays
-"Deleting" usually means that one composition cannot finish its own deletion: look at that one. `Synced` says how many
-are left, and on which version.
-
-**That covers every version the definition serves**, also the compositions that `upgradePolicy: Manual` or `Paused`
-holds on an older one (#1096). Each version is judged by itself. An older version's controller is removed only when no
-composition is left on it: it stays when another definition takes them over, and when they belong to another definition
-on a shared remote target.
+"Deleting" usually means that one composition cannot finish its own deletion: look at that one.
 
 ## The chart `version` becomes `v<dots-as-dashes>`, and the names derived from it are capped
 
