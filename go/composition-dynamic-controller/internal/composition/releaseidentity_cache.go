@@ -17,11 +17,13 @@ const identityCacheSize = 4096
 // across the life of a release NAME: uninstall then install under the same name restarts at revision
 // 1 with a different manifest, which is exactly the "whose release is this" flip this cache must not
 // answer from the past. The hash is maphash over the manifest the caller already holds (no helm
-// read), a small fraction of the cost of the decode it avoids.
+// read), a small fraction of the cost of the decode it avoids. The identity in the values joins them
+// for the same reason: the manifests of all hooks-only releases are equal, namely empty (#1098).
 type identityKey struct {
 	namespace, name string
 	revision        int
 	manifest        uint64
+	values          compositionIdentity
 }
 
 var identitySeed = maphash.MakeSeed()
@@ -36,7 +38,8 @@ var recordedIdentities = &identityCache{entries: map[identityKey]releaseCandidat
 
 // candidate returns rel's recorded identities, decoding its manifest only on a miss.
 func (c *identityCache) candidate(rel *helmconfig.Release) releaseCandidate {
-	k := identityKey{rel.Namespace, rel.Name, rel.Revision, maphash.String(identitySeed, rel.Manifest)}
+	fromValues, _ := identityFromValues(rel.Values)
+	k := identityKey{rel.Namespace, rel.Name, rel.Revision, maphash.String(identitySeed, rel.Manifest), fromValues}
 	c.mu.Lock()
 	if cand, ok := c.entries[k]; ok {
 		c.mu.Unlock()

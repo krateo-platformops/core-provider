@@ -331,6 +331,12 @@ func (h *handler) setStatus(ctx context.Context, mg *unstructured.Unstructured, 
 	// (see #439 for it). Do not add a field here that changes on every pass. It brings the write
 	// back, and it turns every content comparison of this status into a permanent false positive.
 
+	if h.apiResolver == nil {
+		if err := removeApiResolvedCondition(mg); err != nil {
+			return fmt.Errorf("removing the ApiResolved condition: %w", err)
+		}
+	}
+
 	// Project the declarative status fields (statusDataTemplate) and observedGeneration.
 	// Built-in sources self/spec/status come from mg; helm is built here. Projection is
 	// degrade-only: a bad mapping affects just its field, never the baseline status.

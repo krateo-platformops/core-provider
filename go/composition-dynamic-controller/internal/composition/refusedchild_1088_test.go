@@ -58,3 +58,30 @@ func TestRollup_SaysWhenAChildIsRefusedForGood(t *testing.T) {
 		})
 	}
 }
+
+// A child whose search can't use its pagination block needs a person (plumbing v1.156.0 lists the reason as terminal
+// under False). The parent is failed and names the reason, not a child that is still starting.
+func TestRollup_PaginationNotWalkableFailsTheParent(t *testing.T) {
+	for _, tc := range []struct {
+		reason string
+		failed bool
+	}{
+		{"PaginationNotWalkable", true},
+		{"PaginationIncompleteAtMaxPages", false}, // control: a correct declaration can give this one too
+	} {
+		t.Run(tc.reason, func(t *testing.T) {
+			mg := &unstructured.Unstructured{Object: map[string]any{}}
+			setManaged(mg, krateoRef("z"))
+			v := (&handler{}).rollupManagedChildren(context.Background(), fakeDynWith(namedKrateoCR("z", "False", tc.reason, true)), mg)
+			if v.ready {
+				t.Fatalf("ready with a child at %s: %+v", tc.reason, v)
+			}
+			if got := len(v.failing) == 1; got != tc.failed {
+				t.Fatalf("failing = %v (reason %s), want failed=%v", v.failing, v.reason, tc.failed)
+			}
+			if named := strings.Contains(v.message, tc.reason); tc.failed && !named {
+				t.Errorf("the message does not name the reason: %s", v.message)
+			}
+		})
+	}
+}

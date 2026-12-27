@@ -1489,6 +1489,7 @@ var failedNamedBesideChild = map[string]bool{
 	managementpolicy.ReasonDeletionPolicyInvalid:   true,
 	"InstallFailing":                               true,
 	managementpolicy.ReasonInvalid:                 true,
+	"PaginationNotWalkable":                        true,
 	conditionreason.ReasonRecoveryWithheldByPolicy: true,
 	reasonSpecChangeNoUpdateVerb:                   true,
 	reasonSpecChangeOutsideCompareScope:            true,
