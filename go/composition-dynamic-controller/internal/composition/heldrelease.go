@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/krateo-platformops/composition-dynamic-controller/internal/tools/rbac"
 	"github.com/krateo-platformops/plumbing/kubeutil/event"
 	"github.com/krateo-platformops/unstructured-runtime/pkg/logging"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
