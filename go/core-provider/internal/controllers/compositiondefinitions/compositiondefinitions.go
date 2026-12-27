@@ -35,7 +35,6 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 
 	"github.com/krateo-platformops/core-provider/internal/tools/deploy"
-	"github.com/krateo-platformops/core-provider/internal/tools/kube"
 	pluralizerlib "github.com/krateo-platformops/core-provider/internal/tools/pluralizer"
 	"github.com/krateo-platformops/core-provider/internal/tools/policy"
 	coretelemetry "github.com/krateo-platformops/core-provider/internal/tools/telemetry"
@@ -3279,7 +3278,10 @@ func (e *external) Delete(ctx context.Context, mg resource.Managed) error {
 		// instances. Fall back to the GVR recorded on status at deploy time so a remote delete still
 		// tears the spoke down. Local deploys keep the discovery result (status may be empty).
 		if sgvr, ok := statusGVR(cr); ok {
-			gvr, crdExist, err = sgvr, true, nil
+			// The Kind and version that go are the recorded ones too. The chart can already name a version
+			// that was never served (the definition was moved to it and deleted at once), and the
+			// compositions are on the recorded one (#1096).
+			gvr, gvk, crdExist, err = sgvr, cr.Status.CurrentGVK(), true, nil
 			log.Debug("Plural not found on management cluster; using status GVR for remote teardown", "gvr", gvr.String())
 		} else {
 			crdExist = false
@@ -3365,37 +3367,36 @@ func (e *external) Delete(ctx context.Context, mg resource.Managed) error {
 			}
 		}
 
+		var waiting []string // per version, the compositions whose deletion is not finished
 		if deletesInstances(successor, adopter, remote, len(lst)) {
 			log.Debug("Deleting Compositions of this version", "gvk", gvk.String(), "remote", remote, "sharedSpoke", remoteKeep.keep)
 
 			// Delete compositions of this version manually
-			ul, err := getters.GetCompositions(ctx, e.dynamic, gvr)
+			ul, err := e.compositionsOn(ctx, gvr, gvr.Version, ownsOnSpoke)
 			if err != nil {
-				return fmt.Errorf("error getting compositions: %w", err)
+				return err
 			}
-			ul = spokeScope(ul, ownsOnSpoke)
 			if err := waitForUnread(unread, ul.Items, gvk.GroupKind()); err != nil {
 				return err
 			}
+			if waiting, err = e.uninstallCompositions(ctx, gvr, gvr.Version, ul, ownsOnSpoke); err != nil {
+				return err
+			}
+		}
 
-			for i := range ul.Items {
-				log.Debug("Deleting composition", "name", ul.Items[i].GetName(), "namespace", ul.Items[i].GetNamespace())
-				_, err := kube.Uninstall(ctx, e.dynamic, gvr, &ul.Items[i], kube.UninstallOptions{})
-				if err != nil {
-					return err
-				}
-			}
-
-			ul, err = getters.GetCompositions(ctx, e.dynamic, gvr)
-			if err != nil {
-				return fmt.Errorf("error getting compositions: %w", err)
-			}
-			ul = spokeScope(ul, ownsOnSpoke)
-			if len(ul.Items) > 0 {
-				// Retry until the cdc (still running — Undeploy runs only after this passes) finalizes
-				// the instances, so a composition is never orphaned by removing its cdc first.
-				return fmt.Errorf("error undeploying CompositionDefinition: waiting for composition deletion")
-			}
+		// #1096: the compositions held on the older versions go too, each version judged by itself.
+		older, err := e.olderVersions(ctx, cr, gvk.GroupKind(), gvr)
+		if err != nil {
+			return fmt.Errorf("error reading the served versions of %s: %w", gvr.GroupResource().String(), err)
+		}
+		olderWaiting, err := e.uninstallOlderVersions(ctx, older, gvk.GroupKind(), remote, ownsOnSpoke)
+		if err != nil {
+			return err
+		}
+		if waiting = append(waiting, olderWaiting...); len(waiting) > 0 {
+			// Retry until each version's cdc (all still running: the controllers go only after this passes)
+			// finalizes its instances, so a composition is never orphaned by removing its cdc first.
+			return fmt.Errorf("error undeploying CompositionDefinition: waiting for composition deletion: %s", strings.Join(waiting, ", "))
 		}
 
 		// Keep the shared CRD while any other live definition on the same cluster still needs this Kind,
@@ -3432,17 +3433,12 @@ func (e *external) Delete(ctx context.Context, mg resource.Managed) error {
 		// Retire any coexisting OLD-version controllers first (Manual/Paused UpgradePolicy can leave
 		// more than one version's controller running). Their per-version-named Deployment/RBAC/Service
 		// would otherwise be orphaned once the CRD is removed below. Best-effort + SkipCRD (the CRD is
-		// torn down by the main Undeploy). All composition instances were already deleted above via the
-		// current served endpoint (None conversion serves every version's objects), so this only sheds
-		// the extra controllers.
+		// torn down by the main Undeploy). SkipCRD also skips Undeploy's check for compositions, so it is
+		// made here, for that version.
 		var goneVersions []schema.GroupVersionResource // old versions whose controller this delete removed (#885 d)
-		for _, vi := range cr.Status.Managed.VersionInfo {
-			if vi.Version == gvr.Version {
-				continue
-			}
-			// The vacuum storage placeholder (and any version never realized as the current chart) has
-			// no Chart recorded and thus no controller to retire; Undeploy would dereference the nil
-			// Spec (deploy.go) and panic. Only versions that were once served have a Chart.
+		for _, vi := range older {
+			// A version never realized as the current chart has no Chart recorded and thus no controller
+			// to retire; Undeploy would dereference the nil Spec (deploy.go) and panic.
 			if vi.Chart == nil {
 				continue
 			}
@@ -3459,6 +3455,18 @@ func (e *external) Delete(ctx context.Context, mg resource.Managed) error {
 					}
 					continue
 				}
+			}
+			// #1096: a composition that is still on this version was kept above, for another definition,
+			// or appeared since. Without this controller nothing would finalize it. What stays is retired
+			// by the definition that takes over, once the version is pruned (#327).
+			left, lerr := e.compositionsOn(ctx, vi.at, vi.Version, nil)
+			if lerr != nil {
+				return lerr
+			}
+			if len(left.Items) > 0 {
+				log.Info("The controller of an older version stays: compositions of another definition are on it",
+					"version", vi.Version, "count", len(left.Items))
+				continue
 			}
 			if uerr := deploy.Undeploy(ctx, e.kube, e.deleteUndeployOptions(cr,
 				(*compositiondefinitionsv1alpha1.ChartInfo)(vi.Chart), oldVerGVR, true, remote)); errors.Is(uerr, deploy.ErrPoolMemberNotDrained) {

@@ -148,9 +148,8 @@ func TestPickAdoptableRelease_MintsWhenNothingExists(t *testing.T) {
 }
 
 // NO EVIDENCE IS NOT A NON-MATCH, and this arm is why Decoded and Identities are separate fields.
-// A release under this exact name carrying no composition labels at all was installed before the
-// post-renderer stamped them, or is a hooks-only chart whose recorded manifest is empty by
-// construction — helm splits hooks out of Manifest, which is how #311 happened.
+// A release under this exact name that names no composition, neither on its objects nor in its values,
+// was not installed by this controller.
 //
 // Returning minted here is the behaviour from before adoption existed (Create would GetRelease on
 // the name, find it, and upgrade), kept deliberately because there is nothing better to go on. It
@@ -244,8 +243,8 @@ func TestCompositionIdentity_ExcludesTheUIDAndTheVersion(t *testing.T) {
 }
 
 // candidateFromRelease reads helm's OWN record of what it installed. Asserted against a manifest
-// in the shape plumbing's post-renderer produces, and against an empty one — the hooks-only chart,
-// which must come back decoded-but-unidentified rather than as a non-match.
+// in the shape plumbing's post-renderer produces, and against an empty one without values, which must
+// come back decoded-but-unidentified rather than as a non-match.
 func TestCandidateFromRelease_ReadsTheRecordedIdentity(t *testing.T) {
 	manifest := `apiVersion: v1
 kind: Service
@@ -285,8 +284,9 @@ metadata:
 		t.Errorf("candidate claims %v, which it must not", postgres)
 	}
 
-	// The hooks-only chart. helm keeps hooks OUT of Manifest by construction, so the recorded
-	// manifest is empty and there is no identity to read. Decoded with no identities is the
+	// A hooks-only chart that this controller did not install. helm keeps hooks OUT of Manifest by
+	// construction, so the recorded manifest is empty, and no values name anybody (with values:
+	// TestCandidateFromRelease_TheValuesAreTheSecondSource). Decoded with no identities is the
 	// no-evidence case; reporting it as a non-match would be a claim the record cannot support.
 	empty := candidateFromRelease(&helmconfig.Release{Name: "db-hookonly", Manifest: ""})
 	if len(empty.Identities) != 0 {

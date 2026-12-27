@@ -116,7 +116,13 @@ every pair `ChartsNotComparable`, so ship the CRDs chart first.
 Unless another definition takes them over, Delete deletes the compositions itself and returns an error to
 requeue (`deploy.ErrCompositionStillExist`) until they are gone: the CDC that is still running has to finalize
 them, and Undeploy runs only after that. Nobody has to delete them by hand. A `CompositionDefinition` that stays
-"Deleting" usually means that one composition cannot finish its own deletion: look at that one.
+"Deleting" usually means that one composition cannot finish its own deletion: look at that one. `Synced` says how many
+are left, and on which version.
+
+**That covers every version the definition serves**, also the compositions that `upgradePolicy: Manual` or `Paused`
+holds on an older one (#1096). Each version is judged by itself. An older version's controller is removed only when no
+composition is left on it: it stays when another definition takes them over, and when they belong to another definition
+on a shared remote target.
 
 ## The chart `version` becomes `v<dots-as-dashes>`, and the names derived from it are capped
 
@@ -237,6 +243,18 @@ core-provider or CRD) is waited on as before.
 Reading the field yourself: **absent is not behind**. In jq `null < 2` is true, and a Go `int64` reads 0,
 so check that it is there first. A rollback to a core-provider that does not know it removes it on the
 first status write.
+
+## `kubectl` can miss compositions after a version is no longer served
+
+kubectl keeps the list of served versions in a cache on the machine that runs it. When a definition moves to another
+chart version and the old one stops being served, kubectl can go on asking for the old one (seen with kubectl 1.36.1):
+
+- `kubectl get <plural>` fails with `Unable to list "composition.krateo.io/<old version>, …"`.
+- `kubectl delete <kind> --all` says `No resources found` and exits with 0, **although the compositions are there and
+  keep running**. A script takes that for success.
+
+`kubectl api-resources --api-group=composition.krateo.io` renews the cache. In a script, run it first, or name the
+version: `<plural>.<version>.composition.krateo.io`.
 
 ## A composition's own Helm release is absent from its `status.managed` and carries no parent label
 
