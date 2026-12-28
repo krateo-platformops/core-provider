@@ -128,30 +128,57 @@ func identityFromLabels(l map[string]string) (compositionIdentity, bool) {
 		Name:      l[labelCompositionName],
 		Namespace: l[labelCompositionNamespace],
 	}
-	// Group is legitimately empty for core-group objects, but a composition's group never is:
-	// compositions live under composition.krateo.io. So an empty group here means the label was
-	// absent, not that the group is "".
-	if id.Group == "" || id.Resource == "" || id.Name == "" || id.Namespace == "" {
+	return id.complete()
+}
+
+// identityFromValues reads the identity from the values the release was installed with, by the same
+// rule: all four fields or nothing (#1098).
+//
+// Every install and upgrade of this controller stores them there (InjectGlobalValues), and they win
+// over what the spec says under the same names. helm stores them with the revision before it runs
+// anything, so they are there in every status. compositionId and compositionInstalledVersion stand
+// beside them and are left out, for the reasons given at compositionIdentity.
+func identityFromValues(values map[string]any) (compositionIdentity, bool) {
+	global, _ := values["global"].(map[string]any)
+	field := func(key string) string {
+		v, _ := global[key].(string)
+		return v
+	}
+	return compositionIdentity{
+		Group:     field("compositionGroup"),
+		Resource:  field("compositionResource"),
+		Name:      field("compositionName"),
+		Namespace: field("compositionNamespace"),
+	}.complete()
+}
+
+// complete returns the identity and true when all four fields are set, and nothing otherwise.
+//
+// Group is legitimately empty for core-group objects, but a composition's group never is:
+// compositions live under composition.krateo.io. So an empty group means that it was not recorded,
+// not that the group is "".
+func (c compositionIdentity) complete() (compositionIdentity, bool) {
+	if c.Group == "" || c.Resource == "" || c.Name == "" || c.Namespace == "" {
 		return compositionIdentity{}, false
 	}
-	return id, true
+	return c, true
 }
 
 // releaseCandidate is a stored release reduced to what the adoption decision needs.
 type releaseCandidate struct {
 	// Name is the release name as helm holds it.
 	Name string
-	// Identities are the distinct composition identities stamped on the release's recorded
-	// objects. Normally exactly one; more than one would mean a release rendered for two
+	// Identities are the distinct composition identities the release records: those stamped on its
+	// objects, or the one in its values when no object names any. Normally exactly one; more than one would mean a release rendered for two
 	// compositions, which nothing produces today and which must not be adopted either way.
 	Identities []compositionIdentity
 	// Decoded reports whether the release's manifest could be read at all. A release whose
-	// manifest is empty or undecodable yields NO EVIDENCE, and no evidence must never read as
+	// manifest cannot be decoded yields NO EVIDENCE, and no evidence must never read as
 	// evidence of a match — see pickAdoptableRelease.
 	Decoded bool
 }
 
-// Owns reports whether this release's recorded objects claim the given composition.
+// Owns reports whether this release is recorded as the given composition's.
 func (c releaseCandidate) Owns(want compositionIdentity) bool {
 	for _, id := range c.Identities {
 		if id == want {
@@ -164,10 +191,16 @@ func (c releaseCandidate) Owns(want compositionIdentity) bool {
 // candidateFromRelease reduces a stored release to its recorded composition identities.
 //
 // The manifest is helm's own record of what it installed, so this reads a fact rather than
-// recomputing one. Note that helm keeps lifecycle HOOKS out of Manifest by construction
-// (releaseutil.SortManifests splits them), which is how #311 happened: a chart whose only objects
-// are hooks records an empty manifest and therefore carries no identity at all. That case must
-// surface as no-evidence, not as a non-match, which is why Decoded is reported separately.
+// recomputing one. It is the first source: what is deployed says whose it is.
+//
+// The release's values are the second, asked only when no object of a readable manifest names a
+// composition (#1098). helm keeps lifecycle HOOKS out of Manifest by construction
+// (releaseutil.SortManifests splits them), so a chart that has only hooks records an empty manifest.
+// Without the values such a release could never be recognised: after a failed first install it was not
+// installed again, and a deletion waited for ever.
+//
+// A manifest that cannot be decoded is NOT one that names nobody: it may name another composition. It
+// stays no evidence, whatever the values say. Values that lack a field are no evidence either.
 func candidateFromRelease(rel *helmconfig.Release) releaseCandidate {
 	cand := releaseCandidate{Name: rel.Name}
 
@@ -188,6 +221,11 @@ func candidateFromRelease(rel *helmconfig.Release) releaseCandidate {
 		}
 		seen[id] = struct{}{}
 		cand.Identities = append(cand.Identities, id)
+	}
+	if len(cand.Identities) == 0 {
+		if id, ok := identityFromValues(rel.Values); ok {
+			cand.Identities = append(cand.Identities, id)
+		}
 	}
 	return cand
 }

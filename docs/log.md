@@ -229,7 +229,6 @@ the upstream roadmap and set the direction for everything below.
 - **`docs/cd-ready-reasons.json` says how to show each reason of a condition other than `Ready`:** a new entry-level field `display` (`none`, `info`, `warning`, `error`), next to `verdict`, declared with the reason in `internal/cdreason` (`Doc.Display`) and required by a test on every non-Ready row and refused on a Ready row. The rule: `error` only if something does not work for people now, `warning` if somebody should do something, `info` if it is good to know, `none` otherwise. The value belongs to the reason, not to the condition's type (`ApiRefRBACComplete` is left out of some pages as a whole, yet `RESTActionForbidden` is a warning).
 - **Additive:** `schemaVersion` stays 1, `verdict` stays `null` on these entries, a consumer that does not know the field behaves as before, and `docs/cd-ready-reasons.registry.json` (the Ready-only registry-schema-v1 file) is unchanged.
 
-
 ## CRD descriptions are help text for the person using the field (#948, 2026-12-22)
 
 - **Every description in the generated CRDs of `CompositionDefinition`, `KubernetesTarget` and `ControllerProfile` is now one or two plain sentences for the person who sets or reads the field,** because the portal builds its "Install blueprint" form from the CRD and shows them as help text. They began as developer notes: a commented-out Go line was the description of `spec.chart`, `spec.chart.url` read "Url: oci or tgz full url", `passwordRef` had 2,069 characters, and `spec` itself named a person and a date. Descriptions only: no field, default, validation, printer column or order changed (checked by comparing the three CRDs with every `description` removed).
@@ -403,6 +402,10 @@ the upstream roadmap and set the direction for everything below.
 
 - **With 2,000 compositions of one kind, a new one said `Creating` for almost ten minutes, although its objects were available after two seconds.** The look after a create or update joined the end of the periodic looks' row. unstructured-runtime v1.51.4 gives it normal priority: after changes of a spec and deletions, before the periodic looks (unstructured-runtime#198).
 
+## A composition no longer waits in the queue twice (2026-12-27)
+
+- **The look after a write could delete the queue mark of the periodic look that was still waiting**, and the next resync queued a second one. The entry above made it more frequent, because that look now runs first: in one measurement with 2,000 compositions (2.13.198), 1,879 stood in the queue twice after 20 minutes, against 870 before. A composition whose objects weren't available at the first look waited a whole longer round. unstructured-runtime v1.51.5 gives each mark to one event, and a pass deletes only its own (unstructured-runtime#201).
+
 ## A refused schema names its fields (#1085, 2026-12-26)
 
 - **`status.refusedValues` lists the fields that the chart's `values.schema.json` refused**, as JSON pointers into the spec with a kind of fault, so a page can mark them in a form. Until now there was only the sentence in `ChartRenderable`.
@@ -413,6 +416,35 @@ the upstream roadmap and set the direction for everything below.
 
 - **Before each Helm revision, and on every pass, Helm asks for each kind whether the API server checks unknown fields.** Every pass decoded the documents for that again, under a lock of the whole process. With 2,000 compositions, 9 of 10 workers were found there. The answer is now kept with the hash of its document. How much faster a pass gets is not measured yet.
 
+## A chart that has only hooks is recognised after a failed install (#1098, 2026-12-26)
+
+- **When the first install of such a chart failed, the composition stopped there.** It wasn't installed again, and when it was deleted, it stayed in deletion until an administrator removed an annotation. Helm keeps hooks out of a release's manifest, and the controller looked only there to learn whose release it is.
+- When no object in the manifest names a composition, the controller now reads the owner from the values that the release was installed with. All four fields must be there: group, resource, name and namespace.
+- **The release of another composition under the same name is now refused for such charts too.** Before, it could be upgraded or uninstalled.
+- A manifest that can't be decoded still counts as "can't tell".
+
 ## CI: a failed download of the test API server says so (#1095, 2026-12-26)
 
 - **`export X="$(setup-envtest …)"` hid a failed download**, and the job ended in an error about something else. `.github/scripts/envtest-assets.sh` tries four times and then fails with its own message.
+
+## ApiResolved goes when the apiRef goes (#1099, 2026-12-26)
+
+- **After `spec.apiRef` was removed from a definition, its compositions kept the last `ApiResolved`**, also a `False` one, because only a pass with an `apiRef` wrote the condition and nothing removed it. The next pass without an `apiRef` removes it now.
+
+## Docs: the graceful pause needs no edit, and kubectl's cache (2026-12-27)
+
+- **`krateo.io/gracefully-paused` takes effect by itself**, after one more Helm revision. The page said that it waits for the next change. Tested on 2.13.194.
+- **After a version is no longer served, `kubectl delete --all` can find nothing and exit with 0**, because kubectl keeps the list of versions in a cache. `docs/internals/gotchas.md` says how to renew it.
+
+## A child with an unusable pagination block counts as failed (plumbing v1.156.0, 2026-12-27)
+
+- **A child at `Ready=False/PaginationNotWalkable` (oasgen-provider 1.24.0) made its parent look as if it were still starting.** The declaration has to be corrected, so the parent is now `Unavailable` and names the reason beside the child.
+- `PaginationIncompleteAtMaxPages` still counts as "not ready yet", because a correct declaration can give it too.
+
+## Which Secrets a definition and a target may name (`secretReferences`, 2026-12-26)
+
+- **Two new settings, each `off`, `report` or `on`, and each on its own.** With `secretReferences.namespace`, a Secret is used only in the namespace of the object that names it (`passwordRef`, `pullSecretRef`, `kubeconfigRef`). With `secretReferences.server`, a password or a token is sent only to the server that its Secret names: `passwordRef` needs the annotation `core.krateo.io/chart-registry` on the Secret, `spec.authnUrl` of a KubernetesTarget the annotation `core.krateo.io/authn-host` on the kubeconfig Secret. `docs/configuration.md` has the tables.
+- **An update refuses nothing.** `namespace` starts at `report`: a Warning event `SecretReferenceWouldBeRefused` says what `on` would refuse. `server` starts at `off`.
+- **New Ready reason `SecretReferenceRefused`** on a CompositionDefinition and a KubernetesTarget. A parent composition reads such a child as failed. Deleting works as before.
+- The annotation `core.krateo.io/chart-registry` travels with the copy of a chart Secret on a remote target while `secretReferences.server` is not `off`.
+- **While a target's kubeconfig Secret can't be used, a definition being deleted reports its target as `Down`.** It showed the state of the management cluster.

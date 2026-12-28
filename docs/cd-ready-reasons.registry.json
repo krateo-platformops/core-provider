@@ -111,6 +111,13 @@
       "clearsBy": "undetermined"
     },
     {
+      "reason": "SecretReferenceRefused",
+      "type": "Ready",
+      "status": "False",
+      "writer": "core-provider",
+      "clearsBy": "undetermined"
+    },
+    {
       "reason": "ChartDigestMismatch",
       "type": "Ready",
       "status": "False",
@@ -195,6 +202,13 @@
         "spec"
       ],
       "why": "an unpinned definition reads the chart by version, so republishing the fixed chart under the same version clears it (outside); one that pins spec.chart.digest keeps reading the pinned build, so only a new digest in the spec clears it (spec); the writer cannot tell from the reason alone which applies"
+    },
+    "Ready/SecretReferenceRefused": {
+      "routes": [
+        "outside",
+        "spec"
+      ],
+      "why": "the Secret gets its annotation, or the KubernetesTarget is corrected (outside the definition), or the definition names another Secret or another chart url (spec); the writer cannot tell which the owner prefers"
     },
     "Ready/TeardownAwaitingDecision": {
       "routes": [

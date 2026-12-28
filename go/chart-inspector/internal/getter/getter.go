@@ -53,6 +53,15 @@ func (c *Client) GetPullSecretCredential(ref coreprovv1.PullSecretReference, cdN
 		pullsecret.Ref{Name: ref.Name, Namespace: ref.Namespace}, cdNamespace, chartURL, insecureSkipVerifyTLS)
 }
 
+// GetPassword reads the password of spec.chart.credentials.passwordRef of a definition living in cdNamespace, under
+// the rules for such a Secret that are on (core-provider pkg/pullsecret, reference.go).
+func (c *Client) GetPassword(selector rtv1.SecretKeySelector, cdNamespace, chartURL string, insecureSkipVerifyTLS bool) (string, error) {
+	return pullsecret.Password(context.Background(), c.dynamic, pullsecret.PasswordUse{
+		Ref: pullsecret.Ref{Name: selector.Name, Namespace: selector.Namespace}, Key: selector.Key,
+		DefinitionNamespace: cdNamespace, ChartURL: chartURL, InsecureSkipVerifyTLS: insecureSkipVerifyTLS,
+	}, func() (string, error) { return c.GetSecret(selector) })
+}
+
 func (c *Client) GetSecret(selector rtv1.SecretKeySelector) (string, error) {
 	sec, err := c.dynamic.Resource(schema.GroupVersionResource{
 		Version:  "v1",

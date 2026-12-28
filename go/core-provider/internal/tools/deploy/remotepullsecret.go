@@ -116,14 +116,6 @@ func ProjectPullSecret(ctx context.Context, hubDynamic, spokeDynamic dynamic.Int
 		return nil
 	}
 
-	hub, err := hubDynamic.Resource(secretGVR).Namespace(ns).Get(ctx, name, metav1.GetOptions{})
-	if err != nil {
-		return fmt.Errorf("reading pull secret %s/%s from the hub: %w", ns, name, err)
-	}
-	src := &corev1.Secret{}
-	if err := runtime.DefaultUnstructuredConverter.FromUnstructured(hub.Object, src); err != nil {
-		return fmt.Errorf("decoding pull secret %s/%s", ns, name)
-	}
 	// A refusal means this definition may no longer hold a copy: one it holds from before (the opt-in
 	// annotation was revoked, the Secret was retyped) is released with it, ref-counted as usual, so
 	// revoking access removes what was already projected and not only what would be projected next.
@@ -132,6 +124,18 @@ func ProjectPullSecret(ctx context.Context, hubDynamic, spokeDynamic dynamic.Int
 			return fmt.Errorf("%w; releasing the copy this definition already held also failed: %v", refusal, rerr)
 		}
 		return refusal
+	}
+	if r := pullsecret.PullSecretNamespace(ns, cdNamespace).IfOn(); r != nil {
+		return refuse(r)
+	}
+
+	hub, err := hubDynamic.Resource(secretGVR).Namespace(ns).Get(ctx, name, metav1.GetOptions{})
+	if err != nil {
+		return fmt.Errorf("reading pull secret %s/%s from the hub: %w", ns, name, err)
+	}
+	src := &corev1.Secret{}
+	if err := runtime.DefaultUnstructuredConverter.FromUnstructured(hub.Object, src); err != nil {
+		return fmt.Errorf("decoding pull secret %s/%s", ns, name)
 	}
 	if string(src.Type) != pullsecret.SecretType {
 		return refuse(fmt.Errorf("pull secret %s/%s has type %q, want %q", ns, name, src.Type, pullsecret.SecretType))
@@ -389,7 +393,7 @@ func namedByOtherShadow(ctx context.Context, spoke dynamic.Interface, cdNamespac
 		if (it.GetNamespace() == cdNamespace && it.GetName() == cdName) || it.GetDeletionTimestamp() != nil {
 			continue
 		}
-		if sns, sname := shadowCredentialSecret(it); sns == ns && sname == name {
+		if sns, sname := shadowCredentialSecret(it); sns == ns && sname == name && !shadowRefused(it, nil) {
 			return true, nil
 		}
 	}

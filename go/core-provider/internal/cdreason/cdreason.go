@@ -60,6 +60,9 @@ const (
 	// (the CRD version, the controller Deployment and its selector label, the controller Service)
 	// would be refused by the API server or silently truncated (#588). A config error in the chart.
 	ReasonDerivedNameTooLong = "DerivedNameTooLong"
+	// SecretReferenceRefused: a Secret the definition or its KubernetesTarget names may not be used for
+	// this (pkg/pullsecret/reference.go). Only with secretReferences.namespace or secretReferences.server on.
+	ReasonSecretReferenceRefused = "SecretReferenceRefused"
 	// ChartDigestMismatch: the definition names its chart by digest (spec.chart.digest) and the
 	// registry answered with a manifest whose digest is not that one, so the content is not what the
 	// approval bound. A refusal of the fetch; nothing is generated or applied.
@@ -537,6 +540,10 @@ var (
 		"Observe: a name derived from the chart's name and Chart.yaml version does not fit Kubernetes' limits: the CRD version is not a DNS-1035 label, the controller Deployment's name (also its selector label) is over 63 characters, or, with cdc.metrics.enabled, the controller Service's is; the message names each name, its length and the problem. Nothing is applied, and a definition that worked before keeps what it has (#588)",
 		Clearance{Indefinite, "until the chart's name and Chart.yaml version yield names that fit"},
 		Doc{Since: "2.13.114", Action: "Shorten the chart's name or its version, then publish it again.", Actors: []Actor{ActorMaintainers}, ClearsBy: ClearsByUndetermined, Undetermined: &Undetermined{Routes: []ClearsBy{ClearsByOutside, ClearsBySpec}, Why: "the names derive from the chart's name and its Chart.yaml version: a shorter chart name is a change to the published chart (outside, and for a definition that pins spec.chart.digest also a new digest in the spec), a shorter version also changes the version the definition points at (spec)"}})
+	SecretReferenceRefused = ready(ReasonSecretReferenceRefused, metav1.ConditionFalse, WriterCoreProvider, Failed,
+		"Observe, only with secretReferences.namespace or secretReferences.server on: a Secret that the definition or its KubernetesTarget names may not be used for this. With secretReferences.namespace on, spec.chart.credentials.passwordRef, spec.chart.credentials.pullSecretRef and the KubernetesTarget's spec.kubeconfigRef need a Secret in the own namespace. With secretReferences.server on, passwordRef needs a Secret whose annotation core.krateo.io/chart-registry is the host of the chart's url, a url that starts with oci:// or https://, and insecureSkipVerifyTLS false. The Secret is then not used, nothing is generated or applied, and a definition that worked before keeps what it has. With a spec.authnUrl of the KubernetesTarget that secretReferences.server refuses the definition is deployed as usual, only without that URL. The message names the setting, the reference and the conditions that do not hold, never a value. Never written while the definition is being deleted",
+		Clearance{Indefinite, "until the reference the message names meets every condition, or the setting is turned off"},
+		Doc{Since: "2.13.201", Action: "Correct the Secret reference that the message names, as it says.", Actors: []Actor{ActorAdmin}, ClearsBy: ClearsByUndetermined, Undetermined: &Undetermined{Routes: []ClearsBy{ClearsByOutside, ClearsBySpec}, Why: "the Secret gets its annotation, or the KubernetesTarget is corrected (outside the definition), or the definition names another Secret or another chart url (spec); the writer cannot tell which the owner prefers"}})
 	ChartDigestMismatch = ready(ReasonChartDigestMismatch, metav1.ConditionFalse, WriterCoreProvider, Failed,
 		"Observe: the definition names its chart by digest (spec.chart.digest) and what the registry returned for it is not what that digest names: the manifest does not hash to the digest, or the chart layer the manifest names does not hash to its descriptor, so the content is not what was asked for; nothing is generated or applied, and a definition that worked before keeps what it has. The message names the digest that was asked for and what did not match it",
 		Clearance{Indefinite, "until the registry serves the manifest the digest names, or the digest is corrected"},
@@ -991,7 +998,7 @@ func on(condType rtv1.ConditionType, reason rtv1.ConditionReason, status metav1.
 // a fixed order.
 func Table() []Reason {
 	return append([]Reason{
-		Available, ScaledToZero, Creating, Unavailable, ChartUnreadable, ScaledToZeroUndeclared, ControllerRolloutFailed, ReadyControllerNotRunning, ServedVersionRefused, CompositionCRDTooLarge, RemoteChartUnreachable, SchemaDefaultContradiction, ValuesSchemaMissing, DerivedNameTooLong, ChartDigestMismatch, ChartVersionMismatch, ChartDigestNotEnforceable, Deleting, TeardownAwaitingDecision,
+		Available, ScaledToZero, Creating, Unavailable, ChartUnreadable, ScaledToZeroUndeclared, ControllerRolloutFailed, ReadyControllerNotRunning, ServedVersionRefused, CompositionCRDTooLarge, RemoteChartUnreachable, SchemaDefaultContradiction, ValuesSchemaMissing, DerivedNameTooLong, SecretReferenceRefused, ChartDigestMismatch, ChartVersionMismatch, ChartDigestNotEnforceable, Deleting, TeardownAwaitingDecision,
 		runtimeNotObserved, runtimeCreating, runtimeDeleting, runtimeCreateWithheld, runtimeUpdateWithheld, runtimeReadyPausedPending, runtimeReadyPolicyInvalid, runtimeReadyDeletionPolicyInvalid,
 		runtimeSyncedSuccess, runtimeSyncedError, runtimeSyncedPaused, runtimeSyncedPolicyInvalid, runtimeSyncedDeletionPolicyInvalid,
 	}, nonReady()...)

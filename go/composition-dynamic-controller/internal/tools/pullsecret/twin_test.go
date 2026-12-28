@@ -11,7 +11,7 @@ import (
 // are a security boundary: a copy that drifts is a copy whose rule differs. The test files are twins
 // too, so a rule is tested identically on both sides.
 func TestTwinOfCoreProviderPullsecret(t *testing.T) {
-	for _, f := range []string{"pullsecret.go", "pullsecret_test.go"} {
+	for _, f := range []string{"pullsecret.go", "pullsecret_test.go", "reference.go", "reference_test.go"} {
 		mine, err := os.ReadFile(f)
 		if err != nil {
 			t.Fatal(err)

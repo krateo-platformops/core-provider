@@ -23,7 +23,7 @@ A CompositionDefinition can be refused with a **failed-verdict** Ready reason: t
 URL is unreachable from the target (`RemoteChartUnreachable`), or the chart cannot be read
 (`ChartUnreadable`; a retryable fetch failure past its grace is `Unavailable`), or its remote target cannot be identified while it is being deleted
 (`TeardownAwaitingDecision`), or a chart pinned by digest does not match it (`ChartDigestMismatch`,
-`ChartVersionMismatch`). The reconcile returns an error marked `reconciler.ReadyAssessed`, so the reason is
+`ChartVersionMismatch`), or a Secret it names may not be used (`SecretReferenceRefused`). The reconcile returns an error marked `reconciler.ReadyAssessed`, so the reason is
 kept on Ready, and the error is requeued with backoff. controller-runtime logs `Reconciler error`
 for every such reconcile, **by design**. The refusal line lets an alert exclude exactly those.
 
@@ -55,7 +55,7 @@ was rejected (`TestRefusalLineOncePerFailingReconcile`).
 | `generation` | the definition's `metadata.generation` (a number) |
 
 The failed-verdict reasons core-provider writes today are `Unavailable`, `ChartUnreadable`, `ScaledToZeroUndeclared`, `ControllerRolloutFailed`, `ControllerNotRunning`, `ServedVersionRefused`, `CompositionCRDTooLarge`, `RemoteChartUnreachable`,
-`SchemaDefaultContradiction`, `ValuesSchemaMissing`, `DerivedNameTooLong`,
+`SchemaDefaultContradiction`, `ValuesSchemaMissing`, `DerivedNameTooLong`, `SecretReferenceRefused` (for a refused `authnUrl` set without an error, so without a refusal line),
 `ChartDigestMismatch`, `ChartVersionMismatch`, `ChartDigestNotEnforceable` (set without an error, so it has no refusal line) and `TeardownAwaitingDecision`; the table in
 [cd-ready-reasons.md](../cd-ready-reasons.md) is authoritative, and a new failed-verdict reason that is
 returned as a `ReadyAssessed` error is logged without a change here.
