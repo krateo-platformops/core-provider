@@ -32,6 +32,7 @@ import (
 	"k8s.io/client-go/kubernetes"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	"k8s.io/client-go/rest"
+	"k8s.io/client-go/util/retry"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	clientfake "sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/controller-runtime/pkg/envtest"
@@ -369,12 +370,18 @@ func exercisePrune(ctx context.Context, admin client.Client, kube client.Client,
 		return fmt.Errorf("prune setup: storedVersions = %q, want a,b (the control that the write has something to trim)", got)
 	}
 
-	as := &apiextensionsv1.CustomResourceDefinition{}
-	if err := kube.Get(ctx, client.ObjectKeyFromObject(crd), as); err != nil {
-		return fmt.Errorf("prune: reading the CRD: %w", err)
-	}
-	changed, err := crdclient.DropVersions(ctx, kube, as, map[string]bool{"a": true})
-	if err != nil {
+	// The apiserver may write the CRD's status in between. core-provider ends such a pass and reads again in
+	// the next one, so only a conflict is tried again here (#1110).
+	changed := false
+	if err := retry.RetryOnConflict(retry.DefaultBackoff, func() error {
+		as := &apiextensionsv1.CustomResourceDefinition{}
+		if err := kube.Get(ctx, client.ObjectKeyFromObject(crd), as); err != nil {
+			return fmt.Errorf("reading the CRD: %w", err)
+		}
+		dropped, err := crdclient.DropVersions(ctx, kube, as, map[string]bool{"a": true})
+		changed = changed || dropped
+		return err
+	}); err != nil {
 		return fmt.Errorf("prune: %w", err)
 	}
 	if !changed {
