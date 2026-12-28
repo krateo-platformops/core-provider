@@ -93,3 +93,4 @@ KindFromOneChart/True/NoEarlierDefinition/core-provider	2.13.185
 KindFromOneChart/True/SameChart/core-provider	2.13.185
 KindFromOneChart/Unknown/ChartsNotComparable/core-provider	2.13.185
 KindFromOneChart/Unknown/SourcesDiffer/core-provider	2.13.185
+Ready/False/SecretReferenceRefused/core-provider	2.13.201
