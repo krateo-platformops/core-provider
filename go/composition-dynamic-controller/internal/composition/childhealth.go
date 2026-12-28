@@ -1281,6 +1281,10 @@ func krateoEval(obj *unstructured.Unstructured) childEval {
 			return *plumbingTableClass(cm)
 		case stringField(cm, "reason") == "Unavailable":
 			return childEval{state: childFailed, detail: refusedForGood(conds)}
+		case stringField(cm, "status") == "False" && stringField(cm, "reason") == "SecretReferenceRefused":
+			// A child definition or KubernetesTarget that names a Secret it may not use. FAILED: it waits for a
+			// person. Its own arm until plumbing's terminal table lists the reason.
+			return childEval{state: childFailed, detail: stringField(cm, "reason")}
 		case stringField(cm, "status") == "False" && stringField(cm, "reason") == "DispatchedButNotObserved":
 			// KEPT, NOT ON plumbing's TABLE (#847): plumbing v1.135.0 removed DispatchedButNotObserved from
 			// the terminal table (plumbing#287: rest-dynamic-controller keeps observing, a later pass that finds

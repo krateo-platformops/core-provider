@@ -298,6 +298,13 @@ func (g *dynamicGetter) get(uns *unstructured.Unstructured, withCredentials bool
 
 	username, passwordRef := chart.username, chart.passwordRef
 	var password string
+	if withCredentials && (passwordRef != nil || chart.pullSecretRef != nil) && chart.source == sourceSpec && referenceRefused(compositionDefinition) {
+		// core-provider judged this very reference. A controller started before a rule was turned on does not
+		// know it yet: core-provider gives it its settings when it deploys, which it does not for a refused
+		// definition. (A definition on a remote target has no Ready there; its Secret's copy is removed instead.)
+		return nil, &pullsecret.Refusal{Reference: "spec.chart.credentials",
+			Conditions: []string{"the CompositionDefinition reads Ready=False/" + reasonSecretReferenceRefused + ", and its message says why"}}
+	}
 	if chart.pullSecretRef != nil && withCredentials {
 		if passwordRef != nil || username != "" {
 			// CEL refuses this at admission; an object that predates it is refused here too, never
@@ -317,10 +324,15 @@ func (g *dynamicGetter) get(uns *unstructured.Unstructured, withCredentials bool
 		username, password = cred.Username, cred.Password
 	}
 	if passwordRef != nil && withCredentials {
-		password, err = GetSecret(context.Background(), g.dynamicClient, SecretKeySelector{
-			Name:      passwordRef["name"],
-			Namespace: passwordRef["namespace"],
-			Key:       passwordRef["key"],
+		password, err = pullsecret.Password(context.Background(), g.dynamicClient, pullsecret.PasswordUse{
+			Ref: pullsecret.Ref{Name: passwordRef["name"], Namespace: passwordRef["namespace"]}, Key: passwordRef["key"],
+			DefinitionNamespace: compositionDefinition.GetNamespace(), ChartURL: packageUrl, InsecureSkipVerifyTLS: chart.insecureSkipVerifyTLS,
+		}, func() (string, error) {
+			return GetSecret(context.Background(), g.dynamicClient, SecretKeySelector{
+				Name:      passwordRef["name"],
+				Namespace: passwordRef["namespace"],
+				Key:       passwordRef["key"],
+			})
 		})
 		if err != nil {
 			// The definition's identity, not the passwordRef: the error already names the Secret it could
@@ -605,6 +617,24 @@ func authOrNil(withCredentials bool, username, password string) *Auth {
 // controller must not render some OTHER version's chart in its place (#461), so this is an error.
 var errNoChartForVersion = errors.New("the composition definition records no chart for this controller's version")
 
+// sourceSpec is resolvedChart.source of the chart in the definition's spec.
+const sourceSpec = "spec.chart"
+
+// reasonSecretReferenceRefused is core-provider's Ready reason for a definition whose Secret reference may not be
+// used (go/core-provider internal/cdreason; TestRefusedReasonIsCoreProviders reads it there).
+const reasonSecretReferenceRefused = "SecretReferenceRefused"
+
+// referenceRefused reports whether the definition reads Ready=False/SecretReferenceRefused.
+func referenceRefused(cd *unstructured.Unstructured) bool {
+	conds, _, _ := unstructured.NestedSlice(cd.UnstructuredContent(), "status", "conditions")
+	for _, c := range conds {
+		if m, ok := c.(map[string]any); ok && m["type"] == "Ready" {
+			return m["status"] == "False" && m["reason"] == reasonSecretReferenceRefused
+		}
+	}
+	return false
+}
+
 // resolvedChart is the chart a controller renders, from spec.chart or from the version's record.
 type resolvedChart struct {
 	url, version, repo, username string
@@ -646,7 +676,7 @@ func chartForVersion(cd *unstructured.Unstructured, ownVersion string) (resolved
 		if err != nil {
 			return resolvedChart{}, fmt.Errorf("resolving 'spec.chart': %w", err)
 		}
-		return readChart(m, "spec.chart")
+		return readChart(m, sourceSpec)
 	}
 	infos, _, err := unstructured.NestedSlice(cd.UnstructuredContent(), "status", "managed", "versionInfo")
 	if err != nil {

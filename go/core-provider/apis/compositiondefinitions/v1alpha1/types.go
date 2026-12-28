@@ -77,37 +77,12 @@ type Credentials struct {
 	// annotation removes that copy.
 	// +optional
 	PullSecretRef *PullSecretReference `json:"pullSecretRef,omitempty"`
-	// The Secret key that holds the password for username. The Secret may be in any namespace and core-provider reads it with its own permissions, without checking that you may read it; the password is sent to whatever url says. So the right to create or edit definitions is as powerful as the right to read Secrets in the whole cluster: grant it accordingly.
+	// The Secret key that holds the password for username. Keep the Secret in the definition's own namespace; with secretReferences.namespace on, another one is refused. Give the right to create or change definitions only to people you trust like an administrator.
 	// ---
 	// PasswordRef: reference to secret containing password for private repo.
 	//
-	// PRIVILEGE BOUNDARY, stated here because this is where someone writing a
-	// CompositionDefinition will read it. The namespace is caller-supplied and is NOT confined to
-	// the CompositionDefinition's own namespace: the referenced Secret is read with
-	// core-provider's ServiceAccount, which can read Secrets cluster-wide, and nothing checks that
-	// the author of this object was entitled to that Secret.
-	//
-	// So the credential named here travels to whatever `spec.chart.url` says. Granting create or
-	// update on compositiondefinitions is therefore equivalent to granting cluster-wide Secret
-	// READ, and should be treated as a privileged grant when writing RBAC — scope it the way you
-	// would scope secrets access, not the way you would scope an application CR.
-	//
-	// THIS IS INTENDED AND WAS RULED ON, not an oversight (core-provider#306; Diego,
-	// 2026-11-04). Cross-namespace references are a supported capability — deploy.go detects the
-	// cross-namespace case and provisions a Role in the Secret's namespace so the fetch works, and
-	// the equivalent surface in snowplow measured 23 of 26 references as cross-namespace. The
-	// alternative considered was an RBAC check for a `use` verb against the requesting user, as
-	// snowplow#1168 rules for its own endpoint Secrets. core-provider has no requesting user on a
-	// reconcile: there is no SubjectAccessReview, UserInfo, impersonation or admission webhook
-	// anywhere in this repo, so a reconcile sees this object and nothing about who wrote it. A
-	// ServiceAccount substituted for the absent user would be a confused deputy with an
-	// authorization check bolted on, which reads as authorised while being nothing of the kind.
-	// The control therefore lives on who may write a CompositionDefinition at all.
-	//
-	// What is NOT in scope of that decision, and is fixed separately: the DESTINATION. A
-	// credentialed fetch refuses link-local (including the cloud metadata service at
-	// 169.254.169.254), unspecified and multicast addresses, checked at dial time on the resolved
-	// address (plumbing dialguard, snowplow#1131).
+	// Whoever may write a definition chooses the Secret and the url, so grant that like an administrator's right. The chart
+	// values secretReferences.namespace and secretReferences.server limit the choice (pkg/pullsecret/reference.go).
 	// +optional
 	PasswordRef *rtv1.SecretKeySelector `json:"passwordRef,omitempty"`
 }
@@ -537,14 +512,14 @@ type StatusFieldMapping struct {
 
 // KubernetesTargetSpec describes how to reach a remote target cluster.
 type KubernetesTargetSpec struct {
-	// The Secret key that holds the kubeconfig of the remote cluster. Rotate the credential by updating the Secret (for example with External Secrets Operator). The kubeconfig must carry its credential itself, as a token or client certificate data: exec plugins, auth providers and file paths are refused. Required.
+	// The Secret key that holds the kubeconfig of the remote cluster. Rotate the credential by updating the Secret (for example with External Secrets Operator). The kubeconfig must carry its credential itself, as a token or client certificate data: exec plugins, auth providers and file paths are refused. With secretReferences.namespace on, the Secret must be in this namespace. Required.
 	// ---
 	// KubeconfigRef: reference to a Kubernetes Secret key holding the kubeconfig of the
 	// target cluster. The Secret is the credential rotation seam - populate and rotate
 	// it via External Secrets Operator.
 	KubeconfigRef rtv1.SecretKeySelector `json:"kubeconfigRef"`
 
-	// The address of the authentication service inside the remote cluster, which the composition controller running there uses to sign in. Leave empty for http://authn.<namespace>.svc.cluster.local:8082, with the namespace core-provider is configured to write the controller's authentication mapping into. Set it if that service has another name, namespace or port. Must start with http:// or https://.
+	// The address of the authentication service inside the remote cluster, where the controller there signs in. Empty: http://authn.<namespace>.svc.cluster.local:8082, with the namespace core-provider writes the authentication mapping into. Must start with http:// or https://. With secretReferences.server on: only https://, and the host the kubeconfig Secret names in core.krateo.io/authn-host.
 	// ---
 	// AuthnURL is the base URL of the authn service INSIDE the target cluster, which a composition
 	// controller running there calls to exchange its projected ServiceAccount token for a JWT

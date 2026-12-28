@@ -530,6 +530,41 @@
     },
     {
       "condition": "Ready",
+      "reason": "SecretReferenceRefused",
+      "status": "False",
+      "verdict": "failed",
+      "writers": [
+        "core-provider"
+      ],
+      "clearance": {
+        "kind": "indefinite",
+        "detail": "until the reference the message names meets every condition, or the setting is turned off"
+      },
+      "sinceVersion": "unreleased",
+      "action": "Correct the Secret reference that the message names, as it says.",
+      "actors": [
+        "admin"
+      ],
+      "detailFields": [],
+      "cases": [
+        {
+          "writer": "core-provider",
+          "meaning": "Observe, only with secretReferences.namespace or secretReferences.server on: a Secret that the definition or its KubernetesTarget names may not be used for this. With secretReferences.namespace on, spec.chart.credentials.passwordRef, spec.chart.credentials.pullSecretRef and the KubernetesTarget's spec.kubeconfigRef need a Secret in the own namespace. With secretReferences.server on, passwordRef needs a Secret whose annotation core.krateo.io/chart-registry is the host of the chart's url, a url that starts with oci:// or https://, and insecureSkipVerifyTLS false. The Secret is then not used, nothing is generated or applied, and a definition that worked before keeps what it has. With a spec.authnUrl of the KubernetesTarget that secretReferences.server refuses the definition is deployed as usual, only without that URL. The message names the setting, the reference and the conditions that do not hold, never a value. Never written while the definition is being deleted",
+          "clearance": {
+            "kind": "indefinite",
+            "detail": "until the reference the message names meets every condition, or the setting is turned off"
+          },
+          "sinceVersion": "unreleased",
+          "action": "Correct the Secret reference that the message names, as it says.",
+          "actors": [
+            "admin"
+          ],
+          "detailFields": []
+        }
+      ]
+    },
+    {
+      "condition": "Ready",
       "reason": "ChartDigestMismatch",
       "status": "False",
       "verdict": "failed",

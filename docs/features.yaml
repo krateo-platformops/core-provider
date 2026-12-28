@@ -14,6 +14,12 @@ features:
     doc: api.md#spec
     levels: [unit]
     notCovered: a download from a private registry; the tests check which credential is chosen, and for which host
+  - id: secret-references
+    name: Limit which Secrets a definition and a target may name
+    description: Two settings, secretReferences.namespace and secretReferences.server. A Secret is used only in the namespace of the object that names it; a password or a token is sent only to the server its Secret names. report says which references each would refuse.
+    group: From a chart to an API
+    doc: configuration.md
+    levels: [unit, envtest]
   - id: chart-digest-pin
     name: Pin a chart to an OCI digest
     description: A definition with chart.digest fetches the chart by digest only, refuses anything else, and runs only on a controller that announces it enforces the pin.

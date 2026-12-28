@@ -6,6 +6,9 @@ metadata:
     {{- include "chart-inspector.labels" . | nindent 4 }}
 data:
   KRATEO_NAMESPACE: {{ .Release.Namespace }}
+  {{- with include "core-provider.secretReferencesEnv" . }}
+  {{- . | nindent 2 }}
+  {{- end }}
   {{- range $key, $value := .Values.chartInspector.env }}
   {{ $key }}: {{ $value | quote }}
   {{- end }}

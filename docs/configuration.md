@@ -409,6 +409,88 @@ positive only turns the cache off for that chart. A chart that cannot be read is
 |---|---|---|
 | `COMPOSITION_CONTROLLER_DERIVED_RBAC_CACHE` | `true` | `false` makes every pass ask chart-inspector, as before #697. |
 
+### Which Secrets a definition and a target may name
+
+Two settings limit the Secrets that objects name. Each works alone, and any combination is possible.
+
+| Chart value | Variable | The rule |
+|---|---|---|
+| `secretReferences.namespace` | `SECRET_REFERENCES_NAMESPACE` | A Secret is used only in the namespace of the object that names it. |
+| `secretReferences.server` | `SECRET_REFERENCES_SERVER` | A password or a token is sent only to the server that its Secret names, over https. |
+
+The chart gives the variables to core-provider, chart-inspector and every composition controller, pools included. Each
+setting has the same three values; any other value stops the programs at startup:
+
+| Value | Meaning |
+|---|---|
+| `off` | The rule is not applied. The chart's default for `secretReferences.server`. |
+| `report` | The rule is not applied. The chart's default for `secretReferences.namespace`. core-provider writes a Warning event `SecretReferenceWouldBeRefused` and a log line for each reference that `on` would refuse, on the CompositionDefinition or the KubernetesTarget. Once per change; after a restart of core-provider once more. |
+| `on` | A refused reference is not used. The object reads `Ready=False/SecretReferenceRefused`; the message names the setting, the reference and the conditions that do not hold. |
+
+#### `secretReferences.namespace`
+
+| Reference | With `on` |
+|---|---|
+| CompositionDefinition `spec.chart.credentials.passwordRef` | The Secret is in the definition's own namespace. |
+| CompositionDefinition `spec.chart.credentials.pullSecretRef` | The Secret is in the definition's own namespace. The annotation `core.krateo.io/chart-credential-allowed-namespaces` opens no other one. |
+| KubernetesTarget `spec.kubeconfigRef` | The Secret is in the KubernetesTarget's own namespace. |
+
+Nothing has to be added to a Secret for this rule. A Secret of another namespace is refused without being read, so the
+message is the same whether it exists or not.
+
+#### `secretReferences.server`
+
+| Reference | With `on` |
+|---|---|
+| CompositionDefinition `spec.chart.credentials.passwordRef` | The Secret's annotation `core.krateo.io/chart-registry` is the host of `spec.chart.url`, with the port when the url has one (`ghcr.io`, `registry.example.com:5000`); no wildcard, upper and lower case are the same. The url starts with `oci://` or `https://`. `spec.chart.insecureSkipVerifyTLS` is false. |
+| KubernetesTarget `spec.authnUrl` | The url starts with `https://`, and its host is the annotation `core.krateo.io/authn-host` of the Secret in `kubeconfigRef`. An empty `authnUrl` is always fine. |
+
+`pullSecretRef` and `kubeconfigRef` need nothing for this rule: these Secrets name their servers themselves. That makes
+`pullSecretRef` the better choice for a chart registry.
+
+While this setting is `report` or `on`, the copy of a chart Secret on a remote target carries the annotation too.
+
+#### What a refusal does
+
+- **A reference that breaks both rules** is refused by `secretReferences.namespace`; the other rule is asked once that is
+  corrected.
+- **A definition with a refused chart Secret** generates and applies nothing new. What it deployed before keeps
+  running, but its compositions are not upgraded and not repaired until the reference is corrected. The Role that let
+  its controller read the Secret is removed, and so is a copy on a remote target, unless another definition uses it.
+  Those compositions read `Ready=Unknown/ObserveFailed` and `Synced=False` meanwhile, although they run; their message
+  points to the definition, whose message names the reference.
+- **A definition whose target has a refused `kubeconfigRef`** doesn't contact the target.
+- **A refused `authnUrl`** is the only one that doesn't stop anything: the target is used as usual, and the controllers on
+  it get the default authn address. `status.connectionStatus` of the target stays `Healthy`.
+- **Deleting still works.** A composition or a definition with a refused chart Secret is uninstalled as usual. A
+  definition being deleted whose target has a refused `kubeconfigRef` waits with `TeardownAwaitingDecision`, and a
+  KubernetesTarget with copies on it waits too, as for any target that cannot be read. Correct the reference, or
+  release them with their annotation (`core.krateo.io/abandon-remote-seed`,
+  `core.krateo.io/abandon-projected-credentials`).
+
+#### Turning them on
+
+Take one setting at a time; `namespace` first is the shorter way, because it needs no annotations.
+
+1. Set it to `report` (`namespace` has it already). Changing a value restarts chart-inspector and every composition
+   controller, and a definition can read `Creating` for a moment while its controller restarts. Do it as a step of its
+   own, not together with an update.
+2. Wait until every definition and target was looked at (a few minutes), and read the events
+   `SecretReferenceWouldBeRefused`.
+3. Correct what they name: move the Secret for `namespace`; annotate it, or use `pullSecretRef`, for `server`.
+4. When there are no new events, set it to `on`.
+
+What the settings don't reach yet:
+
+- **A controller that is kept for an older chart version** keeps the settings it was deployed with, and the Role for the
+  Secret its version names. One deployed before `on` goes on reading a Secret in another namespace, and `report` doesn't
+  name that reference. So before `on`, look at `status.managed.versionInfo[].chart.credentials` too, and move the
+  compositions that are still on such a version.
+- **A remote target** gets a changed value with the next pass of a definition that isn't refused. Until then, and while a
+  target can't be reached or its `kubeconfigRef` is refused, what runs there goes on with the old value and the copies
+  it has.
+- **A Secret you put on a remote target yourself** needs the annotation for `server` there too; `report` doesn't see it.
+
 ### Stale derived-RBAC rule removal (#814)
 
 A composition's derived roles (`<release>-krateo-rbac`) only ever gained rules: both writers, the

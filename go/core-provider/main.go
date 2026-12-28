@@ -22,6 +22,7 @@ import (
 	"github.com/krateo-platformops/core-provider/internal/tools/deploy"
 	"github.com/krateo-platformops/core-provider/internal/tools/pluralizer"
 	"github.com/krateo-platformops/core-provider/internal/tools/secretstatus"
+	"github.com/krateo-platformops/core-provider/pkg/pullsecret"
 	"github.com/krateo-platformops/plumbing/env"
 	"github.com/krateo-platformops/plumbing/ptr"
 	coordinationv1 "k8s.io/api/coordination/v1"
@@ -250,6 +251,15 @@ func run() int {
 		"otel-enabled", *metricsEnabled,
 		"otel-service-name", *metricsServiceName,
 		"otel-export-interval", metricsExportInterval.String())
+
+	// Which Secrets a definition or a target may name (chart values secretReferences.namespace and .server). An
+	// unknown value refuses to start. Before any controller, since the readers ask for it.
+	if err := pullsecret.Configure(os.Getenv); err != nil {
+		log.Error(err, "Invalid setting for Secret references")
+		return 1
+	}
+	log.Info("Rules for the Secrets that definitions and targets name",
+		"namespace", string(pullsecret.NamespaceRule.Mode()), "server", string(pullsecret.ServerRule.Mode()))
 
 	// #660: the composition controllers' ownership Lease timings, from the chart value they read too
 	// (cdc.ownershipLease, rendered into this pod's ConfigMap under the controllers' env names). Every

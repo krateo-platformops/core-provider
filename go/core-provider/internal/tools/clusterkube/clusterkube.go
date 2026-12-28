@@ -16,6 +16,7 @@ import (
 
 	compositiondefinitionsv1alpha1 "github.com/krateo-platformops/core-provider/apis/compositiondefinitions/v1alpha1"
 	"github.com/krateo-platformops/core-provider/internal/tools/secretstatus"
+	"github.com/krateo-platformops/core-provider/pkg/pullsecret"
 	corev1 "k8s.io/api/core/v1"
 	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -39,8 +40,12 @@ type Clients struct {
 	// clients were built from, for rotation traceability (empty for local targets).
 	SecretResourceVersion string
 	// AuthnURL is the KubernetesTarget's spec.authnUrl: the authn a controller running in that
-	// target calls (#251 item 4). Empty when unset, and for local targets.
+	// target calls (#251 item 4). Empty when unset, when it is refused (AuthnURLRefusal while
+	// pullsecret.ServerRule is on), and for local targets.
 	AuthnURL string
+	// AuthnURLRefusal is why pullsecret.ServerRule refuses spec.authnUrl, in every mode, nil when it does not. The clients work
+	// all the same: only the URL is not used, so nothing that needs the target alone (a deletion) stops.
+	AuthnURLRefusal *pullsecret.Refusal
 }
 
 // IsRemote reports whether the deployment target references a remote cluster.
@@ -62,6 +67,11 @@ func Remote(ctx context.Context, mgmt client.Client, namespace string, target *c
 		return nil, fmt.Errorf("reading KubernetesTarget %s/%s: %w", namespace, target.TargetRef.Name, err)
 	}
 	ref := kt.Spec.KubeconfigRef
+	// Before the read, so that whether a Secret exists in another namespace is not said.
+	if r := pullsecret.KubeconfigNamespace(ref.Namespace, kt.Namespace).IfOn(); r != nil {
+		// The name alone, to keep the message short: the target is in the namespace of the definition that reads this.
+		return nil, fmt.Errorf("KubernetesTarget %s: %w", kt.Name, r)
+	}
 
 	secret := &corev1.Secret{}
 	if err := mgmt.Get(ctx, types.NamespacedName{
@@ -82,6 +92,10 @@ func Remote(ctx context.Context, mgmt client.Client, namespace string, target *c
 	}
 	clients.SecretResourceVersion = secret.ResourceVersion
 	clients.AuthnURL = kt.Spec.AuthnURL
+	clients.AuthnURLRefusal = pullsecret.AuthnURL(kt.Spec.AuthnURL, secret.Annotations)
+	if clients.AuthnURLRefusal.IfOn() != nil {
+		clients.AuthnURL = ""
+	}
 	return clients, nil
 }
 
