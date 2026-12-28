@@ -60,12 +60,11 @@ spec:
             description: How to reach the remote cluster.
             properties:
               authnUrl:
-                description: The address of the authentication service inside the
-                  remote cluster, which the composition controller running there uses
-                  to sign in. Leave empty for http://authn.<namespace>.svc.cluster.local:8082,
-                  with the namespace core-provider is configured to write the controller's
-                  authentication mapping into. Set it if that service has another
-                  name, namespace or port. Must start with http:// or https://.
+                description: 'The address of the authentication service inside the
+                  remote cluster, where the controller there signs in. Empty: http://authn.<namespace>.svc.cluster.local:8082,
+                  with the namespace core-provider writes the authentication mapping
+                  into. Must start with http:// or https://. With secretReferences.server
+                  on: only https://, and the host the kubeconfig Secret names in core.krateo.io/authn-host.'
                 pattern: ^https?://[^\s]+$
                 type: string
               kubeconfigRef:
@@ -73,7 +72,8 @@ spec:
                   cluster. Rotate the credential by updating the Secret (for example
                   with External Secrets Operator). The kubeconfig must carry its credential
                   itself, as a token or client certificate data: exec plugins, auth
-                  providers and file paths are refused. Required.'
+                  providers and file paths are refused. With secretReferences.namespace
+                  on, the Secret must be in this namespace. Required.'
                 properties:
                   key:
                     description: The key inside the Secret.

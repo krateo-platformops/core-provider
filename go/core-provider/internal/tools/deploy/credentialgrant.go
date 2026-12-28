@@ -10,6 +10,7 @@ import (
 	contexttools "github.com/krateo-platformops/core-provider/internal/tools/context"
 	kubecli "github.com/krateo-platformops/core-provider/internal/tools/kube"
 	"github.com/krateo-platformops/core-provider/internal/tools/objects"
+	"github.com/krateo-platformops/core-provider/internal/tools/resolvers"
 	"github.com/krateo-platformops/core-provider/pkg/pullsecret"
 	"github.com/krateo-platformops/provider-runtime/pkg/logging"
 	corev1 "k8s.io/api/core/v1"
@@ -34,12 +35,21 @@ const (
 )
 
 // pullSecretGrant decides whether the controller may be granted read of the credential Secret a definition
-// of cdNamespace names. Always allowed for passwordRef (unchanged, #762) and for a pullSecretRef in the
+// of cdNamespace names. Allowed for passwordRef and for a pullSecretRef in the
 // definition's own namespace. For a pullSecretRef in another namespace it is allowed only when the Secret
 // lists cdNamespace in pullsecret.AllowedNamespacesAnnotation. A Secret that is not there is denied; one
 // that could not be read (any other error) is unknown, which never widens access (no grant is made) and
 // never destroys one (#769: a transient read failure must not revoke a grant another definition uses).
+//
+// A reference that a rule of pullsecret which is on refuses is denied, a passwordRef included, so no Role is made for
+// it and one that exists is revoked the same way. The controller reads no Secret that core-provider refuses.
 func pullSecretGrant(ctx context.Context, hub dynamic.Interface, spec *definitionsv1alpha1.ChartInfo, cdNamespace string) grantGate {
+	switch refusal, err := resolvers.EnforcedChartReferenceRefusal(ctx, hub, spec, cdNamespace); {
+	case err != nil:
+		return grantUnknown
+	case refusal != nil:
+		return grantDenied
+	}
 	if spec == nil || spec.Credentials == nil || spec.Credentials.PullSecretRef == nil {
 		return grantAllowed
 	}
@@ -160,4 +170,32 @@ func revokeCredentialGrant(ctx context.Context, opts DeployOptions, base types.N
 		}
 	}
 	return nil
+}
+
+// RevokeRefusedCredentialGrant removes the grant of a definition whose reference is refused, for a pass that
+// ends at the refusal and never gets to Deploy, which does it otherwise. The same gate decides, and the same
+// question about other definitions, so it removes nothing Deploy would keep.
+func RevokeRefusedCredentialGrant(ctx context.Context, opts DeployOptions) error {
+	credNS, credName, ok := opts.Spec.CredentialSecret()
+	if !ok || pullSecretGrant(ctx, opts.hubDyn(), opts.Spec, opts.Namespace) != grantDenied {
+		return nil
+	}
+	base, err := controllerObjectName(opts.ControllerNamespace, opts.GVR)
+	if err != nil {
+		return err
+	}
+	sa, _, _, _, _, err := createRBACResources(opts.GVR, getCDCrbacNN(base), getCDCrbacNN(types.NamespacedName{Namespace: opts.Namespace, Name: base.Name}), opts.RBACFolderPath)
+	if err != nil {
+		return err
+	}
+	sa, _ = controllerSubject(opts, sa)
+	if err := revokeCredentialGrant(ctx, opts, base, sa, credNS, credName); err != nil {
+		return err
+	}
+	// And a grant on the Secret the definition named before this one (#778).
+	plan, err := planMarkedGrantRevocations(ctx, opts, base, credNS, true)
+	if err != nil {
+		return err
+	}
+	return revokeMarkedGrants(ctx, opts, plan)
 }

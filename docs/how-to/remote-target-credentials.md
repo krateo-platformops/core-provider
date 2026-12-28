@@ -264,6 +264,10 @@ what triggers the token-form fallback). Rotation on either shape is picked up au
 Secret is re-read every reconcile and watched); `status.target.kubeconfigSecretResourceVersion`
 records which version the last successful probe used.
 
+With `secretReferences.namespace: "on"` the Secret must be in the KubernetesTarget's own namespace; otherwise it is not
+read, and the target reads `SecretReferenceRefused`. With `secretReferences.server: "on"`, a `spec.authnUrl` must be
+https, and the Secret names its host in the annotation `core.krateo.io/authn-host`. See [configuration.md](../configuration.md).
+
 ## Chart credentials projected onto a target, and deleting the target
 
 A remote definition's chart credential Secret (`spec.chart.credentials.passwordRef`, or

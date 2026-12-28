@@ -436,3 +436,11 @@ the upstream roadmap and set the direction for everything below.
 
 - **A child at `Ready=False/PaginationNotWalkable` (oasgen-provider 1.24.0) made its parent look as if it were still starting.** The declaration has to be corrected, so the parent is now `Unavailable` and names the reason beside the child.
 - `PaginationIncompleteAtMaxPages` still counts as "not ready yet", because a correct declaration can give it too.
+
+## Which Secrets a definition and a target may name (`secretReferences`, 2026-12-26)
+
+- **Two new settings, each `off`, `report` or `on`, and each on its own.** With `secretReferences.namespace`, a Secret is used only in the namespace of the object that names it (`passwordRef`, `pullSecretRef`, `kubeconfigRef`). With `secretReferences.server`, a password or a token is sent only to the server that its Secret names: `passwordRef` needs the annotation `core.krateo.io/chart-registry` on the Secret, `spec.authnUrl` of a KubernetesTarget the annotation `core.krateo.io/authn-host` on the kubeconfig Secret. `docs/configuration.md` has the tables.
+- **An update refuses nothing.** `namespace` starts at `report`: a Warning event `SecretReferenceWouldBeRefused` says what `on` would refuse. `server` starts at `off`.
+- **New Ready reason `SecretReferenceRefused`** on a CompositionDefinition and a KubernetesTarget. A parent composition reads such a child as failed. Deleting works as before.
+- The annotation `core.krateo.io/chart-registry` travels with the copy of a chart Secret on a remote target while `secretReferences.server` is not `off`.
+- **While a target's kubeconfig Secret can't be used, a definition being deleted reports its target as `Down`.** It showed the state of the management cluster.
