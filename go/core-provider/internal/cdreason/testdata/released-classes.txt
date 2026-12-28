@@ -93,3 +93,4 @@ KindFromOneChart/True/NoEarlierDefinition/core-provider	—
 KindFromOneChart/True/SameChart/core-provider	—
 KindFromOneChart/Unknown/ChartsNotComparable/core-provider	—
 KindFromOneChart/Unknown/SourcesDiffer/core-provider	—
+Ready/False/SecretReferenceRefused/core-provider	failed
