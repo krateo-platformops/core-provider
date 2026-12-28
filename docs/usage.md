@@ -303,12 +303,12 @@ releases, so only the pinned version answers whether the CRD will be accepted on
 
 ## Pausing a composition
 
-Two annotations on a composition, with different meanings. Measured on 2.13.72 (one composition,
-GKE), except the pending condition, which is new in this release:
+Two annotations on a composition, with different meanings. Measured on 2.13.72 (`paused`) and 2.13.194
+(`gracefully-paused`):
 
 | | `krateo.io/paused: "true"` | `krateo.io/gracefully-paused: "true"` |
 |---|---|---|
-| takes effect | at once, before the controller acts | after the **next change is applied** (#381) |
+| takes effect | at once, before the controller acts | after **one more Helm revision**, which the annotation causes by itself |
 | until it takes effect | n/a | every change goes through: a deleted workload is recreated, a manual `kubectl scale` is reverted |
 | while pending | n/a | `Synced=False/GracefulPausePending` |
 | once in effect | `Ready=True/ReconcilePaused`, `Synced=False/ReconcilePaused` | `Ready=True/ReconcileGracefullyPaused`, `Synced=False/ReconcileGracefullyPaused` |
@@ -316,8 +316,9 @@ GKE), except the pending condition, which is new in this release:
 | keeps a deleted workload deleted | yes (watched for 150 s) | not while pending |
 
 **To stop reconciliation for maintenance, use `krateo.io/paused`.** `krateo.io/gracefully-paused` lets
-the change in flight finish first; on a composition with nothing in flight it waits for the next change
-and applies it. Removing either annotation resumes reconciliation; the controller then restores what
+the change in flight finish first. The annotation is also in the chart's values
+(`global.gracefullyPaused`), so with nothing in flight the controller applies that change once, as an upgrade
+with one new revision, and is paused then. No edit of the spec is needed. Removing either annotation resumes reconciliation; the controller then restores what
 the chart renders.
 
 ## Limiting what the controller may do: `krateo.io/management-policy`
@@ -403,6 +404,8 @@ Only to a release that is **proven** never to have been deployed, and that **thi
 
 - *Never deployed*: the release history accounts for every revision from the first, and all failed (the latest may be the interrupted one). The mere absence of a deployed revision is not proof: helm prunes old revisions, so a release that was live once can be left with only failed ones. A retry that keeps failing pushes the first revision out of the history, so the controller keeps the proof on the composition as `krateo.io/release-never-deployed`, removed once a revision is deployed. Do not write it by hand.
 - *Installed by this controller*: `status.helmOperation` records that revision's install, or (for a failed one) the mark above, which is only written once that is known. A release installed by hand, which a composition's `krateo.io/release-name` label can point at, is never retried.
+
+Before a create is recorded as done, the release under the composition's name must be the composition's own. That is read from the labels on the release's objects and, when none of them names a composition, from the values it was installed with: a chart that has only hooks leaves no object in the release (#1098). A release that names another composition is never touched. If neither says whose it is, `Ready` reads `False/CreateOutcomeUnknown`.
 
 Anything else keeps the behaviour from before: an upgrade for a failed release; for an interrupted one, a rollback to its last deployed revision, or to itself with `krateo.io/hooks-unverified` (`Ready=False/HooksMayNotHaveRun`) when there is none.
 

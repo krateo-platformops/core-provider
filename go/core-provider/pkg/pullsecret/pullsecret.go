@@ -14,7 +14,7 @@
 //     with a path ("ghcr.io/org") does not match: it was scoped to a path, and sending it for the
 //     whole host would widen it;
 //   - a Secret in a namespace other than the definition's own is usable only when it lists the
-//     definition's namespace in AllowedNamespacesAnnotation;
+//     definition's namespace in AllowedNamespacesAnnotation, and never while NamespaceRule is on (reference.go);
 //   - an unverified endpoint (insecureSkipVerifyTLS) never receives the credential;
 //   - no error returned here carries a credential value: only the registry host, the Secret's
 //     namespace/name, the auths KEYS and the entry's FIELD NAMES.
@@ -125,6 +125,10 @@ func Resolve(ctx context.Context, dyn dynamic.Interface, ref Ref, cdNamespace, c
 	}
 	if ref.Name == "" || ref.Namespace == "" {
 		return Credential{}, errors.New("pullSecretRef needs a name and a namespace")
+	}
+	// Before the read: see reference.go. The annotation then opens no other namespace.
+	if r := PullSecretNamespace(ref.Namespace, cdNamespace).IfOn(); r != nil {
+		return Credential{}, r
 	}
 
 	u, err := dyn.Resource(secretGVR).Namespace(ref.Namespace).Get(ctx, ref.Name, metav1.GetOptions{})

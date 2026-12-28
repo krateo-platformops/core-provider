@@ -137,3 +137,24 @@ func causeSuffix(s *authn.StatusError) string {
 func setApiResolvedCondition(mg *unstructured.Unstructured, cond metav1.Condition) error {
 	return unstructuredtools.SetConditions(mg, cond)
 }
+
+// removeApiResolvedCondition drops the condition when no apiRef is declared: nothing would ever write it again, so
+// the verdict of an apiRef that is gone would stay for good (core-provider#1099). It edits the list as it is, so the
+// other entries stay byte for byte, and writes nothing when the condition isn't there.
+func removeApiResolvedCondition(mg *unstructured.Unstructured) error {
+	items, _, err := unstructured.NestedSlice(mg.Object, "status", "conditions")
+	if err != nil {
+		return err
+	}
+	kept := make([]any, 0, len(items))
+	for _, it := range items {
+		if c, ok := it.(map[string]any); ok && c["type"] == ConditionTypeApiResolved {
+			continue
+		}
+		kept = append(kept, it)
+	}
+	if len(kept) == len(items) {
+		return nil
+	}
+	return unstructured.SetNestedSlice(mg.Object, kept, "status", "conditions")
+}

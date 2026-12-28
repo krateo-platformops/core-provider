@@ -17,6 +17,7 @@ import (
 	"github.com/krateo-platformops/chart-inspector/internal/helper"
 	"github.com/krateo-platformops/chart-inspector/internal/tracer"
 	"github.com/krateo-platformops/chart-inspector/internal/useragent"
+	"github.com/krateo-platformops/core-provider/pkg/pullsecret"
 	helmconfig "github.com/krateo-platformops/plumbing/helm"
 	helmutils "github.com/krateo-platformops/plumbing/helm/utils"
 	helmv3 "github.com/krateo-platformops/plumbing/helm/v3"
@@ -276,7 +277,15 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		installCfg.ActionConfig.Username = compositionDefinition.Spec.Chart.Credentials.Username
 
 		// Retrieve password from secret
-		passwd, err := k8scli.GetSecret(*compositionDefinition.Spec.Chart.Credentials.PasswordRef)
+		passwd, err := k8scli.GetPassword(*compositionDefinition.Spec.Chart.Credentials.PasswordRef, compositionDefinition.Namespace,
+			compositionDefinition.Spec.Chart.Url, compositionDefinition.Spec.Chart.InsecureSkipVerifyTLS)
+		if refusal := pullsecret.AsRefusal(err); refusal != nil {
+			// Written to be read, like the messages of publicPullSecretError: it names no value.
+			err = errortext.NewError("reading the chart's password: "+refusal.Error(), err)
+			log.ErrorContext(ctx, "the chart's password may not be used", slog.Any("err", err))
+			response.InternalError(w, err)
+			return
+		}
 		if err != nil {
 			err = errortext.With(errortext.Wrap(err, errortext.Object{Kind: "Secret", Namespace: compositionDefinition.Spec.Chart.Credentials.PasswordRef.Namespace, Name: compositionDefinition.Spec.Chart.Credentials.PasswordRef.Name}, ""), "reading the chart's password")
 			log.ErrorContext(ctx, "unable to get secret",

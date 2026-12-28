@@ -302,7 +302,7 @@ func TestProjectPullSecret_ChangedReferenceReleasesTheOldCopy(t *testing.T) {
 // passwordRef is nil).
 func TestProjectChartCredential_IgnoresAPullSecretRefDefinition(t *testing.T) {
 	spoke := credFake()
-	if err := ProjectChartCredential(context.Background(), credFake(), spoke, pullChartFor("team", "pull")); err != nil {
+	if err := ProjectChartCredential(context.Background(), credFake(), spoke, "team", "a", pullChartFor("team", "pull")); err != nil {
 		t.Fatal(err)
 	}
 	if err := DeleteProjectedChartCredential(context.Background(), spoke, "team", "a", pullChartFor("team", "pull")); err != nil {

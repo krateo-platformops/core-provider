@@ -294,6 +294,24 @@ cdcRBACPolicy:
 rbacGranter:
   mode: "off"
   prune: "off"
+# secretReferences: which Secrets a CompositionDefinition and a KubernetesTarget may name. Two rules, each turned on
+# by itself:
+#
+#   namespace  a Secret is used only in the namespace of the object that names it. Nothing has to be added to a Secret.
+#   server     a password or a token is sent only to the server that its Secret names, over https.
+#
+# The value of each:
+#
+#   off     as before. The default of server.
+#   report  the default of namespace: as before, and each reference that `on` would refuse gets a Warning event
+#           (SecretReferenceWouldBeRefused) and a log line. Look at these before turning it on.
+#   on      a refused reference is not used, and the object reads Ready=False/SecretReferenceRefused.
+#
+# The conditions for each field are in docs/configuration.md. Quote the value: YAML reads a bare on or off as a
+# boolean, which the schema refuses. Any other value is refused at startup.
+secretReferences:
+  namespace: "report"
+  server: "off"
 # errorTexts: what a composition says when its chart refuses the values.
 #
 # A chart's author can refuse values with a sentence of their own (`fail`, `required`). The sentence is shown

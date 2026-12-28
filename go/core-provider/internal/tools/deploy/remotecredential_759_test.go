@@ -81,7 +81,7 @@ func TestProjectChartCredential_CopiesOnlyTheReferencedKeyWithLabel(t *testing.T
 	hub := credFake(secretObj("creds", "chart-pw", nil, map[string]any{"token": b64Secret, "unrelated": b64Other}))
 	spoke := credFake()
 
-	if err := ProjectChartCredential(context.Background(), hub, spoke, credChart("creds", "chart-pw", "token")); err != nil {
+	if err := ProjectChartCredential(context.Background(), hub, spoke, "team", "a", credChart("creds", "chart-pw", "token")); err != nil {
 		t.Fatal(err)
 	}
 	got, ok := getSpokeSecret(spoke, "creds", "chart-pw")
@@ -104,7 +104,7 @@ func TestProjectChartCredential_CopiesOnlyTheReferencedKeyWithLabel(t *testing.T
 func TestProjectChartCredential_NoPasswordRefProjectsNothing(t *testing.T) {
 	spoke := credFake()
 	for _, chart := range []*compositiondefinitionsv1alpha1.ChartInfo{nil, {Url: "oci://x"}} {
-		if err := ProjectChartCredential(context.Background(), credFake(), spoke, chart); err != nil {
+		if err := ProjectChartCredential(context.Background(), credFake(), spoke, "team", "a", chart); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -120,14 +120,14 @@ func TestProjectChartCredential_RotationUpdatesAndUnchangedDoesNotWrite(t *testi
 	chart := credChart("creds", "chart-pw", "token")
 	ctx := context.Background()
 
-	if err := ProjectChartCredential(ctx, hub, spoke, chart); err != nil {
+	if err := ProjectChartCredential(ctx, hub, spoke, "team", "a", chart); err != nil {
 		t.Fatal(err)
 	}
 	if n := countSecretWrites(spoke); n != 1 {
 		t.Fatalf("first projection wrote %d times, want 1", n)
 	}
 	spoke.ClearActions()
-	if err := ProjectChartCredential(ctx, hub, spoke, chart); err != nil {
+	if err := ProjectChartCredential(ctx, hub, spoke, "team", "a", chart); err != nil {
 		t.Fatal(err)
 	}
 	if n := countSecretWrites(spoke); n != 0 {
@@ -137,7 +137,7 @@ func TestProjectChartCredential_RotationUpdatesAndUnchangedDoesNotWrite(t *testi
 	if _, err := hub.Resource(secretGVR).Namespace("creds").Update(ctx, secretObj("creds", "chart-pw", nil, map[string]any{"token": b64New}), metav1.UpdateOptions{}); err != nil {
 		t.Fatal(err)
 	}
-	if err := ProjectChartCredential(ctx, hub, spoke, chart); err != nil {
+	if err := ProjectChartCredential(ctx, hub, spoke, "team", "a", chart); err != nil {
 		t.Fatal(err)
 	}
 	got, _ := getSpokeSecret(spoke, "creds", "chart-pw")
@@ -150,7 +150,7 @@ func TestProjectChartCredential_RotationUpdatesAndUnchangedDoesNotWrite(t *testi
 func TestProjectChartCredential_OperatorSecretIsLeftAlone(t *testing.T) {
 	hub := credFake(secretObj("creds", "chart-pw", nil, map[string]any{"token": b64Secret}))
 	spoke := credFake(secretObj("creds", "chart-pw", nil, map[string]any{"token": b64Other}))
-	if err := ProjectChartCredential(context.Background(), hub, spoke, credChart("creds", "chart-pw", "token")); err != nil {
+	if err := ProjectChartCredential(context.Background(), hub, spoke, "team", "a", credChart("creds", "chart-pw", "token")); err != nil {
 		t.Fatal(err)
 	}
 	got, _ := getSpokeSecret(spoke, "creds", "chart-pw")
@@ -162,12 +162,12 @@ func TestProjectChartCredential_OperatorSecretIsLeftAlone(t *testing.T) {
 // Hub Secret missing (or its key): an error, and nothing written to the spoke.
 func TestProjectChartCredential_HubSecretMissingIsAnErrorAndWritesNothing(t *testing.T) {
 	spoke := credFake()
-	err := ProjectChartCredential(context.Background(), credFake(), spoke, credChart("creds", "chart-pw", "token"))
+	err := ProjectChartCredential(context.Background(), credFake(), spoke, "team", "a", credChart("creds", "chart-pw", "token"))
 	if err == nil || !strings.Contains(err.Error(), "creds/chart-pw") {
 		t.Fatalf("want an error naming the Secret, got %v", err)
 	}
 	hub := credFake(secretObj("creds", "chart-pw", nil, map[string]any{"other": b64Other}))
-	if err := ProjectChartCredential(context.Background(), hub, spoke, credChart("creds", "chart-pw", "token")); err == nil {
+	if err := ProjectChartCredential(context.Background(), hub, spoke, "team", "a", credChart("creds", "chart-pw", "token")); err == nil {
 		t.Fatal("a missing key must be an error")
 	}
 	if len(spoke.Actions()) != 0 {

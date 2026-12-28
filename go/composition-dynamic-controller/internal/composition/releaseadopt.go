@@ -80,9 +80,9 @@ var ErrAmbiguousRelease = fmt.Errorf("more than one existing helm release could 
 var ErrReleaseNameTaken = fmt.Errorf("the helm release name this composition would use is already held by another composition")
 
 // ErrReleaseIdentityUnknown reports that a release exists under this composition's name but its
-// recorded composition identity cannot be read: the manifest is empty or undecodable, or carries no
-// complete identity (a release installed before the post-renderer stamped one, or a hooks-only chart
-// whose recorded manifest is empty by construction, #311).
+// recorded composition identity cannot be read: its manifest cannot be decoded, or neither an object in
+// it nor the release's values carry a complete one (a release this controller did not install). A
+// hooks-only chart records an empty manifest (#311) and is recognised by its values (#1098).
 //
 // Returned by Exists only. "Cannot determine whose release this is" must be neither "mine" (recovery
 // would record a create that may be another composition's) nor "absent" (recovery would install over
@@ -93,7 +93,7 @@ var ErrReleaseIdentityUnknown = fmt.Errorf("the helm release stored under this c
 type releaseOwnership int
 
 const (
-	// releaseOwned: the release's recorded objects claim this composition.
+	// releaseOwned: the release is recorded as this composition's.
 	releaseOwned releaseOwnership = iota
 	// releaseForeign: the release records identities, and none is this composition's.
 	releaseForeign
@@ -129,9 +129,9 @@ func (h *handler) recordedOwnership(mg *unstructured.Unstructured, rel *helmconf
 
 // refuseForeignRelease returns an ErrReleaseNameTaken error when rel's recorded identity is another
 // composition's, and nil otherwise, INCLUDING when there is no evidence: for the callers that act on
-// a release the composition has been reconciling (Observe, Create, Update, Delete) a legacy or
-// hooks-only release has always been theirs by name, and refusing it would wedge every such
-// composition. Only a positive mismatch is refused. Exists, which decides whether a create landed,
+// a release the composition has been reconciling (Observe, Create, Update, Delete) a release that
+// records nobody has always been theirs by name, and refusing it would wedge every such composition.
+// Only a positive mismatch is refused, also one that only the values record (#1098: a hooks-only chart). Exists, which decides whether a create landed,
 // is stricter; see exists.
 func (h *handler) refuseForeignRelease(mg *unstructured.Unstructured, rel *helmconfig.Release) error {
 	if rel == nil {
@@ -194,7 +194,8 @@ func (h *handler) refuseForeignRelease(mg *unstructured.Unstructured, rel *helmc
 //
 // What replaced it is the identity plumbing's post-renderer already STAMPS on every rendered object
 // and helm RECORDS in the release manifest — group, resource, name, namespace, deliberately
-// without the UID or the served version. See compositionIdentity for why those two are excluded.
+// without the UID or the served version. See compositionIdentity for why those two are excluded, and
+// candidateFromRelease for the release whose manifest names nobody.
 // Read rather than recomputed, and it never looks at the release's name.
 //
 // # The hot path pays nothing
@@ -299,7 +300,7 @@ func pickAdoptableRelease(candidates []releaseCandidate, want compositionIdentit
 			continue
 		}
 		// A release is already stored under the exact name this composition would install as, and
-		// its recorded objects do not claim this composition.
+		// it is not recorded as this composition's.
 		if len(c.Identities) == 0 {
 			mintedPresentWithoutEvidence = true
 			continue
@@ -328,9 +329,8 @@ func pickAdoptableRelease(candidates []releaseCandidate, want compositionIdentit
 	}
 
 	if mintedPresentWithoutEvidence {
-		// A release under this exact name carrying NO composition labels at all: installed before
-		// the post-renderer stamped them, or a hooks-only chart whose recorded manifest is empty by
-		// construction (helm splits hooks out of Manifest — core-provider#311).
+		// A release under this exact name that records NO composition, neither on its objects nor in
+		// its values: not installed by this controller. Or its manifest cannot be decoded.
 		//
 		// Returning minted is what happened before this adoption existed: Create would GetRelease
 		// on this name, find it, and upgrade. So this arm is not a new risk, it is the old

@@ -31,6 +31,8 @@ import (
 	"github.com/krateo-platformops/core-provider/internal/tools/crd/fieldloss"
 	crdutils "github.com/krateo-platformops/core-provider/internal/tools/crd/generation"
 	"github.com/krateo-platformops/core-provider/internal/tools/crd/releaseref"
+	"github.com/krateo-platformops/core-provider/internal/tools/secretreference"
+	"github.com/krateo-platformops/core-provider/pkg/pullsecret"
 	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 
@@ -225,6 +227,7 @@ func Setup(mgr ctrl.Manager, o Options) error {
 			requeue:            requeue,
 			writtenBy:          o.WrittenBy,
 			leaseTimings:       o.LeaseTimings,
+			notices:            secretreference.NewNotices(),
 		}),
 		reconciler.WithPollIntervalHook(memberPollHook(requeue)),
 		// The "definition refused" line (refusallog.go). l, not a logger carrying name and namespace: the
@@ -466,6 +469,8 @@ type connector struct {
 	// watches owns the per-version composition metadata watches (#885 d), shared with the three
 	// reconcilers that start them.
 	watches *compositionWatches
+	// notices is what was said about the Secret references that would be refused (secretreference.go).
+	notices *secretreference.Notices
 }
 
 func (c *connector) Connect(ctx context.Context, mg resource.Managed) (reconciler.ExternalClient, error) {
@@ -505,6 +510,7 @@ func (c *connector) Connect(ctx context.Context, mg resource.Managed) (reconcile
 		leases:             c.leases,
 		requeue:            c.requeue,
 		leaseTimings:       c.leaseTimings,
+		notices:            c.notices,
 	}
 
 	// When the CompositionDefinition targets a remote cluster, the generated CRD, its
@@ -520,7 +526,10 @@ func (c *connector) Connect(ctx context.Context, mg resource.Managed) (reconcile
 			// its kubeconfig Secret is gone or unreadable) is held, or released under
 			// core.krateo.io/abandon-remote-seed, by remoteDeleteGate in Observe. An error here would
 			// make the runtime report Deleting for ever with no override.
-			if meta.WasDeleted(cr) {
+			//
+			// A kubeconfigRef that is refused goes to Observe too, which says so on Ready before it touches a
+			// cluster: the clients of ext are still the management cluster's.
+			if meta.WasDeleted(cr) || pullsecret.AsRefusal(err) != nil {
 				ext.remote = true
 				ext.targetErr = err
 				return ext, nil
@@ -533,6 +542,7 @@ func (c *connector) Connect(ctx context.Context, mg resource.Managed) (reconcile
 		ext.remote = true
 		ext.secretResourceVersion = tc.SecretResourceVersion
 		ext.targetAuthnURL = tc.AuthnURL
+		ext.authnURLRefusal = tc.AuthnURLRefusal.IfOn()
 		log.Debug("Deploying to remote target cluster", "host", tc.Config.Host)
 	}
 
@@ -595,9 +605,14 @@ type external struct {
 	// teardownRemoteSeedIfNeeded. Production leaves it zero (every field then defaults to the real step).
 	remoteHooks remoteSeedHooks
 
-	// targetErr is why Connect could not build the target's clients for a remote definition being
-	// deleted (#779); remoteDeleteGate reads it. Nil otherwise.
+	// targetErr is why Connect could not build the target's clients, for a remote definition being
+	// deleted (#779; remoteDeleteGate reads it) and for one whose target's kubeconfigRef is refused. Nil
+	// otherwise. While it is set, kube, dynamic and client are NOT the target's.
 	targetErr error
+	// authnURLRefusal is why the target's spec.authnUrl is not used (secretreference.go); nil otherwise.
+	authnURLRefusal *pullsecret.Refusal
+	// notices: see connector.notices.
+	notices *secretreference.Notices
 
 	leases  *leaseClock
 	requeue *memberRequeue
@@ -625,7 +640,7 @@ func (e *external) setTargetStatus(cr *compositiondefinitionsv1alpha1.Compositio
 	}
 
 	ts := &compositiondefinitionsv1alpha1.TargetStatus{Mode: string(mode)}
-	if e.client == nil { // Connect could not resolve the target (#779)
+	if e.client == nil || e.targetErr != nil { // Connect could not resolve the target (#779)
 		ts.ConnectionStatus = "Down"
 	} else if v, err := e.client.Discovery().ServerVersion(); err == nil {
 		ts.ConnectionStatus = "Healthy"
@@ -1233,11 +1248,28 @@ func (e *external) Observe(ctx context.Context, mg resource.Managed) (obs reconc
 		}
 	}()
 	deleted := meta.WasDeleted(cr)
+	if deleted {
+		e.notices.Forget(client.ObjectKeyFromObject(cr))
+	}
+	if e.authnURLRefusal != nil && !deleted {
+		before := cr.GetCondition(rtv1.TypeReady)
+		// After every return of the pass, and before the two defers above read what it decided.
+		defer func() {
+			if obsErr == nil {
+				e.refuseAuthnURL(cr, before)
+			}
+		}()
+	}
 
 	log.Info("Observing CompositionDefinition")
 
 	// Record where the controller is deployed and whether that cluster is reachable.
 	e.setTargetStatus(cr)
+
+	// A refused kubeconfigRef: said before anything below uses the clients, which are not the target's.
+	if e.targetErr != nil && !deleted {
+		return reconciler.ExternalObservation{}, e.refuseReference(cr, e.targetErr.Error())
+	}
 
 	// #901: the definition's ControllerProfile, on EVERY pass (the condition follows the profile and the
 	// definition, not only their changes). A definition being deleted renders nothing, so it neither
@@ -1271,6 +1303,9 @@ func (e *external) Observe(ctx context.Context, mg resource.Managed) (obs reconc
 	if proceed, obs, err := e.remoteDeleteGate(ctx, cr); !proceed {
 		return obs, err
 	}
+	if !deleted {
+		e.reportReferences(ctx, cr, log)
+	}
 
 	// Every chart-read failure below answers from status instead of returning bare, so an
 	// unresolved create handshake can still be resolved by the runtime (#235). See
@@ -1284,6 +1319,9 @@ func (e *external) Observe(ctx context.Context, mg resource.Managed) (obs reconc
 			if obs, perr, handled := e.refusePin(cr, err); handled {
 				return obs, perr
 			}
+			if obs, rerr, handled := e.refuseChartReference(ctx, cr, err, log); handled {
+				return obs, rerr
+			}
 		}
 		return e.observeWithoutChart(ctx, cr, fmt.Errorf("getting chart info: %w", err), log)
 	}
@@ -1294,6 +1332,9 @@ func (e *external) Observe(ctx context.Context, mg resource.Managed) (obs reconc
 		if !deleted {
 			if obs, perr, handled := e.refusePin(cr, err); handled {
 				return obs, perr
+			}
+			if obs, rerr, handled := e.refuseChartReference(ctx, cr, err, log); handled {
+				return obs, rerr
 			}
 		}
 		return e.observeWithoutChart(ctx, cr, fmt.Errorf("reading chart: %w", err), log)
@@ -2438,7 +2479,7 @@ func (e *external) seedRemoteTargetIfNeeded(ctx context.Context, cr *composition
 	// #759 — the cdc on the spoke pulls the chart with spec.chart.credentials.passwordRef read on the
 	// SPOKE, so the credential Secret is projected there (and re-applied when it rotates on the hub:
 	// enqueueForReferencedSecret re-reconciles this definition, and this runs on every Observe).
-	if err := e.remoteHooks.projectCredentialFn()(ctx, e.mgmtDynamic, e.dynamic, cr.Spec.Chart); err != nil {
+	if err := e.remoteHooks.projectCredentialFn()(ctx, e.mgmtDynamic, e.dynamic, cr.Namespace, cr.Name, cr.Spec.Chart); err != nil {
 		return fmt.Errorf("projecting chart credential to remote target: %w", err)
 	}
 	// spec.chart.credentials.pullSecretRef: the cluster's dockerconfigjson Secret, copied as is.
@@ -2484,7 +2525,7 @@ type remoteSeedHooks struct {
 	hubID             func(ctx context.Context, hub client.Reader) (string, error)
 	packageURL        func(ctx context.Context, hub dynamic.Interface, chart *compositiondefinitionsv1alpha1.ChartInfo, cdNamespace string) (string, error)
 	seedTarget        func(ctx context.Context, kube client.Client, dyn dynamic.Interface, opts deploy.RemoteSeedOptions) error
-	projectCredential func(ctx context.Context, hub, spoke dynamic.Interface, chart *compositiondefinitionsv1alpha1.ChartInfo) error
+	projectCredential func(ctx context.Context, hub, spoke dynamic.Interface, cdNamespace, cdName string, chart *compositiondefinitionsv1alpha1.ChartInfo) error
 	projectInspector  func(ctx context.Context, mgmt, kube client.Client, dyn dynamic.Interface) error
 	deleteCredential  func(ctx context.Context, spoke dynamic.Interface, namespace, cdName string, chart *compositiondefinitionsv1alpha1.ChartInfo) error
 	projectPullSecret func(ctx context.Context, hub, spoke dynamic.Interface, cdNamespace, cdName string, chart *compositiondefinitionsv1alpha1.ChartInfo) error
@@ -2524,7 +2565,7 @@ func (h remoteSeedHooks) seedTargetFn() func(context.Context, client.Client, dyn
 	return deploy.SeedRemoteTarget
 }
 
-func (h remoteSeedHooks) projectCredentialFn() func(context.Context, dynamic.Interface, dynamic.Interface, *compositiondefinitionsv1alpha1.ChartInfo) error {
+func (h remoteSeedHooks) projectCredentialFn() func(context.Context, dynamic.Interface, dynamic.Interface, string, string, *compositiondefinitionsv1alpha1.ChartInfo) error {
 	if h.projectCredential != nil {
 		return h.projectCredential
 	}
