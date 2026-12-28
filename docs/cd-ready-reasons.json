@@ -540,7 +540,7 @@
         "kind": "indefinite",
         "detail": "until the reference the message names meets every condition, or the setting is turned off"
       },
-      "sinceVersion": "unreleased",
+      "sinceVersion": "2.13.201",
       "action": "Correct the Secret reference that the message names, as it says.",
       "actors": [
         "admin"
@@ -554,7 +554,7 @@
             "kind": "indefinite",
             "detail": "until the reference the message names meets every condition, or the setting is turned off"
           },
-          "sinceVersion": "unreleased",
+          "sinceVersion": "2.13.201",
           "action": "Correct the Secret reference that the message names, as it says.",
           "actors": [
             "admin"

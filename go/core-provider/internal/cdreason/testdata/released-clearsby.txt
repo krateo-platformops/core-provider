@@ -94,3 +94,4 @@ KindFromOneChart/True/NoEarlierDefinition/core-provider	none
 KindFromOneChart/True/SameChart/core-provider	none
 KindFromOneChart/Unknown/ChartsNotComparable/core-provider	none
 KindFromOneChart/Unknown/SourcesDiffer/core-provider	none
+Ready/False/SecretReferenceRefused/core-provider	undetermined:outside+spec
