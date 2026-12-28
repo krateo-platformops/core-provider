@@ -402,6 +402,10 @@ the upstream roadmap and set the direction for everything below.
 
 - **With 2,000 compositions of one kind, a new one said `Creating` for almost ten minutes, although its objects were available after two seconds.** The look after a create or update joined the end of the periodic looks' row. unstructured-runtime v1.51.4 gives it normal priority: after changes of a spec and deletions, before the periodic looks (unstructured-runtime#198).
 
+## A composition no longer waits in the queue twice (2026-12-27)
+
+- **The look after a write could delete the queue mark of the periodic look that was still waiting**, and the next resync queued a second one. The entry above made it more frequent, because that look now runs first: in one measurement with 2,000 compositions (2.13.198), 1,879 stood in the queue twice after 20 minutes, against 870 before. A composition whose objects weren't available at the first look waited a whole longer round. unstructured-runtime v1.51.5 gives each mark to one event, and a pass deletes only its own (unstructured-runtime#201).
+
 ## A refused schema names its fields (#1085, 2026-12-26)
 
 - **`status.refusedValues` lists the fields that the chart's `values.schema.json` refused**, as JSON pointers into the spec with a kind of fault, so a page can mark them in a form. Until now there was only the sentence in `ChartRenderable`.
