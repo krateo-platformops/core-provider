@@ -38,7 +38,7 @@ all three images and the chart ship together from a single plain-semver tag.
   its peers and the flows between them (the diagram is rendered from this file).
 - [release](./release.md) — how a release ships (one tag → three images + chart).
 - [log](./log.md) — curated history.
-- [llms.txt](./llms.txt) — the version-pinned agent index of this bundle.
+- [llms.txt](./llms.txt) — the index of this bundle for assistants: one line per file.
 
 ## Internals (code-traced, authoritative for the engine's runtime)
 
