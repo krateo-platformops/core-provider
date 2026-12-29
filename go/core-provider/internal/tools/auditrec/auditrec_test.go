@@ -101,6 +101,10 @@ func str(rec sdklog.Record, key string) string { v, _ := val(rec, key); return v
 
 var forbidden = apierrors.NewForbidden(schema.GroupResource{Group: "rbac.authorization.k8s.io", Resource: "roles"}, "fireworksapp-v1-2-0", errors.New("escalation"))
 
+// roleRulesMarked accepts that a write to a role does not say which rules changed: this recorder does not fill those
+// keys, and the record is marked incomplete for them.
+var roleRulesMarked = audittest.AllowIncomplete(audit.KeyAccessRulesAdded, audit.KeyAccessRulesRemoved)
+
 // Every row of the mapping: what is recorded, with which verb, method, outcome and status, and what
 // is counted instead. Every record is conformant to the controller writer's schema.
 func TestApplyMapping(t *testing.T) {
@@ -163,8 +167,8 @@ func TestApplyMapping(t *testing.T) {
 			if r.Body().AsString() != "" {
 				t.Errorf("the body is a closed set, empty here, got %q", r.Body().AsString())
 			}
-			audittest.AssertConformant(t, audit.WriterController, r)
-			audittest.AssertRequiredKeysDetected(t, audit.WriterController, r)
+			audittest.AssertConformant(t, audit.WriterController, r, roleRulesMarked)
+			audittest.AssertRequiredKeysDetected(t, audit.WriterController, r, roleRulesMarked)
 		})
 	}
 }
@@ -221,7 +225,7 @@ func TestDeleteMapping(t *testing.T) {
 			if str(r, "krateo.audit.object_ref.uid") != "u1" {
 				t.Errorf("object_ref.uid = %q, want the deleted object's", str(r, "krateo.audit.object_ref.uid"))
 			}
-			audittest.AssertConformant(t, audit.WriterController, r)
+			audittest.AssertConformant(t, audit.WriterController, r, roleRulesMarked)
 		})
 	}
 }
@@ -245,8 +249,8 @@ func TestPreview(t *testing.T) {
 			t.Errorf("ns %q: preview %v present %v, want %v present %v", tc.ns, v.AsBool(), ok, tc.want, tc.present)
 		}
 		if !tc.present {
-			if m := str(r, "krateo.audit.incomplete"); m != "preview" {
-				t.Errorf("ns %q: incomplete = %q, want preview", tc.ns, m)
+			if m, want := str(r, "krateo.audit.incomplete"), "preview,access_rules_added,access_rules_removed"; m != want {
+				t.Errorf("ns %q: incomplete = %q, want %s", tc.ns, m, want)
 			}
 		}
 	}
@@ -351,7 +355,7 @@ func TestRecordDeleteSent(t *testing.T) {
 				if str(recs[0], "krateo.audit.outcome") != tc.outcome || str(recs[0], "krateo.audit.object_ref.uid") != "u9" {
 					t.Errorf("outcome %q uid %q", str(recs[0], "krateo.audit.outcome"), str(recs[0], "krateo.audit.object_ref.uid"))
 				}
-				audittest.AssertConformant(t, audit.WriterController, recs[0])
+				audittest.AssertConformant(t, audit.WriterController, recs[0], roleRulesMarked)
 			}
 		})
 	}

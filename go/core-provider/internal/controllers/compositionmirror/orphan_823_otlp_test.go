@@ -33,7 +33,7 @@ func TestOrphanRelease_AuditRecordArrivesWithTracingOffAndOn_823(t *testing.T) {
 			rcv := otlptest.New(t)
 			t.Setenv("OTEL_EXPORTER_OTLP_ENDPOINT", rcv.URL())
 			t.Setenv("OTEL_EXPORTER_OTLP_PROTOCOL", "http/protobuf")
-			lp, shutdown, err := coretelemetry.NewAuditLoggerProvider(context.Background(), true, "core-provider-provider", nil)
+			lp, export, err := coretelemetry.NewAuditLoggerProvider(context.Background(), true, "core-provider-provider", nil)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -62,10 +62,9 @@ func TestOrphanRelease_AuditRecordArrivesWithTracingOffAndOn_823(t *testing.T) {
 			if h.finalizerHeld(t) {
 				t.Fatal("the finalizer must be released")
 			}
-			sctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-			defer cancel()
-			if err := shutdown(sctx); err != nil {
-				t.Fatalf("flush: %v", err)
+			export.Flush(10 * time.Second)
+			if n := export.NotDelivered(); n != 0 {
+				t.Fatalf("%d records were not delivered", n)
 			}
 			got := rcv.Count(audit.EventName)
 			orphans := 0

@@ -19,17 +19,17 @@ func TestAuditLoggerProviderIsNotGlobal(t *testing.T) {
 	t.Setenv("OTEL_EXPORTER_OTLP_ENDPOINT", srv.URL)
 
 	before := logglobal.GetLoggerProvider()
-	lp, shutdown, err := NewAuditLoggerProvider(context.Background(), true, "composition-dynamic-controller", nil)
+	lp, export, err := NewAuditLoggerProvider(context.Background(), true, "composition-dynamic-controller", AuditQueueBytes, nil)
 	if err != nil || lp == nil {
 		t.Fatalf("enabled = (%v, err %v), want a provider", lp, err)
 	}
-	defer func() { _ = shutdown(context.Background()) }()
+	defer export.Flush(0)
 	if logglobal.GetLoggerProvider() != before {
 		t.Fatal("the audit provider was installed as the global LoggerProvider: the log stream would reach it")
 	}
 
-	off, offShutdown, err := NewAuditLoggerProvider(context.Background(), false, "composition-dynamic-controller", nil)
-	if err != nil || off != nil || offShutdown(context.Background()) != nil {
-		t.Fatalf("disabled = (%v, err %v), want (nil, nil) and a no-op shutdown", off, err)
+	off, offExport, err := NewAuditLoggerProvider(context.Background(), false, "composition-dynamic-controller", AuditQueueBytes, nil)
+	if err != nil || off != nil || offExport != nil {
+		t.Fatalf("disabled = (%v, %v, err %v), want nothing", off, offExport, err)
 	}
 }

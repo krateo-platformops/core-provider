@@ -44,8 +44,11 @@ func renderShippedPoolDeployment(t *testing.T, pool string) appsv1.Deployment {
 	return dep
 }
 
+// controllerVersionLabel says which core-provider version rendered the pod.
+const controllerVersionLabel = "krateo.io/controller-version"
+
 // checkPodLabels is the contract: the pod template's labels contain the selector and equal the
-// Deployment's own labels.
+// Deployment's own labels, apart from the version label, which only the pod carries.
 func checkPodLabels(t *testing.T, dep appsv1.Deployment) {
 	t.Helper()
 	podLabels := dep.Spec.Template.Labels
@@ -57,7 +60,17 @@ func checkPodLabels(t *testing.T, dep appsv1.Deployment) {
 			t.Errorf("the pod template does not carry the selector label %s=%s (it has %q)", k, v, podLabels[k])
 		}
 	}
-	if !maps.Equal(podLabels, dep.Labels) {
+	if podLabels[controllerVersionLabel] == "" {
+		t.Errorf("the pod template carries no %s: %v", controllerVersionLabel, podLabels)
+	}
+	for where, l := range map[string]map[string]string{"the Deployment": dep.Labels, "the selector": dep.Spec.Selector.MatchLabels} {
+		if _, ok := l[controllerVersionLabel]; ok {
+			t.Errorf("%s carries %s, which belongs to the pod only", where, controllerVersionLabel)
+		}
+	}
+	shared := maps.Clone(podLabels)
+	delete(shared, controllerVersionLabel)
+	if !maps.Equal(shared, dep.Labels) {
 		t.Errorf("pod template labels differ from the Deployment's:\n  pod:        %v\n  deployment: %v", podLabels, dep.Labels)
 	}
 	for k, v := range podLabels {
@@ -82,6 +95,7 @@ func TestControllerPodLabels_Dedicated(t *testing.T) {
 		"app.kubernetes.io/component":  "controller",
 		"app.kubernetes.io/part-of":    "krateo",
 		"app.kubernetes.io/managed-by": "krateo",
+		controllerVersionLabel:         "0.0.0", // the app version the test renders the chart with
 	}
 	if got := dep.Spec.Template.Labels; !maps.Equal(got, want) {
 		t.Errorf("pod labels = %v, want %v", got, want)

@@ -191,7 +191,7 @@ func refusalRows(t *testing.T, sink *audittest.Recorder, causeUID string) []refu
 	t.Helper()
 	var out []refusal
 	for _, rec := range sink.Records() {
-		audittest.AssertConformant(t, audit.WriterController, rec)
+		audittest.AssertConformant(t, audit.WriterController, rec, accessMarked)
 		if got := attrOf(rec, "krateo.audit.outcome"); got != audit.OutcomeFailure {
 			t.Errorf("record outcome %q, want %q", got, audit.OutcomeFailure)
 		}

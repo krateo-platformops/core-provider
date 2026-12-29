@@ -1,9 +1,16 @@
 package clusterkube
 
 import (
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
 
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/client-go/rest"
+
+	"github.com/krateo-platformops/core-provider/internal/tools/writegate"
 )
 
 const testKubeconfig = `apiVersion: v1
@@ -75,5 +82,44 @@ func TestRestConfigFromSecret_NeitherFormErrors(t *testing.T) {
 	s2 := &corev1.Secret{Data: map[string][]byte{"token": []byte("t")}}
 	if _, err := restConfigFromSecret(s2, "kubeconfig"); err == nil {
 		t.Fatal("expected error when server is missing")
+	}
+}
+
+// The Gate of the process holds for a remote cluster too: once it is shut, nothing is changed there, and reads pass.
+func TestRestConfigFromSecret_CarriesTheProcessGate(t *testing.T) {
+	t.Attr("okf-feature", "target-credentials")
+	old := writegate.Process
+	writegate.Process = writegate.New()
+	t.Cleanup(func() { writegate.Process = old })
+	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	defer srv.Close()
+	rc, err := restConfigFromSecret(&corev1.Secret{Data: map[string][]byte{"token": []byte("t"), "server": []byte(srv.URL)}}, "kubeconfig")
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, err := rest.HTTPClientFor(rc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	request := func(method string) error {
+		req, err := http.NewRequest(method, srv.URL, strings.NewReader(""))
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp, err := c.Do(req)
+		if err == nil {
+			err = resp.Body.Close()
+		}
+		return err
+	}
+	if err := request(http.MethodPost); err != nil {
+		t.Fatalf("a change while the Gate is open: %v", err)
+	}
+	writegate.Process.Shut()
+	if err := request(http.MethodPost); !errors.Is(err, writegate.ErrClosed) {
+		t.Errorf("a change after the Gate is shut: %v, want %v", err, writegate.ErrClosed)
+	}
+	if err := request(http.MethodGet); err != nil {
+		t.Errorf("a read after the Gate is shut: %v", err)
 	}
 }

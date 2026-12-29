@@ -2,8 +2,8 @@ package auditrec
 
 import (
 	"context"
+	"log/slog"
 	"os"
-	"time"
 
 	"github.com/krateo-platformops/audit"
 	"go.opentelemetry.io/otel"
@@ -59,38 +59,37 @@ func New(cfg *rest.Config, resource, saNamespace, saName string, auditLogs otell
 	})
 }
 
-// MetricUndelivered is a gauge: the audit records of this process that have not arrived anywhere (#1049). It rises
-// while the endpoint is away and comes back to 0; what it keeps afterwards is lost.
-const MetricUndelivered = "composition_audit_records_undelivered"
+// The most the audit queue holds: a pool writes the records of all its members.
+const (
+	AuditQueueBytes     = 8 << 20
+	AuditPoolQueueBytes = 16 << 20
+)
 
 // NewAuditLoggerProvider is the OTLP LoggerProvider for controller audit records ONLY (Diego,
 // 2026-11-14): OTEL_AUDIT_LOGS_ENABLED. It is NOT installed as the global provider, so the
 // application's slog stream (logging.NewOTelHandler's otelslog bridge, which captures the global one)
 // never reaches it and stays on stderr. The exporter is the same OTLP/HTTP one, from the standard
 // OTEL_EXPORTER_OTLP_* environment, as traces, metrics and OTEL_LOGS_ENABLED logs. When enabled is
-// false it returns a nil provider and a no-op shutdown: the audit recorder then uses the global
+// false it returns a nil provider and a nil AuditExport: the audit recorder then uses the global
 // provider, which is today's behaviour (OTLP when OTEL_LOGS_ENABLED, a no-op otherwise).
 //
-// log is where the export says that it works (one INFO line with the endpoint, no credentials), that
-// it stopped working and that it recovered (AuditExportFailedMsg, AuditExportRecoveredMsg): the
-// process's stderr logger, never one that feeds this provider. The returned shutdown flushes the queue
-// within ctx; the caller bounds ctx, and what was not delivered is in the line it logs (#998).
-func NewAuditLoggerProvider(ctx context.Context, enabled bool, serviceName string, log ExportLogger) (otellog.LoggerProvider, func(context.Context) error, error) {
+// queueBytes is the most the records that wait may take. The queue's metrics go to the global
+// MeterProvider, so that one is set up first. log is where the export says that it works (one INFO line
+// with the endpoint, no credentials) and where the queue says that the endpoint cannot be reached: the
+// process's stderr logger, never one that feeds this provider. The caller ends the returned AuditExport
+// (Exit does).
+func NewAuditLoggerProvider(ctx context.Context, enabled bool, serviceName string, queueBytes int, log *slog.Logger) (otellog.LoggerProvider, *AuditExport, error) {
 	if !enabled {
-		return nil, func(context.Context) error { return nil }, nil
+		return nil, nil, nil
 	}
-	exporter, err := otlploghttp.New(ctx, otlploghttp.WithRetry(auditExportRetry))
+	// The queue repeats a request, so the exporter does not.
+	exporter, err := otlploghttp.New(ctx, otlploghttp.WithRetry(otlploghttp.RetryConfig{Enabled: false}))
 	if err != nil {
 		return nil, nil, err
 	}
-	endpoint := AuditEndpoint(os.Getenv)
-	pipeline := newAuditPipeline(exporter, endpoint, auditSecrets(os.Getenv), log, time.Now, AuditExportReportInterval)
-	if err := pipeline.observe(otel.GetMeterProvider()); err != nil {
-		return nil, nil, err
-	}
-	lp := newLoggerProvider(pipeline.processor, serviceName)
-	pipeline.exporter.log.Info(AuditExportStartedMsg, "endpoint", endpoint)
-	return lp, func(ctx context.Context) error { return pipeline.shutdown(ctx, lp.Shutdown) }, nil
+	export := newAuditExport(exporter, AuditEndpoint(os.Getenv), queueBytes, log)
+	export.log.Info(AuditExportStartedMsg, "endpoint", export.endpoint)
+	return newLoggerProvider(export.queue, serviceName), export, nil
 }
 
 // newLoggerProvider is a LoggerProvider over processor with the service.name resource; the seam the

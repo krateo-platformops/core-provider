@@ -183,8 +183,13 @@ func TestRecordAccountsForEveryChild(t *testing.T) {
 	}
 	audittest.AssertConformant(t, audit.WriterController, byName["unreadable"], audittest.AllowIncomplete(audit.KeyPreview))
 	for _, name := range []string{"created", "kept", "pruned"} {
-		audittest.AssertConformant(t, audit.WriterController, byName[name])
-		audittest.AssertRequiredKeysDetected(t, audit.WriterController, byName[name])
+		// "pruned" is a ClusterRole: which rules changed is not filled, and the record is marked for it.
+		marked := audittest.AllowIncomplete()
+		if name == "pruned" {
+			marked = audittest.AllowIncomplete(audit.KeyAccessRulesAdded, audit.KeyAccessRulesRemoved)
+		}
+		audittest.AssertConformant(t, audit.WriterController, byName[name], marked)
+		audittest.AssertRequiredKeysDetected(t, audit.WriterController, byName[name], marked)
 	}
 	if o, _ := attr(byName["kept"], "krateo.audit.outcome"); o.AsString() != audit.OutcomeDenied {
 		t.Errorf("kept: outcome %q, want denied", o.AsString())

@@ -16,6 +16,7 @@ import (
 
 	compositiondefinitionsv1alpha1 "github.com/krateo-platformops/core-provider/apis/compositiondefinitions/v1alpha1"
 	"github.com/krateo-platformops/core-provider/internal/tools/secretstatus"
+	"github.com/krateo-platformops/core-provider/internal/tools/writegate"
 	"github.com/krateo-platformops/core-provider/pkg/pullsecret"
 	corev1 "k8s.io/api/core/v1"
 	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
@@ -213,6 +214,7 @@ func restConfigFromSecret(secret *corev1.Secret, key string) (*rest.Config, erro
 	}
 
 	secretstatus.Install(rc)
+	writegate.Process.Install(rc)
 	if rc.QPS == 0 {
 		rc.QPS = 20
 	}

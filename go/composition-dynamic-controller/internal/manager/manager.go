@@ -29,6 +29,7 @@ import (
 	"github.com/krateo-platformops/composition-dynamic-controller/internal/tools/archive"
 	"github.com/krateo-platformops/composition-dynamic-controller/internal/tools/dynamic"
 	"github.com/krateo-platformops/composition-dynamic-controller/internal/tools/rbac"
+	"github.com/krateo-platformops/composition-dynamic-controller/internal/tools/writegate"
 	"github.com/krateo-platformops/composition-dynamic-controller/internal/writtenby"
 	"github.com/krateo-platformops/composition-dynamic-controller/pkg/meta"
 	"github.com/krateo-platformops/plumbing/kubeutil/event"
@@ -111,6 +112,10 @@ type Process struct {
 	// (COMPOSITION_CONTROLLER_IMAGE). Each member announces it on its ownership Lease with the build
 	// and what the build can do (package announce, core-provider#846); empty announces nothing.
 	Image string
+
+	// Gate says until when the process may change the cluster (nil: always): Run shuts it when a member lost its
+	// Lease. It belongs on Config too (Gate.Install), which the caller does.
+	Gate *writegate.Gate
 }
 
 // Member is one controller the process hosts: one Kind x version, and what belongs to it alone.
@@ -164,6 +169,7 @@ func Build(ctx context.Context, p Process, members []Member) ([]Built, error) {
 func (p Process) handlerOptions(m Member, audit *auditrec.Recorder, mx *metrics.Metrics) *composition.HandlerOptions {
 	return &composition.HandlerOptions{
 		Kubeconfig:         p.Config,
+		Gate:               p.Gate,
 		Pluralizer:         p.Pluralizer,
 		PackageInfoGetter:  p.PackageInfoGetter,
 		EventRecorder:      p.EventRecorder,
@@ -289,6 +295,10 @@ func (r Readiness) ReadyzCheck(req *http.Request) error {
 // stopped. A member that stops with an error (ownership.Lost included) is returned, which makes the
 // caller exit: with one member that is the old behaviour, and with several it is the provisional
 // one (see the package comment).
+//
+// A member that lost its Lease returns without waiting for its workers, so Run shuts the process's Gate at once,
+// while nobody else can hold the Lease yet. Once the members are told to stop, Run waits as long for them as a
+// pool does (stopWait): the exit that follows has its own share of the pod's grace period.
 func Run(ctx context.Context, p Process, built []Built) error {
 	if addr := p.MetricsBindAddress; addr != "" && addr != "0" {
 		srv, err := metricsserver.NewServer(metricsserver.Options{BindAddress: addr}, p.Config, http.DefaultClient)
@@ -332,13 +342,48 @@ func Run(ctx context.Context, p Process, built []Built) error {
 		}(b)
 	}
 	var first error
-	for range built {
-		if err := <-errs; err != nil && first == nil {
-			first = err
-			stop()
+	var deadline <-chan time.Time
+	stopping := runCtx.Done()
+	for left := len(built); left > 0; {
+		select {
+		case err := <-errs:
+			left--
+			if ownership.Lost(err) {
+				p.Gate.Shut()
+			}
+			if err != nil && first == nil {
+				first = err
+				stop()
+			}
+		case <-stopping:
+			stopping = nil
+			if wait := p.stopWait(); wait >= 0 {
+				t := time.NewTimer(wait)
+				defer t.Stop()
+				deadline = t.C
+			}
+		case <-deadline:
+			if p.Log != nil {
+				p.Log.Error(fmt.Errorf("%d still running", left), "exiting without waiting longer for the controllers to stop")
+			}
+			return first
 		}
 	}
 	return first
+}
+
+// StopMargin is how much longer than the members' own drain (GracefulShutdownTimeout) the process waits for them:
+// a member that has drained still releases its Lease, one API call. The chart's sum beside
+// cdc.terminationGracePeriodSeconds counts it.
+const StopMargin = 10 * time.Second
+
+// stopWait is how long the process waits for members it told to stop; negative: for ever, as a negative
+// GracefulShutdownTimeout asks.
+func (p Process) stopWait() time.Duration {
+	if p.GracefulShutdownTimeout < 0 {
+		return -1
+	}
+	return p.GracefulShutdownTimeout + StopMargin
 }
 
 // workers is the member's worker count: its own when set, else the process's.

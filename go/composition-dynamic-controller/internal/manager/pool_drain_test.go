@@ -399,16 +399,16 @@ func TestPoolDrain_StopAllSupersedesASuccessor(t *testing.T) {
 }
 
 // Process exit is bounded: a member that never stops does not hold it for ever. The bound is the members'
-// own drain plus stopMargin, inside the pod's terminationGracePeriodSeconds.
+// own drain plus StopMargin, inside the pod's terminationGracePeriodSeconds.
 func TestPoolDrain_StopAllIsBounded(t *testing.T) {
-	t.Parallel() // stopMargin long
+	t.Parallel() // StopMargin long
 	f := newFakeRun()
 	f.holdDrain(t, "stuck") // never released before the test ends
 	p, _ := drainPool(t, f, map[string]string{"stuck": "1", "ok": "1"})
 	p.Process.GracefulShutdownTimeout = 100 * time.Millisecond
 	start := time.Now()
-	within(t, stopMargin+5*time.Second, "stopAll with a member that never stops", p.stopAll)
-	if d := time.Since(start); d < p.Process.GracefulShutdownTimeout+stopMargin {
+	within(t, StopMargin+5*time.Second, "stopAll with a member that never stops", p.stopAll)
+	if d := time.Since(start); d < p.Process.GracefulShutdownTimeout+StopMargin {
 		t.Errorf("stopAll gave up after %s, before the members' own drain could end", d)
 	}
 	if !f.saw("stop ok=1") {

@@ -31,6 +31,8 @@ spec:
         app.kubernetes.io/component: controller
         app.kubernetes.io/part-of: krateo
         app.kubernetes.io/managed-by: krateo
+        # The core-provider version that rendered this pod. On the pod only: the selector never carries it.
+        krateo.io/controller-version: "0.0.0"
       # The env ConfigMap's checksum (#391): a change to it changes this template, so the pod rolls
       # in the same apply instead of in a second write. Absent where no checksum is passed (Lookup,
       # Undeploy), which only use the Deployment's name.
@@ -39,7 +41,7 @@ spec:
     spec:
       serviceAccountName: sa
       # Must exceed the graceful-shutdown drain window so the kubelet does not SIGKILL mid-drain.
-      terminationGracePeriodSeconds: 45
+      terminationGracePeriodSeconds: 75
       securityContext:
         {}
       containers:
@@ -218,6 +220,8 @@ spec:
         app.kubernetes.io/component: controller
         app.kubernetes.io/part-of: krateo
         app.kubernetes.io/managed-by: krateo
+        # The core-provider version that rendered this pod. On the pod only: the selector never carries it.
+        krateo.io/controller-version: "0.0.0"
       # The env ConfigMap's checksum (#391): a change to it changes this template, so the pod rolls
       # in the same apply instead of in a second write. Absent where no checksum is passed (Lookup,
       # Undeploy), which only use the Deployment's name.
@@ -226,7 +230,7 @@ spec:
     spec:
       serviceAccountName: sa
       # Must exceed the graceful-shutdown drain window so the kubelet does not SIGKILL mid-drain.
-      terminationGracePeriodSeconds: 45
+      terminationGracePeriodSeconds: 75
       securityContext:
         {}
       containers:
@@ -480,10 +484,12 @@ spec:
         app.kubernetes.io/component: controller
         app.kubernetes.io/part-of: krateo
         app.kubernetes.io/managed-by: krateo
+        # The core-provider version that rendered this pod. On the pod only: the selector never carries it.
+        krateo.io/controller-version: "0.0.0"
     spec:
       serviceAccountName: sa
       # Must exceed the graceful-shutdown drain window so the kubelet does not SIGKILL mid-drain.
-      terminationGracePeriodSeconds: 45
+      terminationGracePeriodSeconds: 75
       securityContext:
         {}
       containers:
@@ -668,6 +674,8 @@ spec:
         app.kubernetes.io/component: controller
         app.kubernetes.io/part-of: krateo
         app.kubernetes.io/managed-by: krateo
+        # The core-provider version that rendered this pod. On the pod only: the selector never carries it.
+        krateo.io/controller-version: "0.0.0"
       # The pool's process ConfigMap checksum (#391), so a change to it rolls the pod in the same
       # apply. Members' env ConfigMaps are NOT in it: the process reads them at runtime through the
       # index, and a member's change restarts that member only (§5c), never the pod.
@@ -676,7 +684,7 @@ spec:
     spec:
       # The pool's ServiceAccount: the subject of every member's derived RBAC (§5c Objects).
       serviceAccountName: cdc-pool-general
-      terminationGracePeriodSeconds: 45
+      terminationGracePeriodSeconds: 75
       securityContext:
         {}
       containers:
@@ -784,6 +792,8 @@ spec:
         app.kubernetes.io/component: controller
         app.kubernetes.io/part-of: krateo
         app.kubernetes.io/managed-by: krateo
+        # The core-provider version that rendered this pod. On the pod only: the selector never carries it.
+        krateo.io/controller-version: "0.0.0"
       # The env ConfigMap's checksum (#391): a change to it changes this template, so the pod rolls
       # in the same apply instead of in a second write. Absent where no checksum is passed (Lookup,
       # Undeploy), which only use the Deployment's name.
@@ -792,7 +802,7 @@ spec:
     spec:
       serviceAccountName: sa
       # Must exceed the graceful-shutdown drain window so the kubelet does not SIGKILL mid-drain.
-      terminationGracePeriodSeconds: 45
+      terminationGracePeriodSeconds: 75
       securityContext:
         {}
       containers:
@@ -969,6 +979,8 @@ spec:
         app.kubernetes.io/component: controller
         app.kubernetes.io/part-of: krateo
         app.kubernetes.io/managed-by: krateo
+        # The core-provider version that rendered this pod. On the pod only: the selector never carries it.
+        krateo.io/controller-version: "0.0.0"
       # The env ConfigMap's checksum (#391): a change to it changes this template, so the pod rolls
       # in the same apply instead of in a second write. Absent where no checksum is passed (Lookup,
       # Undeploy), which only use the Deployment's name.
@@ -977,7 +989,7 @@ spec:
     spec:
       serviceAccountName: sa
       # Must exceed the graceful-shutdown drain window so the kubelet does not SIGKILL mid-drain.
-      terminationGracePeriodSeconds: 45
+      terminationGracePeriodSeconds: 75
       securityContext:
         {}
       containers:
@@ -1231,10 +1243,12 @@ spec:
         app.kubernetes.io/component: controller
         app.kubernetes.io/part-of: krateo
         app.kubernetes.io/managed-by: krateo
+        # The core-provider version that rendered this pod. On the pod only: the selector never carries it.
+        krateo.io/controller-version: "0.0.0"
     spec:
       serviceAccountName: sa
       # Must exceed the graceful-shutdown drain window so the kubelet does not SIGKILL mid-drain.
-      terminationGracePeriodSeconds: 45
+      terminationGracePeriodSeconds: 75
       securityContext:
         {}
       containers:
@@ -1417,6 +1431,8 @@ spec:
         app.kubernetes.io/component: controller
         app.kubernetes.io/part-of: krateo
         app.kubernetes.io/managed-by: krateo
+        # The core-provider version that rendered this pod. On the pod only: the selector never carries it.
+        krateo.io/controller-version: "0.0.0"
       # The pool's process ConfigMap checksum (#391), so a change to it rolls the pod in the same
       # apply. Members' env ConfigMaps are NOT in it: the process reads them at runtime through the
       # index, and a member's change restarts that member only (§5c), never the pod.
@@ -1425,7 +1441,7 @@ spec:
     spec:
       # The pool's ServiceAccount: the subject of every member's derived RBAC (§5c Objects).
       serviceAccountName: cdc-pool-general
-      terminationGracePeriodSeconds: 45
+      terminationGracePeriodSeconds: 75
       securityContext:
         {}
       containers:
@@ -1533,6 +1549,8 @@ spec:
         app.kubernetes.io/component: controller
         app.kubernetes.io/part-of: krateo
         app.kubernetes.io/managed-by: krateo
+        # The core-provider version that rendered this pod. On the pod only: the selector never carries it.
+        krateo.io/controller-version: "0.0.0"
       # The env ConfigMap's checksum (#391): a change to it changes this template, so the pod rolls
       # in the same apply instead of in a second write. Absent where no checksum is passed (Lookup,
       # Undeploy), which only use the Deployment's name.
@@ -1541,7 +1559,7 @@ spec:
     spec:
       serviceAccountName: sa
       # Must exceed the graceful-shutdown drain window so the kubelet does not SIGKILL mid-drain.
-      terminationGracePeriodSeconds: 45
+      terminationGracePeriodSeconds: 75
       securityContext:
         {}
       containers:
@@ -1719,6 +1737,8 @@ spec:
         app.kubernetes.io/component: controller
         app.kubernetes.io/part-of: krateo
         app.kubernetes.io/managed-by: krateo
+        # The core-provider version that rendered this pod. On the pod only: the selector never carries it.
+        krateo.io/controller-version: "0.0.0"
       # The env ConfigMap's checksum (#391): a change to it changes this template, so the pod rolls
       # in the same apply instead of in a second write. Absent where no checksum is passed (Lookup,
       # Undeploy), which only use the Deployment's name.
@@ -1727,7 +1747,7 @@ spec:
     spec:
       serviceAccountName: sa
       # Must exceed the graceful-shutdown drain window so the kubelet does not SIGKILL mid-drain.
-      terminationGracePeriodSeconds: 45
+      terminationGracePeriodSeconds: 75
       securityContext:
         {}
       containers:
@@ -1983,10 +2003,12 @@ spec:
         app.kubernetes.io/component: controller
         app.kubernetes.io/part-of: krateo
         app.kubernetes.io/managed-by: krateo
+        # The core-provider version that rendered this pod. On the pod only: the selector never carries it.
+        krateo.io/controller-version: "0.0.0"
     spec:
       serviceAccountName: sa
       # Must exceed the graceful-shutdown drain window so the kubelet does not SIGKILL mid-drain.
-      terminationGracePeriodSeconds: 45
+      terminationGracePeriodSeconds: 75
       securityContext:
         {}
       containers:
@@ -2170,6 +2192,8 @@ spec:
         app.kubernetes.io/component: controller
         app.kubernetes.io/part-of: krateo
         app.kubernetes.io/managed-by: krateo
+        # The core-provider version that rendered this pod. On the pod only: the selector never carries it.
+        krateo.io/controller-version: "0.0.0"
       # The pool's process ConfigMap checksum (#391), so a change to it rolls the pod in the same
       # apply. Members' env ConfigMaps are NOT in it: the process reads them at runtime through the
       # index, and a member's change restarts that member only (§5c), never the pod.
@@ -2178,7 +2202,7 @@ spec:
     spec:
       # The pool's ServiceAccount: the subject of every member's derived RBAC (§5c Objects).
       serviceAccountName: cdc-pool-general
-      terminationGracePeriodSeconds: 45
+      terminationGracePeriodSeconds: 75
       securityContext:
         {}
       containers:
@@ -2286,6 +2310,8 @@ spec:
         app.kubernetes.io/component: controller
         app.kubernetes.io/part-of: krateo
         app.kubernetes.io/managed-by: krateo
+        # The core-provider version that rendered this pod. On the pod only: the selector never carries it.
+        krateo.io/controller-version: "0.0.0"
       # The env ConfigMap's checksum (#391): a change to it changes this template, so the pod rolls
       # in the same apply instead of in a second write. Absent where no checksum is passed (Lookup,
       # Undeploy), which only use the Deployment's name.
@@ -2294,7 +2320,7 @@ spec:
     spec:
       serviceAccountName: sa
       # Must exceed the graceful-shutdown drain window so the kubelet does not SIGKILL mid-drain.
-      terminationGracePeriodSeconds: 45
+      terminationGracePeriodSeconds: 75
       securityContext:
         {}
       containers:
@@ -2471,6 +2497,8 @@ spec:
         app.kubernetes.io/component: controller
         app.kubernetes.io/part-of: krateo
         app.kubernetes.io/managed-by: krateo
+        # The core-provider version that rendered this pod. On the pod only: the selector never carries it.
+        krateo.io/controller-version: "0.0.0"
       # The env ConfigMap's checksum (#391): a change to it changes this template, so the pod rolls
       # in the same apply instead of in a second write. Absent where no checksum is passed (Lookup,
       # Undeploy), which only use the Deployment's name.
@@ -2479,7 +2507,7 @@ spec:
     spec:
       serviceAccountName: sa
       # Must exceed the graceful-shutdown drain window so the kubelet does not SIGKILL mid-drain.
-      terminationGracePeriodSeconds: 45
+      terminationGracePeriodSeconds: 75
       securityContext:
         {}
       containers:
@@ -2733,10 +2761,12 @@ spec:
         app.kubernetes.io/component: controller
         app.kubernetes.io/part-of: krateo
         app.kubernetes.io/managed-by: krateo
+        # The core-provider version that rendered this pod. On the pod only: the selector never carries it.
+        krateo.io/controller-version: "0.0.0"
     spec:
       serviceAccountName: sa
       # Must exceed the graceful-shutdown drain window so the kubelet does not SIGKILL mid-drain.
-      terminationGracePeriodSeconds: 45
+      terminationGracePeriodSeconds: 75
       securityContext:
         {}
       containers:
@@ -2919,6 +2949,8 @@ spec:
         app.kubernetes.io/component: controller
         app.kubernetes.io/part-of: krateo
         app.kubernetes.io/managed-by: krateo
+        # The core-provider version that rendered this pod. On the pod only: the selector never carries it.
+        krateo.io/controller-version: "0.0.0"
       # The pool's process ConfigMap checksum (#391), so a change to it rolls the pod in the same
       # apply. Members' env ConfigMaps are NOT in it: the process reads them at runtime through the
       # index, and a member's change restarts that member only (§5c), never the pod.
@@ -2927,7 +2959,7 @@ spec:
     spec:
       # The pool's ServiceAccount: the subject of every member's derived RBAC (§5c Objects).
       serviceAccountName: cdc-pool-general
-      terminationGracePeriodSeconds: 45
+      terminationGracePeriodSeconds: 75
       securityContext:
         {}
       containers:
@@ -3035,6 +3067,8 @@ spec:
         app.kubernetes.io/component: controller
         app.kubernetes.io/part-of: krateo
         app.kubernetes.io/managed-by: krateo
+        # The core-provider version that rendered this pod. On the pod only: the selector never carries it.
+        krateo.io/controller-version: "0.0.0"
       # The env ConfigMap's checksum (#391): a change to it changes this template, so the pod rolls
       # in the same apply instead of in a second write. Absent where no checksum is passed (Lookup,
       # Undeploy), which only use the Deployment's name.
@@ -3043,7 +3077,7 @@ spec:
     spec:
       serviceAccountName: sa
       # Must exceed the graceful-shutdown drain window so the kubelet does not SIGKILL mid-drain.
-      terminationGracePeriodSeconds: 45
+      terminationGracePeriodSeconds: 75
       securityContext:
         {}
       containers:
@@ -3216,6 +3250,8 @@ spec:
         app.kubernetes.io/component: controller
         app.kubernetes.io/part-of: krateo
         app.kubernetes.io/managed-by: krateo
+        # The core-provider version that rendered this pod. On the pod only: the selector never carries it.
+        krateo.io/controller-version: "0.0.0"
       # The env ConfigMap's checksum (#391): a change to it changes this template, so the pod rolls
       # in the same apply instead of in a second write. Absent where no checksum is passed (Lookup,
       # Undeploy), which only use the Deployment's name.
@@ -3224,7 +3260,7 @@ spec:
     spec:
       serviceAccountName: sa
       # Must exceed the graceful-shutdown drain window so the kubelet does not SIGKILL mid-drain.
-      terminationGracePeriodSeconds: 45
+      terminationGracePeriodSeconds: 75
       securityContext:
         {}
       containers:
@@ -3474,10 +3510,12 @@ spec:
         app.kubernetes.io/component: controller
         app.kubernetes.io/part-of: krateo
         app.kubernetes.io/managed-by: krateo
+        # The core-provider version that rendered this pod. On the pod only: the selector never carries it.
+        krateo.io/controller-version: "0.0.0"
     spec:
       serviceAccountName: sa
       # Must exceed the graceful-shutdown drain window so the kubelet does not SIGKILL mid-drain.
-      terminationGracePeriodSeconds: 45
+      terminationGracePeriodSeconds: 75
       securityContext:
         {}
       containers:
@@ -3656,6 +3694,8 @@ spec:
         app.kubernetes.io/component: controller
         app.kubernetes.io/part-of: krateo
         app.kubernetes.io/managed-by: krateo
+        # The core-provider version that rendered this pod. On the pod only: the selector never carries it.
+        krateo.io/controller-version: "0.0.0"
       # The pool's process ConfigMap checksum (#391), so a change to it rolls the pod in the same
       # apply. Members' env ConfigMaps are NOT in it: the process reads them at runtime through the
       # index, and a member's change restarts that member only (§5c), never the pod.
@@ -3664,7 +3704,7 @@ spec:
     spec:
       # The pool's ServiceAccount: the subject of every member's derived RBAC (§5c Objects).
       serviceAccountName: cdc-pool-general
-      terminationGracePeriodSeconds: 45
+      terminationGracePeriodSeconds: 75
       securityContext:
         {}
       containers:
@@ -3768,6 +3808,8 @@ spec:
         app.kubernetes.io/component: controller
         app.kubernetes.io/part-of: krateo
         app.kubernetes.io/managed-by: krateo
+        # The core-provider version that rendered this pod. On the pod only: the selector never carries it.
+        krateo.io/controller-version: "0.0.0"
       # The env ConfigMap's checksum (#391): a change to it changes this template, so the pod rolls
       # in the same apply instead of in a second write. Absent where no checksum is passed (Lookup,
       # Undeploy), which only use the Deployment's name.
@@ -3776,7 +3818,7 @@ spec:
     spec:
       serviceAccountName: sa
       # Must exceed the graceful-shutdown drain window so the kubelet does not SIGKILL mid-drain.
-      terminationGracePeriodSeconds: 45
+      terminationGracePeriodSeconds: 75
       securityContext:
         {}
       containers:
@@ -3931,6 +3973,8 @@ spec:
         app.kubernetes.io/component: controller
         app.kubernetes.io/part-of: krateo
         app.kubernetes.io/managed-by: krateo
+        # The core-provider version that rendered this pod. On the pod only: the selector never carries it.
+        krateo.io/controller-version: "0.0.0"
       # The env ConfigMap's checksum (#391): a change to it changes this template, so the pod rolls
       # in the same apply instead of in a second write. Absent where no checksum is passed (Lookup,
       # Undeploy), which only use the Deployment's name.
@@ -3939,7 +3983,7 @@ spec:
     spec:
       serviceAccountName: sa
       # Must exceed the graceful-shutdown drain window so the kubelet does not SIGKILL mid-drain.
-      terminationGracePeriodSeconds: 45
+      terminationGracePeriodSeconds: 75
       securityContext:
         {}
       containers:
@@ -4171,10 +4215,12 @@ spec:
         app.kubernetes.io/component: controller
         app.kubernetes.io/part-of: krateo
         app.kubernetes.io/managed-by: krateo
+        # The core-provider version that rendered this pod. On the pod only: the selector never carries it.
+        krateo.io/controller-version: "0.0.0"
     spec:
       serviceAccountName: sa
       # Must exceed the graceful-shutdown drain window so the kubelet does not SIGKILL mid-drain.
-      terminationGracePeriodSeconds: 45
+      terminationGracePeriodSeconds: 75
       securityContext:
         {}
       containers:
@@ -4335,6 +4381,8 @@ spec:
         app.kubernetes.io/component: controller
         app.kubernetes.io/part-of: krateo
         app.kubernetes.io/managed-by: krateo
+        # The core-provider version that rendered this pod. On the pod only: the selector never carries it.
+        krateo.io/controller-version: "0.0.0"
       # The pool's process ConfigMap checksum (#391), so a change to it rolls the pod in the same
       # apply. Members' env ConfigMaps are NOT in it: the process reads them at runtime through the
       # index, and a member's change restarts that member only (§5c), never the pod.
@@ -4343,7 +4391,7 @@ spec:
     spec:
       # The pool's ServiceAccount: the subject of every member's derived RBAC (§5c Objects).
       serviceAccountName: cdc-pool-general
-      terminationGracePeriodSeconds: 45
+      terminationGracePeriodSeconds: 75
       securityContext:
         {}
       containers:
@@ -4445,6 +4493,8 @@ spec:
         app.kubernetes.io/component: controller
         app.kubernetes.io/part-of: krateo
         app.kubernetes.io/managed-by: krateo
+        # The core-provider version that rendered this pod. On the pod only: the selector never carries it.
+        krateo.io/controller-version: "0.0.0"
       # The env ConfigMap's checksum (#391): a change to it changes this template, so the pod rolls
       # in the same apply instead of in a second write. Absent where no checksum is passed (Lookup,
       # Undeploy), which only use the Deployment's name.
@@ -4453,7 +4503,7 @@ spec:
     spec:
       serviceAccountName: sa
       # Must exceed the graceful-shutdown drain window so the kubelet does not SIGKILL mid-drain.
-      terminationGracePeriodSeconds: 45
+      terminationGracePeriodSeconds: 75
       securityContext:
         {}
       containers:
@@ -4630,6 +4680,8 @@ spec:
         app.kubernetes.io/component: controller
         app.kubernetes.io/part-of: krateo
         app.kubernetes.io/managed-by: krateo
+        # The core-provider version that rendered this pod. On the pod only: the selector never carries it.
+        krateo.io/controller-version: "0.0.0"
       # The env ConfigMap's checksum (#391): a change to it changes this template, so the pod rolls
       # in the same apply instead of in a second write. Absent where no checksum is passed (Lookup,
       # Undeploy), which only use the Deployment's name.
@@ -4638,7 +4690,7 @@ spec:
     spec:
       serviceAccountName: sa
       # Must exceed the graceful-shutdown drain window so the kubelet does not SIGKILL mid-drain.
-      terminationGracePeriodSeconds: 45
+      terminationGracePeriodSeconds: 75
       securityContext:
         {}
       containers:
@@ -4892,10 +4944,12 @@ spec:
         app.kubernetes.io/component: controller
         app.kubernetes.io/part-of: krateo
         app.kubernetes.io/managed-by: krateo
+        # The core-provider version that rendered this pod. On the pod only: the selector never carries it.
+        krateo.io/controller-version: "0.0.0"
     spec:
       serviceAccountName: sa
       # Must exceed the graceful-shutdown drain window so the kubelet does not SIGKILL mid-drain.
-      terminationGracePeriodSeconds: 45
+      terminationGracePeriodSeconds: 75
       securityContext:
         {}
       containers:
@@ -5078,6 +5132,8 @@ spec:
         app.kubernetes.io/component: controller
         app.kubernetes.io/part-of: krateo
         app.kubernetes.io/managed-by: krateo
+        # The core-provider version that rendered this pod. On the pod only: the selector never carries it.
+        krateo.io/controller-version: "0.0.0"
       # The pool's process ConfigMap checksum (#391), so a change to it rolls the pod in the same
       # apply. Members' env ConfigMaps are NOT in it: the process reads them at runtime through the
       # index, and a member's change restarts that member only (§5c), never the pod.
@@ -5086,7 +5142,7 @@ spec:
     spec:
       # The pool's ServiceAccount: the subject of every member's derived RBAC (§5c Objects).
       serviceAccountName: cdc-pool-general
-      terminationGracePeriodSeconds: 45
+      terminationGracePeriodSeconds: 75
       securityContext:
         {}
       containers:

@@ -9,7 +9,7 @@ require (
 	github.com/fluxcd/cli-utils v1.2.2
 	github.com/go-logr/logr v1.4.4
 	github.com/gobuffalo/flect v1.0.3
-	github.com/krateo-platformops/audit v0.15.0
+	github.com/krateo-platformops/audit v0.36.0
 	github.com/krateo-platformops/plumbing v1.156.1
 	github.com/krateo-platformops/unstructured-runtime v1.51.5
 	github.com/stretchr/testify v1.12.1

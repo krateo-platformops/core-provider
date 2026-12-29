@@ -22,6 +22,7 @@ import (
 	"github.com/krateo-platformops/core-provider/internal/tools/deploy"
 	"github.com/krateo-platformops/core-provider/internal/tools/pluralizer"
 	"github.com/krateo-platformops/core-provider/internal/tools/secretstatus"
+	"github.com/krateo-platformops/core-provider/internal/tools/writegate"
 	"github.com/krateo-platformops/core-provider/pkg/pullsecret"
 	"github.com/krateo-platformops/plumbing/env"
 	"github.com/krateo-platformops/plumbing/ptr"
@@ -130,9 +131,9 @@ func main() {
 	os.Exit(run())
 }
 
-// shutdownTimeout bounds each telemetry shutdown on exit: a collector that is down must not hold the
-// process past its termination grace period.
-const shutdownTimeout = 5 * time.Second
+// managerDrain is how long the manager waits for the reconciles in flight after SIGTERM. The chart's sum beside
+// terminationGracePeriodSeconds counts it.
+const managerDrain = 30 * time.Second
 
 func run() int {
 	envVarPrefix := fmt.Sprintf("%s_PROVIDER", strcase.UpperSnakeCase(providerName))
@@ -233,13 +234,9 @@ func run() int {
 	// controller-runtime logger at INFO (our logger above handles debug).
 	ctrl.SetLogger(logr.FromSlogHandler(logging.NewOTelHandler(slog.LevelInfo, os.Stderr, *metricsServiceName)))
 
-	defer func() {
-		ctx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
-		defer cancel()
-		if err := logsShutdown(ctx); err != nil {
-			log.Error(err, "Cannot shutdown OpenTelemetry logs")
-		}
-	}()
+	// The exit, whatever ends the process from here on. The signals below are added to it as they are set up.
+	exit := &coretelemetry.Exit{Limits: coretelemetry.DefaultExitLimits, Log: stderrLog, Gate: writegate.Process, Logs: logsShutdown}
+	defer exit.Run()
 
 	log.Debug("Starting",
 		"sync-period", syncPeriod.String(),
@@ -292,13 +289,7 @@ func run() int {
 		log.Error(err, "Cannot initialize OpenTelemetry telemetry")
 		return 1
 	}
-	defer func() {
-		ctx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
-		defer cancel()
-		if err := telemetryShutdown(ctx); err != nil {
-			log.Error(err, "Cannot shutdown OpenTelemetry telemetry")
-		}
-	}()
+	exit.Metrics = telemetryShutdown
 
 	cfg, err := ctrl.GetConfig()
 	if err != nil {
@@ -307,6 +298,9 @@ func run() int {
 	}
 	// Errors on Secrets and ConfigMaps no longer include details, whichever client sent the request.
 	secretstatus.Install(cfg)
+	// A lost Lease ends mgr.Start without waiting for the reconciles in flight. No client made from cfg changes the
+	// cluster any more once the exit has begun.
+	writegate.Process.Install(cfg)
 
 	// "0" is controller-runtime's value for "no probe server".
 	healthProbeBindAddress := "0"
@@ -321,9 +315,10 @@ func run() int {
 		LeaderElection:         *leaderElection,
 		LeaderElectionID:       fmt.Sprintf("leader-election-%s-provider", strcase.KebabCase(providerName)),
 		// Hand the Lease over on shutdown, after the in-flight reconciles drain, instead of making the
-		// next pod of a rolling update wait out the lease duration (#382). Safe because main returns
-		// as soon as mgr.Start does: nothing runs after the Lease is released.
+		// next pod of a rolling update wait out the lease duration (#382). Safe because run returns
+		// as soon as mgr.Start does, and its exit changes nothing in the cluster: it shuts the write gate first.
 		LeaderElectionReleaseOnCancel: true,
+		GracefulShutdownTimeout:       ptr.To(managerDrain),
 		Cache: cache.Options{
 			SyncPeriod: syncPeriod,
 			// #653: pool members' ownership Leases are watched, in the management namespace only. Every
@@ -383,14 +378,12 @@ func run() int {
 	// core-provider#423: one controller audit record per write that changed what an object holds.
 	// OTEL_AUDIT_LOGS_ENABLED gives the records their own OTLP provider, so they reach krateo_audit
 	// without exporting the whole log stream (Diego, 2026-11-14).
-	auditLogs, auditLogsShutdown, err := coretelemetry.NewAuditLoggerProvider(context.Background(), *auditLogsEnabled, *metricsServiceName, stderrLog)
+	auditLogs, auditExport, err := coretelemetry.NewAuditLoggerProvider(context.Background(), *auditLogsEnabled, *metricsServiceName, stderrLog)
 	if err != nil {
 		log.Error(err, "Cannot initialize the audit OTLP logger provider")
 		return 1
 	}
-	// Bounded like the other signals: a collector that cannot be reached must not use up the pod's
-	// grace period. The records that did not get out are in the line the shutdown logs (#998).
-	defer func() { _ = coretelemetry.ShutdownWithin(shutdownTimeout, auditLogsShutdown) }()
+	exit.Audit = auditExport
 	auditRecorder, hasActor, err := auditrec.New(mgr.GetConfig(), auditLogs)
 	if err != nil {
 		log.Error(err, "Cannot create the audit recorder")

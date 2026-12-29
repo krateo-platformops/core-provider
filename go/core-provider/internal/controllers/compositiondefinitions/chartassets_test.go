@@ -294,12 +294,14 @@ func TestCdcOTLPEndpointIsNodeLocalByDefault(t *testing.T) {
 		t.Errorf("grpc: want the 4317 hostPort, got %+v", env)
 	}
 
-	// An explicit endpoint wins: no env entry (env would beat the ConfigMap's value for the same key).
-	if env := envOf(render(map[string]any{"enabled": true, "endpoint": "http://otel-collector-daemonset-local.krateo-system.svc:4318"})); index(env, "OTEL_EXPORTER_OTLP_ENDPOINT") >= 0 || index(env, "HOST_IP") >= 0 {
-		t.Errorf("explicit endpoint: the node-local env entries must not be rendered, got %+v", env)
+	// An explicit endpoint wins, and is an env entry too.
+	explicit := "http://otel-collector-daemonset-local.krateo-system.svc:4318"
+	env = envOf(render(map[string]any{"enabled": true, "endpoint": explicit}))
+	if i := index(env, "OTEL_EXPORTER_OTLP_ENDPOINT"); i < 0 || env[i].Value != explicit || index(env, "HOST_IP") >= 0 {
+		t.Errorf("explicit endpoint: want the entry %s and no HOST_IP, got %+v", explicit, env)
 	}
 	// Control: tracing off renders neither.
-	if env := envOf(render(map[string]any{"enabled": false})); index(env, "HOST_IP") >= 0 {
-		t.Errorf("otel disabled: HOST_IP must not be rendered, got %+v", env)
+	if env := envOf(render(map[string]any{"enabled": false})); index(env, "HOST_IP") >= 0 || index(env, "OTEL_EXPORTER_OTLP_ENDPOINT") >= 0 {
+		t.Errorf("otel disabled: neither may be rendered, got %+v", env)
 	}
 }

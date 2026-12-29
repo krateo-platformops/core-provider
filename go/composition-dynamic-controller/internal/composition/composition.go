@@ -29,6 +29,7 @@ import (
 	"github.com/krateo-platformops/composition-dynamic-controller/internal/tools/tracer"
 
 	"github.com/krateo-platformops/composition-dynamic-controller/internal/tools/rbac"
+	"github.com/krateo-platformops/composition-dynamic-controller/internal/tools/writegate"
 	"github.com/krateo-platformops/plumbing/env"
 	helmconfig "github.com/krateo-platformops/plumbing/helm"
 	"github.com/krateo-platformops/plumbing/helm/utils"
@@ -198,6 +199,8 @@ type HandlerOptions struct {
 	// CheckedChartsFile is CHECKED_CHARTS_FILE: the mounted list of charts whose own `fail` sentences may be
 	// shown. Empty: none.
 	CheckedChartsFile string
+	// Gate says until when the process may change the cluster (nil: always). Kubeconfig carries it too.
+	Gate *writegate.Gate
 }
 
 // APIResolver resolves the apiRef's RESTAction (via snowplow, under the CDC's authn identity)
@@ -209,7 +212,7 @@ type APIResolver interface {
 
 func NewHandler(opts *HandlerOptions) controller.ExternalClient {
 	opts.Metrics.StartRepeatedRepairs(context.Background())
-	return &handler{
+	h := &handler{
 		kubeconfig:         opts.Kubeconfig,
 		pluralizer:         opts.Pluralizer,
 		packageInfoGetter:  opts.PackageInfoGetter,
@@ -231,6 +234,10 @@ func NewHandler(opts *HandlerOptions) controller.ExternalClient {
 		rbacPrune:          opts.RBACPrune,
 		checkedChartsFile:  opts.CheckedChartsFile,
 	}
+	if opts.Gate != nil {
+		return &gatedHandler{handler: h, gate: opts.Gate}
+	}
+	return h
 }
 
 // newHelmCachedClients builds the process-wide discovery client and RESTMapper for helm (#202).

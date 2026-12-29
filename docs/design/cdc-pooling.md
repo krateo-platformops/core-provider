@@ -360,7 +360,8 @@ start and stop go on meanwhile, and members draining together drain side by side
   wait for the old version's drain, exactly as two dedicated Deployments do not. The instances are
   partitioned by the composition-version label.
 - **Process exit** cancels every member at once and waits for all of them, for at most the drain plus
-  10s, under the pod's `terminationGracePeriodSeconds` (45s).
+  10s. Then the process sends its audit records, metrics, traces and logs. All of it fits under the pod's
+  `terminationGracePeriodSeconds` (75s).
 
 `/readyz` reads state without waiting. Since #653 it is the process's, not every member's (see "Per-member
 readiness, by its Lease").

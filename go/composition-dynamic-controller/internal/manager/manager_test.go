@@ -71,3 +71,14 @@ func TestReadiness_NamesTheMemberNotReady(t *testing.T) {
 		t.Fatalf("not-listed members: want an error naming %s, got %v", fireworks, err)
 	}
 }
+
+// Run waits for its members no longer than they may take to drain and to release their Leases, so that the exit after
+// it keeps its share of the pod's grace period. A negative drain waits for ever, as it always did.
+func TestStopWait(t *testing.T) {
+	t.Attr("okf-feature", "per-version-controller")
+	for drain, want := range map[time.Duration]time.Duration{30 * time.Second: 40 * time.Second, 0: 10 * time.Second, -time.Second: -1} {
+		if got := (Process{GracefulShutdownTimeout: drain}).stopWait(); got != want {
+			t.Errorf("drain %s: stopWait = %s, want %s", drain, got, want)
+		}
+	}
+}

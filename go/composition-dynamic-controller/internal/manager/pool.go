@@ -297,11 +297,6 @@ func (p *Pool) runOnce(ctx context.Context, key string, e IndexEntry, m *poolMem
 	return errors.New("the controller returned without an error")
 }
 
-// stopMargin is how much longer than the members' own drain (GracefulShutdownTimeout) stopAll waits:
-// a member that has drained still releases its Lease, an API call bounded by the elector's 10s renew
-// deadline. 30s + 10s stays under the chart's 45s terminationGracePeriodSeconds.
-const stopMargin = 10 * time.Second
-
 // stopAll stops every member at once and waits for all of them. The members drain side by side, so the
 // wait is the longest drain, not their sum, and it is bounded: the process is exiting, and a member
 // that does not stop (a build that ignores its context) must not hold the exit past the kubelet's
@@ -318,8 +313,8 @@ func (p *Pool) stopAll() {
 	p.mu.Unlock()
 
 	var deadline <-chan time.Time
-	if grace := p.Process.GracefulShutdownTimeout; grace >= 0 {
-		t := time.NewTimer(grace + stopMargin)
+	if wait := p.Process.stopWait(); wait >= 0 {
+		t := time.NewTimer(wait)
 		defer t.Stop()
 		deadline = t.C
 	}

@@ -43,8 +43,8 @@ otel:
   # Independent of `logs`, which exports the whole stream. An explicit OTEL_AUDIT_LOGS_ENABLED in env
   # or cdc.env still wins for that process. On by default (#998), but only rendered under `enabled`:
   # with telemetry off nothing changes. The endpoint must accept OTLP LOGS: a collector with pipelines
-  # for metrics and traces only refuses them, and each process then says so on stderr ("audit records
-  # are not reaching the OTLP endpoint"). One record per object changed, none for unchanged ones.
+  # for metrics and traces only refuses the records, which the metric krateo.audit.queue.not_sent
+  # (reason "refused") counts. One record per object changed, none for unchanged ones.
   auditLogs: true
   # Empty (the default): core-provider and every composition controller send to the OpenTelemetry
   # daemonset agent on THEIR OWN NODE, via the node IP and the daemonset's OTLP hostPort
@@ -171,10 +171,14 @@ podDisruptionBudget:
 # Spread replicas across nodes/zones so a single node failure cannot take out all of them. Only
 # meaningful at replicaCount>1; rendered when non-empty.
 topologySpreadConstraints: []
-# core-provider's provider-runtime manager drains in-flight reconciles on SIGTERM (controller-runtime
-# GracefulShutdownTimeout, ~30s). Keep the pod grace period above it so the kubelet does not SIGKILL
-# mid-drain.
-terminationGracePeriodSeconds: 45
+# The time core-provider has between SIGTERM and SIGKILL. It must hold the whole exit, in this order:
+#   30s  the reconciles in flight end (the manager's GracefulShutdownTimeout)
+#   10s  the leader election Lease is released (bounded by its renew deadline)
+#    5s  a change that is still being answered ends
+#   15s  the audit records that wait are sent
+#    8s  metrics and traces are sent, then logs (4s each)
+#   68s  in all, and 7s to spare
+terminationGracePeriodSeconds: 75
 # core-provider's Deployment strategy. Empty (the default): not rendered, so Kubernetes' own default
 # applies (RollingUpdate 25%/25%: at one replica the new pod starts beside the old one, which keeps
 # running until the new one is Ready). That needs room for one more pod, and it is what keeps
@@ -723,12 +727,17 @@ cdc:
     failureThreshold: 3
 
   # Graceful drain (unstructured-runtime v1.3.2+): let in-flight reconciles finish on SIGTERM.
-  # terminationGracePeriodSeconds MUST exceed the drain window so the kubelet does not SIGKILL
-  # mid-drain — 45s gives ~15s slack over the 30s default drain.
+  # terminationGracePeriodSeconds must hold the whole exit, for a dedicated controller and a pool alike:
+  #   30s  the drain (COMPOSITION_CONTROLLER_GRACEFUL_SHUTDOWN_TIMEOUT, cdc.env below)
+  #   10s  the ownership Leases are released
+  #    5s  a reconcile that is still running ends
+  #   15s  the audit records that wait are sent
+  #    8s  metrics, runtime metrics, traces and logs are sent (2s each)
+  #   68s  in all, and 7s to spare. Raise it by as much as you raise the drain.
   #
   # NOTE: the drain code ships in composition-dynamic-controller >= 1.3.2; the default image below
   # (1.2.1) predates it. Bump cdc.image.tag to a >=1.3.2 build to actually run the drain.
-  terminationGracePeriodSeconds: 45
+  terminationGracePeriodSeconds: 75
   # Additional volumes on the output Deployment definition.
   volumes: []
   # Additional volumeMounts on the output Deployment definition.
@@ -740,8 +749,8 @@ cdc:
     HOME: /tmp # home should be set to /tmp or any other writable directory to avoid permission issues with helm https://github.com/helm/helm/issues/8038
     COMPOSITION_CONTROLLER_DEBUG: "false"
     COMPOSITION_CONTROLLER_WORKERS: "10"
-    # Graceful-shutdown drain window (composition-dynamic-controller >= 1.3.2). Keep it strictly
-    # below terminationGracePeriodSeconds (45s) so the pod finishes draining before SIGKILL.
+    # Graceful-shutdown drain window (composition-dynamic-controller >= 1.3.2). It is one part of
+    # terminationGracePeriodSeconds: see the sum beside cdc.terminationGracePeriodSeconds.
     COMPOSITION_CONTROLLER_GRACEFUL_SHUTDOWN_TIMEOUT: "30s"
     # Resync interval for every spawned composition-dynamic-controller (default 3m). The
     # installer's self-bootstrap emits each component's Pass-B CR only once its deps are

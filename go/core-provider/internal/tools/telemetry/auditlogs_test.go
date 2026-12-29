@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/krateo-platformops/audit"
 	"github.com/krateo-platformops/provider-runtime/pkg/logging"
@@ -54,7 +55,7 @@ func TestAuditLoggerProviderExportsOnlyAuditRecords(t *testing.T) {
 	t.Setenv("OTEL_EXPORTER_OTLP_PROTOCOL", "http/protobuf")
 
 	globalBefore := logglobal.GetLoggerProvider()
-	lp, shutdown, err := NewAuditLoggerProvider(context.Background(), true, "core-provider", nil)
+	lp, export, err := NewAuditLoggerProvider(context.Background(), true, "core-provider", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -73,8 +74,9 @@ func TestAuditLoggerProviderExportsOnlyAuditRecords(t *testing.T) {
 	e.Emit(context.Background(), audit.Event{Action: "rbac.apply", Verb: "create", HTTPMethod: "POST", Outcome: audit.OutcomeSuccess,
 		Group: "rbac.authorization.k8s.io", Version: "v1", Resource: "roles", Kind: "Role", Namespace: "ns", ObjectName: "r",
 		Preview: audit.PreviewFalse})
-	if err := shutdown(context.Background()); err != nil {
-		t.Fatalf("flushing: %v", err)
+	export.Flush(10 * time.Second)
+	if n := export.NotDelivered(); n != 0 {
+		t.Fatalf("%d records were not delivered", n)
 	}
 
 	mu.Lock()
@@ -112,8 +114,8 @@ func TestAuditLoggerProviderExportsOnlyAuditRecords(t *testing.T) {
 
 // Disabled is no provider at all: the recorder falls back to the global one (today's behaviour).
 func TestAuditLoggerProviderDisabledIsNil(t *testing.T) {
-	lp, shutdown, err := NewAuditLoggerProvider(context.Background(), false, "core-provider", nil)
-	if err != nil || lp != nil || shutdown(context.Background()) != nil {
-		t.Fatalf("disabled = (%v, err %v), want (nil, nil) and a no-op shutdown", lp, err)
+	lp, export, err := NewAuditLoggerProvider(context.Background(), false, "core-provider", nil)
+	if err != nil || lp != nil || export != nil {
+		t.Fatalf("disabled = (%v, %v, err %v), want nothing", lp, export, err)
 	}
 }

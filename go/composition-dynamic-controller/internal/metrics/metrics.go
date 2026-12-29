@@ -676,10 +676,11 @@ func setInstance(m *Metrics) {
 }
 
 // InitMetrics initializes the global metrics instance (for backward compatibility)
-// This should be called from main with the deployment name
-func InitMetrics(ctx context.Context, log logging.Logger, enabled bool, serviceName string, exportInterval time.Duration, deploymentName string) error {
+// This should be called from main with the deployment name. The function it returns exports what is
+// still in memory and stops the export (nil when disabled).
+func InitMetrics(ctx context.Context, log logging.Logger, enabled bool, serviceName string, exportInterval time.Duration, deploymentName string) (func(context.Context) error, error) {
 	if !enabled {
-		return nil
+		return nil, nil
 	}
 
 	cfg := Config{
@@ -689,13 +690,13 @@ func InitMetrics(ctx context.Context, log logging.Logger, enabled bool, serviceN
 		DeploymentName: deploymentName,
 	}
 
-	m, _, err := Setup(ctx, log, cfg)
+	m, shutdown, err := Setup(ctx, log, cfg)
 	if err != nil {
-		return err
+		return nil, err
 	}
 
 	setInstance(m)
-	return nil
+	return shutdown, nil
 }
 
 // DebugStatus logs the metrics status (for backward compatibility)

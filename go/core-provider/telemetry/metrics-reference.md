@@ -44,13 +44,10 @@ For average duration, use the generated `_sum` and `_count` series instead of `_
   metrics: generated CRDs use `None` conversion and the composition-version label is stamped
   in-apiserver by a `MutatingAdmissionPolicy`, neither of which emits provider metrics.
 - Avoid high-cardinality labels for queue metrics.
-- **Is the audit export working?** (`otel.auditLogs`, #998) Three things say so, none of them a metric of the exporter (the OTLP
-  log exporter has none). (1) stderr at start: INFO `audit records are exported over OTLP` with the `endpoint` (no credentials).
-  (2) stderr when it fails: ERROR `audit records are not reaching the OTLP endpoint` (`endpoint`, `error`, `since`), once when
-  it starts and then at most once an hour while it lasts; INFO `audit records reach the OTLP endpoint again` (`endpoint`,
-  `since`, `failedExports`) when it recovers. (3) `core_provider_audit_records_total` against the audit records the receiver
-  counts: a gap is a loss anywhere on the way, also one that raised no error. The SDK's batch processor drops the OLDEST
-  records when its queue (2048, `OTEL_BLRP_MAX_QUEUE_SIZE`) is full and reports no count to the process (v1.47.0: only the
-  OpenTelemetry-internal logger and an experimental self-observability metric, off by default); a drop shows only as that gap,
-  and as `notDelivered` in the ERROR line `audit records were not delivered before the process exited` at shutdown.
-
+- **Is the audit export working?** (`otel.auditLogs`, #998) (1) stderr at start: INFO `audit records are exported over OTLP` with the
+  `endpoint` (no credentials). (2) stderr when the endpoint cannot be reached: WARN `OTLP export failed` (`signal`, `errorClass`,
+  `waiting`, `since`), once when it starts and then once an hour while it lasts; WARN `OTLP export works again` when it can be.
+  (3) The metrics of the audit library's queue: `krateo.audit.queue.waiting` (records that wait or are being sent),
+  `krateo.audit.queue.waiting.oldest_age` (seconds) and `krateo.audit.queue.not_sent` by `reason` (`queue_full`, `refused`,
+  `too_large`, `shutdown`). A refusal writes no line, only this count. (4) At the exit, the last line is ERROR
+  `audit records were not delivered before the process exited` when records remain, with their number in `notDelivered`.

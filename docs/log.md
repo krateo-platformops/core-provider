@@ -454,3 +454,13 @@ the upstream roadmap and set the direction for everything below.
 - **A composition whose Helm release name another one holds can be deleted** (#1102). It was refused without end. When it records nothing of its own, its deletion ends; the other one's release and objects aren't touched, and the event `CompositionDeleted` says why nothing was uninstalled.
 - **A composition with only hooks is no longer updated on every look** (#1111). Its release has an empty manifest and so an empty digest, which was read as "never recorded".
 - **A chart that writes an empty `annotations` value on its own line installs** (plumbing v1.156.1). The kyverno chart 3.9.2 does it 11 times.
+
+## The audit queue says how many records wait (2026-12-29)
+
+- **core-provider and the composition controllers send audit records through the queue of the audit library** (v0.36.0). It sends a request again until the endpoint has answered it, with no limit of time. Its limits, metrics and messages are in `docs/configuration.md`.
+- **Metrics:** `krateo.audit.queue.waiting`, `krateo.audit.queue.waiting.oldest_age` and `krateo.audit.queue.not_sent` replace the gauges `core_provider_audit_records_undelivered` and `composition_audit_records_undelivered`.
+- **Messages:** WARN `OTLP export failed` and `OTLP export works again` replace `audit records are not reaching the OTLP endpoint` and `audit records reach the OTLP endpoint again`. `audit records were not delivered before the process exited` stays, is the last line and has the exact number.
+- **Every end of a composition controller goes through the same exit** (#1105): no more changes to the cluster, then the audit records (up to 15 s), then metrics, traces and logs, each with a limit. `terminationGracePeriodSeconds` and `cdc.terminationGracePeriodSeconds` are 75 now, to hold it.
+- **`OTEL_EXPORTER_OTLP_ENDPOINT` is an `env` entry of the controllers whenever an endpoint is configured**, and one in `cdc.env` also wins over the agent on the node. The controllers' pods carry the label `krateo.io/controller-version`, the chart's app version.
+- **The logs and audit records of a composition controller carry `service.version`**, as its metrics do.
+- **Needs krateo-observability 0.1.130 or later**, which reads the new messages and counters.
