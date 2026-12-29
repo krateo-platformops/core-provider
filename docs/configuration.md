@@ -497,6 +497,19 @@ What the settings don't reach yet:
   it has.
 - **A Secret you put on a remote target yourself** needs the annotation for `server` there too; `report` doesn't see it.
 
+### What the derived roles allow
+
+A composition's derived roles (`<release>-krateo-rbac`: a ClusterRole, and a Role per namespace) state their verbs per
+object name. For each kind and namespace that chart-inspector reports for the chart:
+
+- a rule without names holds the verbs of the collections the chart reads (`get`, `list`, `watch`), and `create` when
+  the chart writes an object of the kind, because a create request carries no name;
+- each name has the verbs of its own observations: `get`, `list`, `watch`, `update`, `patch` and `delete` for an object
+  the chart writes, `get`, `list` and `watch` for one it only looks up, and the union for one it does both with. Names
+  with the same verbs share one rule, so there is one rule per set of verbs.
+
+An existing role keeps its earlier rules beside these until the removal below is `on`: without it, rules are only added.
+
 ### Stale derived-RBAC rule removal (#814)
 
 A composition's derived roles (`<release>-krateo-rbac`) only ever gained rules: both writers, the
@@ -518,11 +531,13 @@ the cdc writes, and its switch alone applies.)
 The cdc prunes in Observe, after the helm reconcile returned without error, only when ALL of these hold: this
 pass did no helm write; the release is `deployed` at the revision the set was computed for; chart-inspector
 answered this pass; the chart the release runs is the one chart-inspector rendered; the controller is not
-retiring; the management policy allows update. On a single-owner object the rules become exactly the owner's
+retiring; the management policy allows update; every object the render dropped is deleted, because deleting it takes
+the rule that names it. On a single-owner object the rules become exactly the owner's
 set. On a shared object only rules no owner claims go, and only when every owner is resolved (has a readable
 provenance, and is alive or proven dead by a live read of its composition). Any read error holds and removes
 nothing (`..._prune_total{result="held",reason}`). It writes `status.rbacDeployedDigest` (the grant digest of the
-release it left deployed); the granter prunes only when that equals its marker digest. See
+release it left deployed); the granter prunes only when that equals its marker digest, and when its grant allows
+deleting every object in the composition's `status.managed` (otherwise it holds with `release_holds_object`). See
 `docs/design/rbac-prune-parity.json` for the golden table both writers are tested against.
 
 **Exception grants are outside this (#942).** When a Role or ClusterRole is on `cdcRBACPolicy.exceptions`, the

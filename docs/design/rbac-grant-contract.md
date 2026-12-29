@@ -5,7 +5,7 @@ description: The annotation keys, state and digest on the <release>-krateo-rbac 
 resource: ghcr.io/krateo-platformops/composition-dynamic-controller
 tags: [design, cdc, rbac, grant, contract, 812]
 status: approved
-timestamp: 2026-12-05T00:00:00Z
+timestamp: 2026-12-29T00:00:00Z
 ---
 
 # Contract: the RBAC grant marker
@@ -230,6 +230,10 @@ granter to core-provider mirrors them and adds the same test.
 `rbac.krateo.io/grant-digest` is a function of eight inputs that the granter and the controller can each
 read for themselves, so the controller can compare its own digest with the marker's without asking the
 granter. Both sides MUST compute it exactly as below; a difference reads a correct grant as stale forever.
+
+The digest covers the inputs, not the rules derived from them. The rules state their verbs per object name (see
+[configuration](../configuration.md#what-the-derived-roles-allow)); a version that derives them differently from the same
+inputs leaves the digest and the marker as they are, and the granter adds the new rules on its next pass.
 
 **Inputs, in this order** (the order is part of the contract):
 

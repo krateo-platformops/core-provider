@@ -3,6 +3,7 @@ package rbacgen
 import (
 	"context"
 	"encoding/json"
+	"math/rand"
 	"os"
 	"slices"
 	"testing"
@@ -76,4 +77,40 @@ func orEmpty(r []rbacv1.PolicyRule) []rbacv1.PolicyRule {
 		return []rbacv1.PolicyRule{}
 	}
 	return r
+}
+
+// Whatever the order of the observations, a name has the verbs of its own observations and no other name's.
+func TestEachNameHasTheVerbsOfItsOwnObservations(t *testing.T) {
+	t.Attr("okf-feature", "derived-rbac")
+	read, all := []string{"get", "list", "watch"}, []string{"*"}
+	obs := []observation{
+		{resource: "secrets", namespace: "ns", name: "read", verbs: read},
+		{resource: "secrets", namespace: "ns", name: "written", verbs: all},
+		{resource: "secrets", namespace: "ns", name: "both", verbs: read},
+		{resource: "secrets", namespace: "ns", name: "both", verbs: all},
+		{resource: "secrets", namespace: "ns", name: "patched", verbs: []string{"patch", "get"}},
+		{resource: "secrets", namespace: "ns", name: "patched-in-two", verbs: []string{"patch"}},
+		{resource: "secrets", namespace: "ns", name: "patched-in-two", verbs: []string{"get"}},
+		{resource: "secrets", namespace: "other-ns", name: "read", verbs: all},
+	}
+	want := deriveRules(obs)
+	got := map[string][]string{} // namespace/name -> verbs of the named rules
+	for _, d := range want {
+		for _, n := range d.rule.ResourceNames {
+			assert.NotContains(t, got, d.key.namespace+"/"+n, "a name is in one named rule")
+			got[d.key.namespace+"/"+n] = d.rule.Verbs
+		}
+	}
+	written := []string{"delete", "get", "list", "patch", "update", "watch"}
+	assert.Equal(t, map[string][]string{
+		"ns/read": read, "ns/written": written, "ns/both": written,
+		"ns/patched": {"get", "patch"}, "ns/patched-in-two": {"get", "patch"}, "other-ns/read": written,
+	}, got)
+	assert.Len(t, want, 6, "create and three named rules in ns, create and one in other-ns")
+
+	r := rand.New(rand.NewSource(1))
+	for range 50 {
+		r.Shuffle(len(obs), func(i, j int) { obs[i], obs[j] = obs[j], obs[i] })
+		assert.Equal(t, want, deriveRules(obs))
+	}
 }

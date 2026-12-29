@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"maps"
 	"slices"
+	"strings"
 
 	rbacv1 "k8s.io/api/rbac/v1"
 )
@@ -18,16 +19,17 @@ import (
 //
 // Per (group, resource, namespace) each chart-inspector observation is one of:
 //  1. no verbs (an older inspector): legacy, unscoped "*", as before;
-//  2. Name != "" and verbs ["*"] (the tracer's named observation): Name joins the named set N and the key
-//     needs an unscoped create;
+//  2. Name != "" and verbs ["*"] (the tracer's named observation): {get, list, watch, update, patch,
+//     delete}, scoped to Name, and the key needs an unscoped create;
 //  3. Name != "" with explicit non-"*" verbs: those verbs, scoped to Name;
 //  4. Name == "" (a collection read): unscoped verbs U, as before.
 //
 // Per key the output is
 //   - ONE unscoped ["*"] rule when U or a legacy observation holds "*" (today's behaviour; it absorbs all);
 //   - otherwise rule A, unscoped: U plus create when a name needs it (create cannot be name-scoped, the
-//     POST carries no name); and rule B, named: resourceNames N with {get, list, watch, update, patch,
-//     delete} for case-2 names plus case-3's explicit verbs, minus U.
+//     POST carries no name); and rules B, named: each name has the union of the verbs of its own
+//     observations, minus U. Names with the same verbs share one rule, so there is one rule per verb
+//     set, in the order of the sorted verbs.
 //
 // Verb justification (measured on kind v1.37 through the cdc's real helm path, 0 forbidden calls across
 // install, hook, upgrade, steady and drift reconcile, child reads and uninstall): get and patch are the
@@ -54,9 +56,8 @@ var namedVerbs = []string{"get", "list", "watch", "update", "patch", "delete"}
 
 func deriveRules(obs []observation) []derivedRule {
 	type acc struct {
-		unscoped    map[string]struct{} // U, plus legacy
-		named       map[string]struct{} // N
-		namedVerbs  map[string]struct{}
+		unscoped    map[string]struct{}            // U, plus legacy
+		named       map[string]map[string]struct{} // name -> its verbs
 		needsCreate bool
 	}
 	byKey := map[derivedKey]*acc{}
@@ -64,8 +65,11 @@ func deriveRules(obs []observation) []derivedRule {
 		k := derivedKey{o.group, o.resource, o.namespace}
 		a, ok := byKey[k]
 		if !ok {
-			a = &acc{unscoped: map[string]struct{}{}, named: map[string]struct{}{}, namedVerbs: map[string]struct{}{}}
+			a = &acc{unscoped: map[string]struct{}{}, named: map[string]map[string]struct{}{}}
 			byKey[k] = a
+		}
+		if o.name != "" && a.named[o.name] == nil {
+			a.named[o.name] = map[string]struct{}{}
 		}
 		switch {
 		case len(o.verbs) == 0:
@@ -75,19 +79,17 @@ func deriveRules(obs []observation) []derivedRule {
 				a.unscoped[v] = struct{}{}
 			}
 		case slices.Contains(o.verbs, "*"):
-			a.named[o.name] = struct{}{}
 			a.needsCreate = true
 			for _, v := range namedVerbs {
-				a.namedVerbs[v] = struct{}{}
+				a.named[o.name][v] = struct{}{}
 			}
 		default:
-			a.named[o.name] = struct{}{}
 			for _, v := range o.verbs {
 				if v == "create" {
 					a.needsCreate = true // create cannot carry a resourceName
 					continue
 				}
-				a.namedVerbs[v] = struct{}{}
+				a.named[o.name][v] = struct{}{}
 			}
 		}
 	}
@@ -119,15 +121,21 @@ func deriveRules(obs []observation) []derivedRule {
 		if len(u) > 0 {
 			out = append(out, derivedRule{k, mk(nil, slices.Sorted(maps.Keys(u)))})
 		}
-		var nv []string
-		for v := range a.namedVerbs {
-			if _, inU := a.unscoped[v]; !inU {
-				nv = append(nv, v)
+		byVerbs := map[string][]string{} // sorted verbs, joined -> the names that have exactly these
+		for _, name := range slices.Sorted(maps.Keys(a.named)) {
+			var nv []string
+			for _, v := range slices.Sorted(maps.Keys(a.named[name])) {
+				if _, inU := a.unscoped[v]; !inU {
+					nv = append(nv, v)
+				}
+			}
+			if len(nv) > 0 {
+				set := strings.Join(nv, ",")
+				byVerbs[set] = append(byVerbs[set], name)
 			}
 		}
-		if len(a.named) > 0 && len(nv) > 0 {
-			slices.Sort(nv)
-			out = append(out, derivedRule{k, mk(slices.Sorted(maps.Keys(a.named)), nv)})
+		for _, set := range slices.Sorted(maps.Keys(byVerbs)) {
+			out = append(out, derivedRule{k, mk(byVerbs[set], strings.Split(set, ","))})
 		}
 	}
 	return out

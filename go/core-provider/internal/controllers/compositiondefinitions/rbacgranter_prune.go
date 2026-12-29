@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"reflect"
+	"slices"
 	"sort"
 
 	compositiondefinitionsv1alpha1 "github.com/krateo-platformops/core-provider/apis/compositiondefinitions/v1alpha1"
@@ -30,6 +31,11 @@ import (
 // (composition generation, definition, chart). Equal means the release the cdc has deployed is the one
 // this grant describes, so the rules no longer in the grant are not needed by it. One unstructured GET of
 // the composition at prune time; a missing or different stamp holds.
+//
+// The digest does not cover what a template looks up, so equal digests can still go with a release that holds
+// an object the grant no longer lets anyone delete. status.managed, in the same GET, names the release's
+// objects: while one of them is not deletable under the grant, the prune holds. The list only ever holds a
+// prune; it never adds a rule.
 
 // ownerRef is the composition a write is made for.
 type ownerRef struct {
@@ -361,7 +367,7 @@ func (w *grantWriter) releaseOne(ctx context.Context, gvr schema.GroupVersionRes
 // and recomputes the grant digest from that LIVE composition (its generation) and the live definition (its
 // UID, generation, chart). It returns the stamp and that live digest, or a reason when the stamp cannot be
 // trusted: the composition is unreadable, is another object than the one the grant was computed for (UID),
-// carries no stamp, or its definition is unreadable.
+// carries no stamp, its definition is unreadable, or its release holds an object the grant cannot delete.
 //
 // The digest the grant was computed for comes from a cached read. If the user has bumped the composition to
 // generation N+1 since, the cdc may already have unioned N+1's rules while the stamp still names N; settling
@@ -378,6 +384,9 @@ func (r *rbacGranterReconciler) deployedStamp(ctx context.Context, gvr schema.Gr
 	if v == "" {
 		return "", "", "stamp_missing"
 	}
+	if !deletesManaged(in.want, u) {
+		return "", "", "release_holds_object"
+	}
 	inputs := in.inputs
 	inputs.CompositionGeneration = u.GetGeneration()
 	if in.cdName != "" {
@@ -393,4 +402,36 @@ func (r *rbacGranterReconciler) deployedStamp(ctx context.Context, gvr schema.Gr
 		inputs.ChartURL, inputs.ChartVersion, inputs.ChartDigest = chartURL(&cd), chartVersion(&cd), chartDigest(&cd)
 	}
 	return v, rbacgrant.Digest(inputs), ""
+}
+
+// deletesManaged reports whether want allows deleting every object in the status.managed of the composition u. An
+// entry that cannot be read counts as not covered.
+func deletesManaged(want rbacgrant.Grant, u *unstructured.Unstructured) bool {
+	managed, _, err := unstructured.NestedSlice(u.Object, "status", "managed")
+	if err != nil {
+		return false
+	}
+	for _, m := range managed {
+		o, ok := m.(map[string]any)
+		if !ok {
+			return false
+		}
+		apiVersion, _ := o["apiVersion"].(string)
+		resource, _ := o["resource"].(string)
+		namespace, _ := o["namespace"].(string)
+		name, _ := o["name"].(string)
+		gv, err := schema.ParseGroupVersion(apiVersion)
+		if err != nil {
+			return false
+		}
+		deletes := func(r rbacv1.PolicyRule) bool {
+			has := func(list []string, v string) bool { return slices.Contains(list, v) || slices.Contains(list, "*") }
+			return has(r.APIGroups, gv.Group) && has(r.Resources, resource) && has(r.Verbs, "delete") &&
+				(len(r.ResourceNames) == 0 || slices.Contains(r.ResourceNames, name))
+		}
+		if !slices.ContainsFunc(want.Cluster, deletes) && (namespace == "" || !slices.ContainsFunc(want.Namespaced[namespace], deletes)) {
+			return false
+		}
+	}
+	return true
 }

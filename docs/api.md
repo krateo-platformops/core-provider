@@ -804,7 +804,8 @@ protocol: [usage](usage.md#reconciling-now-krateoioreconcile-requested-at).
 | `status.rbacDeployedDigest` | string (64 lowercase hex) | The grant digest (`docs/design/rbac-grant-contract.md`, "The digest": the composition's generation, its definition's generation and the chart) of the helm release the composition controller last left **deployed**. Written in the status write that follows a successful install or upgrade, or an observation of a deployed release; never cleared, and not written while the management policy withholds updates. |
 
 core-provider's RBAC granter removes a stale rule from the composition's derived roles only when this equals
-the digest of its own grant marker (#814): the release that needs the current rules is then the one running.
+the digest of its own grant marker (#814): the release that needs the current rules is then the one running. It also
+waits while `status.managed` lists an object that the current rules do not allow deleting.
 Absent means no deployment has been recorded since the field existed; the granter then removes nothing. It is a
 reserved baseline key: a `statusDataTemplate` `forPath` of this name is rejected.
 

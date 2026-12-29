@@ -47,8 +47,9 @@ func TestPruneGateHoldsOnEachCondition(t *testing.T) {
 		"the revision is not the one the set was computed for": {func(h *handler, in *pruneInput) {
 			in.rel = pruneRelease(helmconfig.StatusDeployed, 5, "1.0.0")
 		}, pruneGateRevision},
-		"the controller is retiring":              {func(h *handler, in *pruneInput) { in.retiring = true }, pruneGateRetiring},
-		"the management policy withholds updates": {func(h *handler, in *pruneInput) { in.withheld = true }, pruneGateWithheld},
+		"the controller is retiring":                      {func(h *handler, in *pruneInput) { in.retiring = true }, pruneGateRetiring},
+		"the management policy withholds updates":         {func(h *handler, in *pruneInput) { in.withheld = true }, pruneGateWithheld},
+		"an object the render dropped is not deleted yet": {func(h *handler, in *pruneInput) { in.undeleted = 1 }, pruneGateUndeleted},
 		"the release runs another chart than this controller renders": {func(h *handler, in *pruneInput) {
 			in.rel = pruneRelease(helmconfig.StatusDeployed, 4, "0.9.0")
 		}, pruneGateChart},

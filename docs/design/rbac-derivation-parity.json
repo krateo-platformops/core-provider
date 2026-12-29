@@ -1,5 +1,5 @@
 {
-  "_comment": "Golden table for #923 (name-scoped derived RBAC). BOTH writers derive their rules from chart-inspector's resources and BOTH are tested against this one file: the cdc's rbacgen (go/composition-dynamic-controller/internal/rbacgen, TestDerivationMatchesTheParityTable) and core-provider's stage-2 granter (go/core-provider/internal/tools/rbacgrant, TestDerivationMatchesTheParityTable). The modules import neither each other nor a shared package, so this file is what keeps them identical. Change it, and both tests move together or one fails. scoped=true asserts no rule of the case carries a '*'. Rules are in the order the writers emit them: namespace, group, resource, the unscoped rule before the named one.",
+  "_comment": "Golden table for #923 (name-scoped derived RBAC). BOTH writers derive their rules from chart-inspector's resources and BOTH are tested against this one file: the cdc's rbacgen (go/composition-dynamic-controller/internal/rbacgen, TestDerivationMatchesTheParityTable) and core-provider's stage-2 granter (go/core-provider/internal/tools/rbacgrant, TestDerivationMatchesTheParityTable). The modules import neither each other nor a shared package, so this file is what keeps them identical. Change it, and both tests move together or one fails. scoped=true asserts no rule of the case carries a '*'. Rules are in the order the writers emit them: namespace, group, resource, the unscoped rule before the named ones, and those (one per verb set) in the order of their verbs.",
   "cases": [
     {
       "name": "named wildcard observation becomes named verbs plus an unscoped create",
@@ -158,6 +158,182 @@
         "ns": [
           {"apiGroups": ["rbac.authorization.k8s.io"], "resources": ["roles"], "verbs": ["create"]},
           {"apiGroups": ["rbac.authorization.k8s.io"], "resources": ["roles"], "resourceNames": ["r"], "verbs": ["delete", "get", "list", "patch", "update", "watch"]}
+        ]
+      }
+    },
+    {
+      "name": "one name read and one name written: each name has its own verbs",
+      "scoped": true,
+      "resources": [
+        {"group": "", "version": "v1", "resource": "secrets", "namespace": "ns", "name": "read", "verbs": ["get", "list", "watch"]},
+        {"group": "", "version": "v1", "resource": "secrets", "namespace": "ns", "name": "written", "verbs": ["*"]}
+      ],
+      "namespaced": {
+        "ns": [
+          {"apiGroups": [""], "resources": ["secrets"], "verbs": ["create"]},
+          {"apiGroups": [""], "resources": ["secrets"], "resourceNames": ["written"], "verbs": ["delete", "get", "list", "patch", "update", "watch"]},
+          {"apiGroups": [""], "resources": ["secrets"], "resourceNames": ["read"], "verbs": ["get", "list", "watch"]}
+        ]
+      }
+    },
+    {
+      "name": "one name both read and written has the union, in one rule",
+      "scoped": true,
+      "resources": [
+        {"group": "", "version": "v1", "resource": "secrets", "namespace": "ns", "name": "both", "verbs": ["get", "list", "watch"]},
+        {"group": "", "version": "v1", "resource": "secrets", "namespace": "ns", "name": "both", "verbs": ["*"]},
+        {"group": "", "version": "v1", "resource": "secrets", "namespace": "ns", "name": "both", "verbs": ["get", "patch"]}
+      ],
+      "namespaced": {
+        "ns": [
+          {"apiGroups": [""], "resources": ["secrets"], "verbs": ["create"]},
+          {"apiGroups": [""], "resources": ["secrets"], "resourceNames": ["both"], "verbs": ["delete", "get", "list", "patch", "update", "watch"]}
+        ]
+      }
+    },
+    {
+      "name": "three verb sets give three named rules, ordered by their verbs",
+      "scoped": true,
+      "resources": [
+        {"group": "batch", "version": "v1", "resource": "jobs", "namespace": "ns", "name": "w1", "verbs": ["*"]},
+        {"group": "batch", "version": "v1", "resource": "jobs", "namespace": "ns", "name": "r1", "verbs": ["get", "list", "watch"]},
+        {"group": "batch", "version": "v1", "resource": "jobs", "namespace": "ns", "name": "p1", "verbs": ["get", "patch"]},
+        {"group": "batch", "version": "v1", "resource": "jobs", "namespace": "ns", "name": "w2", "verbs": ["*"]},
+        {"group": "batch", "version": "v1", "resource": "jobs", "namespace": "ns", "name": "r2", "verbs": ["get", "list", "watch"]}
+      ],
+      "namespaced": {
+        "ns": [
+          {"apiGroups": ["batch"], "resources": ["jobs"], "verbs": ["create"]},
+          {"apiGroups": ["batch"], "resources": ["jobs"], "resourceNames": ["w1", "w2"], "verbs": ["delete", "get", "list", "patch", "update", "watch"]},
+          {"apiGroups": ["batch"], "resources": ["jobs"], "resourceNames": ["r1", "r2"], "verbs": ["get", "list", "watch"]},
+          {"apiGroups": ["batch"], "resources": ["jobs"], "resourceNames": ["p1"], "verbs": ["get", "patch"]}
+        ]
+      }
+    },
+    {
+      "name": "three verb sets, the observations in another order: the same rules",
+      "scoped": true,
+      "resources": [
+        {"group": "batch", "version": "v1", "resource": "jobs", "namespace": "ns", "name": "r2", "verbs": ["get", "list", "watch"]},
+        {"group": "batch", "version": "v1", "resource": "jobs", "namespace": "ns", "name": "p1", "verbs": ["get", "patch"]},
+        {"group": "batch", "version": "v1", "resource": "jobs", "namespace": "ns", "name": "w1", "verbs": ["*"]},
+        {"group": "batch", "version": "v1", "resource": "jobs", "namespace": "ns", "name": "r1", "verbs": ["get", "list", "watch"]},
+        {"group": "batch", "version": "v1", "resource": "jobs", "namespace": "ns", "name": "w2", "verbs": ["*"]}
+      ],
+      "namespaced": {
+        "ns": [
+          {"apiGroups": ["batch"], "resources": ["jobs"], "verbs": ["create"]},
+          {"apiGroups": ["batch"], "resources": ["jobs"], "resourceNames": ["w1", "w2"], "verbs": ["delete", "get", "list", "patch", "update", "watch"]},
+          {"apiGroups": ["batch"], "resources": ["jobs"], "resourceNames": ["r1", "r2"], "verbs": ["get", "list", "watch"]},
+          {"apiGroups": ["batch"], "resources": ["jobs"], "resourceNames": ["p1"], "verbs": ["get", "patch"]}
+        ]
+      }
+    },
+    {
+      "name": "three verb sets, the observations reversed: the same rules",
+      "scoped": true,
+      "resources": [
+        {"group": "batch", "version": "v1", "resource": "jobs", "namespace": "ns", "name": "r2", "verbs": ["get", "list", "watch"]},
+        {"group": "batch", "version": "v1", "resource": "jobs", "namespace": "ns", "name": "w2", "verbs": ["*"]},
+        {"group": "batch", "version": "v1", "resource": "jobs", "namespace": "ns", "name": "p1", "verbs": ["get", "patch"]},
+        {"group": "batch", "version": "v1", "resource": "jobs", "namespace": "ns", "name": "r1", "verbs": ["get", "list", "watch"]},
+        {"group": "batch", "version": "v1", "resource": "jobs", "namespace": "ns", "name": "w1", "verbs": ["*"]}
+      ],
+      "namespaced": {
+        "ns": [
+          {"apiGroups": ["batch"], "resources": ["jobs"], "verbs": ["create"]},
+          {"apiGroups": ["batch"], "resources": ["jobs"], "resourceNames": ["w1", "w2"], "verbs": ["delete", "get", "list", "patch", "update", "watch"]},
+          {"apiGroups": ["batch"], "resources": ["jobs"], "resourceNames": ["r1", "r2"], "verbs": ["get", "list", "watch"]},
+          {"apiGroups": ["batch"], "resources": ["jobs"], "resourceNames": ["p1"], "verbs": ["get", "patch"]}
+        ]
+      }
+    },
+    {
+      "name": "a subresource is a resource of its own: its names do not join the parent's",
+      "scoped": true,
+      "resources": [
+        {"group": "apps", "version": "v1", "resource": "deployments", "namespace": "ns", "name": "web", "verbs": ["get", "list", "watch"]},
+        {"group": "apps", "version": "v1", "resource": "deployments/scale", "namespace": "ns", "name": "web", "verbs": ["update", "get"]},
+        {"group": "apps", "version": "v1", "resource": "deployments/scale", "namespace": "ns", "name": "api", "verbs": ["get"]},
+        {"group": "apps", "version": "v1", "resource": "deployments", "namespace": "ns", "name": "api", "verbs": ["*"]}
+      ],
+      "namespaced": {
+        "ns": [
+          {"apiGroups": ["apps"], "resources": ["deployments"], "verbs": ["create"]},
+          {"apiGroups": ["apps"], "resources": ["deployments"], "resourceNames": ["api"], "verbs": ["delete", "get", "list", "patch", "update", "watch"]},
+          {"apiGroups": ["apps"], "resources": ["deployments"], "resourceNames": ["web"], "verbs": ["get", "list", "watch"]},
+          {"apiGroups": ["apps"], "resources": ["deployments/scale"], "resourceNames": ["api"], "verbs": ["get"]},
+          {"apiGroups": ["apps"], "resources": ["deployments/scale"], "resourceNames": ["web"], "verbs": ["get", "update"]}
+        ]
+      }
+    },
+    {
+      "name": "the core group and a named group with the same resource stay apart",
+      "scoped": true,
+      "resources": [
+        {"group": "events.k8s.io", "version": "v1", "resource": "events", "namespace": "ns", "name": "b", "verbs": ["*"]},
+        {"group": "", "version": "v1", "resource": "events", "namespace": "ns", "name": "b", "verbs": ["get", "list", "watch"]},
+        {"group": "", "version": "v1", "resource": "events", "namespace": "ns", "name": "a", "verbs": ["*"]},
+        {"group": "events.k8s.io", "version": "v1", "resource": "events", "namespace": "ns", "name": "a", "verbs": ["get", "list", "watch"]}
+      ],
+      "namespaced": {
+        "ns": [
+          {"apiGroups": [""], "resources": ["events"], "verbs": ["create"]},
+          {"apiGroups": [""], "resources": ["events"], "resourceNames": ["a"], "verbs": ["delete", "get", "list", "patch", "update", "watch"]},
+          {"apiGroups": [""], "resources": ["events"], "resourceNames": ["b"], "verbs": ["get", "list", "watch"]},
+          {"apiGroups": ["events.k8s.io"], "resources": ["events"], "verbs": ["create"]},
+          {"apiGroups": ["events.k8s.io"], "resources": ["events"], "resourceNames": ["b"], "verbs": ["delete", "get", "list", "patch", "update", "watch"]},
+          {"apiGroups": ["events.k8s.io"], "resources": ["events"], "resourceNames": ["a"], "verbs": ["get", "list", "watch"]}
+        ]
+      }
+    },
+    {
+      "name": "two namespaces: a name read in one and written in the other",
+      "scoped": true,
+      "resources": [
+        {"group": "", "version": "v1", "resource": "configmaps", "namespace": "b-ns", "name": "x", "verbs": ["get", "list", "watch"]},
+        {"group": "", "version": "v1", "resource": "configmaps", "namespace": "a-ns", "name": "x", "verbs": ["*"]},
+        {"group": "", "version": "v1", "resource": "configmaps", "namespace": "a-ns", "name": "y", "verbs": ["get", "list", "watch"]},
+        {"group": "", "version": "v1", "resource": "configmaps", "namespace": "b-ns", "name": "y", "verbs": ["*"]}
+      ],
+      "namespaced": {
+        "a-ns": [
+          {"apiGroups": [""], "resources": ["configmaps"], "verbs": ["create"]},
+          {"apiGroups": [""], "resources": ["configmaps"], "resourceNames": ["x"], "verbs": ["delete", "get", "list", "patch", "update", "watch"]},
+          {"apiGroups": [""], "resources": ["configmaps"], "resourceNames": ["y"], "verbs": ["get", "list", "watch"]}
+        ],
+        "b-ns": [
+          {"apiGroups": [""], "resources": ["configmaps"], "verbs": ["create"]},
+          {"apiGroups": [""], "resources": ["configmaps"], "resourceNames": ["y"], "verbs": ["delete", "get", "list", "patch", "update", "watch"]},
+          {"apiGroups": [""], "resources": ["configmaps"], "resourceNames": ["x"], "verbs": ["get", "list", "watch"]}
+        ]
+      }
+    },
+    {
+      "name": "cluster-scoped names have their own verbs too",
+      "scoped": true,
+      "resources": [
+        {"group": "rbac.authorization.k8s.io", "version": "v1", "resource": "clusterroles", "name": "read", "verbs": ["get", "list", "watch"]},
+        {"group": "rbac.authorization.k8s.io", "version": "v1", "resource": "clusterroles", "name": "written", "verbs": ["*"]}
+      ],
+      "cluster": [
+        {"apiGroups": ["rbac.authorization.k8s.io"], "resources": ["clusterroles"], "verbs": ["create"]},
+        {"apiGroups": ["rbac.authorization.k8s.io"], "resources": ["clusterroles"], "resourceNames": ["written"], "verbs": ["delete", "get", "list", "patch", "update", "watch"]},
+        {"apiGroups": ["rbac.authorization.k8s.io"], "resources": ["clusterroles"], "resourceNames": ["read"], "verbs": ["get", "list", "watch"]}
+      ]
+    },
+    {
+      "name": "beside a collection read, a name that is only read needs no rule of its own",
+      "scoped": true,
+      "resources": [
+        {"group": "", "version": "v1", "resource": "configmaps", "namespace": "ns", "verbs": ["get", "list", "watch"]},
+        {"group": "", "version": "v1", "resource": "configmaps", "namespace": "ns", "name": "read", "verbs": ["get", "list", "watch"]},
+        {"group": "", "version": "v1", "resource": "configmaps", "namespace": "ns", "name": "written", "verbs": ["*"]}
+      ],
+      "namespaced": {
+        "ns": [
+          {"apiGroups": [""], "resources": ["configmaps"], "verbs": ["create", "get", "list", "watch"]},
+          {"apiGroups": [""], "resources": ["configmaps"], "resourceNames": ["written"], "verbs": ["delete", "patch", "update"]}
         ]
       }
     }
