@@ -26,7 +26,7 @@ func TestAuditRecordsArriveWithTracingOffAndOn_823(t *testing.T) {
 			rcv := otlptest.New(t)
 			t.Setenv("OTEL_EXPORTER_OTLP_ENDPOINT", rcv.URL())
 			t.Setenv("OTEL_EXPORTER_OTLP_PROTOCOL", "http/protobuf")
-			lp, shutdown, err := NewAuditLoggerProvider(context.Background(), true, "composition-dynamic-controller", nil)
+			lp, export, err := NewAuditLoggerProvider(context.Background(), true, "composition-dynamic-controller", AuditQueueBytes, nil)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -56,10 +56,9 @@ func TestAuditRecordsArriveWithTracingOffAndOn_823(t *testing.T) {
 				ReleaseChildren: 3,
 			}
 			r.Record(ctx, op, composition())
-			sctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-			defer cancel()
-			if err := shutdown(sctx); err != nil {
-				t.Fatalf("flush: %v", err)
+			export.Flush(10 * time.Second)
+			if n := export.NotDelivered(); n != 0 {
+				t.Fatalf("%d records were not delivered", n)
 			}
 			got := rcv.Count(audit.EventName)
 			t.Logf("#823 %s: receiver counted %d audit records of the 3 the operation wrote", name, got)

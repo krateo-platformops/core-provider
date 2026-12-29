@@ -850,8 +850,8 @@ func Undeploy(ctx context.Context, kube client.Client, opts UndeployOptions) err
 	// write, and status.managed kept the old name (#261).
 	//
 	// Two protections already existed and neither covers this. The runtime's drain window is one;
-	// the chart's cdc.terminationGracePeriodSeconds (45s) is the other, and its comment says it
-	// "must exceed the graceful-shutdown drain window so the kubelet does not SIGKILL mid-drain".
+	// the chart's cdc.terminationGracePeriodSeconds is the other: it holds the drain window and the rest
+	// of the exit, so that the kubelet does not SIGKILL in the middle of it.
 	// Both are correct. They defend against the KUBELET. Nothing defended against the controller
 	// that requested the deletion revoking the identity the drain depends on.
 	if err := waitForControllerDrained(ctx, opts.KubeClient, &dep, opts.DrainTimeout); err != nil {

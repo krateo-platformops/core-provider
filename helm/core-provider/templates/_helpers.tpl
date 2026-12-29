@@ -176,6 +176,29 @@ core-provider.otlpPort is the daemonset's OTLP hostPort for the configured proto
 {{- end -}}
 
 {{/*
+core-provider.cdcOtlpEndpoint is the OTLP endpoint a composition controller has when it does not send to the agent on
+its node: cdc.env's own OTEL_EXPORTER_OTLP_ENDPOINT, which wins over everything (an empty one is none), else an
+explicit otel.endpoint while otel is enabled. "" when none is set.
+*/}}
+{{- define "core-provider.cdcOtlpEndpoint" -}}
+{{- $env := .Values.cdc.env | default dict -}}
+{{- if hasKey $env "OTEL_EXPORTER_OTLP_ENDPOINT" -}}
+{{- get $env "OTEL_EXPORTER_OTLP_ENDPOINT" | default "" -}}
+{{- else if .Values.otel.enabled -}}
+{{- .Values.otel.endpoint | default "" -}}
+{{- end -}}
+{{- end -}}
+
+{{/*
+core-provider.controllerVersionLabel is the chart's app version as a label value: what a label cannot hold (the "+" of
+build metadata) becomes "_", at most 63 characters, beginning and ending with a letter or a digit.
+*/}}
+{{- define "core-provider.controllerVersionLabel" -}}
+{{- $v := regexReplaceAll "[^A-Za-z0-9._-]" (toString .Chart.AppVersion) "_" | trunc 63 -}}
+{{- regexReplaceAll "^[^A-Za-z0-9]+|[^A-Za-z0-9]+$" $v "" -}}
+{{- end -}}
+
+{{/*
 The composition controller's PROCESS-level environment: the keys every cdc process reads from its
 chart, whatever it runs. Shared by a dedicated controller's ConfigMap (assets/cdc/configmap.yaml)
 and a pool's process ConfigMap (assets/cdc/pool-configmap.yaml, docs/design/cdc-pooling.md §5c),

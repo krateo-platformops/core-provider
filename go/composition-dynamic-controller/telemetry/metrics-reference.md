@@ -111,15 +111,15 @@ These boundaries provide millisecond-level precision for sub-second operations a
 | Metric | Type | Unit | Description | PromQL example |
 |---|---|---|---|---|
 | `composition_audit_records_total` | Counter | count | Audit records this controller WROTE (core-provider#998), by `action` and `outcome` (`success`, `failure`, `denied`), and nothing else: no names, no namespaces. Incremented where the record is emitted, so a child that gets no record (counted in `composition_audit_excluded_total`) adds nothing. It counts records written, not delivered: against the log records a receiver counts (`event.name` = `audit`), the difference is what was lost on the way. Per process: it restarts from 0 with the pod. | `sum by (action, outcome) (increase(composition_audit_records_total[1h]))` |
-| `composition_audit_records_undelivered` | Gauge | count | Audit records this process wrote that no successful export has carried (core-provider#1049): waiting for a receiver that is away, given up, or dropped by a full queue. Back to 0 when nothing was lost; a value that stays is a loss. | `min_over_time(composition_audit_records_undelivered[15m]) > 0` |
+| `krateo.audit.queue.waiting` | Gauge | count | Audit records that wait in the export queue or are being sent. 0 when everything was sent. | `min_over_time(krateo_audit_queue_waiting[15m]) > 0` |
+| `krateo.audit.queue.waiting.oldest_age` | Gauge | s | Age of the oldest of them, 0 when none waits. | `krateo_audit_queue_waiting_oldest_age_seconds > 300` |
+| `krateo.audit.queue.not_sent` | Counter | count | Audit records the queue did not send, by `reason`: `queue_full`, `refused`, `too_large`, `shutdown`. The last export of the process carries what the exit counted. | `sum by (reason) (increase(krateo_audit_queue_not_sent_total[1h])) > 0` |
 
 Is the audit export working? Stderr says: at start INFO `audit records are exported over OTLP` with the `endpoint` (no
-credentials); when it fails ERROR `audit records are not reaching the OTLP endpoint` (`endpoint`, `error`, `since`), once when it
-starts and then at most once an hour while it lasts; INFO `audit records reach the OTLP endpoint again` (`endpoint`, `since`,
-`failedExports`) when it recovers. The SDK's batch processor drops the OLDEST records when its queue (2048,
-`OTEL_BLRP_MAX_QUEUE_SIZE`) is full and reports no count to the process (v1.47.0); a drop shows as a gap between this counter
-and what the receiver counts, and as `notDelivered` in the ERROR line `audit records were not delivered before the process
-exited` at shutdown.
+credentials); when the endpoint cannot be reached WARN `OTLP export failed` (`signal`, `errorClass`, `waiting`, `since`), once when
+it starts and then once an hour while it lasts; WARN `OTLP export works again` when it can be. A refusal writes no line and counts in
+`krateo.audit.queue.not_sent`. At the exit, the last line is ERROR `audit records were not delivered before the process exited` when
+records remain, with their number in `notDelivered`. Limits of the queue: `docs/configuration.md`.
 
 ## Setup Notes
 

@@ -37,6 +37,7 @@ import (
 	"github.com/krateo-platformops/composition-dynamic-controller/internal/tools/pullsecret"
 	"github.com/krateo-platformops/composition-dynamic-controller/internal/tools/rbac"
 	"github.com/krateo-platformops/composition-dynamic-controller/internal/tools/secretstatus"
+	"github.com/krateo-platformops/composition-dynamic-controller/internal/tools/writegate"
 	"github.com/krateo-platformops/composition-dynamic-controller/internal/writtenby"
 	"github.com/krateo-platformops/plumbing/env"
 	"github.com/krateo-platformops/plumbing/kubeutil/event"
@@ -54,8 +55,6 @@ import (
 const (
 	serviceName               = "composition-dynamic-controller"
 	defaultOtelExportInterval = 30 * time.Second
-	// auditShutdownTimeout bounds the flush of the audit records on exit.
-	auditShutdownTimeout = 5 * time.Second
 )
 
 // Build stamp, injected at image build time with -ldflags -X (see this module's Dockerfile and the
@@ -110,7 +109,11 @@ func memProfileRateFor(godebug string) (rate int, ok bool) {
 	return 0, true
 }
 
-func main() {
+// main exits with run's code. It is the only place that ends the process: run and what it calls return a code
+// instead, so that run's deferred exit steps (auditrec.Exit) always run.
+func main() { os.Exit(run()) }
+
+func run() int {
 	// Flags
 	kubeconfig := flag.String("kubeconfig", env.String("KUBECONFIG", ""),
 		"absolute path to the kubeconfig file")
@@ -240,13 +243,13 @@ func main() {
 	rbacPrune, err := rbac.ParsePruneMode(env.String(composition.RBACPruneEnvvar, "off"))
 	if err != nil {
 		log.Printf("invalid %s: %v", composition.RBACPruneEnvvar, err)
-		os.Exit(1)
+		return 1
 	}
 
 	// Which Secrets a definition may name for its chart (chart values secretReferences.namespace and .server).
 	if err := pullsecret.Configure(os.Getenv); err != nil {
 		log.Print(err)
-		os.Exit(1)
+		return 1
 	}
 
 	go func() {
@@ -258,14 +261,10 @@ func main() {
 		logLevel = slog.LevelDebug
 	}
 
-	// Tag this controller's telemetry resource with the composition TYPE it manages
-	// (krateo.io/composition-gvr); appended to OTEL_RESOURCE_ATTRIBUTES so resource.Default() picks it
-	// up — shared by the metrics, trace AND log resources. Set BEFORE any exporter/handler is built.
-	gvrAttr := fmt.Sprintf("krateo.io/composition-gvr=%s/%s/%s", *resourceGroup, *resourceVersion, *resourceName)
-	if existing := os.Getenv("OTEL_RESOURCE_ATTRIBUTES"); existing != "" {
-		gvrAttr = existing + "," + gvrAttr
-	}
-	os.Setenv("OTEL_RESOURCE_ATTRIBUTES", gvrAttr)
+	// Set BEFORE any exporter/handler is built: resource.Default() reads it once, for the metrics, trace, log and
+	// audit resources.
+	os.Setenv("OTEL_RESOURCE_ATTRIBUTES", resourceAttributes(os.Getenv("OTEL_RESOURCE_ATTRIBUTES"), serviceVersion,
+		fmt.Sprintf("%s/%s/%s", *resourceGroup, *resourceVersion, *resourceName)))
 
 	// Install the OTLP LoggerProvider BEFORE building the log handler so its otelslog bridge captures
 	// it and log records export over OTLP (gated OTEL_LOGS_ENABLED). No app logger exists yet, so a
@@ -273,7 +272,7 @@ func main() {
 	logsShutdown, err := telemetry.SetupOTLPLogs(context.Background(), *otelLogsEnabled, *otelServiceName)
 	if err != nil {
 		log.Printf("cannot initialize OpenTelemetry logs: %v", err)
-		os.Exit(1)
+		return 1
 	}
 
 	// JSON logs on stderr in the OTel log model (RFC3339Nano "timestamp", SeverityText +
@@ -288,10 +287,25 @@ func main() {
 	// controller running", without needing an OTel pipeline or a metrics scrape (#105).
 	log.Info("starting composition-dynamic-controller", "version", buildVersion, "commit", buildCommit)
 
+	// The health server answers until the process ends, also while the exit below still sends records.
+	healthCtx, stopHealth := context.WithCancel(context.Background())
+	defer stopHealth()
+	signals, release := signal.NotifyContext(context.Background(), []os.Signal{
+		os.Interrupt,
+		syscall.SIGINT,
+		syscall.SIGTERM,
+		syscall.SIGKILL,
+		syscall.SIGHUP,
+		syscall.SIGQUIT,
+	}...)
+	defer release()
+	ctx, cancel := context.WithCancel(signals)
+	// The exit, whatever ends the process from here on. The signals below are added to it as they are set up. It
+	// runs before release: a second signal must not end the process while records are being sent.
+	exit := &auditrec.Exit{Limits: auditrec.DefaultExitLimits, Log: stderrLog, Gate: writegate.New(), Logs: logsShutdown}
 	defer func() {
-		if err := logsShutdown(context.Background()); err != nil {
-			log.Error(err, "Cannot shutdown OpenTelemetry logs")
-		}
+		cancel()
+		exit.Run()
 	}()
 
 	// Parse the declarative status projections shipped from the CompositionDefinition.
@@ -320,25 +334,17 @@ func main() {
 	}
 	if err != nil {
 		log.Error(err, "Building kubeconfig.")
-		os.Exit(1)
+		return 1
 	}
 	// Errors on Secrets and ConfigMaps no longer include details, whichever client sent the request.
 	secretstatus.Install(cfg)
-
-	ctx, cancel := signal.NotifyContext(context.Background(), []os.Signal{
-		os.Interrupt,
-		syscall.SIGINT,
-		syscall.SIGTERM,
-		syscall.SIGKILL,
-		syscall.SIGHUP,
-		syscall.SIGQUIT,
-	}...)
-	defer cancel()
+	// No client made from cfg changes the cluster any more once the exit has begun or the Lease is lost.
+	exit.Gate.Install(cfg)
 
 	rec, err := eventrecorder.Create(ctx, cfg, "composition-dynamic-controller", nil)
 	if err != nil {
 		log.Error(err, "Creating event recorder.")
-		os.Exit(1)
+		return 1
 	}
 	pluralizer := pluralizer.New()
 
@@ -349,7 +355,7 @@ func main() {
 		pig, err = archive.Dynamic(cfg, pluralizer)
 		if err != nil {
 			log.Error(err, "Creating chart url info getter.")
-			os.Exit(1)
+			return 1
 		}
 	}
 
@@ -377,7 +383,7 @@ func main() {
 	leaseTimings, err := ownership.TimingsFromEnv(os.LookupEnv)
 	if err != nil {
 		log.Error(err, "Invalid ownership lease timings.")
-		os.Exit(1)
+		return 1
 	}
 	log.Info("Ownership lease timings", "leaseDuration", leaseTimings.LeaseDuration.String(),
 		"renewDeadline", leaseTimings.RenewDeadline.String(), "retryPeriod", leaseTimings.RetryPeriod.String())
@@ -406,21 +412,21 @@ func main() {
 	telemetryMetrics, telemetryShutdown, err := telemetry.Setup(context.Background(), log, telemetryConfig)
 	if err != nil {
 		log.Error(err, "Cannot initialize OpenTelemetry metrics")
-		os.Exit(1)
+		return 1
 	}
-	defer telemetryShutdown(context.Background())
+	exit.RuntimeMetrics = telemetryShutdown
 
 	// Distributed reconcile traces (gated OTEL_TRACING_ENABLED). Installs the W3C propagator
 	// even when disabled so an inbound traceparent is honored; returns a no-op shutdown.
 	tracingShutdown, err := telemetry.SetupTracing(context.Background(), log, telemetryConfig)
 	if err != nil {
 		log.Error(err, "Cannot initialize OpenTelemetry tracing")
-		os.Exit(1)
+		return 1
 	}
-	defer tracingShutdown(context.Background())
+	exit.Traces = tracingShutdown
 
 	// Initialize CDC-specific metrics
-	if err := metrics.InitMetrics(context.Background(), log, telemetryEnabled, *otelServiceName, telemetryExportInterval, *deploymentName); err != nil {
+	if exit.Metrics, err = metrics.InitMetrics(context.Background(), log, telemetryEnabled, *otelServiceName, telemetryExportInterval, *deploymentName); err != nil {
 		log.Warn("Cannot initialize CDC metrics, continuing without metrics", "error", err)
 	}
 	metrics.DebugStatus()
@@ -442,7 +448,7 @@ func main() {
 	mapper, err := dynamic.NewRESTMapper(cfg)
 	if err != nil {
 		log.Error(err, "Creating RESTMapper.")
-		os.Exit(1)
+		return 1
 	}
 	// Keep the RESTMapper's cached discovery fresh: watch CustomResourceDefinition events
 	// and invalidate on any change, so newly-registered CRDs/versions (e.g. component CRDs
@@ -456,21 +462,23 @@ func main() {
 	apiRecorder := event.NewAPIRecorder(rec)
 	if apiRecorder == nil {
 		log.Error(fmt.Errorf("creating API recorder"), "API recorder is nil, events will not be recorded.")
-		os.Exit(1)
+		return 1
 	}
 
 	// core-provider#423: one controller audit record per child each helm operation writes, as this
 	// controller's ServiceAccount (the same one core-provider sets serviceAccountName from).
 	// OTEL_AUDIT_LOGS_ENABLED gives the records their own OTLP provider, so they reach krateo_audit
 	// without exporting the whole log stream (Diego, 2026-11-14).
-	auditLogs, auditLogsShutdown, err := auditrec.NewAuditLoggerProvider(context.Background(), *otelAuditLogsEnabled, *otelServiceName, stderrLog)
+	queueBytes := auditrec.AuditQueueBytes
+	if *poolIndex != "" {
+		queueBytes = auditrec.AuditPoolQueueBytes
+	}
+	auditLogs, auditExport, err := auditrec.NewAuditLoggerProvider(context.Background(), *otelAuditLogsEnabled, *otelServiceName, queueBytes, stderrLog)
 	if err != nil {
 		log.Error(err, "Creating the audit OTLP logger provider")
-		os.Exit(1)
+		return 1
 	}
-	// Bounded, like core-provider's: a collector that cannot be reached must not use up the pod's
-	// grace period. The records that did not get out are in the line the shutdown logs (#998).
-	defer func() { _ = auditrec.ShutdownWithin(auditShutdownTimeout, auditLogsShutdown) }()
+	exit.Audit = auditExport
 	if auditrec.Actor(*saNamespace, *saName) == "" {
 		log.Info("COMPOSITION_CONTROLLER_SA_NAME or _NAMESPACE is unset: audit records will name no actor and be marked incomplete")
 	}
@@ -478,7 +486,7 @@ func main() {
 	gov, err := saturation.NewGovernor(*saturationEnabled, *cpuPressureThreshold, *workers, log)
 	if err != nil {
 		log.Error(err, "Invalid CPU-saturation configuration")
-		os.Exit(1)
+		return 1
 	}
 
 	metricsBindAddress := ""
@@ -493,6 +501,7 @@ func main() {
 	// members it hosts. Today exactly one member, from this controller's flags.
 	process := manager.Process{
 		Config:                  cfg,
+		Gate:                    exit.Gate,
 		Log:                     log,
 		ProviderName:            serviceName,
 		Pluralizer:              pluralizer,
@@ -532,14 +541,10 @@ func main() {
 		poolGov, err := saturation.NewPoolGovernor(*saturationEnabled, *cpuPressureThreshold, *poolWorkers, log)
 		if err != nil {
 			log.Error(err, "Invalid pool configuration")
-			os.Exit(1)
+			return 1
 		}
 		process.Governor = poolGov
-		// Returned, not os.Exit on success, so main's deferred telemetry shutdown still flushes.
-		if code := runPool(ctx, log, process, cfg, *poolIndex, resolverFactory, *healthProbePort); code != 0 {
-			os.Exit(code)
-		}
-		return
+		return runPool(ctx, healthCtx, log, process, cfg, *poolIndex, resolverFactory, *healthProbePort)
 	}
 	// The dedicated member is read through the same parser a pool uses for each of its members, so
 	// one configuration cannot be parsed two ways. Workers and resync stay the process's (its flags).
@@ -555,7 +560,7 @@ func main() {
 	}, resolverFactory, func(msg string, err error) { log.Info(msg, "error", err.Error()) })
 	if err != nil {
 		log.Error(err, "Reading the controller's configuration.")
-		os.Exit(1)
+		return 1
 	}
 	members := []manager.Member{member}
 	if *leaseName != "" {
@@ -567,21 +572,38 @@ func main() {
 	built, err := manager.Build(ctx, process, members)
 	if err != nil {
 		log.Error(err, "Creating controller.")
-		os.Exit(1)
+		return 1
 	}
 
+	return runController(ctx, healthCtx, log, process, built, *healthProbePort)
+}
+
+// resourceAttributes appends to existing (OTEL_RESOURCE_ATTRIBUTES as it was set) what every signal of this process
+// says about it: the program's version, when it is known, and the composition type it manages.
+func resourceAttributes(existing, version, gvr string) string {
+	var attrs []string
+	if existing != "" {
+		attrs = append(attrs, existing)
+	}
+	if version != "" {
+		attrs = append(attrs, "service.version="+version)
+	}
+	return strings.Join(append(attrs, "krateo.io/composition-gvr="+gvr), ",")
+}
+
+// runController runs the dedicated controller until it stops, and returns the process exit code. The health server
+// outlives it, until healthCtx ends.
+func runController(ctx, healthCtx context.Context, log logging.Logger, process manager.Process, built []manager.Built, healthProbePort int) int {
 	// Probes start BEFORE Run, because Run begins by waiting for the informers' first list, and
 	// that wait is exactly the window /readyz exists to report (#333). The process is ready only
 	// when every member is. The server outlives the SIGTERM ctx so liveness keeps answering
-	// through the graceful drain; it stops when main returns.
-	if *healthProbePort != 0 {
-		healthCtx, stopHealth := context.WithCancel(context.Background())
-		defer stopHealth()
-		addr, err := health.Serve(healthCtx, fmt.Sprintf(":%d", *healthProbePort), manager.Readiness(built),
+	// through the graceful drain and the exit.
+	if healthProbePort != 0 {
+		addr, err := health.Serve(healthCtx, fmt.Sprintf(":%d", healthProbePort), manager.Readiness(built),
 			func(err error) { log.Error(err, "Health probe server failed.") })
 		if err != nil {
 			log.Error(err, "Starting health probe server.")
-			os.Exit(1)
+			return 1
 		}
 		log.Info("Health probe server enabled", "bindAddress", addr.String(),
 			"liveness", health.LivenessPath, "readiness", health.ReadinessPath)
@@ -589,16 +611,17 @@ func main() {
 		log.Info("Health probe server disabled")
 	}
 
-	err = manager.Run(ctx, process, built)
+	err := manager.Run(ctx, process, built)
 	if ownership.Lost(err) {
 		// Exiting restarts the container, which then waits for the Lease again.
 		log.Error(err, "Lost the ownership lease; exiting so the restarted controller waits for it again.")
-		os.Exit(1)
+		return 1
 	}
 	if err != nil {
 		log.Error(err, "Running controller.")
-		os.Exit(1)
+		return 1
 	}
+	return 0
 }
 
 // Kept in main.go, not a second file: the image builds `go build ./main.go` (Dockerfile), which
@@ -606,7 +629,7 @@ func main() {
 // runPool runs this process in pool mode (core-provider docs/design/cdc-pooling.md §5c): the members
 // come from the membership index in the pod's namespace, not from this process's flags. It returns
 // the process exit code.
-func runPool(ctx context.Context, log logging.Logger, process manager.Process, cfg *rest.Config, index string,
+func runPool(ctx, healthCtx context.Context, log logging.Logger, process manager.Process, cfg *rest.Config, index string,
 	resolver manager.ResolverFactory, healthProbePort int) int {
 	if process.PodNamespace == "" {
 		log.Error(errors.New("POD_NAMESPACE is unset"), "Pool mode needs the pod's namespace: the index and the member configurations live there.")
@@ -619,8 +642,6 @@ func runPool(ctx context.Context, log logging.Logger, process manager.Process, c
 	}
 	pool := &manager.Pool{Process: process, Client: cs, Namespace: process.PodNamespace, Index: index, Resolver: resolver}
 	if healthProbePort != 0 {
-		healthCtx, stop := context.WithCancel(context.Background())
-		defer stop()
 		addr, err := health.Serve(healthCtx, fmt.Sprintf(":%d", healthProbePort), pool,
 			func(err error) { log.Error(err, "Health probe server failed.") })
 		if err != nil {

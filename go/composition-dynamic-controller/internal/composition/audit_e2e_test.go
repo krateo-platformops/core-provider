@@ -84,7 +84,9 @@ func auditRowsFor(t *testing.T, sink *audittest.Recorder, uid types.UID) []audit
 		if recAttr(rec, "krateo.audit.cause_ref.uid") != string(uid) {
 			continue
 		}
-		audittest.AssertConformant(t, audit.WriterController, rec)
+		// Which access a role or a binding of the release gives is not filled; its record is marked for it.
+		audittest.AssertConformant(t, audit.WriterController, rec, audittest.AllowIncomplete(audit.KeyAccessRulesAdded, audit.KeyAccessRulesRemoved,
+			audit.KeyAccessRoleKind, audit.KeyAccessRoleName, audit.KeyAccessRecipients))
 		if rec.Body().AsString() != "" {
 			t.Errorf("an audit record's body must be empty, got %q", rec.Body().AsString())
 		}

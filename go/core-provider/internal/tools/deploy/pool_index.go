@@ -334,8 +334,8 @@ func dropFromPool(ctx context.Context, dyn dynamic.Interface, namespace, pool st
 }
 
 // MemberDrainTimeout bounds the wait for a member's Lease: the pool process's own drain (30s) and its
-// Lease release, inside the pod's terminationGracePeriodSeconds (45s), plus the margin a dedicated
-// controller's drain gets. A variable so a test can shorten it.
+// Lease release (45s together, well inside the pod's terminationGracePeriodSeconds), plus the margin a
+// dedicated controller's drain gets. A variable so a test can shorten it.
 var MemberDrainTimeout = 45*time.Second + drainTimeoutMargin
 
 // memberDrainBound is the wait for a member's Lease when the caller sets none: MemberDrainTimeout, or,

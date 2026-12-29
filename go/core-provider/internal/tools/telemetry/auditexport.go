@@ -2,34 +2,24 @@ package telemetry
 
 import (
 	"context"
-	"errors"
+	"log/slog"
 	"net/url"
-	"regexp"
 	"strings"
-	"sync"
-	"sync/atomic"
 	"time"
 
-	"go.opentelemetry.io/otel/exporters/otlp/otlplog/otlploghttp"
-	"go.opentelemetry.io/otel/metric"
+	"github.com/krateo-platformops/audit"
 	sdklog "go.opentelemetry.io/otel/sdk/log"
 )
 
-// The audit export reports its own failures (core-provider#998). The OTLP exporter never says
-// anything to the process: a batch that the endpoint refuses is returned to the SDK, which hands it
-// to the global OpenTelemetry error handler, shared by every signal and silent by default. The audit
-// provider's exporter is therefore wrapped (watchedExporter) and the wrapper sees each Export's error.
+// Audit records leave the process through the audit library's queue (audit.Queue). It sends one request at a time,
+// sends a request again until the endpoint has answered it, and counts every record it could not send
+// (audit.MetricQueueNotSent). What waits, and since when, is in audit.MetricQueueWaiting and
+// audit.MetricQueueWaitingOldestAge. It writes audit.QueueExportFailedMessage when the endpoint cannot be reached
+// (again every hour while it lasts) and audit.QueueExportWorksMessage when it can be again.
 //
-// THE TWO MESSAGES BELOW ARE FIXED TEXT. Another team alerts on them, and the composition controller
-// writes the same two: change neither a character nor a field name (a test pins them).
+// THE TWO MESSAGES BELOW ARE FIXED TEXT. Alerts read them, and both controllers write the same two: change neither
+// a character nor a field name (a test pins them).
 const (
-	// AuditExportFailedMsg is the ERROR line: once when the export starts failing, then at most once
-	// per AuditExportReportInterval while it lasts, never per record. Fields: endpoint, error, since.
-	AuditExportFailedMsg = "audit records are not reaching the OTLP endpoint"
-	// AuditExportRecoveredMsg is the INFO line when an export succeeds after failures. Fields:
-	// endpoint, since (when the failures began), failedExports (failed Export calls in between).
-	AuditExportRecoveredMsg = "audit records reach the OTLP endpoint again"
-
 	// AuditExportStartedMsg is the INFO line at start, when the audit export is on. Field: endpoint.
 	AuditExportStartedMsg = "audit records are exported over OTLP"
 	// AuditExportShutdownMsg is the ERROR line when records were not delivered by the time the
@@ -37,217 +27,98 @@ const (
 	AuditExportShutdownMsg = "audit records were not delivered before the process exited"
 )
 
-// AuditExportReportInterval is how often the failure line is repeated while the failure lasts.
-const AuditExportReportInterval = time.Hour
-
+// The limits of the queue. A record is a few KiB, so a request stays well under what a collector takes.
 const (
-	// AuditExportPatience is how long a batch that got no answer is sent again before it is given up. It is
-	// longer than the replacement of a collector's pod takes; records that come meanwhile wait in the SDK's
-	// queue (2,048, the oldest are dropped first).
-	AuditExportPatience = 5 * time.Minute
-	// auditExportFirstPause is the pause before the second attempt; it doubles up to auditExportMaxPause.
-	auditExportFirstPause = time.Second
-	auditExportMaxPause   = 10 * time.Second
+	auditQueueRecords        = 20000
+	auditQueueRequestRecords = 256
+	auditQueueRequestBytes   = 1 << 20
+	// auditQueueWait is how long a write of a record waits for room in a full queue.
+	auditQueueWait = 200 * time.Millisecond
 )
 
-// auditExportRetry is the exporter's own repetition after an answer that asks for it (429, 502, 503, 504), as a
-// collector gives whose queue is full. Its default gives up after a minute.
-var auditExportRetry = otlploghttp.RetryConfig{
-	Enabled: true, InitialInterval: auditExportFirstPause, MaxInterval: auditExportMaxPause, MaxElapsedTime: AuditExportPatience,
-}
-
-// ExportLogger is where the export writes its lines: the process's stderr logger (a *slog.Logger
-// satisfies it). It must NOT be a logger that feeds the audit provider, or a failing export would
-// write records into itself; the audit provider is never installed as the global one, so the
-// process's normal logger cannot reach it.
-type ExportLogger interface {
-	Info(msg string, args ...any)
-	Error(msg string, args ...any)
-}
-
-// watchedExporter wraps the OTLP exporter and tells the process when it stops delivering and when it
-// delivers again. A call that returns an error is a failed export; so is a partial success, which
-// otlploghttp returns as an error (the records the receiver rejected are in its message).
-type watchedExporter struct {
-	inner    sdklog.Exporter
+// AuditExport is the queue the audit records of this process go through, and what the exit says about it. Its
+// methods work on nil: the audit export is off, and there is nothing to send or to say.
+type AuditExport struct {
+	queue    *audit.Queue
 	endpoint string
-	secrets  []string
-	log      ExportLogger
-	now      func() time.Time
-	interval time.Duration
-	pause    time.Duration // auditExportFirstPause; shorter in tests
+	log      *slog.Logger
 
-	stopping chan struct{} // closed when the shutdown begins
-
-	mu            sync.Mutex
-	failing       bool
-	since         time.Time
-	lastReport    time.Time
-	failedExports int
-
-	exported atomic.Int64 // records of the Export calls that succeeded
+	limit    time.Duration // of the Flush
+	flushErr error         // that Flush ended at its limit
 }
 
-// Export sends records, and sends them again while nobody answers: a refused or broken connection is what a
-// collector's pod that is being replaced looks like, and otlploghttp itself repeats only after an answer such as
-// 503 (auditExportRetry). The OTLP specification asks a client to do so. A receiver that took the records and broke off before
-// it answered gets them twice.
-//
-// The failure is reported at the first attempt, not at the last. Once the shutdown has begun there is one attempt.
-func (w *watchedExporter) Export(ctx context.Context, records []sdklog.Record) error {
-	err := w.inner.Export(ctx, records)
-	if len(records) == 0 {
-		// A flush with nothing in it proves nothing about the endpoint.
-		return err
-	}
-	if err != nil {
-		w.failed(err)
-	}
-	for pause := w.pause; noAnswer(err) && w.waitBeforeRetry(ctx, pause); pause = min(2*pause, auditExportMaxPause) {
-		err = w.inner.Export(ctx, records)
-	}
-	if err == nil {
-		w.delivered(len(records))
-	}
-	return err
-}
-
-// noAnswer reports that the request got no HTTP response at all.
-func noAnswer(err error) bool {
-	var u *url.Error
-	return errors.As(err, &u)
-}
-
-// waitBeforeRetry waits for d and reports whether to try again. The beginning of the shutdown ends the wait and
-// allows a last attempt.
-func (w *watchedExporter) waitBeforeRetry(ctx context.Context, d time.Duration) bool {
-	select {
-	case <-w.stopping:
-		return false
-	default:
-	}
-	t := time.NewTimer(d)
-	defer t.Stop()
-	select {
-	case <-ctx.Done():
-		return false
-	case <-w.stopping:
-	case <-t.C:
-	}
-	return ctx.Err() == nil
-}
-
-func (w *watchedExporter) delivered(n int) {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	w.exported.Add(int64(n))
-	if w.failing {
-		w.log.Info(AuditExportRecoveredMsg,
-			"endpoint", w.endpoint,
-			"since", stamp(w.since),
-			"failedExports", w.failedExports)
-		w.failing, w.failedExports = false, 0
-	}
-}
-
-func (w *watchedExporter) failed(err error) {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	now := w.now()
-	w.failedExports++
-	if !w.failing {
-		w.failing, w.since, w.lastReport = true, now, now
-		w.reportFailure(err)
-	} else if now.Sub(w.lastReport) >= w.interval {
-		w.lastReport = now
-		w.reportFailure(err)
-	}
-}
-
-func (w *watchedExporter) reportFailure(err error) {
-	w.log.Error(AuditExportFailedMsg,
-		"endpoint", w.endpoint,
-		"error", redact(err.Error(), w.secrets),
-		"since", stamp(w.since))
-}
-
-func (w *watchedExporter) ForceFlush(ctx context.Context) error { return w.inner.ForceFlush(ctx) }
-func (w *watchedExporter) Shutdown(ctx context.Context) error   { return w.inner.Shutdown(ctx) }
-
-func stamp(t time.Time) string { return t.UTC().Format(time.RFC3339) }
-
-// countedProcessor counts the records the provider hands to the batch processor.
-type countedProcessor struct {
-	sdklog.Processor
-	accepted atomic.Int64
-}
-
-func (p *countedProcessor) OnEmit(ctx context.Context, r *sdklog.Record) error {
-	p.accepted.Add(1)
-	return p.Processor.OnEmit(ctx, r)
-}
-
-// auditPipeline is the audit provider's batch processor, its watched exporter and what the shutdown
-// needs to say.
-type auditPipeline struct {
-	processor *countedProcessor
-	exporter  *watchedExporter
-	stop      sync.Once
-	gauge     metric.Registration // nil when nothing is published
-}
-
-// newAuditPipeline wraps exporter in a watchedExporter and the SDK's batch processor around that.
-func newAuditPipeline(exporter sdklog.Exporter, endpoint string, secrets []string, log ExportLogger, now func() time.Time, interval time.Duration) *auditPipeline {
+// newAuditExport puts a queue of at most queueBytes in front of exporter. log is the process's stderr logger, never
+// one that feeds the audit provider. opts come last: tests shorten the pauses with them.
+func newAuditExport(exporter sdklog.Exporter, endpoint string, queueBytes int, log *slog.Logger, opts ...audit.QueueOption) *AuditExport {
 	if log == nil {
-		log = nopExportLogger{}
+		log = slog.New(slog.DiscardHandler)
 	}
-	w := &watchedExporter{inner: exporter, endpoint: endpoint, secrets: secrets, log: log, now: now, interval: interval,
-		pause: auditExportFirstPause, stopping: make(chan struct{})}
-	return &auditPipeline{processor: &countedProcessor{Processor: sdklog.NewBatchProcessor(w, sdklog.WithExportTimeout(AuditExportPatience))}, exporter: w}
+	return &AuditExport{endpoint: endpoint, log: log, queue: audit.NewQueue(exporter, append([]audit.QueueOption{
+		audit.WithQueueLimits(queueBytes, auditQueueRecords),
+		audit.WithQueueRequest(auditQueueRequestRecords, auditQueueRequestBytes),
+		audit.WithQueueWait(auditQueueWait),
+		audit.WithQueueLogger(slog.New(withoutShutdownLine{log.Handler()})),
+	}, opts...)...)}
 }
 
-// notDelivered is the number of records the provider accepted that no successful Export has carried:
-// still queued, failed, or dropped by the SDK's full queue (the SDK offers no count of its own). After
-// a shutdown nothing is queued any more. A partial success counts all its records as not delivered,
-// which makes this an upper bound.
-func (p *auditPipeline) notDelivered() int64 {
-	return p.processor.accepted.Load() - p.exporter.exported.Load()
+// Flush closes the queue: what waits in it is sent, again and again while the endpoint does not take it, for up to d.
+// What is left then is counted as not delivered, and so is a record written later. It is the queue that is closed and
+// not the LoggerProvider, which would drop a later record without counting it.
+func (e *AuditExport) Flush(d time.Duration) {
+	if e == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), d)
+	defer cancel()
+	err := e.queue.Shutdown(ctx)
+	if ctx.Err() != nil {
+		err = ctx.Err()
+	}
+	e.limit, e.flushErr = d, err
 }
 
-// observe publishes notDelivered as the gauge MetricUndelivered, until the shutdown.
-func (p *auditPipeline) observe(mp metric.MeterProvider) error {
-	m := mp.Meter("audit-export")
-	g, err := m.Int64ObservableGauge(MetricUndelivered,
-		metric.WithDescription("Audit records this process wrote that no successful export has carried: waiting, given up, or dropped by a full queue. Back to 0 when nothing was lost."))
-	if err != nil {
-		return err
+// NotDelivered is how many records this process wrote and the endpoint did not take, since the start, for whatever
+// reason. After a Flush nothing is waiting any more, so the number is exact. One record can be counted that the
+// endpoint did store: when the limit of the Flush cut off a request that had arrived and was not answered yet.
+func (e *AuditExport) NotDelivered() int64 {
+	if e == nil {
+		return 0
 	}
-	p.gauge, err = m.RegisterCallback(func(_ context.Context, o metric.Observer) error {
-		o.ObserveInt64(g, p.notDelivered())
+	return e.queue.NotSent()
+}
+
+// Report writes the one line that says how many records were not delivered, and reports whether there was anything
+// to say. Call it once, after Flush.
+func (e *AuditExport) Report() bool {
+	n := e.NotDelivered()
+	if n == 0 {
+		return false
+	}
+	reason := "none"
+	if e.flushErr != nil {
+		reason = e.flushErr.Error()
+	}
+	e.log.Error(AuditExportShutdownMsg, "endpoint", e.endpoint, "error", reason, "notDelivered", n, "timeout", e.limit.String())
+	return true
+}
+
+// withoutShutdownLine drops the queue's own lines about its Shutdown (audit.QueueShutdownMessage): there is one for
+// each reason, and Report says the sum in the one line that the alerts read.
+type withoutShutdownLine struct{ slog.Handler }
+
+func (h withoutShutdownLine) Handle(ctx context.Context, r slog.Record) error {
+	if r.Message == audit.QueueShutdownMessage {
 		return nil
-	}, g)
-	return err
+	}
+	return h.Handler.Handle(ctx, r)
 }
 
-// shutdown flushes and stops the provider within ctx and says so when records did not get out.
-func (p *auditPipeline) shutdown(ctx context.Context, stop func(context.Context) error) error {
-	timeout := "none"
-	if dl, ok := ctx.Deadline(); ok {
-		timeout = time.Until(dl).Round(100 * time.Millisecond).String()
-	}
-	p.stop.Do(func() { close(p.exporter.stopping) })
-	err := stop(ctx)
-	if p.gauge != nil {
-		_ = p.gauge.Unregister()
-	}
-	if n := p.notDelivered(); err != nil || n > 0 {
-		e := "none"
-		if err != nil {
-			e = redact(err.Error(), p.exporter.secrets)
-		}
-		p.exporter.log.Error(AuditExportShutdownMsg, "endpoint", p.exporter.endpoint, "error", e, "notDelivered", n, "timeout", timeout)
-	}
-	return err
+func (h withoutShutdownLine) WithAttrs(attrs []slog.Attr) slog.Handler {
+	return withoutShutdownLine{h.Handler.WithAttrs(attrs)}
+}
+
+func (h withoutShutdownLine) WithGroup(name string) slog.Handler {
+	return withoutShutdownLine{h.Handler.WithGroup(name)}
 }
 
 // AuditEndpoint is where the audit exporter sends, from the standard OTEL_EXPORTER_OTLP_* variables
@@ -262,27 +133,6 @@ func AuditEndpoint(getenv func(string) string) string {
 	return "localhost:4318/v1/logs"
 }
 
-// auditSecrets are the header values of the exporter's configuration: they must never reach a log
-// line, whatever an error message happens to quote.
-func auditSecrets(getenv func(string) string) []string {
-	var out []string
-	for _, name := range []string{"OTEL_EXPORTER_OTLP_HEADERS", "OTEL_EXPORTER_OTLP_LOGS_HEADERS"} {
-		for _, kv := range strings.Split(getenv(name), ",") {
-			if _, v, ok := strings.Cut(kv, "="); ok {
-				if v = strings.TrimSpace(v); v != "" {
-					out = append(out, v)
-					if u, err := url.QueryUnescape(v); err == nil && u != v {
-						out = append(out, u)
-					}
-				}
-			}
-		}
-	}
-	return out
-}
-
-var urlInText = regexp.MustCompile(`[A-Za-z][A-Za-z0-9+.-]*://[^\s"'<>]+`)
-
 // stripURL drops the userinfo, query and fragment of a URL; a text that is not a URL is returned as
 // it is.
 func stripURL(s string) string {
@@ -292,27 +142,4 @@ func stripURL(s string) string {
 	}
 	u.User, u.RawQuery, u.Fragment, u.RawFragment = nil, "", "", ""
 	return u.String()
-}
-
-// redact removes what must not appear in a log line from an error message: the credentials, query
-// and fragment of any URL in it, and every configured header value.
-func redact(msg string, secrets []string) string {
-	msg = urlInText.ReplaceAllStringFunc(msg, stripURL)
-	for _, s := range secrets {
-		msg = strings.ReplaceAll(msg, s, "<redacted>")
-	}
-	return msg
-}
-
-type nopExportLogger struct{}
-
-func (nopExportLogger) Info(string, ...any)  {}
-func (nopExportLogger) Error(string, ...any) {}
-
-// ShutdownWithin runs shutdown with a context that ends after d, so a collector that cannot be reached
-// does not use up the pod's grace period (#998). The audit shutdown logs what it could not deliver.
-func ShutdownWithin(d time.Duration, shutdown func(context.Context) error) error {
-	ctx, cancel := context.WithTimeout(context.Background(), d)
-	defer cancel()
-	return shutdown(ctx)
 }

@@ -26,7 +26,7 @@ from.
 | `livenessProbe` / `readinessProbe` | TCP `:8080` | The binary has no `/healthz` yet; the always-bound metrics port is probed. |
 | `leaderElection.enabled` | `true` | One reconciling replica. A rolling update overlaps the old and new pod even at `replicaCount: 1`, and without the Lease both reconcile and restart every cdc after each other (#382). Required at `replicaCount>=2`; grants Lease RBAC when on. |
 | `podDisruptionBudget` / `topologySpreadConstraints` | off / `[]` | Rendered only when meaningful (`replicaCount>1`). |
-| `terminationGracePeriodSeconds` | `45` | Must exceed the manager's ~30s graceful drain. |
+| `terminationGracePeriodSeconds` | `75` | Must hold the whole exit: the manager's 30s drain, the release of its Lease, the audit records (15s), metrics, traces and logs. The sum is beside the value. |
 | `strategy` | `{}` | The engine Deployment's strategy. Empty: not rendered, so Kubernetes' default applies (the new pod starts beside the old one, which needs room for one more pod). `rollingUpdate: {maxSurge: 0, maxUnavailable: 1}` replaces the pod in place, which fits a full pod quota; a new pod that cannot start then leaves no engine running. |
 | `priorityClassName` | `""` | PriorityClass of the engine's pod. Empty: not rendered. The class must exist. It does not bypass a `ResourceQuota`. |
 | `env` | `CORE_PROVIDER_DEBUG: "false"` | Extra engine env, rendered into the env ConfigMap. |
@@ -57,32 +57,38 @@ depends on `otel.logs`.) **It is `true` by default (#998) and rendered only unde
 `otel.enabled`**: with telemetry off the chart renders exactly what it did before. An explicit `OTEL_AUDIT_LOGS_ENABLED` under
 `env` or `cdc.env` still wins for that process; set `otel.auditLogs=false` to keep them off.
 
-- **The endpoint must accept OTLP logs.** A collector with pipelines for metrics and traces only refuses them (404 or 400), and each
-  process then says so (below). Volume: one record per object changed, none for unchanged ones.
+- **The endpoint must accept OTLP logs.** A collector with pipelines for metrics and traces only refuses the records (404 or 400),
+  and the metric `krateo.audit.queue.not_sent` counts them (below). Volume: one record per object changed, none for unchanged ones.
+- **Records go through a queue in the process** and are sent one request after the other, at most 256 records each. While nobody
+  answers, as while a collector's pod is replaced, or the answer asks to try again (429, 502, 503, 504), the same request is sent
+  again, at pauses that grow up to 5 seconds, until it is taken. The records go out unchanged, so a receiver that took them and broke
+  off before it answered can recognise the second copy. Any other refusal is final, and those records are counted as not sent.
+- **Limits of the queue:** 20,000 records, and 8 MiB in a dedicated composition controller, 16 MiB in a pool and in core-provider.
+  When it is full, the write of a record waits up to 200 ms for room; a record that still finds none is counted as not sent.
 - **How to check that it works.** Each process writes to stderr, through its normal logger:
   - at start, INFO `audit records are exported over OTLP`, with `endpoint` (no credentials, no headers);
-  - when an export fails, ERROR `audit records are not reaching the OTLP endpoint` with `endpoint`, `error` and `since`: once when
-    it starts, then at most once an hour while it lasts, never per record. `error` is the exporter's message with the credentials
-    and query of any URL in it, and every configured header value, removed. A partial success that the receiver reports (some
-    records rejected) is a failure too: the exporter returns it as an error;
-  - when it works again, INFO `audit records reach the OTLP endpoint again` with `endpoint`, `since` (when it began to fail) and
-    `failedExports` (the failed exports in between).
-  The messages are fixed text, the same in core-provider and in the composition controller (alert on them).
-- **When nobody answers, a batch is sent again** (#1049): a refused or broken connection, as while a collector's pod is replaced.
-  The first attempt that fails writes the ERROR line; the next follow after 1 second, then at growing pauses up to 10 seconds, for at
-  most 5 minutes. Records written meanwhile wait in the queue. The same records go out again unchanged, so a receiver that took them and
-  broke off before it answered can recognise the second copy. An answer of 429, 502, 503 or 504 (the receiver's queue is full, for example) is
-  repeated for the same 5 minutes, and the ERROR line then comes at their end; any other refusal, such as the 404 of a collector without a logs pipeline, is final, and that batch is lost.
-- **Counters.** `core_provider_audit_records_total` and `composition_audit_records_total`: audit records **written**, per process,
-  by `action` and `outcome`. Compare them with the audit records the receiver counts (`event.name` = `audit`): a gap is a loss
-  anywhere on the way, also one that raised no error.
-- **What has not arrived.** The gauges `core_provider_audit_records_undelivered` and `composition_audit_records_undelivered` count, per
-  process, the records it wrote that no successful export has carried. They rise while the endpoint is away and come back to 0; a value
-  that stays is lost: a batch given up, or records dropped by a full queue (the SDK keeps 2048, `OTEL_BLRP_MAX_QUEUE_SIZE`, and drops the
-  oldest without a word).
-- **Shutdown.** The final flush is bounded at 5 seconds, so a collector that cannot be reached does not use up the pod's grace
-  period. If records were not delivered by then, ERROR `audit records were not delivered before the process exited` says how many
-  (`notDelivered`: those no successful export carried; an upper bound when a receiver reported a partial success).
+  - when the endpoint cannot be reached, WARN `OTLP export failed` with `signal` (`audit`), `errorClass` (`refused_connection`,
+    `no_such_host`, `timeout`, `unavailable` or `other`), `waiting` (records in the queue) and `since`: once when it starts, then once
+    an hour while it lasts;
+  - when it can be reached again, WARN `OTLP export works again` with `signal`, `since` and `waiting`.
+  The messages are fixed text, the same in core-provider and in the composition controller (alert on them). A refusal writes no line
+  while the process runs: watch the counter.
+- **Metrics** (with `otel.enabled`), the same names in every process:
+  - `krateo.audit.queue.waiting`: the records that wait or are being sent; `krateo.audit.queue.waiting.oldest_age`: the age of the
+    oldest one, in seconds. Both go back to 0 when everything was sent.
+  - `krateo.audit.queue.not_sent`: records that were not sent, by `reason`: `queue_full`, `refused`, `too_large` or `shutdown`.
+  - `core_provider_audit_records_total` and `composition_audit_records_total`: audit records **written**, per process, by `action`
+    and `outcome`. Compare them with the audit records the receiver counts (`event.name` = `audit`).
+- **Exit.** Whatever ends the process (a normal stop, a lost Lease, an error), it stops changing the cluster, keeps sending for up to
+  15 seconds, and then exports its metrics, the queue's included. If records remain, the last line is ERROR
+  `audit records were not delivered before the process exited`: `notDelivered` says how many of the records written since the start
+  were not taken. The time for this is part of `terminationGracePeriodSeconds` and `cdc.terminationGracePeriodSeconds`; the sum is
+  beside each value in the chart's `values.yaml`.
+
+The endpoint can be read from a composition controller's pod: `OTEL_EXPORTER_OTLP_ENDPOINT` is an entry of its `env` whenever one is
+configured. One set in `cdc.env` wins over `otel.endpoint` and over the agent on the node. The pod label
+`krateo.io/controller-version` is the chart's app version: the core-provider version that rendered the pod. It doesn't show an image
+tag set in `cdc.image.tag`. Which program is running is in `service.version` of its telemetry.
 
 ## `apiRefRBAC.*` — authorization for `apiRef` status projection
 
@@ -336,7 +342,7 @@ errorTexts:
 |---|---|---|
 | `cdc.image.tag` | `""` | **Tracks the chart `appVersion`** — every release ships the matching CDC build (a literal pin previously let a CDC fix ship without deploying, see values.yaml history note). Set explicitly only to hold the CDC back. |
 | `cdc.workers` / `cdc.resyncInterval` | unset | Optional fleet-wide floor for reconcile concurrency / resync; a definition's `spec.controller` still overrides per Kind. |
-| `cdc.env` | `COMPOSITION_CONTROLLER_WORKERS: "10"`, `..._RESYNC_INTERVAL: "60s"`, `..._GRACEFUL_SHUTDOWN_TIMEOUT: "30s"`, `HOME: /tmp` | The 60s resync makes umbrella self-bootstrap advance in minutes; the drain window must stay below `cdc.terminationGracePeriodSeconds` (45). |
+| `cdc.env` | `COMPOSITION_CONTROLLER_WORKERS: "10"`, `..._RESYNC_INTERVAL: "60s"`, `..._GRACEFUL_SHUTDOWN_TIMEOUT: "30s"`, `HOME: /tmp` | The 60s resync makes umbrella self-bootstrap advance in minutes; the drain window is one part of `cdc.terminationGracePeriodSeconds` (75; the sum is beside the value): raise both by the same amount. |
 | `cdc.resources` | requests `50m`/`128Mi`, limits `512Mi` (no CPU limit) | One Deployment per composition Kind runs concurrently. `64Mi` was too low, but the 200-239Mi fleet figures in #99 were inflated by the helm-client goroutine leak (fixed separately) — sizing from them would over-reserve. The clean control (`builderpublishes`, zero compositions, never reconciles) idles at `37Mi`, so `128Mi` covers the floor plus real reconcile working room. Limits are not reserved, so `512Mi` is free headroom for a large chart render. No CPU limit — a limit on a bursty reconcile loop throttles it to zero progress (same measured finding as the engine). **Re-derive from post-fix measurements.** |
 | `cdc.metrics.enabled` / `cdc.metrics.port` | `false` / `8080` | No metrics port exposed by default. Readiness is served separately on `cdc.healthProbe.port`, so probes do not depend on this. |
 | `cdc.ownershipLease.duration` / `.renewDeadline` / `.retryPeriod` | `30s` / `20s` / `5s` | The ownership Lease every composition controller holds while it reconciles (#660), client-go's leaderelection timings. ONE value for both binaries: rendered under the same env names (`COMPOSITION_CONTROLLER_OWNERSHIP_LEASE_DURATION`, `_RENEW_DEADLINE`, `_RETRY_PERIOD`) into every controller's ConfigMap and into core-provider's, which measures every wait on these Leases by them (pool member freshness and its grace G = duration + 2.5 x retryPeriod, 42.5s; a controller leaving a pool). **Write load at rest:** one Lease PUT per controller per `retryPeriod`, 0.2/s at 5s (was 0.5/s at unstructured-runtime's 2s: ~25/s for 50 controllers, the largest write load of a SQLite tenant at rest). **Cost:** a pod that dies without releasing its Lease and is replaced by a differently named pod is waited for up to `duration` + 2.2 x `retryPeriod` (41s, was 19.4s: the replacement measures expiry from its own first read of the Lease and notices it at its next jittered attempt; G, 42.5s, still covers it); on a graceful rollout the Lease is released at once and the new pod takes it at its next attempt, within 2.2 x `retryPeriod` (11s, was 4.4s); an in-pod restart reacquires at once. **Benefit besides the write cut:** `renewDeadline` 20s (was 10s) doubles how long a holder tolerates slow renewals before it gives the Lease up and exits, which on a CPU-starved SQLite tenant control plane is the difference between a slow API server and a controller restart loop. Required as a set, `duration > renewDeadline > retryPeriod x 1.2`, all > 0: the chart refuses to render, and both binaries to start, otherwise. Setting the keys in `cdc.env` or `env` is refused. |

@@ -132,11 +132,16 @@ func attrOf(rec sdklog.Record, key string) string {
 	return ""
 }
 
+// accessMarked accepts that a write to a role or a binding does not say which access it changed: the recorder does
+// not fill those keys, and the record is marked incomplete for them.
+var accessMarked = audittest.AllowIncomplete(audit.KeyAccessRulesAdded, audit.KeyAccessRulesRemoved,
+	audit.KeyAccessRoleKind, audit.KeyAccessRoleName, audit.KeyAccessRecipients)
+
 func auditRows(t *testing.T, sink *audittest.Recorder) []row {
 	t.Helper()
 	var out []row
 	for _, rec := range sink.Records() {
-		audittest.AssertConformant(t, audit.WriterController, rec)
+		audittest.AssertConformant(t, audit.WriterController, rec, accessMarked)
 		if attrOf(rec, "krateo.action") != auditrec.ActionRBACApply && attrOf(rec, "krateo.action") != auditrec.ActionRBACDelete {
 			t.Errorf("unexpected action %q", attrOf(rec, "krateo.action"))
 		}
