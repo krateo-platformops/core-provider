@@ -322,7 +322,7 @@
       "cases": [
         {
           "writer": "core-provider",
-          "meaning": "Observe: adding the new API version is refused because older versions that must stay served would make the definition too large for the cluster's store. A version is held while something still uses it (a parent composition's release, existing instances, another definition); the message names each held version and what holds it (#494)",
+          "meaning": "Observe: adding the new API version is refused because older versions that must stay served would make the definition too large for the cluster's store. A version is held while something still uses it (a parent composition's release, existing instances, another definition); the message names each held version and what holds it (#494). The definition's own instances that were last written through an older version don't refuse the add when the upgrade policy lets them move: they are moved to the version served now first, and Ready reads Creating while no other real verdict stands",
           "clearance": {
             "kind": "indefinite",
             "detail": "until the held versions are released, which nothing clears on its own"

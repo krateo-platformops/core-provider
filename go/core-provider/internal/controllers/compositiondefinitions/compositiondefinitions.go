@@ -1533,7 +1533,7 @@ func (e *external) Observe(ctx context.Context, mg resource.Managed) (obs reconc
 			return reconciler.ExternalObservation{}, perr
 		}
 		servedVersionAddReady(cr, plan, gvr)
-		if plan.tooLarge != nil || plan.crdTooLarge != nil {
+		if plan.refused() {
 			e.markSpecJudged() // #644: a refused add is about this version; a pending one keeps Ready
 		}
 		return reconciler.ExternalObservation{
@@ -2743,6 +2743,9 @@ func (e *external) Update(ctx context.Context, mg resource.Managed) error {
 	}
 	// #880: the apiserver refused the CRD write as too large; Ready says so beside the error.
 	markCRDWriteRejected(cr, err)
+	if merr := e.finishMoveBeforeAdd(ctx, cr, err, log); merr != nil {
+		return merr
+	}
 	// #484: the add waits out a vacated version's grace. Nothing of the new version was written, so
 	// nothing below may run for it; Observe keeps reporting it not served (with this reason) and the
 	// next poll retries. Returned as success: the wait is the intended outcome, not a failure, and an

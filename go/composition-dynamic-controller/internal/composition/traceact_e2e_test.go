@@ -32,6 +32,9 @@ import (
 	"k8s.io/client-go/rest"
 	"sigs.k8s.io/e2e-framework/klient/decoder"
 	"sigs.k8s.io/e2e-framework/pkg/envconf"
+
+	"github.com/krateo-platformops/audit/audittest"
+	"github.com/krateo-platformops/composition-dynamic-controller/internal/auditrec"
 )
 
 // unstructured-runtime#77, the cdc's half: WHERE the cdc declares its act. The rule itself (a new
@@ -51,7 +54,7 @@ import (
 // Observe and "create" only linked: the frontend's trace would never show the install.
 //
 // It runs in its own namespace so this controller never reconciles the other steps' compositions.
-func assessTraceActPlacement(ctx context.Context, t *testing.T, cfg *envconf.Config, handler controller.ExternalClient, c *rest.Config) context.Context {
+func assessTraceActPlacement(ctx context.Context, t *testing.T, cfg *envconf.Config, handler controller.ExternalClient, c *rest.Config, auditSink *audittest.Recorder) context.Context {
 	const (
 		traceNS = "trace-77"
 		name    = "trace-act"
@@ -236,7 +239,13 @@ func assessTraceActPlacement(ctx context.Context, t *testing.T, cfg *envconf.Con
 		t.Errorf("up1 must stay joined once after later passes; got %s", spanNames(j))
 	}
 
-	// Clean up through the controller, so the release is uninstalled.
+	// Clean up through the controller, so the release is uninstalled. Nobody else owns the derived roles, so
+	// they are deleted, and recorded.
+	last, err := cli.Get(ctx, name, metav1.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	auditSink.Reset()
 	if err := cli.Delete(ctx, name, metav1.DeleteOptions{}); err != nil {
 		t.Logf("deleting %s: %v", name, err)
 	}
@@ -247,6 +256,9 @@ func assessTraceActPlacement(ctx context.Context, t *testing.T, cfg *envconf.Con
 		}
 		time.Sleep(2 * time.Second)
 	}
+	_, derived := splitDerived(auditRowsFor(t, auditSink, last.GetUID()))
+	assertDerived(t, "deletion", derived, auditrec.ActionRBACDelete, "delete")
+	assertRowsMatchCluster(ctx, t, cfg.Client().RESTConfig(), derived)
 	return ctx
 }
 

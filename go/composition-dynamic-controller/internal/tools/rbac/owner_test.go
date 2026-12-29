@@ -182,3 +182,37 @@ func TestApplyRecordsOwnerAndKeepsOthers(t *testing.T) {
 		t.Errorf("RoleBinding labels after A's apply = %v, want both A and B recorded", rb.GetLabels())
 	}
 }
+
+// A binding is replaced only as it was read: the update names that version, so a change by somebody else in
+// between is a conflict and not lost, and whoever watches the writes can tell one that changed nothing.
+func TestApplyBindingNamesTheVersionItRead(t *testing.T) {
+	ctx := context.Background()
+	meta := metav1.ObjectMeta{Name: "x-krateo-rbac", Labels: map[string]string{OwnerLabelKey(ownerA): "true"}}
+	for _, c := range []struct {
+		kind, ns string
+		apply    func(*RBACInstaller) error
+	}{
+		{"RoleBinding", "app-ns", func(i *RBACInstaller) error {
+			m := meta
+			m.Namespace = "app-ns"
+			_, err := i.ApplyRoleBinding(ctx, &rbacv1.RoleBinding{ObjectMeta: m})
+			return err
+		}},
+		{"ClusterRoleBinding", "", func(i *RBACInstaller) error {
+			_, err := i.ApplyClusterRoleBinding(ctx, &rbacv1.ClusterRoleBinding{ObjectMeta: meta})
+			return err
+		}},
+	} {
+		live := rbacObj(c.kind, c.ns, "x-krateo-rbac", owned(ownerB))
+		live.SetResourceVersion("7")
+		dyn := fakeRBACClient(live)
+		var named string
+		dyn.PrependReactor("update", "*", func(a clienttesting.Action) (bool, runtime.Object, error) {
+			named = a.(clienttesting.UpdateAction).GetObject().(*unstructured.Unstructured).GetResourceVersion()
+			return true, nil, apierrors.NewConflict(schema.GroupResource{Resource: c.kind}, "x-krateo-rbac", errors.New("changed"))
+		})
+		if err := c.apply(NewRBACInstaller(dyn)); !apierrors.IsConflict(err) || named != "7" {
+			t.Errorf("%s: the update named version %q (error %v), want 7 and the conflict", c.kind, named, err)
+		}
+	}
+}

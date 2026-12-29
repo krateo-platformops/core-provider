@@ -347,7 +347,9 @@ func TestController(t *testing.T) {
 		}
 
 		// #423: the install recorded one row per child it created, as the composition's cause.
-		rows := auditRowsFor(t, auditSink, u.GetUID())
+		rows, derived := splitDerived(auditRowsFor(t, auditSink, u.GetUID()))
+		assertDerived(t, "install", derived, auditrec.ActionRBACApply, "create")
+		assertRowsMatchCluster(ctx, t, cfg.Client().RESTConfig(), derived)
 		if len(rows) == 0 {
 			t.Fatalf("#423: the install created the composition's children but recorded no audit row")
 		}
@@ -2024,7 +2026,13 @@ func TestController(t *testing.T) {
 		}
 		// #423: the uninstall recorded a delete row per child it removed, and the child the install
 		// created is among them (the differential: install and uninstall read the same child).
-		delRows := auditRowsFor(t, auditSink, u.GetUID())
+		delRows, derived := splitDerived(auditRowsFor(t, auditSink, u.GetUID()))
+		// The steps before recreated the composition, so its earlier uids own the derived roles too: this
+		// deletion takes only its own label off them, which is no change of access and no record.
+		// TraceActPlacement deletes a composition that owns its roles alone.
+		if len(derived) != 0 {
+			t.Errorf("the uninstall kept the roles that others own, and recorded [%s]", rowNames(derived))
+		}
 		deleted := map[string]bool{}
 		for _, r := range delRows {
 			// #497: the lock the refused uninstall left is cleared by a rollback before the re-driven
@@ -2090,7 +2098,7 @@ func TestController(t *testing.T) {
 
 		return ctx
 	}).Assess("TraceActPlacement", func(ctx context.Context, t *testing.T, cfg *envconf.Config) context.Context {
-		return assessTraceActPlacement(ctx, t, cfg, handler, c)
+		return assessTraceActPlacement(ctx, t, cfg, handler, c, auditSink)
 	}).Feature()
 
 	testenv.Test(t, f)

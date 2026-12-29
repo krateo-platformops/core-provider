@@ -475,3 +475,8 @@ the upstream roadmap and set the direction for everything below.
 
 - **A record of a write to a Role or a ClusterRole says which permissions the write gave and took** (`krateo.audit.access.rules_added` and `rules_removed`, plumbing `kubeutil/rbacdiff`). When that isn't known, the record names both as missing; it never reads as "nothing changed".
 - **The roles and bindings derived for a composition get audit records**, `rbac.apply` and `rbac.delete`, with the composition as the cause, from the composition controller and from core-provider's granter.
+
+## A new version no longer waits for its own applications (2026-12-29)
+
+- **A new chart version was refused for good when the definition's own applications held an older version and three versions did not fit into one CRD.** An application carries the version it was last written through. A client that names no version, such as `kubectl annotate <plural>.composition.krateo.io`, writes through the oldest one while it is still served, so an application could fall back after its move. Only a finished add moved it again.
+- **Now the pass that finds no room moves those applications to the version served now.** The older version is then released, and the new one is added after the usual five minutes. A platform that is already stuck continues by itself after the update of core-provider. `upgradePolicy` still decides whether an application may move.

@@ -472,6 +472,9 @@ func (i *RBACInstaller) applyRoleBinding(ctx context.Context, roleBinding *rbacv
 	// keys), with the desired ones on top.
 	merged, _ := mergeLabels(existingU.GetLabels(), u.GetLabels())
 	u.SetLabels(merged)
+	// With the version read above: whoever changed the binding meanwhile knows better, and a write that changes
+	// nothing is known as one.
+	u.SetResourceVersion(existingU.GetResourceVersion())
 
 	res, err := cli.Update(ctx, u, metav1.UpdateOptions{})
 	if err != nil {
@@ -637,6 +640,9 @@ func (i *RBACInstaller) applyClusterRoleBinding(ctx context.Context, clusterRole
 	// keys), with the desired ones on top.
 	mergedCRB, _ := mergeLabels(existingU.GetLabels(), u.GetLabels())
 	u.SetLabels(mergedCRB)
+	// With the version read above: whoever changed the binding meanwhile knows better, and a write that changes
+	// nothing is known as one.
+	u.SetResourceVersion(existingU.GetResourceVersion())
 
 	res, err := cli.Update(ctx, u, metav1.UpdateOptions{})
 	if err != nil {
