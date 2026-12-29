@@ -1167,6 +1167,7 @@ func (h *handler) Observe(ctx context.Context, mg *unstructured.Unstructured) (o
 		pkg: pkg, releaseName: releaseName, use: rbacUse, rel: upgradedRel,
 		helmWrote: reconcileRes.Changed || failed.plan == planInstallAgain || recovered.rel != nil,
 		retiring:  retiring, withheld: updateWithheld,
+		undeleted: failedIntendedDeletions(reconcileRes),
 	})
 
 	// #337. The self-heal drift return, moved to AFTER the status write and no further: a Changed

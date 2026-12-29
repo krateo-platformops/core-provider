@@ -464,3 +464,9 @@ the upstream roadmap and set the direction for everything below.
 - **`OTEL_EXPORTER_OTLP_ENDPOINT` is an `env` entry of the controllers whenever an endpoint is configured**, and one in `cdc.env` also wins over the agent on the node. The controllers' pods carry the label `krateo.io/controller-version`, the chart's app version.
 - **The logs and audit records of a composition controller carry `service.version`**, as its metrics do.
 - **Needs krateo-observability 0.1.130 or later**, which reads the new messages and counters.
+
+## The derived role states its verbs per object name (2026-12-29)
+
+- **The rules of `<release>-krateo-rbac` give each object name the verbs of its own observations**, one rule per set of verbs. Both writers derive them the same way (`docs/design/rbac-derivation-parity.json`). `docs/configuration.md`, "What the derived roles allow", has the rules.
+- **An existing role gets the new rules beside its earlier ones.** The earlier ones go with `COMPOSITION_CONTROLLER_RBAC_PRUNE` and `rbacGranter.prune` at `on`.
+- **The removal of stale rules waits until the release's dropped objects are deleted**: the controller holds with `gate_undeleted_objects`, the granter with `release_holds_object`.

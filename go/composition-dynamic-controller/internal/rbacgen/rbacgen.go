@@ -113,7 +113,7 @@ func (r *RBACGen) Generate(ctx context.Context, params Parameters) (*rbac.RBAC, 
 	}
 
 	// Derive the rules (derive.go, #923): one unscoped rule per (group, resource, namespace) for collection
-	// reads and for create, plus one resourceNames-scoped rule for the named observations. Both writers
+	// reads and for create, plus resourceNames-scoped rules for the named observations, one per verb set. Both writers
 	// (this one and core-provider's stage-2 granter) run the same derivation.
 	obs := make([]observation, 0, len(resources))
 	for _, resource := range resources {

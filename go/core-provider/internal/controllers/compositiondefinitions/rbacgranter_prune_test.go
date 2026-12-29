@@ -290,6 +290,9 @@ func TestGranterSettleErrorPathsHold(t *testing.T) {
 func TestGranterPrunesOnlyAgainstTheDeployedStamp(t *testing.T) {
 	name := rbacgrant.ObjectName(prRel)
 	widgets := schema.GroupVersionResource{Group: "g", Version: "v1", Resource: "widgets"}
+	managed := func(resource, namespace, name string) []any {
+		return []any{map[string]any{"apiVersion": "v1", "resource": resource, "namespace": namespace, "name": name, "path": "/p"}}
+	}
 	inputs := func(gen int64) rbacgrant.DigestInputs {
 		return rbacgrant.DigestInputs{CompositionUID: string(prUIDA), CompositionGeneration: gen, ReleaseName: prRel, ChartURL: "oci://x/y", ChartVersion: "1.0.0"}
 	}
@@ -320,6 +323,8 @@ func TestGranterPrunesOnlyAgainstTheDeployedStamp(t *testing.T) {
 		wantPruned bool
 	}{
 		"stamp equals the marker digest": {objs: []runtime.Object{widget(prUIDA, map[string]any{"rbacDeployedDigest": d1})}, wantPruned: true},
+		// deleting that object takes a rule the grant (prWeb) does not have
+		"the release holds an object the grant cannot delete": {objs: []runtime.Object{widget(prUIDA, map[string]any{"rbacDeployedDigest": d1, "managed": managed("secrets", "ns", "s")})}, wantReason: "release_holds_object"},
 		"stamp missing":                  {objs: []runtime.Object{widget(prUIDA, map[string]any{})}, wantReason: "stamp_missing"},
 		"stamp is another digest":        {objs: []runtime.Object{widget(prUIDA, map[string]any{"rbacDeployedDigest": strings.Repeat("a", 64)})}, wantReason: "stamp_mismatch"},
 		"the composition is not found":   {wantReason: "stamp_unreadable"},
@@ -349,6 +354,43 @@ func TestGranterPrunesOnlyAgainstTheDeployedStamp(t *testing.T) {
 			}
 			assert.Equal(t, []rbacv1.PolicyRule{prOld, prWeb}, rules, "no stamp, no prune")
 			assert.True(t, out.has("held/"+c.wantReason), "%v", out.got)
+		})
+	}
+}
+
+func TestDeletesManaged(t *testing.T) {
+	t.Attr("okf-feature", "derived-rbac-prune")
+	want := rbacgrant.Compute([]rbacgrant.Resource{
+		{Resource: "secrets", Namespace: "ns", Name: "written", Verbs: []string{"*"}},
+		{Resource: "secrets", Namespace: "ns", Name: "read", Verbs: []string{"get", "list", "watch"}},
+		{Resource: "namespaces", Name: "n", Verbs: []string{"*"}},
+		{Group: "g", Resource: "legacy", Namespace: "ns", Name: "l"},
+	})
+	obj := func(apiVersion, resource, namespace, name string) any {
+		return map[string]any{"apiVersion": apiVersion, "resource": resource, "namespace": namespace, "name": name}
+	}
+	for name, c := range map[string]struct {
+		status map[string]any
+		want   bool
+	}{
+		"no status":                          {nil, true},
+		"nothing managed":                    {map[string]any{"managed": []any{}}, true},
+		"a written name":                     {map[string]any{"managed": []any{obj("v1", "secrets", "ns", "written")}}, true},
+		"a cluster-scoped written name":      {map[string]any{"managed": []any{obj("v1", "namespaces", "", "n")}}, true},
+		"under an unscoped wildcard":         {map[string]any{"managed": []any{obj("g/v1", "legacy", "ns", "any")}}, true},
+		"a name that is only read":           {map[string]any{"managed": []any{obj("v1", "secrets", "ns", "written"), obj("v1", "secrets", "ns", "read")}}, false},
+		"a name the grant does not mention":  {map[string]any{"managed": []any{obj("v1", "secrets", "ns", "gone")}}, false},
+		"the same name in another namespace": {map[string]any{"managed": []any{obj("v1", "secrets", "ns2", "written")}}, false},
+		"the same resource in another group": {map[string]any{"managed": []any{obj("g/v1", "secrets", "ns", "written")}}, false},
+		"an entry that is not an object":     {map[string]any{"managed": []any{"x"}}, false},
+		"managed is not a list":              {map[string]any{"managed": "x"}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			u := &unstructured.Unstructured{Object: map[string]any{}}
+			if c.status != nil {
+				u.Object["status"] = c.status
+			}
+			assert.Equal(t, c.want, deletesManaged(want, u))
 		})
 	}
 }

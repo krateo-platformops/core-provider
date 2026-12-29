@@ -25,7 +25,7 @@ type Grant struct {
 
 // Compute derives the rules for chart-inspector's resources exactly as the cdc does, by the same
 // derivation (derive.go, #923): per (group, resource, namespace) one unscoped rule for collection reads
-// and for create, plus one resourceNames-scoped rule for named observations; an older inspector that
+// and for create, plus resourceNames-scoped rules for named observations, one per verb set; an older inspector that
 // sends no verbs, or a collection read carrying "*", keeps today's single unscoped ["*"] rule. Rules are
 // sorted; comparison does not depend on order. The parity of the two writers is pinned by
 // TestDerivationMatchesTheParityTable and the cdc's twin of it, over docs/design/rbac-derivation-parity.json.

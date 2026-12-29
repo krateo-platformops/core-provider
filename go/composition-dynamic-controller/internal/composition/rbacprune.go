@@ -35,6 +35,7 @@ const (
 	pruneGateRetiring    = "gate_retiring"
 	pruneGateWithheld    = "gate_update_withheld"
 	pruneGateChart       = "gate_chart_mismatch"
+	pruneGateUndeleted   = "gate_undeleted_objects"
 )
 
 // deployedDigest is the grant digest (core-provider rbacgrant.Digest semantics: the composition's
@@ -103,6 +104,9 @@ type pruneInput struct {
 	helmWrote bool
 	retiring  bool
 	withheld  bool
+	// undeleted: objects this pass meant to delete that are still alive and still in the release
+	// (failedIntendedDeletions).
+	undeleted int
 }
 
 // pruneGate says why this pass must not prune, or "" when every gate holds. ALL must hold:
@@ -112,7 +116,9 @@ type pruneInput struct {
 //   - the release is deployed and its revision is the one the set was computed for;
 //   - the chart the release runs is the chart this controller renders (an older version's controller does
 //     not prune against the definition's newer chart) and the controller is not retiring;
-//   - the management policy allows update.
+//   - the management policy allows update;
+//   - every object the render dropped is deleted: until then the release holds it, and deleting it takes the
+//     rule that names it, which the computed set no longer has.
 func (h *handler) pruneGate(in pruneInput) string {
 	switch {
 	case h.grant != nil:
@@ -129,6 +135,8 @@ func (h *handler) pruneGate(in pruneInput) string {
 		return pruneGateRetiring
 	case in.withheld:
 		return pruneGateWithheld
+	case in.undeleted > 0:
+		return pruneGateUndeleted
 	case in.pkg != nil && in.pkg.Version != "" && installedChartVersion(in.rel) != "" && in.pkg.Version != installedChartVersion(in.rel):
 		return pruneGateChart
 	case in.pkg != nil && in.pkg.DefinitionVersion != "" && in.pkg.Version != in.pkg.DefinitionVersion:
