@@ -478,4 +478,4 @@ field does not say, is in [api.md](./api.md#observedgeneration).
 ## Consuming the docs at the right version
 
 Image tag == chart version == repo tag (one version line). Read this bundle at the
-tag matching the running build; [llms.txt](./llms.txt) carries the pin.
+tag matching the running build; [llms.txt](./llms.txt) lists every file.
