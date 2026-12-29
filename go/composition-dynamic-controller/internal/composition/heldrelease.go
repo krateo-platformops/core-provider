@@ -12,8 +12,8 @@ import (
 )
 
 // deleteBesideHeldRelease ends the deletion of a composition whose release name another composition holds
-// (#1102). It was never let install, so there is nothing to tear down, and refusing would keep its finalizer
-// for as long as the other one lives. The other one's release is not touched.
+// (#1102). It records nothing of its own, so there is nothing to tear down, and refusing would keep its
+// finalizer for as long as the other one lives. The other one's release is not touched.
 //
 // refused is what stopped the teardown. It is returned as it is when it is any other error, or when this
 // composition records something of its own: what that is cannot be told from the release at hand.
@@ -42,6 +42,6 @@ func (h *handler) deleteBesideHeldRelease(ctx context.Context, mg *unstructured.
 	}
 	log.Info("Nothing to uninstall: another composition holds the release name", "why", refused.Error())
 	h.eventRecorder.Event(mg, event.Normal(reasonDeleted, "Delete",
-		"Nothing to uninstall, this composition never installed anything: "+refused.Error()))
+		"Nothing to uninstall, this composition records nothing of its own: "+refused.Error()))
 	return nil
 }

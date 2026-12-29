@@ -448,3 +448,9 @@ the upstream roadmap and set the direction for everything below.
 - **New Ready reason `SecretReferenceRefused`** on a CompositionDefinition and a KubernetesTarget. A parent composition reads such a child as failed. Deleting works as before.
 - The annotation `core.krateo.io/chart-registry` travels with the copy of a chart Secret on a remote target while `secretReferences.server` is not `off`.
 - **While a target's kubeconfig Secret can't be used, a definition being deleted reports its target as `Down`.** It showed the state of the management cluster.
+
+## Deleting beside another composition's release, hooks only, and a library update (2026-12-29)
+
+- **A composition whose Helm release name another one holds can be deleted** (#1102). It was refused without end. When it records nothing of its own, its deletion ends; the other one's release and objects aren't touched, and the event `CompositionDeleted` says why nothing was uninstalled.
+- **A composition with only hooks is no longer updated on every look** (#1111). Its release has an empty manifest and so an empty digest, which was read as "never recorded".
+- **A chart that writes an empty `annotations` value on its own line installs** (plumbing v1.156.1). The kyverno chart 3.9.2 does it 11 times.

@@ -233,7 +233,7 @@ func TestEnvtest_DeleteBesideAHeldRelease(t *testing.T) {
 			if !a.roleExists("theirs") {
 				t.Error("the other composition's RBAC went")
 			}
-			if ev := a.drainEvents(); !strings.Contains(ev, "never installed anything") {
+			if ev := a.drainEvents(); !strings.Contains(ev, "records nothing of its own") {
 				t.Errorf("no event says why nothing was uninstalled: %q", ev)
 			}
 		})
