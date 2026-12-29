@@ -190,7 +190,8 @@ func TestEnvtest_1098_WhoseReleaseItIs(t *testing.T) {
 			if !errors.Is(tc.want, ErrReleaseNameTaken) {
 				return
 			}
-			// None of the four writes to the other composition's release.
+			// None of the four writes to the other composition's release. Delete ends all the same: this one
+			// records nothing of its own (#1102).
 			before := a.releases1098()
 			for op, run := range map[string]func() error{
 				"Observe": func() error { _, err := a.h.Observe(e.ctx, a.get()); return err },
@@ -198,8 +199,12 @@ func TestEnvtest_1098_WhoseReleaseItIs(t *testing.T) {
 				"Update":  func() error { return a.h.Update(e.ctx, a.get()) },
 				"Delete":  func() error { return a.h.Delete(e.ctx, a.get()) },
 			} {
-				if err := run(); !errors.Is(err, ErrReleaseNameTaken) {
-					t.Errorf("%s: %v, want ErrReleaseNameTaken", op, err)
+				want := ErrReleaseNameTaken
+				if op == "Delete" {
+					want = nil
+				}
+				if err := run(); !errors.Is(err, want) {
+					t.Errorf("%s: %v, want %v", op, err, want)
 				}
 				if got := a.releases1098(); got != before {
 					t.Errorf("%s changed the other composition's release: %q, was %q", op, got, before)

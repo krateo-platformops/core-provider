@@ -38,6 +38,7 @@ import (
 //	managed ABSENT,  release exists     -> drift     #326  (this was the missing row)
 //	managed ABSENT,  no release         -> silent          may not be created yet
 //	managed present, digest ''          -> drift     #273  the unverifiable case
+//	managed [],      both digests ''    -> silent    #1111 the release renders only hooks
 //	managed present, digest != current  -> drift     #273  the stale case
 //	managed present, digest == current  -> silent          verified current
 //
@@ -64,7 +65,7 @@ func inventoryStaleReason(mg *unstructured.Unstructured, currentDigest string, r
 		return "", fmt.Errorf("composition is nil")
 	}
 
-	_, hasManaged, err := unstructured.NestedSlice(mg.Object, "status", "managed")
+	managed, hasManaged, err := unstructured.NestedSlice(mg.Object, "status", "managed")
 	if err != nil {
 		return "", fmt.Errorf("reading status.managed: %w", err)
 	}
@@ -109,6 +110,11 @@ func inventoryStaleReason(mg *unstructured.Unstructured, currentDigest string, r
 	}
 
 	switch {
+	case found && recordedDigest == "" && len(managed) == 0 && rel != nil && currentDigest == "":
+		// #1111: a release that renders only hooks has an empty manifest, whose digest is "". Nothing is
+		// recorded and nothing is rendered, so the record matches; an Update would write the same again,
+		// on every pass. A changed value or chart does not need this drift: Observe upgrades for it itself.
+		return "", nil
 	case !found || recordedDigest == "":
 		// An inventory with no stamp is the UNVERIFIABLE state, and it is exactly the shape of every
 		// composition recorded before this stamp existed — including the live #273 case. It must

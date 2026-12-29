@@ -1916,7 +1916,7 @@ func (h *handler) Delete(ctx context.Context, mg *unstructured.Unstructured) err
 	// read as "nothing to uninstall": that direction orphans a release nobody will ever record.
 	resolvedForDelete, derr := h.resolveReleaseName(ctx, mg)
 	if derr != nil {
-		return fmt.Errorf("resolving release name for teardown: %w", derr)
+		return h.deleteBesideHeldRelease(ctx, mg, fmt.Errorf("resolving release name for teardown: %w", derr), xcontext.Logger(ctx))
 	}
 	compositionMeta.SetReleaseName(mg, resolvedForDelete)
 	releaseName := compositionMeta.GetReleaseName(mg)
@@ -2030,7 +2030,7 @@ func (h *handler) Delete(ctx context.Context, mg *unstructured.Unstructured) err
 	// Never uninstall (or roll back) a release another composition owns. "Cannot determine" is not
 	// reached here: a release with no readable identity has always been torn down by name.
 	if ferr := h.refuseForeignRelease(mg, rel); ferr != nil {
-		return fmt.Errorf("refusing to tear down: %w", ferr)
+		return h.deleteBesideHeldRelease(ctx, mg, fmt.Errorf("refusing to tear down: %w", ferr), log)
 	}
 
 	pkg, err := h.locateForTeardown(log, mg)

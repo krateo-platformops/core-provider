@@ -210,3 +210,41 @@ func TestInventoryStale_NilComposition(t *testing.T) {
 			"must not read as 'nothing to do'")
 	}
 }
+
+// #1111: a release that renders only hooks has an empty manifest and so an empty digest. Its empty record
+// is current; everything one step beside it is not.
+func TestInventoryStale_ReleaseWithOnlyHooks(t *testing.T) {
+	rel := &helmconfig.Release{Name: "r"}
+	unstamped := compositionWithInventory([]any{}, "")
+	unstructured.RemoveNestedField(unstamped.Object, "status", "managedDigest")
+
+	for name, tc := range map[string]struct {
+		mg    *unstructured.Unstructured
+		now   string
+		drift bool
+	}{
+		"nothing recorded, nothing rendered":        {mg: stampedInventory(t, []any{}, ""), now: ""},
+		"nothing recorded, the release now renders": {mg: stampedInventory(t, []any{}, ""), now: "renders-something", drift: true},
+		"children recorded without a digest": {
+			mg: stampedInventory(t, []any{managedEntry("configmaps", "a", "ns")}, ""), now: "", drift: true},
+		"no digest recorded at all": {mg: unstamped, now: "", drift: true},
+	} {
+		reason, err := inventoryStaleReason(tc.mg, tc.now, rel)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if (reason != "") != tc.drift {
+			t.Errorf("%s: drift = %t (%q), want %t", name, reason != "", reason, tc.drift)
+		}
+	}
+}
+
+// stampedInventory records the digest even when it is empty, as setStatus does.
+func stampedInventory(t *testing.T, entries []any, digest string) *unstructured.Unstructured {
+	t.Helper()
+	mg := compositionWithInventory(entries, digest)
+	if err := unstructured.SetNestedField(mg.Object, digest, "status", "managedDigest"); err != nil {
+		t.Fatal(err)
+	}
+	return mg
+}
