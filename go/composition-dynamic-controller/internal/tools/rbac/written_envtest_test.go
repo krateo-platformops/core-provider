@@ -65,15 +65,15 @@ func TestEnvtest_WrittenCountsOnlyRealWrites(t *testing.T) {
 		}
 	}
 
-	r, err := inst.ApplyRBAC(desired("get"))
+	r, err := inst.ApplyRBAC(context.Background(), desired("get"))
 	if err != nil || r.Written != 4 {
 		t.Fatalf("first apply: written=%d err=%v, want 4 (all created)", r.Written, err)
 	}
-	r, err = inst.ApplyRBAC(desired("get"))
+	r, err = inst.ApplyRBAC(context.Background(), desired("get"))
 	if err != nil || r.Written != 0 {
 		t.Fatalf("unchanged re-apply (a resync): written=%d err=%v, want 0, though the bindings are always sent as an Update", r.Written, err)
 	}
-	r, err = inst.ApplyRBAC(desired("get", "list"))
+	r, err = inst.ApplyRBAC(context.Background(), desired("get", "list"))
 	if err != nil || r.Written != 1 {
 		t.Fatalf("one new rule: written=%d err=%v, want 1 (the Role)", r.Written, err)
 	}

@@ -155,7 +155,7 @@ func (e *namesEnv) apply(t *testing.T, release, ns string, answer ...chartinspec
 	require.NoError(t, err)
 	e.inst.Prune.Owner = types.UID("uid-" + release)
 	p.SetOwner(e.inst.Prune.Owner)
-	_, err = e.inst.ApplyRBAC(p.DeepCopy())
+	_, err = e.inst.ApplyRBAC(context.Background(), p.DeepCopy())
 	require.NoError(t, err)
 	return p
 }

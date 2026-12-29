@@ -7,6 +7,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"reflect"
 	"sort"
 	"strings"
 	"testing"
@@ -104,6 +105,33 @@ func auditRowsFor(t *testing.T, sink *audittest.Recorder, uid types.UID) []audit
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].key()+out[i].verb < out[j].key()+out[j].verb })
 	return out
+}
+
+// splitDerived separates the records of the roles and bindings that the controller derives from those of the chart's objects.
+func splitDerived(rows []auditRow) (chart, derived []auditRow) {
+	for _, r := range rows {
+		if strings.HasPrefix(r.action, "rbac.") {
+			derived = append(derived, r)
+		} else {
+			chart = append(chart, r)
+		}
+	}
+	return chart, derived
+}
+
+// assertDerived: a role and its binding, for the cluster and for the one namespace, each written once and with its uid.
+func assertDerived(t *testing.T, op string, rows []auditRow, action, verb string) {
+	t.Helper()
+	kinds := map[string]int{}
+	for _, r := range rows {
+		if r.action != action || r.verb != verb || r.outcome != audit.OutcomeSuccess || r.uid == "" {
+			t.Errorf("%s: the derived role's record %+v, want %s/%s/success with the server's uid", op, r, action, verb)
+		}
+		kinds[r.resource]++
+	}
+	if want := map[string]int{"clusterroles": 1, "clusterrolebindings": 1, "roles": 1, "rolebindings": 1}; !reflect.DeepEqual(kinds, want) {
+		t.Errorf("%s: records of derived roles %v, want %v", op, kinds, want)
+	}
 }
 
 func rowNames(rows []auditRow) string {

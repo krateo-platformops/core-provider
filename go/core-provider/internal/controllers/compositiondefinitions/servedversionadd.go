@@ -10,6 +10,7 @@ import (
 
 	compositiondefinitionsv1alpha1 "github.com/krateo-platformops/core-provider/apis/compositiondefinitions/v1alpha1"
 	"github.com/krateo-platformops/core-provider/internal/cdreason"
+	"github.com/krateo-platformops/core-provider/internal/controllers/compositiondefinitions/helpers/getters"
 	crdclient "github.com/krateo-platformops/core-provider/internal/tools/crd"
 	"github.com/krateo-platformops/core-provider/internal/tools/crd/generation"
 	rtv1 "github.com/krateo-platformops/provider-runtime/apis/common/v1"
@@ -112,9 +113,19 @@ type servedVersionAddTooLarge struct {
 	bytes  int
 	budget int
 	held   []compositiondefinitionsv1alpha1.HeldVersion
+	// behind is how many of the definition's own instances an earlier version's label still holds, and own the
+	// version that the definition serves now. Update moves them there (finishMoveBeforeAdd), which lets go of the
+	// earlier version, so with behind > 0 this is a step of the update and no refusal.
+	behind int
+	own    string
 }
 
 func (e *servedVersionAddTooLarge) Error() string {
+	if e.behind > 0 {
+		return fmt.Sprintf("crd for %q does not serve this version yet: there is no room for it beside the versions served now. "+
+			"%d instance(s) that were last written through an earlier version are moved to %s first; the earlier version is then "+
+			"released, and the add proceeds", e.gvr.String(), e.behind, e.own)
+	}
 	holders := make([]string, 0, len(e.held))
 	for _, h := range e.held {
 		holders = append(holders, fmt.Sprintf("%s held by %s", h.Version, h.Reason))
@@ -300,6 +311,12 @@ type servedVersionAddPlan struct {
 	crdTooLarge *compositionCRDTooLarge
 }
 
+// refused: this add cannot happen until somebody else acts. An add that waits, for a grace or for the definition's own
+// instances, is not refused.
+func (p servedVersionAddPlan) refused() bool {
+	return p.crdTooLarge != nil || p.tooLarge != nil && p.tooLarge.behind == 0
+}
+
 // refusal is the plan's no-write outcome, nil when the write may go ahead.
 func (p servedVersionAddPlan) refusal() error {
 	switch {
@@ -417,8 +434,12 @@ func (e *external) planServedVersionAdd(ctx context.Context, cr *compositiondefi
 			return servedVersionAddPlan{}, fmt.Errorf("measuring the write that adds %s: %w", gvk.Version, err)
 		}
 		if size > servedVersionAddBudget {
+			behind, err := e.instancesBehind(ctx, cr, live)
+			if err != nil {
+				return servedVersionAddPlan{}, err
+			}
 			return servedVersionAddPlan{tooLarge: &servedVersionAddTooLarge{
-				gr.WithVersion(gvk.Version), size, servedVersionAddBudget, held}}, nil
+				gvr: gr.WithVersion(gvk.Version), bytes: size, budget: servedVersionAddBudget, held: held, behind: behind, own: own}}, nil
 		}
 	}
 	// #880: no holder, and the write is still over the budget: the new version alone, or the current
@@ -441,6 +462,44 @@ func (e *external) sizePlan(live, crd *apiextensionsv1.CustomResourceDefinition,
 		return servedVersionAddPlan{}, err
 	}
 	return servedVersionAddPlan{crdTooLarge: r}, nil
+}
+
+// instancesBehind counts the definition's own instances that carry the label of another version than the one it serves
+// now, and that Update may move there: the same instances that finishMoveBeforeAdd takes. The label is the version of
+// the last write, whoever made it, and a client that names no version writes through the group's preferred one, which
+// for these names is the oldest. So an instance can fall back after its migration, until the older version is pruned.
+func (e *external) instancesBehind(ctx context.Context, cr *compositiondefinitionsv1alpha1.CompositionDefinition, live *apiextensionsv1.CustomResourceDefinition) (int, error) {
+	own := cr.Status.CurrentGVK()
+	if own.Version == "" || !generation.GVKExists(live, own) || !cr.MigrationApproved(own.Version) {
+		return 0, nil
+	}
+	gvr := schema.GroupVersionResource{Group: own.Group, Version: own.Version, Resource: live.Spec.Names.Plural}
+	n := 0
+	for _, vi := range cr.Status.Managed.VersionInfo {
+		if vi.Version == own.Version {
+			continue
+		}
+		l, err := getters.GetOwnedCompositionsByVersionLabel(ctx, e.dynamic, gvr, vi.Version, getters.DefinitionRef{Name: cr.Name, Namespace: cr.Namespace})
+		if err != nil {
+			return 0, fmt.Errorf("listing the instances still on version %s: %w", vi.Version, err)
+		}
+		n += len(l.Items)
+	}
+	return n, nil
+}
+
+// finishMoveBeforeAdd is Update's, on the outcome of the CRD write: when only the definition's own instances on an
+// earlier version leave no room for the new one, it moves them to the version served now. Without it the add waits for
+// the earlier version, whose instances only a finished add would move. The next pass finds the earlier version
+// vacated and takes the ordinary path, its grace and then the drop in the add's own write.
+func (e *external) finishMoveBeforeAdd(ctx context.Context, cr *compositiondefinitionsv1alpha1.CompositionDefinition, addErr error, log logging.Logger) error {
+	r, ok := asServedVersionAddTooLarge(addErr)
+	if !ok || r.behind == 0 {
+		return nil
+	}
+	own := cr.Status.CurrentGVK()
+	log.Info("Moving instances to the version served now, to make room for the next one", "instances", r.behind, "version", own.Version, "adding", r.gvr.Version)
+	return e.migrateAndCheck(ctx, cr, r.gvr.GroupResource().WithVersion(own.Version), own, log)
 }
 
 // heldBeside is the held versions that would stay served beside the new version: served, not vacuum,
@@ -539,6 +598,10 @@ func settleAddWait(log logging.Logger, err error) (stop bool, out error) {
 		return true, nil
 	}
 	if r, ok := asServedVersionAddTooLarge(err); ok {
+		if r.behind > 0 {
+			log.Info("Served-version add waits for the definition's own instances", "detail", r.Error())
+			return true, nil
+		}
 		log.Info("Served-version add refused: a held version must stay and the write would not fit", "detail", r.Error())
 		return true, nil
 	}
@@ -569,7 +632,7 @@ func markCRDWriteRejected(cr *compositiondefinitionsv1alpha1.CompositionDefiniti
 // a FAILED child. installer's umbrella composition renders the definitions, so every chart bump put a
 // failed child under it for up to the poll interval.
 func servedVersionAddReady(cr *compositiondefinitionsv1alpha1.CompositionDefinition, plan servedVersionAddPlan, gvr schema.GroupVersionResource) {
-	if plan.tooLarge != nil {
+	if plan.refused() && plan.tooLarge != nil {
 		cr.SetConditions(cdreason.ServedVersionRefused.WithMessage(plan.tooLarge.Error()))
 		return
 	}
@@ -578,6 +641,13 @@ func servedVersionAddReady(cr *compositiondefinitionsv1alpha1.CompositionDefinit
 		return
 	}
 	pending := fmt.Sprintf("adding served version %s to crd for %q", gvr.Version, gvr.GroupResource().String())
+	// A refusal that no longer holds is not the last real Ready: the add goes on.
+	if cdreason.ServedVersionRefused.Is(cr.GetCondition(rtv1.TypeReady)) {
+		cr.SetConditions(cdreason.Creating.WithMessage(updatePendingPrefix))
+	}
+	if plan.tooLarge != nil {
+		pending = plan.tooLarge.Error()
+	}
 	if plan.wait != nil {
 		pending = plan.wait.Error()
 		// Available stays, because the current version keeps serving, and says what the update waits for

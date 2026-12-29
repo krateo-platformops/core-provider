@@ -55,7 +55,7 @@ func (e *env1013) pass(t *testing.T, release string, answer []chartinspector.Res
 	g := NewRBACGen("sa", "sa-ns", mi).WithBaseName(release)
 	p, err := g.Generate(e.ctx, Parameters{CompositionName: release, CompositionNamespace: "krateo-system"})
 	require.NoError(t, err)
-	_, err = e.inst.ApplyRBAC(p)
+	_, err = e.inst.ApplyRBAC(context.Background(), p)
 	require.NoError(t, err)
 }
 

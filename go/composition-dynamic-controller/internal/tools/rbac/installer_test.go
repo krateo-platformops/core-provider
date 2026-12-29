@@ -524,7 +524,7 @@ func TestApplyRBAC(t *testing.T) {
 			},
 		}
 
-		_, err := installer.ApplyRBAC(rbac)
+		_, err := installer.ApplyRBAC(context.Background(), rbac)
 		if err != nil {
 			t.Fatalf("expected no error, got %v", err)
 		}
@@ -611,7 +611,7 @@ func TestApplyRBAC_IncrementalRules(t *testing.T) {
 			},
 		}
 
-		_, err := installer.ApplyRBAC(initialRBAC)
+		_, err := installer.ApplyRBAC(context.Background(), initialRBAC)
 		if err != nil {
 			t.Fatalf("expected no error, got %v", err)
 		}
@@ -683,7 +683,7 @@ func TestApplyRBAC_IncrementalRules(t *testing.T) {
 			},
 		}
 
-		_, err = installer.ApplyRBAC(newRBAC)
+		_, err = installer.ApplyRBAC(context.Background(), newRBAC)
 		if err != nil {
 			t.Fatalf("expected no error, got %v", err)
 		}
@@ -992,13 +992,13 @@ func TestUninstallRBAC(t *testing.T) {
 		}
 
 		// Apply the RBAC first
-		_, err := installer.ApplyRBAC(rbac)
+		_, err := installer.ApplyRBAC(context.Background(), rbac)
 		if err != nil {
 			t.Fatalf("expected no error, got %v", err)
 		}
 
 		// Uninstall the RBAC
-		err = installer.UninstallRBAC(rbac)
+		err = installer.UninstallRBAC(context.Background(), rbac)
 		if err != nil {
 			t.Fatalf("expected no error, got %v", err)
 		}

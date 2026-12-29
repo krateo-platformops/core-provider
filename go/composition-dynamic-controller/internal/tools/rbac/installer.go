@@ -77,7 +77,8 @@ func namespaceTerminating(err error) bool {
 // parents (portal and installer on krateo-057, demo-system deleted by hand). Such objects are now
 // skipped and RETURNED in the report, so the caller can say so. EVERY OTHER ERROR STILL FAILS: a
 // Role that cannot be created in a namespace that is NOT terminating is a real failure.
-func (i *RBACInstaller) ApplyRBAC(rbac *RBAC) (ApplyReport, error) {
+func (i *RBACInstaller) ApplyRBAC(ctx context.Context, rbac *RBAC) (ApplyReport, error) {
+	ctx = context.WithoutCancel(ctx) // the writes finish together, whoever stops waiting
 	var report ApplyReport
 	if rbac == nil {
 		return report, fmt.Errorf("RBAC cannot be nil")
@@ -87,7 +88,7 @@ func (i *RBACInstaller) ApplyRBAC(rbac *RBAC) (ApplyReport, error) {
 		for _, ns := range rbac.Namespaces {
 			if ns != nil {
 				var changed bool
-				_, err := i.applyNamespace(context.Background(), ns, &changed)
+				_, err := i.applyNamespace(ctx, ns, &changed)
 				report.count(changed)
 				if err != nil {
 					return report, fmt.Errorf("failed to Apply Namespace %s: %w", ns.Name, err)
@@ -98,7 +99,7 @@ func (i *RBACInstaller) ApplyRBAC(rbac *RBAC) (ApplyReport, error) {
 
 	if rbac.ClusterRole != nil {
 		var changed bool
-		_, err := i.applyClusterRole(context.Background(), rbac.ClusterRole, &changed)
+		_, err := i.applyClusterRole(ctx, rbac.ClusterRole, &changed)
 		report.count(changed)
 		if err != nil {
 			return report, fmt.Errorf("failed to Apply ClusterRole: %w - name: %s", err, rbac.ClusterRole.Name)
@@ -106,7 +107,7 @@ func (i *RBACInstaller) ApplyRBAC(rbac *RBAC) (ApplyReport, error) {
 	}
 	if rbac.ClusterRoleBinding != nil {
 		var changed bool
-		_, err := i.applyClusterRoleBinding(context.Background(), rbac.ClusterRoleBinding, &changed)
+		_, err := i.applyClusterRoleBinding(ctx, rbac.ClusterRoleBinding, &changed)
 		report.count(changed)
 		if err != nil {
 			return report, fmt.Errorf("failed to Apply ClusterRoleBinding: %w - name: %s", err, rbac.ClusterRoleBinding.Name)
@@ -118,7 +119,7 @@ func (i *RBACInstaller) ApplyRBAC(rbac *RBAC) (ApplyReport, error) {
 		ns := rbac.Namespaced[name]
 		if ns.Role != nil {
 			var changed bool
-			_, err := i.applyRole(context.Background(), ns.Role, &changed)
+			_, err := i.applyRole(ctx, ns.Role, &changed)
 			report.count(changed)
 			if namespaceTerminating(err) {
 				report.SkippedTerminating = append(report.SkippedTerminating,
@@ -129,7 +130,7 @@ func (i *RBACInstaller) ApplyRBAC(rbac *RBAC) (ApplyReport, error) {
 		}
 		if ns.RoleBinding != nil {
 			var changed bool
-			_, err := i.applyRoleBinding(context.Background(), ns.RoleBinding, &changed)
+			_, err := i.applyRoleBinding(ctx, ns.RoleBinding, &changed)
 			report.count(changed)
 			if namespaceTerminating(err) {
 				report.SkippedTerminating = append(report.SkippedTerminating,
@@ -471,6 +472,9 @@ func (i *RBACInstaller) applyRoleBinding(ctx context.Context, roleBinding *rbacv
 	// keys), with the desired ones on top.
 	merged, _ := mergeLabels(existingU.GetLabels(), u.GetLabels())
 	u.SetLabels(merged)
+	// With the version read above: whoever changed the binding meanwhile knows better, and a write that changes
+	// nothing is known as one.
+	u.SetResourceVersion(existingU.GetResourceVersion())
 
 	res, err := cli.Update(ctx, u, metav1.UpdateOptions{})
 	if err != nil {
@@ -636,6 +640,9 @@ func (i *RBACInstaller) applyClusterRoleBinding(ctx context.Context, clusterRole
 	// keys), with the desired ones on top.
 	mergedCRB, _ := mergeLabels(existingU.GetLabels(), u.GetLabels())
 	u.SetLabels(mergedCRB)
+	// With the version read above: whoever changed the binding meanwhile knows better, and a write that changes
+	// nothing is known as one.
+	u.SetResourceVersion(existingU.GetResourceVersion())
 
 	res, err := cli.Update(ctx, u, metav1.UpdateOptions{})
 	if err != nil {
@@ -652,33 +659,34 @@ func (i *RBACInstaller) applyClusterRoleBinding(ctx context.Context, clusterRole
 	return clusterRoleBinding, nil
 }
 
-func (i *RBACInstaller) UninstallRBAC(rbac *RBAC) error {
+func (i *RBACInstaller) UninstallRBAC(ctx context.Context, rbac *RBAC) error {
+	ctx = context.WithoutCancel(ctx)
 	if rbac == nil {
 		return fmt.Errorf("RBAC cannot be nil")
 	}
 	// in this case it will not delete the namespaces, only the roles and bindings because Helm should delete the namespaces itself
 
 	if rbac.ClusterRole != nil {
-		err := i.DeleteClusterRole(context.Background(), rbac.ClusterRole.Name)
+		err := i.DeleteClusterRole(ctx, rbac.ClusterRole.Name)
 		if err != nil {
 			return fmt.Errorf("failed to Delete ClusterRole: %w", err)
 		}
 	}
 	if rbac.ClusterRoleBinding != nil {
-		err := i.DeleteClusterRoleBinding(context.Background(), rbac.ClusterRoleBinding.Name)
+		err := i.DeleteClusterRoleBinding(ctx, rbac.ClusterRoleBinding.Name)
 		if err != nil {
 			return fmt.Errorf("failed to Delete ClusterRoleBinding: %w", err)
 		}
 	}
 	for _, ns := range rbac.Namespaced {
 		if ns.Role != nil {
-			err := i.DeleteRole(context.Background(), ns.Role.Namespace, ns.Role.Name)
+			err := i.DeleteRole(ctx, ns.Role.Namespace, ns.Role.Name)
 			if err != nil {
 				return fmt.Errorf("failed to Delete Role: %w", err)
 			}
 		}
 		if ns.RoleBinding != nil {
-			err := i.DeleteRoleBinding(context.Background(), ns.RoleBinding.Namespace, ns.RoleBinding.Name)
+			err := i.DeleteRoleBinding(ctx, ns.RoleBinding.Namespace, ns.RoleBinding.Name)
 			if err != nil {
 				return fmt.Errorf("failed to Delete RoleBinding: %w", err)
 			}

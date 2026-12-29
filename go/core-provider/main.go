@@ -428,7 +428,7 @@ func run() int {
 	// #812 stage 2, PR 2. The RBAC granter in SHADOW mode: computes the grant each composition would
 	// get from chart-inspector and compares it with the live roles. Writes nothing. Off registers
 	// nothing (no controller, no watch, no call).
-	if err := compositiondefinitions.SetupRBACGranterFromConfig(mgr, *rbacGranterMode, *rbacGranterPrune, *rbacGranterExceptions, log); err != nil {
+	if err := compositiondefinitions.SetupRBACGranterFromConfig(mgr, auditRecorder, *rbacGranterMode, *rbacGranterPrune, *rbacGranterExceptions, log); err != nil {
 		log.Error(err, "Cannot setup the RBAC granter")
 		return 1
 	}

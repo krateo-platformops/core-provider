@@ -24,6 +24,9 @@ package compositiondefinitions
 
 import (
 	"context"
+	"github.com/krateo-platformops/audit"
+	"github.com/krateo-platformops/audit/audittest"
+	"github.com/krateo-platformops/core-provider/internal/tools/auditrec"
 	"net/http"
 	"strings"
 	"testing"
@@ -400,6 +403,7 @@ func TestRBACGranter812WriteRevokesByOwnerLabel(t *testing.T) {
 	if _, ok := h.clusterRole(t, name("b")); !ok {
 		t.Error("b's ClusterRole was revoked")
 	}
+	h.auditAccountsForEveryWrite(t, a.GetUID())
 }
 
 // A failed LIST or GET is an error, never "zero objects": nothing is written, however often it retries.
@@ -559,5 +563,45 @@ func TestRBACGranter812WriteInformerSharing(t *testing.T) {
 	}
 	if infFull == infA {
 		t.Fatal("control: a full-object informer is the metadata one, so the comparison above proves nothing")
+	}
+}
+
+// auditAccountsForEveryWrite: every write to a role or a binding that went over the wire is one audit record, or is
+// counted as one that gets none; and the grant and the revocation of the composition uid are recorded as its own, with
+// the permissions they gave and took.
+func (h *granterHarness) auditAccountsForEveryWrite(t *testing.T, uid types.UID) {
+	t.Helper()
+	var sent, records int
+	var excluded int64
+	waitFor(t, "every write on the wire accounted for", func() bool {
+		sent, records, excluded = len(h.wire.rbacWrites()), 0, 0
+		for _, r := range h.records.Records() {
+			for _, kv := range audittest.Attributes(r) {
+				if string(kv.Key) == "krateo.action" && strings.HasPrefix(kv.Value.AsString(), "rbac.") {
+					records++
+				}
+			}
+		}
+		for _, reason := range []string{auditrec.ExcludedUnchanged, auditrec.ExcludedMetadataOnly, auditrec.ExcludedConflictRetried, auditrec.ExcludedGone} {
+			excluded += counterValue(t, h.rd, auditrec.MetricExcluded, "reason", reason)
+		}
+		return sent > 0 && sent == records+int(excluded)
+	})
+	t.Logf("sent %d, recorded %d, counted %d", sent, records, excluded)
+	seen := map[string]bool{}
+	for _, r := range h.records.Records() {
+		at := map[string]string{}
+		for _, kv := range audittest.Attributes(r) {
+			at[string(kv.Key)] = kv.Value.Emit()
+		}
+		if at["krateo.audit.cause_ref.uid"] == string(uid) && at["krateo.audit.cause_ref.resource"] == stzGVR.Resource && at["krateo.audit.object_ref.resource"] == "roles" {
+			seen[at["krateo.action"]+" +"+at[audit.KeyAccessRulesAdded]+" -"+at[audit.KeyAccessRulesRemoved]] = true
+		}
+	}
+	const all = `["get /configmaps","list /configmaps","watch /configmaps"]`
+	for _, want := range []string{"rbac.apply +" + all + " -[]", "rbac.delete +[] -" + all} {
+		if !seen[want] {
+			t.Errorf("no record %q for the composition; there are %v", want, seen)
+		}
 	}
 }

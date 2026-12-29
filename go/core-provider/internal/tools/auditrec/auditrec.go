@@ -21,6 +21,7 @@ import (
 	"github.com/krateo-platformops/audit"
 	"github.com/krateo-platformops/plumbing/kubeutil/content"
 	"github.com/krateo-platformops/plumbing/kubeutil/objectclient"
+	"github.com/krateo-platformops/plumbing/kubeutil/rbacdiff"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/metric"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -173,7 +174,7 @@ func (r *Recorder) apply(ctx context.Context, action string, t Target, res objec
 	}
 	if err != nil {
 		fail := func() {
-			r.emit(ctx, action, verb, t, objectOf(res.Before), audit.OutcomeFailure, statusOf(err), cause)
+			r.emit(ctx, action, verb, t, objectOf(res.Before), audit.OutcomeFailure, statusOf(err), cause, nil)
 		}
 		switch {
 		case apierrors.IsNotFound(err) && res.Op == objectclient.ApplyUpdated:
@@ -209,7 +210,11 @@ func (r *Recorder) apply(ctx context.Context, action string, t Target, res objec
 			return
 		}
 	}
-	r.emit(ctx, action, verb, t, objectOf(res.After), audit.OutcomeSuccess, 0, cause)
+	var rules *rbacdiff.Difference
+	if res.After != nil && (res.Op == objectclient.ApplyCreated || res.Before != nil) {
+		rules = rbacdiff.OfObjects(res.Before, res.After)
+	}
+	r.emit(ctx, action, verb, t, objectOf(res.After), audit.OutcomeSuccess, 0, cause, rules)
 }
 
 // Delete records one objectclient.Uninstall of t. An absent object is no write of ours, and a dry
@@ -220,10 +225,13 @@ func (r *Recorder) Delete(ctx context.Context, action string, t Target, res obje
 	}
 	attemptsFrom(ctx).settle(true) // a delete that follows a conflict held back: see Attempts
 	outcome, code := audit.OutcomeSuccess, 0
+	var rules *rbacdiff.Difference
 	if err != nil {
 		outcome, code = audit.OutcomeFailure, statusOf(err)
+	} else if res.Before != nil {
+		rules = rbacdiff.OfObjects(res.Before, nil)
 	}
-	r.emit(ctx, action, "delete", t, objectOf(res.Before), outcome, code, cause)
+	r.emit(ctx, action, "delete", t, objectOf(res.Before), outcome, code, cause, rules)
 }
 
 // object is u as a runtime.Object, and an untyped nil when u is nil: a nil *Unstructured inside the
@@ -249,7 +257,9 @@ func objectOf(u *unstructured.Unstructured) identity {
 	return identity{uid: string(u.GetUID()), generation: u.GetGeneration(), resourceVersion: u.GetResourceVersion()}
 }
 
-func (r *Recorder) emit(ctx context.Context, action, verb string, t Target, id identity, outcome string, code int, cause audit.CauseRef) {
+// emit writes one record. rules is what the write gave and took, for a role; nil when it is not known, and then the
+// record marks it (never "no change").
+func (r *Recorder) emit(ctx context.Context, action, verb string, t Target, id identity, outcome string, code int, cause audit.CauseRef, rules *rbacdiff.Difference) {
 	ev := audit.Event{
 		Action:     action,
 		Verb:       verb,
@@ -269,6 +279,10 @@ func (r *Recorder) emit(ctx context.Context, action, verb string, t Target, id i
 	// The generation and resourceVersion the authority returned, on a successful non-delete write.
 	if outcome == audit.OutcomeSuccess && verb != "delete" {
 		ev.ObjectGeneration, ev.ObjectResourceVersion = id.generation, id.resourceVersion
+	}
+	if rules != nil {
+		ev.AccessRulesAdded, ev.AccessRulesRemoved, ev.AccessRuleNamesChanged = rules.Added, rules.Removed, rules.NamesChanged
+		ev.AccessBasis = "result"
 	}
 	r.emitter.Emit(ctx, ev)
 	r.written.Add(ctx, 1, metric.WithAttributes(attribute.String("action", ev.Action), attribute.String("outcome", ev.Outcome)))
@@ -411,6 +425,6 @@ func RecordAbandon(ctx context.Context, action string, t Target, uid string) {
 // of the definition itself, uid its UID (#779 abandon, #803 orphan).
 func RecordRelease(ctx context.Context, action string, t Target, uid string) {
 	if s, ok := scopeFrom(ctx); ok && s.r != nil {
-		s.r.emit(ctx, action, "update", t, identity{uid: uid}, audit.OutcomeSuccess, 0, s.cause)
+		s.r.emit(ctx, action, "update", t, identity{uid: uid}, audit.OutcomeSuccess, 0, s.cause, nil)
 	}
 }

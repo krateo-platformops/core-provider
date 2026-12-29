@@ -92,6 +92,7 @@ func Event(action string, v helmconfig.ObjectVerdict, cause audit.CauseRef, prev
 		ev.Verb, ev.Outcome = writeVerb(v.Verb), audit.OutcomeSuccess
 	}
 	ev.HTTPMethod = httpMethod(ev.Verb)
+	setRules(&ev, v.Rules)
 	return ev, true, ""
 }
 

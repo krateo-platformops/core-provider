@@ -44,6 +44,11 @@ guessed; the cdc also logs it at startup.
 - `krateo.audit.cause_ref.*` = what was reconciled: the Composition for the cdc, the
   CompositionDefinition for core-provider (`auditrec.CauseOfDefinition`), on every record of the
   reconcile;
+- `krateo.audit.access.rules_added` / `rules_removed`, on a write to a Role or a ClusterRole = the permissions the
+  write gave and took, compared from the object before and after it (plumbing `kubeutil/rbacdiff`), with
+  `krateo.audit.access.basis` = `result`. An empty list is "no permission changed". Where the change isn't known both
+  are absent and named in `krateo.audit.incomplete`: a refused write, a delete whose object nobody read, an uninstall
+  (Helm holds the objects as the chart rendered them), a role too large to compare;
 - `krateo.audit.denial_reason`: only `kept_resource_policy`, and only on a denied record;
 - `krateo.audit.preview`: read from the target object's Namespace on the cluster written to, once per
   Namespace per operation; unreadable (deleted included) is Unknown and marked, never false.
@@ -122,13 +127,28 @@ failures in the same second; the new controller writes the same objects right af
 child). `unchanged` is counted only when the release the operation left is known.
 `composition_audit_records_total{action,outcome}` counts the records WRITTEN (#998), where each is emitted.
 
+## The roles derived for a composition
+
+The Roles, ClusterRoles and bindings that a composition controller, or core-provider's granter, writes for a
+composition (`<release>-krateo-rbac`) are recorded as `rbac.apply` and `rbac.delete`, one record per write, with the
+composition as `cause_ref`. Both writers send these writes through a client that reports each of them
+(`auditrec.RoleClient`, plumbing `kubeutil/observedclient`), so a new write cannot be forgotten.
+
+- Counted, not recorded: a write that stored nothing (`unchanged`) or changed only labels and annotations
+  (`metadata_only`); an object that is already gone (`already_gone`, in core-provider `gone`); and every 409
+  (`conflict_retried`), also one that ends the pass. Several compositions share these objects, so a conflict is
+  normal, and the next pass repeats the write.
+- The rules of a deleted role are known only when the delete was bound to the version that was read. The fallback that
+  deletes by name (roles from before owners were recorded) marks them as not known.
+- The Namespaces the controller creates for a chart are not recorded.
+
 ## core-provider: one record per write it sent
 
 Action literals (`internal/tools/auditrec`):
 
 | Action | Sites |
 |---|---|
-| `rbac.apply` / `rbac.delete` | deploy's ClusterRole / ClusterRoleBinding / Role / RoleBinding / ServiceAccount install and teardown; the RESTAction RBAC; chart-inspector's spoke ServiceAccount and RBAC; the binding re-subject on a version bump; the dangling-RBAC sweep; the spoke chart-inspector cleanup |
+| `rbac.apply` / `rbac.delete` | deploy's ClusterRole / ClusterRoleBinding / Role / RoleBinding / ServiceAccount install and teardown; the RESTAction RBAC; chart-inspector's spoke ServiceAccount and RBAC; the binding re-subject on a version bump; the granter's derived roles; the dangling-RBAC sweep; the spoke chart-inspector cleanup |
 | `secret.apply` | the CompositionDefinition's referenced Secrets projected onto a spoke |
 | `authn.mapping.apply` | the per-definition and core-provider's own `serviceaccount.authn.krateo.io` mapping |
 | `composition.mirror` | the spoke mirror's create, update and garbage-collect delete |

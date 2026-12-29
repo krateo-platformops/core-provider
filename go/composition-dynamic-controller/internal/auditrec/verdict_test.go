@@ -7,6 +7,8 @@ import (
 	"github.com/krateo-platformops/audit"
 	"github.com/krateo-platformops/audit/audittest"
 	helmconfig "github.com/krateo-platformops/plumbing/helm"
+	"github.com/krateo-platformops/plumbing/kubeutil/rbacdiff"
+	sdklog "go.opentelemetry.io/otel/sdk/log"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 )
 
@@ -99,5 +101,37 @@ func TestEveryShapeIsConformant(t *testing.T) {
 			audittest.AssertConformant(t, audit.WriterController, r)
 			audittest.AssertRequiredKeysDetected(t, audit.WriterController, r)
 		})
+	}
+}
+
+// A record of a write to a role says which permissions it gave and took, and conforms; without them it names the gap.
+func TestEvent_RoleRules(t *testing.T) {
+	v := verdict(helmconfig.ChangeSpec, "patch")
+	v.Group, v.Resource, v.Kind = "rbac.authorization.k8s.io", "roles", "Role"
+	v.Rules = &rbacdiff.Difference{Added: []string{"get /secrets (2 named)"}, Removed: []string{}, NamesChanged: true}
+	emit := func(v helmconfig.ObjectVerdict) sdklog.Record {
+		rec := audittest.NewRecorder(t)
+		e := audit.New(rec.Logger(Scope), audit.WithWriter(audit.WriterController),
+			audit.WithActor("system:serviceaccount:krateo-system:exampleapps-v1-2-0-controller", audit.ClassController))
+		ev, _, _ := Event(ActionUpgrade, v, cause, audit.PreviewFalse)
+		e.Emit(context.Background(), ev)
+		return rec.Only(t)
+	}
+	r, got := emit(v), map[string]string{}
+	for _, kv := range audittest.Attributes(r) {
+		got[string(kv.Key)] = kv.Value.Emit()
+	}
+	for key, want := range map[string]string{audit.KeyAccessRulesAdded: `["get /secrets (2 named)"]`, audit.KeyAccessRulesRemoved: `[]`,
+		audit.KeyAccessRuleNamesChanged: "true", audit.KeyAccessBasis: "result"} {
+		if got[key] != want {
+			t.Errorf("%s = %q, want %q", key, got[key], want)
+		}
+	}
+	audittest.AssertConformant(t, audit.WriterController, r)
+	v.Rules = nil
+	for _, kv := range audittest.Attributes(emit(v)) {
+		if string(kv.Key) == audit.KeyAccessRulesAdded || string(kv.Key) == audit.KeyAccessBasis {
+			t.Errorf("not known, and the record has %s", kv.Key)
+		}
 	}
 }

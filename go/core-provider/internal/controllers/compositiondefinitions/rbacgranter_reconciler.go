@@ -26,6 +26,9 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/dynamic"
+
+	"github.com/krateo-platformops/audit"
+	"github.com/krateo-platformops/core-provider/internal/tools/auditrec"
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/util/workqueue"
 	ctrl "sigs.k8s.io/controller-runtime"
@@ -194,6 +197,7 @@ type rbacGranterReconciler struct {
 	// the mode, and it only has an effect in write mode.
 	prune    rbacgrant.PruneMode
 	liveness rbacgrant.Liveness
+	audit    *auditrec.Recorder // records the writes, each caused by the composition; nil records nothing
 
 	ctrl controller.TypedController[grantRequest]
 	// subjects remembers the ServiceAccount last seen serving each Kind (write mode only).
@@ -242,6 +246,8 @@ func (r *rbacGranterReconciler) writes() bool { return r.mode.Writes() }
 // writes the grant, behind r.writes().
 func (r *rbacGranterReconciler) Reconcile(ctx context.Context, req grantRequest) (reconcile.Result, error) {
 	if req.RevokeUID != "" {
+		ctx = auditrec.WithScope(ctx, r.audit, audit.CauseRef{Group: req.GVR.Group, Version: req.GVR.Version, Resource: req.GVR.Resource,
+			Namespace: req.Namespace, Name: req.Name, UID: string(req.RevokeUID)})
 		return r.revokeFor(ctx, req)
 	}
 	if req.DefinitionName != "" {
@@ -284,6 +290,8 @@ func (r *rbacGranterReconciler) Reconcile(ctx context.Context, req grantRequest)
 		return reconcile.Result{RequeueAfter: rbacGranterLiveAbsentRetry}, nil
 	}
 
+	ctx = auditrec.WithScope(ctx, r.audit, audit.CauseRef{Group: req.GVK.Group, Version: req.GVK.Version, Resource: cd.Status.Resource,
+		Namespace: req.Namespace, Name: req.Name, UID: string(comp.GetUID()), Generation: comp.GetGeneration()})
 	digest := rbacgrant.Digest(rbacgrant.DigestInputs{
 		CompositionUID: string(comp.GetUID()), CompositionGeneration: comp.GetGeneration(), ReleaseName: release,
 		DefinitionUID: string(cd.UID), DefinitionGeneration: cd.Generation,
@@ -348,7 +356,7 @@ func (r *rbacGranterReconciler) Reconcile(ctx context.Context, req grantRequest)
 }
 
 func (r *rbacGranterReconciler) writer() *grantWriter {
-	w := &grantWriter{dyn: r.dyn, onWrite: func(ctx context.Context, kind, verb string) {
+	w := &grantWriter{dyn: auditrec.RoleClient(r.dyn), onWrite: func(ctx context.Context, kind, verb string) {
 		r.met.objects.Add(ctx, 1, metric.WithAttributes(attribute.String("kind", kind), attribute.String("verb", verb)))
 	}}
 	if r.prune.Computes() && r.writes() {
@@ -831,6 +839,8 @@ type RBACGranterOptions struct {
 	LeaseNamespace string
 	// Inspector overrides the HTTP client (tests).
 	Inspector rbacgrant.Inspector
+	// Audit records the writes; nil records nothing.
+	Audit *auditrec.Recorder
 	// MeterProvider receives the metrics; nil is a no-op provider.
 	MeterProvider metric.MeterProvider
 }
@@ -860,7 +870,7 @@ func setupRBACGranter(mgr ctrl.Manager, dyn dynamic.Interface, o RBACGranterOpti
 	r := &rbacGranterReconciler{
 		kube: mgr.GetClient(), dyn: dyn, cache: mgr.GetCache(),
 		log: log.WithValues("controller", "rbacgranter"), inspector: insp,
-		exceptions: o.Exceptions, mode: o.Mode, met: met, prune: o.Prune,
+		exceptions: o.Exceptions, mode: o.Mode, met: met, prune: o.Prune, audit: o.Audit,
 	}
 	if o.Prune.Computes() {
 		r.liveness = newLiveness(dyn, o.RestConfig)

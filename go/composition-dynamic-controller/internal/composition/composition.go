@@ -2292,7 +2292,7 @@ func (h *handler) finishTeardown(ctx context.Context, mg *unstructured.Unstructu
 	// from the chart (chart-inspector, which reads the passwordRef Secret too) is the fallback for RBAC
 	// written before owners were recorded; a composition labelled on any apply since is never wedged by
 	// an unreadable chart here.
-	rbInstaller := rbac.NewRBACInstaller(dyn)
+	rbInstaller := rbac.NewRBACInstaller(h.audit.RoleClient(dyn, mg))
 	if h.rbacPrune.Computes() { // #814: a departing owner also drops its provenance and the rules only it claimed
 		if gvr, gerr := h.pluralizer.GVKtoGVR(mg.GroupVersionKind()); gerr == nil {
 			rbInstaller.Prune = h.pruneConfig(ctx, mg, pkg, dyn, "", rbac.CompositionRef(gvr.Group, gvr.Resource, mg.GetNamespace(), mg.GetName()))
@@ -2397,7 +2397,7 @@ func (h *handler) applyDerivedRBACWith(ctx context.Context, mg *unstructured.Uns
 		}
 	}
 
-	rbInstaller := rbac.NewRBACInstaller(dyn)
+	rbInstaller := rbac.NewRBACInstaller(h.audit.RoleClient(dyn, mg))
 	if h.rbacPrune.Computes() {
 		// #814: the apply paths write provenance in mode on (union-only: the claim grows, nothing is removed
 		// here); the prune itself is Observe's, behind its gates.
@@ -2410,7 +2410,7 @@ func (h *handler) applyDerivedRBACWith(ctx context.Context, mg *unstructured.Uns
 	var report rbac.ApplyReport
 	applyErr := metrics.NewHelmMetrics(ctx).TimedRBAC(func() error {
 		var err error
-		report, err = rbInstaller.ApplyRBAC(generated)
+		report, err = rbInstaller.ApplyRBAC(ctx, generated)
 		return err
 	})
 	// #357: RBAC into a terminating namespace was skipped, not failed. Say so on the CR.
@@ -2700,7 +2700,7 @@ func (h *handler) uninstallRegeneratedRBAC(ctx context.Context, mg *unstructured
 			mg.GetNamespace(), mg.GetName(), err)
 	}
 	err = helmMetrics.TimedRBAC(func() error {
-		return rbInstaller.UninstallRBAC(generated)
+		return rbInstaller.UninstallRBAC(ctx, generated)
 	})
 	if err != nil {
 		return fmt.Errorf("uninstalling rbac: %w", err)
