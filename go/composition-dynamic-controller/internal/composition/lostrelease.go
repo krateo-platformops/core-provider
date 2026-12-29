@@ -365,7 +365,7 @@ func (h *handler) rebindRBAC(ctx context.Context, mg *unstructured.Unstructured,
 	if h.grant != nil {
 		return // core-provider's granter writes them (#812)
 	}
-	n, err := rbac.NewRBACInstaller(dyn).RebindOwned(ctx, mg.GetUID(), h.saNamespace, h.saName)
+	n, err := rbac.NewRBACInstaller(h.audit.RoleClient(dyn, mg)).RebindOwned(ctx, mg.GetUID(), h.saNamespace, h.saName)
 	if err != nil {
 		log.Info("Could not rebind the recorded RBAC before teardown", "error", err.Error())
 	}
@@ -376,7 +376,7 @@ func (h *handler) rebindRBAC(ctx context.Context, mg *unstructured.Unstructured,
 
 // releaseOwnedRBAC releases the RBAC objects that record this composition as an owner.
 func (h *handler) releaseOwnedRBAC(ctx context.Context, mg *unstructured.Unstructured, dyn dynamic.Interface) error {
-	if _, err := rbac.NewRBACInstaller(dyn).UninstallOwned(ctx, mg.GetUID()); err != nil {
+	if _, err := rbac.NewRBACInstaller(h.audit.RoleClient(dyn, mg)).UninstallOwned(ctx, mg.GetUID()); err != nil {
 		return fmt.Errorf("releasing rbac owned by %s/%s: %w", mg.GetNamespace(), mg.GetName(), err)
 	}
 	return nil

@@ -470,3 +470,8 @@ the upstream roadmap and set the direction for everything below.
 - **The rules of `<release>-krateo-rbac` give each object name the verbs of its own observations**, one rule per set of verbs. Both writers derive them the same way (`docs/design/rbac-derivation-parity.json`). `docs/configuration.md`, "What the derived roles allow", has the rules.
 - **An existing role gets the new rules beside its earlier ones.** The earlier ones go with `COMPOSITION_CONTROLLER_RBAC_PRUNE` and `rbacGranter.prune` at `on`.
 - **The removal of stale rules waits until the release's dropped objects are deleted**: the controller holds with `gate_undeleted_objects`, the granter with `release_holds_object`.
+
+## Audit records say what a role gained and lost (2026-12-29)
+
+- **A record of a write to a Role or a ClusterRole says which permissions the write gave and took** (`krateo.audit.access.rules_added` and `rules_removed`, plumbing `kubeutil/rbacdiff`). When that isn't known, the record names both as missing; it never reads as "nothing changed".
+- **The roles and bindings derived for a composition get audit records**, `rbac.apply` and `rbac.delete`, with the composition as the cause, from the composition controller and from core-provider's granter.

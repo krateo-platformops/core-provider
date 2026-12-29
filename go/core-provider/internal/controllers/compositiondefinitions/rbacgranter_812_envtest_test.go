@@ -13,6 +13,9 @@ package compositiondefinitions
 import (
 	"context"
 	"encoding/json"
+	"github.com/krateo-platformops/audit"
+	"github.com/krateo-platformops/audit/audittest"
+	"github.com/krateo-platformops/core-provider/internal/tools/auditrec"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -209,6 +212,7 @@ type granterHarness struct {
 	cfg  *rest.Config
 	// startErr receives what mgr.Start returned (set by start; #989).
 	startErr chan error
+	records  *audittest.Recorder // the audit records of the granter's writes
 }
 
 const granterRelease = "rel-"
@@ -273,8 +277,15 @@ func newGranterHarness(t *testing.T, e *stzEnv, mode rbacgrant.Mode, exceptions 
 	if err != nil {
 		t.Fatal(err)
 	}
+	mp := sdkmetric.NewMeterProvider(sdkmetric.WithReader(h.rd))
+	h.records = audittest.NewRecorder(t)
+	rec, err := auditrec.NewRecorder(audit.New(h.records.Logger(auditrec.Scope), audit.WithWriter(audit.WriterController),
+		audit.WithActor("system:serviceaccount:krateo-system:core-provider", audit.ClassController)), mp, auditrec.LabelsFrom(dynamic.NewForConfigOrDie(e.cfg.Config)))
+	if err != nil {
+		t.Fatal(err)
+	}
 	if err := SetupRBACGranter(mgr, h.dyn, RBACGranterOptions{Mode: mode, Exceptions: ex, InspectorURL: srv.URL,
-		LeaseNamespace: stzNS, MeterProvider: sdkmetric.NewMeterProvider(sdkmetric.WithReader(h.rd))}, logging.NewNopLogger()); err != nil {
+		LeaseNamespace: stzNS, MeterProvider: mp, Audit: rec}, logging.NewNopLogger()); err != nil {
 		t.Fatal(err)
 	}
 	return h
@@ -519,15 +530,15 @@ func TestRBACGranter812ModeOffDoesNothing(t *testing.T) {
 		t.Errorf("mode off wrote: %v", w)
 	}
 	// An unknown mode does not start (it is not read as off or as on).
-	if err := SetupRBACGranterFromConfig(nil, "enforce", "", "", logging.NewNopLogger()); err == nil {
+	if err := SetupRBACGranterFromConfig(nil, nil, "enforce", "", "", logging.NewNopLogger()); err == nil {
 		t.Error("the unaccepted mode `enforce` was accepted")
 	}
-	if err := SetupRBACGranterFromConfig(nil, "shadow", "", "{not json", logging.NewNopLogger()); err == nil {
+	if err := SetupRBACGranterFromConfig(nil, nil, "shadow", "", "{not json", logging.NewNopLogger()); err == nil {
 		t.Error("malformed exceptions were accepted")
 	}
 	// #814: an unknown prune value does not start either, whatever the mode (it is not read as on or as off).
 	for _, mode := range []string{"off", "write"} {
-		if err := SetupRBACGranterFromConfig(nil, mode, "enabled", "", logging.NewNopLogger()); err == nil {
+		if err := SetupRBACGranterFromConfig(nil, nil, mode, "enabled", "", logging.NewNopLogger()); err == nil {
 			t.Errorf("the unaccepted prune value `enabled` was accepted with mode %s", mode)
 		}
 	}

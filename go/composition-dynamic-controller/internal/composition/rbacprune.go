@@ -163,7 +163,7 @@ func (h *handler) settleDerivedRBAC(ctx context.Context, mg *unstructured.Unstru
 		return
 	}
 	ref := rbac.CompositionRef(gvr.Group, gvr.Resource, mg.GetNamespace(), mg.GetName())
-	inst := rbac.NewRBACInstaller(dyn)
+	inst := rbac.NewRBACInstaller(h.audit.RoleClient(dyn, mg))
 	inst.Prune = h.pruneConfig(ctx, mg, in.pkg, dyn, in.releaseName, ref)
 	if err := inst.Settle(ctx, in.use.computed); err != nil {
 		xcontext.Logger(ctx).Debug("RBAC prune did not complete; nothing further removed this pass", "error", err.Error())

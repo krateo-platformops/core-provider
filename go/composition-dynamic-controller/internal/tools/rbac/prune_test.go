@@ -151,7 +151,7 @@ func TestApplyWritesProvenanceOnlyInModeOn(t *testing.T) {
 			i := NewRBACInstaller(dyn)
 			i.Prune = pcfg(mode, ownerA, refA, nil, &outcomes{})
 			c := computedFor(ownerA, "app-ns", ruleWeb, ruleCM)
-			_, err := i.ApplyRBAC(c.DeepCopy()) // created
+			_, err := i.ApplyRBAC(context.Background(), c.DeepCopy()) // created
 			require.NoError(t, err)
 			_, u := getRules(t, i, gvrRoles, "app-ns", "rel-krateo-rbac")
 			_, has := u.GetAnnotations()[ProvenanceKey(string(ownerA))]
@@ -161,7 +161,7 @@ func TestApplyWritesProvenanceOnlyInModeOn(t *testing.T) {
 			dyn2 := fakeRBACClient(mkRole("Role", "app-ns", "rel-krateo-rbac", owned(ownerA), nil, ruleOld))
 			i2 := NewRBACInstaller(dyn2)
 			i2.Prune = pcfg(mode, ownerA, refA, nil, &outcomes{})
-			_, err = i2.ApplyRBAC(c.DeepCopy())
+			_, err = i2.ApplyRBAC(context.Background(), c.DeepCopy())
 			require.NoError(t, err)
 			rules, u2 := getRules(t, i2, gvrRoles, "app-ns", "rel-krateo-rbac")
 			assert.Equal(t, []rbacv1.PolicyRule{ruleOld, ruleWeb, ruleCM}, rules, "the apply path is union-only in every mode")
@@ -184,10 +184,10 @@ func TestApplyIsMonotoneUntilSettledThenExact(t *testing.T) {
 	i := NewRBACInstaller(dyn)
 	i.Prune = pcfg(PruneOn, ownerA, refA, nil, &outcomes{})
 	ctx := context.Background()
-	_, err := i.ApplyRBAC(computedFor(ownerA, "ns", ruleWeb))
+	_, err := i.ApplyRBAC(context.Background(), computedFor(ownerA, "ns", ruleWeb))
 	require.NoError(t, err)
 	// the upgrade swaps ruleWeb for ruleCM: the pre-helm apply adds, never removes
-	_, err = i.ApplyRBAC(computedFor(ownerA, "ns", ruleCM))
+	_, err = i.ApplyRBAC(context.Background(), computedFor(ownerA, "ns", ruleCM))
 	require.NoError(t, err)
 	rules, u := getRules(t, i, gvrRoles, "ns", "rel-krateo-rbac")
 	assert.Equal(t, []rbacv1.PolicyRule{ruleWeb, ruleCM}, rules)
@@ -556,7 +556,7 @@ func TestModelNoWriteEverLeavesARoleWithoutARuleItStillNeeds(t *testing.T) {
 		instB.Prune = &PruneConfig{Mode: PruneOn, Owner: ownerB, Ref: refB, Digest: "d", Outcome: func(string, string, int) {}}
 
 		apply := func(i *RBACInstaller, uid types.UID, s ruleSet) {
-			_, err := i.ApplyRBAC(computedFor(uid, "ns", s.list()...))
+			_, err := i.ApplyRBAC(context.Background(), computedFor(uid, "ns", s.list()...))
 			require.NoError(t, err, "seed %d", seed)
 		}
 		// the first apply: the release is installed under m.deployed

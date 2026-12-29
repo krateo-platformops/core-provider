@@ -78,7 +78,7 @@ func TestApplyRBAC_TerminatingNamespaceIsSkippedAndReported(t *testing.T) {
 func applyAroundATerminatingNamespace(t *testing.T) {
 	t.Helper()
 	cli := refusingClient("demo-system", terminatingRefusal)
-	report, err := NewRBACInstaller(cli).ApplyRBAC(&RBAC{Namespaced: map[string]Namespaced{
+	report, err := NewRBACInstaller(cli).ApplyRBAC(context.Background(), &RBAC{Namespaced: map[string]Namespaced{
 		"demo-system":   pairIn("demo-system"),
 		"krateo-system": pairIn("krateo-system"),
 	}})
@@ -127,7 +127,7 @@ func TestApplyRBAC_OtherRefusalsStillFail(t *testing.T) {
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			report, err := NewRBACInstaller(refusingClient("team-a", tc.refusal)).ApplyRBAC(&RBAC{
+			report, err := NewRBACInstaller(refusingClient("team-a", tc.refusal)).ApplyRBAC(context.Background(), &RBAC{
 				Namespaced: map[string]Namespaced{"team-a": pairIn("team-a")}})
 			if err == nil {
 				t.Fatalf("a refusal that is not NamespaceTerminating must still fail the apply")
@@ -149,7 +149,7 @@ func TestApplyRBAC_ReturnsTheSameFailureEveryTime(t *testing.T) {
 		cli.PrependReactor("create", "roles", func(a k8stesting.Action) (bool, runtime.Object, error) {
 			return a.GetNamespace() == "aa", nil, apierrors.NewNotFound(schema.GroupResource{Resource: "namespaces"}, "aa")
 		})
-		_, err := NewRBACInstaller(cli).ApplyRBAC(&RBAC{Namespaced: map[string]Namespaced{"zz": pairIn("zz"), "aa": pairIn("aa")}})
+		_, err := NewRBACInstaller(cli).ApplyRBAC(context.Background(), &RBAC{Namespaced: map[string]Namespaced{"zz": pairIn("zz"), "aa": pairIn("aa")}})
 		if !apierrors.IsNotFound(err) {
 			t.Fatalf("run %d: %v, want the first namespace's", i, err)
 		}

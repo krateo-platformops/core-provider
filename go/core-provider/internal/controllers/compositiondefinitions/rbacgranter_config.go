@@ -2,6 +2,7 @@ package compositiondefinitions
 
 import (
 	"fmt"
+	"github.com/krateo-platformops/core-provider/internal/tools/auditrec"
 
 	"github.com/krateo-platformops/core-provider/internal/tools/deploy"
 	"github.com/krateo-platformops/core-provider/internal/tools/rbacgrant"
@@ -17,7 +18,7 @@ import (
 //
 // It reaches chart-inspector at the URL every cdc is given (URL_CHART_INSPECTOR in the cdc ConfigMap
 // template), so the granter asks the same service the cdc asks today.
-func SetupRBACGranterFromConfig(mgr ctrl.Manager, modeStr, pruneStr, exceptionsJSON string, log logging.Logger) error {
+func SetupRBACGranterFromConfig(mgr ctrl.Manager, audit *auditrec.Recorder, modeStr, pruneStr, exceptionsJSON string, log logging.Logger) error {
 	mode, err := rbacgrant.ParseMode(modeStr)
 	if err != nil {
 		return err
@@ -42,6 +43,6 @@ func SetupRBACGranterFromConfig(mgr ctrl.Manager, modeStr, pruneStr, exceptionsJ
 	log.Info("RBAC granter enabled", "mode", string(mode), "prune", string(prune), "exceptions", len(exceptions), "chartInspector", url)
 	return SetupRBACGranter(mgr, dynamic.NewForConfigOrDie(mgr.GetConfig()), RBACGranterOptions{
 		Mode: mode, Prune: prune, RestConfig: mgr.GetConfig(), Exceptions: exceptions, InspectorURL: url,
-		LeaseNamespace: ManagementNamespace, MeterProvider: otel.GetMeterProvider(),
+		LeaseNamespace: ManagementNamespace, MeterProvider: otel.GetMeterProvider(), Audit: audit,
 	}, log)
 }
