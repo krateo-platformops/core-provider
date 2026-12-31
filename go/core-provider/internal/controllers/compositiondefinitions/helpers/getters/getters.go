@@ -8,6 +8,8 @@ import (
 	"github.com/krateo-platformops/core-provider/internal/tools/auditrec"
 	"net"
 	"net/http"
+	"slices"
+	"strings"
 	"time"
 
 	contexttools "github.com/krateo-platformops/core-provider/internal/tools/context"
@@ -16,6 +18,7 @@ import (
 	compositiondefinitionsv1alpha1 "github.com/krateo-platformops/core-provider/apis/compositiondefinitions/v1alpha1"
 	"github.com/krateo-platformops/core-provider/internal/tools/crd/fieldloss"
 	"github.com/krateo-platformops/core-provider/internal/tools/deploy"
+	"github.com/krateo-platformops/core-provider/internal/tools/policy"
 	"github.com/krateo-platformops/provider-runtime/pkg/logging"
 	structuralschema "k8s.io/apiextensions-apiserver/pkg/apiserver/schema"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -236,6 +239,10 @@ func UpdateCompositionsVersion(ctx context.Context, dyn dynamic.Interface, gvr s
 // MigrationOptions carries the #188 field-loss detection into the migration. The zero value
 // disables detection entirely, so the migration behaves exactly as it did before.
 type MigrationOptions struct {
+	// KnownVersions are the versions the CRD carries now. The record of the versions a composition has left
+	// (policy.LeftVersionsAnnotation) drops every other one, so it does not grow. nil drops none.
+	KnownVersions []string
+
 	// TargetSchema is the structural schema of the version being migrated TO. Build it once per
 	// transition with fieldloss.Structural; nil disables detection.
 	TargetSchema *structuralschema.Structural
@@ -370,6 +377,8 @@ func updateCompositionWithRetry(ctx context.Context, dyn dynamic.Interface, gvr 
 		if labelmap[deploy.CompositionVersionLabel] == newVersion {
 			return struct{}{}, nil
 		}
+		// #1125: the version policy keeps the label when a later write comes through a version recorded here.
+		recordLeftVersion(u, labelmap[deploy.CompositionVersionLabel], newVersion, opts.KnownVersions)
 
 		labelmap[deploy.CompositionVersionLabel] = newVersion
 		if err := unstructured.SetNestedStringMap(u.Object, labelmap, "metadata", "labels"); err != nil {
@@ -412,6 +421,26 @@ func updateCompositionWithRetry(ctx context.Context, dyn dynamic.Interface, gvr 
 	}
 
 	return nil
+}
+
+// recordLeftVersion adds from to the versions u has left and takes to out of them.
+func recordLeftVersion(u *unstructured.Unstructured, from, to string, known []string) {
+	ann := u.GetAnnotations()
+	if ann == nil {
+		ann = map[string]string{}
+	}
+	var left []string
+	for _, v := range append(strings.Split(ann[policy.LeftVersionsAnnotation], ","), from) {
+		if v == "" || v == to || slices.Contains(left, v) || known != nil && !slices.Contains(known, v) {
+			continue
+		}
+		left = append(left, v)
+	}
+	delete(ann, policy.LeftVersionsAnnotation)
+	if len(left) > 0 {
+		ann[policy.LeftVersionsAnnotation] = strings.Join(left, ",")
+	}
+	u.SetAnnotations(ann)
 }
 
 func compositionKey(namespace, name string) string {

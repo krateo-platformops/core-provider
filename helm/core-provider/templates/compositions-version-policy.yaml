@@ -20,6 +20,8 @@ core-provider#168, which needs a separate CREATE-only sibling policy writing a d
 key). The UPDATE half is load-bearing and must not be dropped: every cdc ListWatcher
 filters on EXACT equality of this label, so an instance that stopped being re-stamped
 would never be delivered to any controller and would wedge on its finalizer.
+One exception (#1125): an UPDATE through a version that core-provider moved the instance away
+from (annotation krateo.io/composition-left-versions) keeps the label, unless it sets it.
 Full note: go/core-provider/internal/tools/policy/policy.go (versionLabel).
 */}}
 apiVersion: admissionregistration.k8s.io/v1
@@ -45,7 +47,7 @@ spec:
     - patchType: JSONPatch
       jsonPatch:
         expression: |-
-          has(object.metadata.labels) ? [JSONPatch{op: "add", path: "/metadata/labels/" + jsonpatch.escapeKey("krateo.io/composition-version"), value: request.requestKind.version}] : [JSONPatch{op: "add", path: "/metadata/labels", value: {"krateo.io/composition-version": request.requestKind.version}}]
+          [request.operation == "UPDATE" && request.requestKind.version in object.metadata.?annotations[?"krateo.io/composition-left-versions"].orValue("").split(",") && object.metadata.?labels[?"krateo.io/composition-version"].orValue("") != request.requestKind.version ? oldObject.metadata.?labels[?"krateo.io/composition-version"].orValue(request.requestKind.version) : request.requestKind.version].map(v, has(object.metadata.labels) ? JSONPatch{op: "add", path: "/metadata/labels/" + jsonpatch.escapeKey("krateo.io/composition-version"), value: v} : JSONPatch{op: "add", path: "/metadata/labels", value: {"krateo.io/composition-version": v}})
 ---
 apiVersion: admissionregistration.k8s.io/v1
 kind: MutatingAdmissionPolicyBinding

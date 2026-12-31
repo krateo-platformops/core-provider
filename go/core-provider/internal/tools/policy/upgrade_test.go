@@ -181,3 +181,25 @@ func TestMalformedMutationsIsAnErrorNotASilentNoOp(t *testing.T) {
 		t.Errorf("error should name the field it could not read, got: %v", err)
 	}
 }
+
+// The JSON Patch shipped before #1125 is replaced too, and a changed copy of it is not ours to replace.
+func TestAlwaysStampPolicyIsMigrated(t *testing.T) {
+	for _, tc := range []struct{ name, expression, want string }{
+		{"as shipped", alwaysStampExpression, mutationExpression},
+		{"changed by somebody", alwaysStampExpression + " ", alwaysStampExpression + " "},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := legacyPolicy()
+			p.Object["spec"] = map[string]any{"mutations": []any{map[string]any{
+				"patchType": "JSONPatch", "jsonPatch": map[string]any{"expression": tc.expression}}}}
+			c := fakeclient.NewClientBuilder().WithScheme(newScheme()).WithObjects(p).Build()
+			if err := UpgradeLegacyCompositionVersionPolicy(context.Background(), c); err != nil {
+				t.Fatal(err)
+			}
+			m := readMutation(t, get(t, c, "MutatingAdmissionPolicy", PolicyName))
+			if got, _, _ := unstructured.NestedString(m, "jsonPatch", "expression"); got != tc.want {
+				t.Errorf("the expression is %q, want %q", got, tc.want)
+			}
+		})
+	}
+}

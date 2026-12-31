@@ -84,7 +84,7 @@ an instance is not a stable identifier of "which version/controller owns this". 
 carried by a **label**, not by apiVersion:
 
 ```
-krateo.io/composition-version = <the served version the instance was last written through>
+krateo.io/composition-version = <the served version the instance was last written through; one exception below>
 ```
 
 This label is stamped **in the apiserver** by a `MutatingAdmissionPolicy`
@@ -98,6 +98,12 @@ labels["krateo.io/composition-version"] = request.requestKind.version
 i.e. **the served version of the write endpoint the request came through.** Write an instance
 through `…/v0-2-128/…` → it gets labelled `v0-2-128`. This is the single most important fact for
 everything below.
+
+**One exception (#1125).** The migration records the versions it moved an instance away from in the annotation
+`krateo.io/composition-left-versions`. An UPDATE through one of them keeps the label, unless the write sets the label to
+that version, as a rollback does. Otherwise a client that names no version, which writes through the first version in
+alphabetical order, would give the instance back to the controller it has just left. Making the current version the
+preferred one is not possible: the order is one for the whole group, and all Kinds share it.
 
 > Requires the GA `MutatingAdmissionPolicy` API (`admissionregistration.k8s.io/v1`, Kubernetes
 > ≥ 1.36). On older clusters the label is not stamped and the model degrades; the migration code

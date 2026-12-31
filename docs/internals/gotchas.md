@@ -443,6 +443,14 @@ controller. On definitions whose instances must not move yet, set
 `krateo.io/upgrade-to-version` annotation) or `Paused`
 ([design](../design/composition-version-management.md)).
 
+**Name the version while two are served.** `kubectl annotate <plural>.composition.krateo.io` names none and goes
+through the group's preferred version: the first in alphabetical order over all Kinds, so `v0-1-9` before `v0-2-0`, but
+`v0-10-0` before `v0-9-0`. The write is cut to that version's fields. The version label follows it too, except on a
+composition that core-provider moved away from that version (`krateo.io/composition-left-versions`, #1125). A
+composition that was created on the newer version, or moved there by hand, has no such record: it falls back, and under
+`Automatic` or an approved `Manual` core-provider moves it again and records it. Write
+`<plural>.<version>.composition.krateo.io`.
+
 **Retiring or held?** A controller whose chart version is not the definition's is *retiring* only while the
 definition moves its compositions away: it repairs drift and leaves every change to the other controller
 (#519). Under `Paused`, or `Manual` without an approval, nobody else will come: the controller serves its

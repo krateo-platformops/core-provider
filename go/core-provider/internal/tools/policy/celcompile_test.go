@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/google/cel-go/cel"
+	"github.com/google/cel-go/ext"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apiserver/pkg/cel/common"
 	"k8s.io/apiserver/pkg/cel/library"
@@ -38,12 +39,16 @@ func TestMutationExpressionCompiles(t *testing.T) {
 	env, err := cel.NewEnv(
 		// jsonpatch.escapeKey — the RFC 6901 escaper the label path depends on.
 		library.JSONPatch(),
+		// The `.?` and `[?` of the expression, and split: both are in the apiserver's own environment.
+		cel.OptionalTypes(),
+		ext.Strings(ext.StringsVersion(2)),
 		// Resolves the JSONPatch{} and Object{} types the expression constructs. This is the same
 		// option the real compiler uses (pkg/admission/plugin/cel/compile.go), so the type surface
 		// here matches what the API server will compile against.
 		common.ResolverEnvOption(&mutation.DynamicTypeResolver{}),
 		// What a mutating policy expression is evaluated against.
 		cel.Variable("object", cel.DynType),
+		cel.Variable("oldObject", cel.DynType),
 		cel.Variable("request", cel.DynType),
 	)
 	if err != nil {

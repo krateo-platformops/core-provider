@@ -2,6 +2,7 @@ package compositiondefinitions
 
 import (
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -58,6 +59,12 @@ func prunesDue(prunable []string, pending []compositiondefinitionsv1alpha1.Pendi
 func applyPruneGrace(cr *compositiondefinitionsv1alpha1.CompositionDefinition, prunable []string, now time.Time) (due []string) {
 	due, cr.Status.ServedVersionsPendingPrune = prunesDue(prunable, cr.Status.ServedVersionsPendingPrune, now, servedVersionPruneGrace)
 	return due
+}
+
+// forgetPruneClock drops a version's clock, so the next look at it starts a new one.
+func forgetPruneClock(cr *compositiondefinitionsv1alpha1.CompositionDefinition, version string) {
+	cr.Status.ServedVersionsPendingPrune = slices.DeleteFunc(cr.Status.ServedVersionsPendingPrune,
+		func(p compositiondefinitionsv1alpha1.PendingPrune) bool { return p.Version == version })
 }
 
 // observePruneDecision is Observe's whole decision on the prune-eligible versions: it records the
