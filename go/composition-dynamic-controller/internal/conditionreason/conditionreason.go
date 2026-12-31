@@ -679,7 +679,7 @@ var (
 		Doc{Display: DisplayWarning, Since: "2.13.64", Action: "Edit the composition's values so they satisfy the chart's values schema, or fix the schema.", Actors: []Actor{ActorYou, ActorMaintainers}, DetailFields: []string{"status.refusedValues.fields", "status.refusedValues.total"}})
 	ChartTemplateRefused = on(TypeChartRenderable, ReasonTemplateRefused, metav1.ConditionFalse, WriterCDC,
 		"chart-inspector answered 400 TemplateRefused: the chart's own templates refused these values (a fail/required in the chart, or a template error)",
-		Clearance{Indefinite, "until the author changes the values or the chart (#583)"},
+		Clearance{Indefinite, "until the author changes the values or the chart, or a `lookup` the chart makes succeeds (#583, #1005)"},
 		Doc{Display: DisplayWarning, Since: "2.13.112", Action: "Edit its values, or ask the blueprint's owner if they look right.", Actors: []Actor{ActorYou}})
 	ChartInspectorRejected = on(TypeChartRenderable, ReasonInspectorRejected, metav1.ConditionFalse, WriterCDC,
 		"chart-inspector refused the request with another 4xx: the cdc and chart-inspector disagree about the request",

@@ -9,10 +9,11 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 )
 
-// A child whose chart refused its values never gets ready by itself, and the parent says so, with the reason and
-// without the child's message (#1088).
+// A child whose chart refused its values is named first with the reason and without the child's message (#1088).
+// Only the schema's refusal is said to never end by itself: a template can fail on a lookup that later succeeds (#1005).
 func TestRollup_SaysWhenAChildIsRefusedForGood(t *testing.T) {
 	const wait = " (%: does not resolve by itself)"
+	const refused = " (%: its chart refused to render)"
 	child := func(name, ready, status, reason string) *unstructured.Unstructured {
 		u := namedKrateoCR(name, "False", ready, true)
 		conds, _, _ := unstructured.NestedSlice(u.Object, "status", "conditions")
@@ -25,7 +26,7 @@ func TestRollup_SaysWhenAChildIsRefusedForGood(t *testing.T) {
 	for _, tc := range []struct {
 		name, ready, status, reason, want string
 	}{
-		{"the templates refused", "Unavailable", "False", "TemplateRefused", wait},
+		{"the templates refused", "Unavailable", "False", "TemplateRefused", refused},
 		{"the schema refused", "Unavailable", "False", "ValuesSchemaViolation", wait},
 		{"control: chart-inspector is down", "Unavailable", "False", "InspectorUnavailable", ""},
 		{"control: the kind comes with its CRD", "Unavailable", "False", "UnservedKind", ""},

@@ -122,20 +122,26 @@ type childEval struct {
 	detail string
 }
 
-// noWayByItself ends the detail of a child that waiting does not help.
-const noWayByItself = ": does not resolve by itself"
+// The end of the detail of a child whose chart refused: the schema's refusal needs a change, while the templates' one
+// can also end alone, in a chart that looks something up in the cluster (#1005).
+const (
+	noWayByItself = ": does not resolve by itself"
+	chartRefused  = ": its chart refused to render"
+)
 
-// refusedForGood is the detail of a child composition whose chart refused its values, "" for any other: without it the
+// refusedDetail is the detail of a child composition whose chart refused its values, "" for any other: without it the
 // parent reads like something that is still starting (#1088). The reason only, never the child's message: who may read
 // the parent may not be allowed to read the child, and the message can be about its values.
-func refusedForGood(conds []any) string {
+func refusedDetail(conds []any) string {
 	for _, c := range conds {
 		cm, _ := c.(map[string]any)
 		if stringField(cm, "type") != conditionreason.TypeChartRenderable || stringField(cm, "status") != "False" {
 			continue
 		}
 		switch r := stringField(cm, "reason"); r {
-		case conditionreason.ReasonTemplateRefused, conditionreason.ReasonValuesSchemaViolation:
+		case conditionreason.ReasonTemplateRefused:
+			return r + chartRefused
+		case conditionreason.ReasonValuesSchemaViolation:
 			return r + noWayByItself
 		}
 	}
@@ -323,7 +329,7 @@ func (h *handler) rollupManagedChildrenFrom(ctx context.Context, dyn dynamic.Int
 		}
 	}
 
-	var refused, failing, converging []string // refused is the part of failing that waiting does not help (#1088)
+	var refused, failing, converging []string // refused is the part of failing whose chart refused, named first (#1088)
 	var absent, unreadable, unobservable []string
 	bound := newProgressBound(mg)
 	defer func() { verdict.childProgress, verdict.childProgressTracked = bound.next, true }()
@@ -342,7 +348,7 @@ func (h *handler) rollupManagedChildrenFrom(ctx context.Context, dyn dynamic.Int
 			if ev.detail != "" {
 				id += " (" + ev.detail + ")"
 			}
-			if strings.HasSuffix(ev.detail, noWayByItself) {
+			if strings.HasSuffix(ev.detail, noWayByItself) || strings.HasSuffix(ev.detail, chartRefused) {
 				refused = append(refused, id)
 				continue
 			}
@@ -1280,7 +1286,7 @@ func krateoEval(obj *unstructured.Unstructured) childEval {
 			// at plumbingTableClass.
 			return *plumbingTableClass(cm)
 		case stringField(cm, "reason") == "Unavailable":
-			return childEval{state: childFailed, detail: refusedForGood(conds)}
+			return childEval{state: childFailed, detail: refusedDetail(conds)}
 		case stringField(cm, "status") == "False" && stringField(cm, "reason") == "SecretReferenceRefused":
 			// A child definition or KubernetesTarget that names a Secret it may not use. FAILED: it waits for a
 			// person. Its own arm until plumbing's terminal table lists the reason.

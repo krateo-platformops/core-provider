@@ -1507,7 +1507,7 @@
       ],
       "clearance": {
         "kind": "indefinite",
-        "detail": "until the author changes the values or the chart (#583)"
+        "detail": "until the author changes the values or the chart, or a `lookup` the chart makes succeeds (#583, #1005)"
       },
       "sinceVersion": "2.13.112",
       "action": "Edit its values, or ask the blueprint's owner if they look right.",
@@ -1521,7 +1521,7 @@
           "meaning": "chart-inspector answered 400 TemplateRefused: the chart's own templates refused these values (a fail/required in the chart, or a template error)",
           "clearance": {
             "kind": "indefinite",
-            "detail": "until the author changes the values or the chart (#583)"
+            "detail": "until the author changes the values or the chart, or a `lookup` the chart makes succeeds (#583, #1005)"
           },
           "sinceVersion": "2.13.112",
           "action": "Edit its values, or ask the blueprint's owner if they look right.",
