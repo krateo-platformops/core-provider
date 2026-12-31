@@ -776,7 +776,7 @@ func prunedFieldsDetail(stashed bool) string {
 // being rolled back to), but it is no longer silent: the dropped subtree is recorded on the
 // object itself and surfaced as an Event.
 //
-// Returns the zero value — detection off, migration unchanged — when the target schema cannot
+// Returns options without a target schema — detection off, migration unchanged — when that schema cannot
 // be read. This is a diagnostic; it must never be the reason a migration fails.
 func (e *external) migrationLossOptions(ctx context.Context, gvr schema.GroupVersionResource, log logging.Logger) getters.MigrationOptions {
 	live, err := crdclient.Get(ctx, e.kube, gvr.GroupResource())
@@ -786,21 +786,23 @@ func (e *external) migrationLossOptions(ctx context.Context, gvr schema.GroupVer
 	}
 
 	var target *apiextensionsv1.JSONSchemaProps
+	var known []string
 	for _, v := range live.Spec.Versions {
+		known = append(known, v.Name)
 		if v.Name == gvr.Version && v.Schema != nil {
 			target = v.Schema.OpenAPIV3Schema
-			break
 		}
 	}
 	st, err := fieldloss.Structural(target)
 	if err != nil {
 		log.Debug("Field-loss detection disabled: target schema unusable",
 			"gvr", gvr.String(), "error", err.Error())
-		return getters.MigrationOptions{}
+		return getters.MigrationOptions{KnownVersions: known}
 	}
 
 	return getters.MigrationOptions{
-		TargetSchema: st,
+		KnownVersions: known,
+		TargetSchema:  st,
 		OnLoss: func(obj *unstructured.Unstructured, rep fieldloss.Report, stashed bool) {
 			if e.rec == nil {
 				return

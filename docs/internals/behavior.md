@@ -124,7 +124,9 @@ old version's controller is kept so coexisting instances stay served.
 
 The `krateo.io/composition-version` label is written by the cluster-wide
 `krateo-composition-version` `MutatingAdmissionPolicy`, which fires on CREATE and
-UPDATE and unconditionally sets it to the request's version. The label therefore
+UPDATE and sets it to the request's version. The one exception is a write through a
+version core-provider moved the object away from: the migration records those in
+`krateo.io/composition-left-versions`, and the label stays (#1125). The label therefore
 *means* "the served version this object was last written through", so the only way
 to move an instance onto a version is to **write it through that version's
 endpoint** — and the apiserver prunes every `spec` field the request version's

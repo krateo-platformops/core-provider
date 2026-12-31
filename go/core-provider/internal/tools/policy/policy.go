@@ -37,7 +37,8 @@ const (
 	//
 	// What the value MEANS, recorded here because it is routinely read as something stronger
 	// than it is. matchConstraints below matches CREATE *and* UPDATE, so the label is rewritten
-	// on every write: it records the served version an instance was LAST WRITTEN THROUGH. It is
+	// on every write: it records the served version an instance was LAST WRITTEN THROUGH, with one
+	// exception, the versions core-provider moved it away from (LeftVersionsAnnotation). It is
 	// not the version the instance was created at, not the version it "belongs to", and not
 	// evidence of which controller owns it. A CR created at v1-8-70 and touched once after the
 	// CRD was re-pointed reads v1-8-71, and nothing on the object distinguishes it from one that
@@ -64,6 +65,41 @@ const (
 	// release from CompositionGVR.Version. That one means "rendered during a reconcile at that
 	// GVR"; it is not ownership or liveness either, and core-provider reads it nowhere.
 	versionLabel = "krateo.io/composition-version"
+
+	// LeftVersionsAnnotation holds the versions core-provider moved a composition away from, separated by
+	// commas. The migration writes it (getters.UpdateCompositionsVersion).
+	//
+	// The policy needs it because it cannot know which served version is on its way out (#1125). A client that
+	// names no version writes through the group's preferred one, which for names like v0-1-9 is the first in
+	// alphabetical order, usually the older one. Stamping that version gave the composition back to the
+	// controller it had just left. So an UPDATE through a version on this list keeps the label, unless the
+	// writer sets the label to that version, as a rollback does (also one by a core-provider that does not
+	// know the list). A write through any other version is stamped as always: that is how a single composition
+	// is moved ahead of the others (docs/api.md, upgradePolicy), and how a label that names a removed version
+	// is repaired.
+	LeftVersionsAnnotation = "krateo.io/composition-left-versions"
+
+	// keepsLabel is the CEL condition for that exception.
+	keepsLabel = `request.operation == "UPDATE"` +
+		` && request.requestKind.version in object.metadata.?annotations[?"` + LeftVersionsAnnotation + `"].orValue("").split(",")` +
+		` && object.metadata.?labels[?"` + versionLabel + `"].orValue("") != request.requestKind.version`
+
+	// stampedVersion is the CEL list with the one value the label gets. A list, so that its map() below names
+	// the value once for both forms of the patch.
+	stampedVersion = `[` + keepsLabel +
+		` ? oldObject.metadata.?labels[?"` + versionLabel + `"].orValue(request.requestKind.version)` +
+		` : request.requestKind.version]`
+
+	// mutationExpression is the policy's JSON Patch.
+	mutationExpression = stampedVersion + `.map(v, has(object.metadata.labels)` +
+		` ? JSONPatch{op: "add", path: "/metadata/labels/" + jsonpatch.escapeKey("` + versionLabel + `"), value: v}` +
+		` : JSONPatch{op: "add", path: "/metadata/labels", value: {"` + versionLabel + `": v}})`
+
+	// alwaysStampExpression is the JSON Patch this package shipped from #66 to #1125: it stamps every write.
+	// A policy that still carries exactly this one is upgraded (upgradeLegacyPolicy).
+	alwaysStampExpression = `has(object.metadata.labels)` +
+		` ? [JSONPatch{op: "add", path: "/metadata/labels/" + jsonpatch.escapeKey("` + versionLabel + `"), value: request.requestKind.version}]` +
+		` : [JSONPatch{op: "add", path: "/metadata/labels", value: {"` + versionLabel + `": request.requestKind.version}}]`
 )
 
 // objects returns the MutatingAdmissionPolicy and its binding as unstructured objects.
@@ -116,9 +152,7 @@ func objects() (*unstructured.Unstructured, *unstructured.Unstructured) {
 		"mutations": []any{map[string]any{
 			"patchType": "JSONPatch",
 			"jsonPatch": map[string]any{
-				"expression": `has(object.metadata.labels)` +
-					` ? [JSONPatch{op: "add", path: "/metadata/labels/" + jsonpatch.escapeKey("` + versionLabel + `"), value: request.requestKind.version}]` +
-					` : [JSONPatch{op: "add", path: "/metadata/labels", value: {"` + versionLabel + `": request.requestKind.version}}]`,
+				"expression": mutationExpression,
 			},
 		}},
 	}
@@ -160,8 +194,8 @@ func EnsureCompositionVersionPolicy(ctx context.Context, kube client.Client) err
 	return upgradeLegacyPolicy(ctx, kube)
 }
 
-// isLegacyPolicy reports whether existing carries exactly the pre-#66 ApplyConfiguration mutation
-// this package must migrate. It is the decision upgradeLegacyPolicy acts on, separated so it can be
+// isLegacyPolicy reports whether existing carries exactly one of the two mutations this package shipped
+// earlier: the ApplyConfiguration from before #66, or the JSON Patch from before #1125. It is the decision upgradeLegacyPolicy acts on, separated so it can be
 // tested on an object a client could not store: since k8s.io/api v0.37 types
 // MutatingAdmissionPolicy, neither the apiserver nor controller-runtime v0.25's fake client accepts a
 // spec.mutations that is not a list, so the malformed case is reachable only through a direct call
@@ -183,12 +217,14 @@ func isLegacyPolicy(existing *unstructured.Unstructured) (bool, error) {
 		return false, nil
 	}
 	patchType, _, _ := unstructured.NestedString(m, "patchType")
-	expr, _, _ := unstructured.NestedString(m, "applyConfiguration", "expression")
-	return patchType == "ApplyConfiguration" && expr == legacyApplyConfigurationExpression(), nil
+	apply, _, _ := unstructured.NestedString(m, "applyConfiguration", "expression")
+	patch, _, _ := unstructured.NestedString(m, "jsonPatch", "expression")
+	return patchType == "ApplyConfiguration" && apply == legacyApplyConfigurationExpression() ||
+		patchType == "JSONPatch" && patch == alwaysStampExpression, nil
 }
 
-// UpgradeLegacyCompositionVersionPolicy migrates an existing pre-#66 policy onto the JSON Patch
-// form WITHOUT creating anything. It is the local-target entry point.
+// UpgradeLegacyCompositionVersionPolicy migrates an existing policy of an earlier release onto the current
+// mutation WITHOUT creating anything. It is the local-target entry point.
 //
 // The management cluster's policy is helm-owned (on krateo-057: release-name `installer`,
 // namespace `krateo-system`, via the core-provider subchart of the umbrella), so a chart upgrade
@@ -210,8 +246,8 @@ func legacyApplyConfigurationExpression() string {
 	return `Object{ metadata: Object.metadata{ labels: {"` + versionLabel + `": request.requestKind.version} } }`
 }
 
-// upgradeLegacyPolicy migrates a policy still carrying the pre-#66 ApplyConfiguration mutation onto
-// the JSON Patch form.
+// upgradeLegacyPolicy migrates a policy still carrying a mutation this package shipped earlier
+// (isLegacyPolicy) onto the current one.
 //
 // Without this the fix reaches nobody. EnsureCompositionVersionPolicy is create-if-absent, and
 // every cluster that has ever run core-provider already HAS the policy — so IsAlreadyExists was

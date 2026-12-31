@@ -77,6 +77,11 @@ func (e *external) migrateAndCheck(ctx context.Context, cr *compositiondefinitio
 		// definitions (legitimately on an older version) are never touched.
 		n, err := getters.UpdateCompositionsVersion(ctx, e.dynamic, gvr, vi.Version, gvk.Version, owner, migrateOpts)
 		moved += n
+		if n > 0 {
+			// #1125: the version was in use until now, so its grace starts again. Observe returned before
+			// the step that would have dropped the old start time.
+			forgetPruneClock(cr, vi.Version)
+		}
 		if err != nil {
 			if moved > 0 {
 				e.checkMigratedValues(ctx, cr, gvr, log)
