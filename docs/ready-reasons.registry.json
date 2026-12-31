@@ -164,7 +164,7 @@
         "outside",
         "spec"
       ],
-      "why": "the install is retried at the error backoff with no cap, but a first install that has failed three times does not clear without a changed cause, and the writer records only the error text, not its class: composition values the chart refuses (spec), or something the chart or a hook depends on that lives outside the object (a registry, a hook's target, a permission)"
+      "why": "the install is retried after growing pauses with no cap, but a first install that has failed three times does not clear without a changed cause, and the writer records only the error text, not its class: composition values the chart refuses (spec), or something the chart or a hook depends on that lives outside the object (a registry, a hook's target, a permission)"
     },
     "Ready/RecoveryWithheldByPolicy": {
       "routes": [

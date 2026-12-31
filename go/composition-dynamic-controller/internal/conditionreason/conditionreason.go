@@ -68,7 +68,7 @@ const (
 	// HelmOperationInProgress: written before an install or uninstall starts (#410).
 	ReasonHelmOperationInProgress = "HelmOperationInProgress"
 	// InstallFailing (core-provider#636, Diego 2026-11-23): a first install has failed three times or more
-	// in a row. Retried at the error backoff.
+	// in a row. Retried after growing pauses.
 	ReasonInstallFailing = "InstallFailing"
 	// PendingHelmOperation: an earlier helm operation's lock is still within its grace period.
 	ReasonPendingHelmOperation = "PendingHelmOperation"
@@ -483,8 +483,8 @@ var (
 		Doc{Since: "2.13.81", Action: "Wait: it clears when the install or uninstall returns.", DetailFields: []string{"status.helmOperation.phase", "status.helmOperation.startedAt", "status.helmOperation.startedBy"}, ClearsBy: ClearsByController})
 	InstallFailing = ready(ReasonInstallFailing, metav1.ConditionFalse, WriterCDC,
 		"recordInstallFailure, from the 3rd consecutive failed attempt of a first install (the first two are Creating); kept, with what is running in its message, while a retry is in flight (#636); the message names the failed attempts (status.installFailures.count), the automatic retries (status.installRecovery.count) and the last error. A retried interruption is not a failed attempt",
-		Clearance{Indefinite, "until an attempt succeeds; retried at the error backoff, with no cap"},
-		Doc{Since: "2.13.129", Action: "Fix the error the message names, often in the composition's values; the install is retried automatically.", Actors: []Actor{ActorYou, ActorMaintainers}, DetailFields: []string{"status.installFailures.count", "status.installFailures.lastError", "status.installFailures.lastAt", "status.installRecovery.count"}, ClearsBy: ClearsByUndetermined, Undetermined: &Undetermined{Routes: []ClearsBy{ClearsByOutside, ClearsBySpec}, Why: "the install is retried at the error backoff with no cap, but a first install that has failed three times does not clear without a changed cause, and the writer records only the error text, not its class: composition values the chart refuses (spec), or something the chart or a hook depends on that lives outside the object (a registry, a hook's target, a permission)"}})
+		Clearance{Indefinite, "until an attempt succeeds; retried after growing pauses, with no cap"},
+		Doc{Since: "2.13.129", Action: "Fix the error the message names, often in the composition's values; the install is retried automatically.", Actors: []Actor{ActorYou, ActorMaintainers}, DetailFields: []string{"status.installFailures.count", "status.installFailures.lastError", "status.installFailures.lastAt", "status.installRecovery.count"}, ClearsBy: ClearsByUndetermined, Undetermined: &Undetermined{Routes: []ClearsBy{ClearsByOutside, ClearsBySpec}, Why: "the install is retried after growing pauses with no cap, but a first install that has failed three times does not clear without a changed cause, and the writer records only the error text, not its class: composition values the chart refuses (spec), or something the chart or a hook depends on that lives outside the object (a registry, a hook's target, a permission)"}})
 	PendingHelmOperation = ready(ReasonPendingHelmOperation, metav1.ConditionFalse, WriterCDC,
 		"Observe: a release is pending within its grace period, so this reconcile stands down", Clearance{Timer, "until the pending operation settles; otherwise rolled back once pending longer than {pendingOperationGrace} (at once when the pod that started it is gone); the message says how long it has been pending"},
 		Doc{Since: "2.12.0", Action: "Wait: it clears when the pending helm operation settles, or when it is rolled back automatically after the grace period.", ClearsBy: ClearsByController})
@@ -642,7 +642,8 @@ var (
 	runtimeSyncedSuccess = on(condition.TypeSynced, condition.ReasonReconcileSuccess, metav1.ConditionTrue, WriterRuntime,
 		"worker: the pass completed", Clearance{Steady, "the healthy end state"},
 		Doc{Display: DisplayNone, Since: "2.12.0", Action: "Nothing to do: the reconcile pass completed."})
-	runtimeSyncedError = on(condition.TypeSynced, condition.ReasonReconcileError, metav1.ConditionFalse, WriterRuntime,
+	// SyncedReconcileError is the runtime's, which a handler may also hand to it for a pass that ends without an error.
+	SyncedReconcileError = on(condition.TypeSynced, condition.ReasonReconcileError, metav1.ConditionFalse, WriterRuntime,
 		"worker: the pass failed (message: the error)", Clearance{NextPass, "retried with backoff; persists while the cause does"},
 		Doc{Display: DisplayWarning, Since: "2.12.0", Action: "Wait: the change is retried automatically. If it keeps failing, fix the error the message names."})
 	runtimeSyncedPaused = on(condition.TypeSynced, condition.ReasonReconcilePaused, metav1.ConditionFalse, WriterRuntime,
@@ -820,7 +821,7 @@ func Table() []Reason {
 		ZeroEvidence, GrantNotSettled, ChildrenForbidden, ChildrenNotObserved, InventoryNotRecorded, CreateWithheldByPolicy, UpdateWithheldByPolicy, RecoveryWithheldByPolicy,
 		runtimeReadyPaused, runtimeCreating, runtimeObserveFailed, runtimeCreateOutcomeUnknown, runtimeCreateOutcomeUnanswerable, runtimeCreateOutcomeUnresolved, runtimeDeletionWaitsOnCreateOutcome, runtimeDeleting,
 		SyncedGracefullyPaused, SyncedGracefulPausePending, SyncedNotObserved,
-		runtimeSyncedSuccess, runtimeSyncedError, runtimeSyncedPaused, runtimeSyncedDeferred,
+		runtimeSyncedSuccess, SyncedReconcileError, runtimeSyncedPaused, runtimeSyncedDeferred,
 		runtimeSyncedPolicyInvalid, runtimeSyncedDeletionPolicyInvalid,
 		ChartRenderable, ChartUnservedKind, ChartValuesSchemaViolation, ChartTemplateRefused, ChartInspectorRejected, ChartInspectorUnavailable, ChartGrantNotSettled,
 		RBACApplied, RBACApplyFailed, RBACNamespaceTerminating, RBACNotEvaluated, RBACGrantPending, RBACGrantRefused, RBACGrantorUnavailable,

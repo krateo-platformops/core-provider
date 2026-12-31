@@ -290,6 +290,8 @@ type handler struct {
 
 	// repairs is what had to be repaired lately (#1092).
 	repairs repairs
+	// attempts is the last failed Helm attempt of each composition, and when the next may come (#1071).
+	attempts attempts
 	// lookupDiscoveryOverride replaces the fresh discovery client of the re-check; tests only.
 	lookupDiscoveryOverride groupVersionDiscovery
 	// audit records every helm child write (core-provider#423); nil records nothing.
@@ -907,9 +909,14 @@ func (h *handler) Observe(ctx context.Context, mg *unstructured.Unstructured) (o
 	if failed.plan == planLeave {
 		return controller.ExternalObservation{ResourceExists: true, ResourceUpToDate: true}, nil
 	}
+	try := h.newAttempt(ctx, mg, pkg, values, rel, failed.plan)
 	withheld, repair := "", false
 	var reconcileRes *helmconfig.ReconcileResult
 	if failed.plan == planInstallAgain {
+		if w := waitingIn(try.begin()); w != nil {
+			return h.observeWaiting(ctx, mg, w, failed.plan, updateOpts)
+		}
+		failedGate.try = try
 		var installed *helmconfig.Release
 		mg, installed, err = h.installAgain(ctx, mg, hc, failed, releaseName, pkg.URL, actionConfig, failedGate, updateOpts, log, "Observe")
 		if errors.Is(err, errInstallWhileDeleting) || errors.Is(err, errInstallAfterMove) {
@@ -926,7 +933,7 @@ func (h *handler) Observe(ctx context.Context, mg *unstructured.Unstructured) (o
 		repair = isRepair(mg, installedChartVersion(rel), pkg.Version)
 		recordRevision := operationRecorder(&mg, &priorRecord, repair, updateOpts, log)
 		reconcileRes, err = helmPhase(log, "reconcile", releaseName, func() (*helmconfig.ReconcileResult, error) {
-			cfg := reconcileConfig(actionConfig, recordRevision, retiring, updateWithheld)
+			cfg := reconcileConfig(actionConfig, try.before(recordRevision), retiring, updateWithheld)
 			// #697 step c: the rollup below reuses what this pass read (reconcileReadsOf) instead of
 			// GETting each child again. Observe only: Update discards them, and they carry Secret data.
 			cfg.CollectReads = true
@@ -962,14 +969,19 @@ func (h *handler) Observe(ctx context.Context, mg *unstructured.Unstructured) (o
 		h.audit.Record(ctx, auditrec.FromReconcile(auditrec.ActionReconcile, reconcileRes, childrenLeft(reconcileRelease(reconcileRes), err)), mg)
 		h.reportSharedAfterPass(ctx, mg, reconcileRes)
 		if err != nil {
+			if w := waitingIn(err); w != nil {
+				return h.observeWaiting(ctx, mg, w, failed.plan, updateOpts)
+			}
 			// #797: a lookup on a kind the apiserver is adding or pruning under the render is
 			// transient. Nothing is recorded and the runtime asks again soon; see lookupunserved.go for
 			// the bound after which this is reported as the failure it then is.
 			if deferred, ok := h.deferOnTransientLookup(log, mg.GetUID(), err); ok {
 				return controller.ExternalObservation{}, deferred
 			}
+			err = try.failed(ctx, hc, releaseName, err)
 			return controller.ExternalObservation{}, failObserveWithFinding(ctx, mg, fmt.Errorf("reconciling helm chart: %w", err), judgedReconcileFailure(err), updateOpts)
 		}
+		try.succeeded()
 	}
 	h.lookupGrace.clear(mg.GetUID()) // a render succeeded: the next lookup failure starts a new grace (#797)
 	installHooksSkipped := recovered.installHooksSkipped || failed.plan == planUpgradeUnverified
@@ -1448,6 +1460,15 @@ func (h *handler) Create(ctx context.Context, mg *unstructured.Unstructured) (er
 	if err != nil {
 		return err
 	}
+	try := h.newAttempt(ctx, mg, pkg, values, rel, failed.plan)
+	failedGate.try = try
+	if w := waitingIn(try.begin()); w != nil {
+		helmCalled = true // not in this pass, but the release exists
+		if failed.plan == planInstallAgain {
+			return &installFailed{err: fmt.Errorf("installing helm chart: %w", w), ready: failedInstallReady(mg, w.last.err)}
+		}
+		return fmt.Errorf("upgrading existing helm release: %w", w)
+	}
 	if rel == nil {
 		// A new release counts its revisions from 1 again, which a mark left from an earlier one of the
 		// same name would vouch for. It is removed first, or nothing is installed.
@@ -1499,8 +1520,9 @@ func (h *handler) Create(ctx context.Context, mg *unstructured.Unstructured) (er
 		// against a release still locked pending-rollback. Returning the error lets the next
 		// reconcile's Observe clear the lock instead.
 		if err != nil {
-			return fmt.Errorf("upgrading existing helm release: %w", err)
+			return fmt.Errorf("upgrading existing helm release: %w", try.failed(ctx, hc, releaseName, err))
 		}
+		try.succeeded()
 	} else {
 		helmCalled = true
 		installedHere = true
@@ -1522,9 +1544,10 @@ func (h *handler) Create(ctx context.Context, mg *unstructured.Unstructured) (er
 			mg = settleHelmOperationRecord(ctx, mg, priorRecord, err, updateOpts, log) // #461, #520
 		}
 		if err != nil {
-			_, err = afterFailedInstall(ctx, mg, hc, releaseName, started, err, updateOpts, log) // #636
+			_, err = afterFailedInstall(ctx, mg, hc, releaseName, started, try.failed(ctx, hc, releaseName, err), updateOpts, log) // #636
 			return fmt.Errorf("installing helm chart: %w", err)
 		}
+		try.succeeded()
 		clearInstallFailures(mg)
 	}
 	installedAt := time.Now()
@@ -1763,7 +1786,12 @@ func (h *handler) Update(ctx context.Context, mg *unstructured.Unstructured) err
 	}
 	var reconcileRes *helmconfig.ReconcileResult
 	var upgradedRel *helmconfig.Release
+	try := h.newAttempt(ctx, mg, pkg, values, rel, failed.plan)
 	if failed.plan == planInstallAgain {
+		if w := waitingIn(try.begin()); w != nil {
+			return recordWaiting(ctx, mg, w, failed.plan, updateOpts)
+		}
+		failedGate.try = try
 		mg, upgradedRel, err = h.installAgain(ctx, mg, hc, failed, releaseName, pkg.URL, actionConfig, failedGate, updateOpts, log, "Update")
 		if errors.Is(err, errInstallWhileDeleting) || errors.Is(err, errInstallAfterMove) {
 			log.Info("The failed install is not repeated: this update was overtaken while it was in flight", "release", releaseName, "why", err.Error())
@@ -1785,7 +1813,7 @@ func (h *handler) Update(ctx context.Context, mg *unstructured.Unstructured) err
 		recordRevision := operationRecorder(&mg, &priorRecord, isRepair(mg, installedChartVersion(rel), pkg.Version), updateOpts, log)
 		upgradedRel, err = helmPhase(log, "upgrade", releaseName, func() (*helmconfig.Release, error) {
 			return helmMetrics.TimedUpgradeWithResult(func() (*helmconfig.Release, error) {
-				res, rerr := hc.Reconcile(ctx, releaseName, pkg.URL, reconcileConfig(actionConfig, recordRevision, retiring, false)) // the runtime dispatches Update only when the policy allows it
+				res, rerr := hc.Reconcile(ctx, releaseName, pkg.URL, reconcileConfig(actionConfig, try.before(recordRevision), retiring, false)) // the runtime dispatches Update only when the policy allows it
 				// Recorded on both outcomes: a partial apply returns its verdicts with the error (#276).
 				h.audit.Record(ctx, auditrec.FromReconcile(auditrec.ActionReconcile, res, childrenLeft(reconcileRelease(res), rerr)), mg)
 				h.reportSharedAfterPass(ctx, mg, res)
@@ -1808,9 +1836,13 @@ func (h *handler) Update(ctx context.Context, mg *unstructured.Unstructured) err
 	if reconcileRes != nil && reconcileRes.Changed {
 		markWrote(ctx, writeHelmReconcile) // what this Update wrote; the runtime marks the pass acted itself
 	}
-	if err != nil {
-		return fmt.Errorf("upgrading helm chart: %w", err)
+	if w := waitingIn(err); w != nil {
+		return recordWaiting(ctx, mg, w, failed.plan, updateOpts)
 	}
+	if err != nil {
+		return fmt.Errorf("upgrading helm chart: %w", try.failed(ctx, hc, releaseName, err))
+	}
+	try.succeeded()
 	if upgradedRel == nil {
 		log.Debug("Release not found after upgrade.")
 		return fmt.Errorf("release not found after upgrade")
@@ -1916,6 +1948,7 @@ func (h *handler) Delete(ctx context.Context, mg *unstructured.Unstructured) err
 	h.derivedRBAC.forget(mg.GetUID())
 	h.forgetShared(ctx, mg.GetUID())
 	h.repairs.forget(mg.GetUID())
+	h.attempts.forget(mg.GetUID())
 	markOperation(ctx, operationDelete)
 
 	// RESOLVED HERE TOO (#335), for the same reason as Update -- and with a guard, because this is

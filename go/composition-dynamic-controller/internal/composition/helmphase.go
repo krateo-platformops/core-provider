@@ -41,6 +41,10 @@ func helmPhase[T any](log logging.Logger, phase, release string, fn func() (T, e
 	out, err := fn()
 	elapsed := time.Since(started).Truncate(time.Millisecond)
 
+	if w := waitingIn(err); w != nil {
+		log.Info("Helm operation not started: the same one failed and its pause is not over", "phase", phase, "release", release, "next", w.last.next.UTC().Format(time.RFC3339))
+		return out, err
+	}
 	if err != nil {
 		// INFO, not Error: the caller decides whether this is fatal — several of these call sites
 		// tolerate the failure — and logging it as an error here would double-report the ones that

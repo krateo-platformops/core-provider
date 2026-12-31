@@ -212,6 +212,12 @@ features:
     group: Compositions
     doc: usage.md#reconciling-now-krateoioreconcile-requested-at
     levels: [unit, envtest]
+  - id: failed-attempt-pauses
+    name: Repeat a failed upgrade or install after growing pauses
+    description: The same failing Helm attempt is repeated after up to 30 seconds, or up to 10 minutes when Kubernetes refuses the change itself; a change or a requested reconciliation is tried at once.
+    group: Compositions
+    doc: usage.md#an-upgrade-or-install-that-keeps-failing
+    levels: [unit, envtest]
   - id: interrupted-install-recovery
     name: Recover a first install that was interrupted or failed
     description: The controller installs a never-deployed release again, as an install, so its hooks run, and reports InstallFailing after repeated failures.
