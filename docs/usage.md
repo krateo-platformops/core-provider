@@ -375,6 +375,27 @@ A **paused** composition (`krateo.io/paused`, or `krateo.io/gracefully-paused` i
 one run no reconcile, so they echo nothing: `Ready` already says paused. Both fields are reserved baseline
 status keys: a `statusDataTemplate` `forPath` of either name is rejected.
 
+## An upgrade or install that keeps failing
+
+A failed upgrade is tried again by itself, and so is a failed first install. Each attempt renders the chart, writes a Helm revision and runs the chart's `pre-upgrade` or `pre-install` hooks, so the same attempt is repeated after growing pauses:
+
+| what failed | the pauses |
+|---|---|
+| Kubernetes refuses an object of its own kinds because of what it says, for example a changed `selector` of a Deployment (`... is invalid: ... field is immutable`) | 30 seconds, 1, 2, 4, 8, then 10 minutes |
+| anything else, such as an API server that can't be reached, a webhook without a pod, a missing kind or right, a hook that fails, a custom resource that is refused | 1, 2, 4, 8, 16, then 30 seconds |
+
+`Ready` says what failed and when the next attempt comes: `...; next attempt at 2026-12-31T10:04:30Z, or at once after a change or a requested reconciliation`. A failed upgrade reads `False/Unavailable`; the next section has the reasons of a first install.
+
+Three things start an attempt without waiting:
+
+- a change to the composition's spec;
+- a change to its CompositionDefinition, such as another chart version;
+- a [requested reconciliation](#reconciling-now-krateoioreconcile-requested-at). Use it after you repaired the cause outside of Krateo.
+
+A controller that restarts also makes one attempt, and then goes on with the longer pauses.
+
+During a pause the controller still looks at the composition at every resync. It brings back objects of the release that somebody deleted or changed, recovers a release that is stuck in `pending-upgrade`, and deletes the composition when you ask for it. The pauses can't be configured.
+
 ## A first install that was interrupted or failed
 
 A **first install** can end without ever deploying:
@@ -392,7 +413,7 @@ A Normal `InterruptedInstallRetried` or `FailedInstallRetried` Event says so at 
 
 When the chart's `values.schema.json` refuses the values, `status.refusedValues` names the fields, for a page that marks them: `fields` (at most 20, each a `path`, a JSON pointer into the spec, and a `fault`: `wrongType`, `missing`, `notAllowed`, `outOfRange`, `wrongFormat`, `notInList` or `other`) and `total`. It goes with `ChartRenderable=False/ValuesSchemaViolation` and is absent when no field can be named. No value is in it, and a path holds only names that the schema declares: for a key that somebody chose, such as a label's, it ends at the parent. Nothing below a key called `global` is listed, because Krateo sets those values; that also applies to a chart's own field of that name. The values are checked merged with the chart's defaults, so a field may come from the chart.
 
-While an install keeps failing it is retried at the controller's error backoff, with no cap. `Ready` is never `True`. After the first two consecutive failures it reads `False/Creating`, with helm's error, and `False/HelmOperationInProgress` while an attempt runs. From the **third** it reads `False/InstallFailing`, which a parent counts as failed, and it stays there through the retries (the message then also says one is running) until one succeeds: `the first install has failed N times (M automatic retries so far); last error: ...`. N is `status.installFailures.count` (consecutive failed attempts; removed once a revision is deployed, with `lastAt` and `lastError`, which can be read there while a retry runs), M is `status.installRecovery.count`. They differ: an interrupted attempt is retried but is not a failed one. **Interruptions** are capped at **3** per composition (`krateo.io/interrupted-install-reinstalls` counts them and is removed once the release deploys): after that the cause is not transient, and it falls back to the manual path below with a Warning `InterruptedInstallRetryCapped` Event. The release keeps the controller's usual history (`HELM_MAX_HISTORY`, 3 by default, at least 2 here).
+While an install keeps failing it is retried with no cap, after [growing pauses](#an-upgrade-or-install-that-keeps-failing). `Ready` is never `True`. After the first two consecutive failures it reads `False/Creating`, with helm's error, and `False/HelmOperationInProgress` while an attempt runs. From the **third** it reads `False/InstallFailing`, which a parent counts as failed, and it stays there through the retries (the message then also says one is running) until one succeeds: `the first install has failed N times (M automatic retries so far); last error: ...`. N is `status.installFailures.count` (consecutive failed attempts; removed once a revision is deployed, with `lastAt` and `lastError`, which can be read there while a retry runs), M is `status.installRecovery.count`. They differ: an interrupted attempt is retried but is not a failed one. **Interruptions** are capped at **3** per composition (`krateo.io/interrupted-install-reinstalls` counts them and is removed once the release deploys): after that the cause is not transient, and it falls back to the manual path below with a Warning `InterruptedInstallRetryCapped` Event. The release keeps the controller's usual history (`HELM_MAX_HISTORY`, 3 by default, at least 2 here).
 
 A first render the chart or the values refuse, or RBAC the API server refuses, is a verdict: `Ready=False/Unavailable` with the error, as on an installed composition (#646). Any other failure before the install starts (a kind not served yet, a chart-inspector that fails or does not answer, RBAC that could not be applied for another reason) reads `False/Creating`, with the error, and keeps `False/InstallFailing` if installs had already failed that often. `ChartRenderable` and `RBACComplete` say which it is. None of them is a failed install: nothing is counted.
 

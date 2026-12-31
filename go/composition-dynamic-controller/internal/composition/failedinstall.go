@@ -41,7 +41,7 @@ import (
 //     is the one the retry itself holds (unstructured-runtime v1.32.1 enqueueFollowUp). The retry would
 //     run once per resync and never at the error backoff.
 //   - the update site needs it anyway: a spec change reaches Update without an Observe.
-// An error from Observe is retried at the runtime's error backoff, as a failing upgrade's was.
+// An attempt that fails is repeated after the pauses of attemptpause.go, as a failing upgrade is.
 
 // failedInstallPlan is what a pass does about a release whose latest revision failed.
 type failedInstallPlan int
@@ -94,6 +94,8 @@ type failedInstallGate struct {
 	cdAnnotations      map[string]string
 	// dyn deletes the failed attempt's hook Jobs.
 	dyn dynamic.Interface
+	// try is the pass's attempt, begun (#1071).
+	try *helmAttempt
 }
 
 // newFailedInstallGate reads the gate for the composition and the definition pkg describes.
@@ -305,9 +307,10 @@ func (h *handler) installAgain(ctx context.Context, mg *unstructured.Unstructure
 	// Last: the patches above return the stored object, which still carries the record.
 	mg = settleHelmOperationRecord(ctx, mg, priorRecord, settleErr, updateOpts, log)
 	if err != nil {
-		mg, err = afterFailedInstall(ctx, mg, hc, releaseName, started, err, updateOpts, log)
+		mg, err = afterFailedInstall(ctx, mg, hc, releaseName, started, gate.try.failed(ctx, hc, releaseName, err), updateOpts, log)
 		return mg, nil, fmt.Errorf("installing helm chart again after its first install failed (revision %d): %w", fi.revision, err)
 	}
+	gate.try.succeeded()
 	clearInstallFailures(mg)
 	return mg, rel, nil
 }

@@ -66,6 +66,7 @@ func (a *arm636) run636() (stop func()) {
 
 func (a *arm636) runLogging(log logging.Logger) (stop func()) {
 	a.t.Helper()
+	a.h.attempts.now = nil // the real clock
 	c, err := builder.Build(a.e.ctx, builder.Configuration{Config: a.e.cfg, GVR: gvr636, ProviderName: "composition-dynamic-controller"},
 		builder.WithNamespace(a.ns), builder.WithPluralizer(p597Pluralizer{}), builder.WithResyncInterval(time.Hour), builder.WithMaxRetries(1000), builder.WithLogger(log),
 		builder.WithGracefulShutdownTimeout(10*time.Second),

@@ -511,3 +511,9 @@ the upstream roadmap and set the direction for everything below.
 
 - **core-provider and composition-dynamic-controller sign in again when snowplow answers 401** (#425), and send the request once more. They kept using the refused token until shortly before it expired, so definitions and compositions with an `apiRef` stood still for up to a token's lifetime after authn stopped accepting it.
 - **Only once per request, and only for a token older than 30 seconds:** a refusal with another cause doesn't lead to a sign-in for every request. A 503 changes nothing.
+
+## A failed upgrade is repeated after growing pauses (2026-12-31)
+
+- **The same failing Helm attempt no longer comes six times a minute for ever** (#1071). When Kubernetes refuses an object for what it says, such as a changed selector of a Deployment, the pauses grow from 30 seconds to 10 minutes. After any other failure they grow from 1 to 30 seconds, about the longest gap there was before. The same holds for a failed first install. `docs/usage.md`, "An upgrade or install that keeps failing", has the table.
+- **A change to the composition or its definition, and a requested reconciliation, are tried at once.** Drift is still repaired and a stuck release still recovered during a pause.
+- **`Ready` also says when the next attempt comes.** No reason is new; the message changes only with an attempt.

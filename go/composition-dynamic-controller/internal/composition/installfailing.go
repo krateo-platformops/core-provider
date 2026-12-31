@@ -19,7 +19,7 @@ import (
 // Ready=False/InstallFailing (core-provider#636, Diego 2026-11-23): a first install that keeps failing.
 // Creating is converging with no deadline, so a hook that never passes would read Creating for ever. From
 // the 3rd consecutive FAILED attempt Ready says so, and a parent counts it failed; the first two stay
-// Creating; the attempts go on at the error backoff, and it clears when one succeeds.
+// Creating; the attempts go on with growing pauses (attemptpause.go), and it clears when one succeeds.
 //
 // The count is status.installFailures, its own value: status.installRecovery.count is cumulative, never
 // reset, and counts the retries of interrupted installs, while this one counts consecutive failures only
@@ -49,7 +49,7 @@ func installFailureCount(mg *unstructured.Unstructured) int64 {
 }
 
 // installFailing is Ready=False/InstallFailing for a composition whose first install reached the
-// threshold, or false. doing says what is happening now, "" between attempts. It names both numbers, which
+// threshold, or false. doing says what is happening now, or when the next attempt comes. It names both numbers, which
 // differ: failed attempts, and automatic retries, of which some were of interrupted installs.
 func installFailing(mg *unstructured.Unstructured, doing string) (metav1.Condition, bool) {
 	n := installFailureCount(mg)
@@ -88,16 +88,14 @@ func recordInstallFailure(ctx context.Context, mg *unstructured.Unstructured, ca
 	if startedNothing(callErr) || ctx.Err() != nil {
 		return mg, callErr
 	}
+	cause, _ := splitNextAttempt(callErr)
 	if err := unstructured.SetNestedMap(mg.Object, map[string]any{
-		"count": installFailureCount(mg) + 1, "lastAt": now.UTC().Format(time.RFC3339), "lastError": boundedError(callErr),
+		"count": installFailureCount(mg) + 1, "lastAt": now.UTC().Format(time.RFC3339), "lastError": boundedError(cause),
 	}, "status", "installFailures"); err != nil {
 		log.Info("Could not count a failed install attempt", "error", err.Error())
 		return mg, callErr
 	}
-	ready, failing := installFailing(mg, "")
-	if !failing {
-		ready = conditionreason.Creating.WithMessage(boundedError(callErr))
-	}
+	ready := failedInstallReady(mg, callErr)
 	failed := &installFailed{err: callErr, ready: ready}
 	if err := unstructuredtools.SetConditions(mg, ready); err != nil {
 		log.Info("Could not set Ready for a failed install attempt", "error", err.Error())
@@ -119,6 +117,19 @@ func recordInstallFailure(ctx context.Context, mg *unstructured.Unstructured, ca
 		return mg, failed
 	}
 	return updated, failed
+}
+
+// failedInstallReady is Ready after a failed attempt that is counted already.
+func failedInstallReady(mg *unstructured.Unstructured, callErr error) metav1.Condition {
+	cause, next := splitNextAttempt(callErr)
+	if ready, failing := installFailing(mg, next); failing {
+		return ready
+	}
+	msg := boundedError(cause)
+	if next != "" {
+		msg += "; " + next
+	}
+	return conditionreason.Creating.WithMessage(msg)
 }
 
 // clearInstallFailures forgets the failed attempts, in memory: the next status write persists it. Called

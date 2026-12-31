@@ -223,6 +223,10 @@ func (e *env636) arm(t *testing.T, ns string, g getter636) *arm636 {
 	a.gc.Store(true)
 	a.h = &handler{kubeconfig: e.cfg, pluralizer: p597Pluralizer{}, packageInfoGetter: g, chartInspectorUrl: e.inspector,
 		saName: "cdc", saNamespace: ns, eventRecorder: *event.NewAPIRecorder(a.rec), mapper: e.mapper}
+	// An hour goes by at each look, so every pass of a test makes its attempt (#1071). attemptpause_envtest_test.go has the
+	// pauses, and runLogging the real clock.
+	var hours atomic.Int64
+	a.h.attempts.now = func() time.Time { return time.Now().Add(time.Duration(hours.Add(1)) * time.Hour) }
 	completeJobs(ctx, t, e.kube, ns)
 	go func() { // envtest runs no garbage collector: drop the finalizer it would, once a Job is deleted
 		for ctx.Err() == nil {
