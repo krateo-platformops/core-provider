@@ -13,6 +13,8 @@ import (
 	"time"
 
 	"github.com/krateo-platformops/composition-dynamic-controller/internal/tools/rbac"
+	"helm.sh/helm/v3/pkg/release"
+	helmtime "helm.sh/helm/v3/pkg/time"
 	admissionv1 "k8s.io/api/admissionregistration/v1"
 	authzv1 "k8s.io/api/authorization/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -122,31 +124,119 @@ func (a *arm1047) extra(change string) {
 	}
 }
 
-// forgotten installs, drops "extra" with other values or with another chart version, and checks the premise of
-// #1047: the release says deployed and has forgotten an object that is still there.
-func (a *arm1047) forgotten(otherVersion bool) {
+// The ways to a release that has forgotten an object that is still there.
+const (
+	afterRollback  = "a rollback of an interrupted upgrade"
+	thenOther      = "a rollback of an interrupted upgrade, then another version"
+	afterUnknown   = "a failed revision that does not say what it applied"
+	afterReinstall = "a lost release installed again"
+)
+
+// forgotten drops "extra" along one of these ways, and checks the premise of #1047: the release says deployed and
+// has forgotten an object that is still there. An upgrade alone does not get there: plumbing keeps an object that
+// Helm failed to delete in the new revision (TestEnvtest_1047_AnUpgradeKeepsWhatItFailedToDelete).
+func (a *arm1047) forgotten(way string) {
 	a.t.Helper()
 	a.firstInstall(false)
 	a.pass()
 	a.mayDelete(a.extraNS, "extra", true)
+	st, name := a.storage(), a.relName()
+	switch way {
+	case afterRollback, thenOther:
+		// Revision 2 has no "extra", and revision 3, which creates it again, is interrupted after its objects:
+		// that is what is stored when the controller is killed there.
+		a.extra(`{"metadata":{"labels":{"free":"yes"}}}`)
+		a.edit(a.fixSpec)
+		a.pass()
+		if _, err := a.e.kube.CoreV1().ConfigMaps(a.extraNS).Get(a.e.ctx, "extra", metav1.GetOptions{}); !apierrors.IsNotFound(err) {
+			a.t.Fatalf("premise: revision 2 deleted extra: %v", err)
+		}
+		a.edit(func(u *unstructured.Unstructured) {
+			a.fixSpec(u)
+			_ = unstructured.SetNestedField(u.Object, true, "spec", "both")
+		})
+		a.pass()
+		for v, status := range map[int]release.Status{2: release.StatusDeployed, 3: release.StatusPendingUpgrade} {
+			r, err := st.Get(name, v)
+			if err != nil {
+				a.t.Fatal(err)
+			}
+			r.Info.Status, r.Info.LastDeployed = status, helmtime.Time{Time: time.Now().Add(-time.Hour)}
+			if err := st.Update(r); err != nil {
+				a.t.Fatal(err)
+			}
+		}
+	case afterUnknown:
+		// What an upgrade by hand with Helm itself leaves when it fails.
+		r, err := st.Get(name, 1)
+		if err != nil {
+			a.t.Fatal(err)
+		}
+		r.Version, r.Labels, r.Info.Status = 2, nil, release.StatusFailed
+		if err := st.Create(r); err != nil {
+			a.t.Fatal(err)
+		}
+	}
+	a.drop(way == thenOther)
+	a.pass()
+	if way == afterReinstall {
+		revisions, err := st.History(name)
+		if err != nil {
+			a.t.Fatal(err)
+		}
+		for _, r := range revisions {
+			if _, err := st.Delete(name, r.Version); err != nil {
+				a.t.Fatal(err)
+			}
+		}
+		// The chart's own hook Job does not allow a second one, so an install over it fails for another reason.
+		background := metav1.DeletePropagationBackground
+		if err := a.e.kube.BatchV1().Jobs(a.ns).Delete(a.e.ctx, "hook-1", metav1.DeleteOptions{PropagationPolicy: &background}); err != nil {
+			a.t.Fatal(err)
+		}
+		for end := time.Now().Add(10 * time.Second); a.jobUID("hook-1") != ""; time.Sleep(50 * time.Millisecond) {
+			if time.Now().After(end) {
+				a.t.Fatal("the hook Job does not go")
+			}
+		}
+		if obs, err := a.h.Observe(a.e.ctx, a.get()); err != nil || obs.ResourceExists {
+			a.t.Fatalf("premise: the release is lost: %+v, %v", obs, err)
+		}
+		if err := a.h.Create(a.e.ctx, a.get()); err != nil {
+			a.t.Fatal(err)
+		}
+	}
+	if named, status := a.release(); named || status != release.StatusDeployed {
+		a.t.Fatalf("premise: the release (%s) is %s and names extra: %v", a.history(), status, named)
+	}
+	cm, err := a.e.kube.CoreV1().ConfigMaps(a.extraNS).Get(a.e.ctx, "extra", metav1.GetOptions{})
+	if err != nil || cm.Annotations[helmReleaseNameAnnotation] != name {
+		a.t.Fatalf("premise: extra is still there and of this release: %v, %v", cm, err)
+	}
+}
+
+// drop asks for a render without "extra": with other values, or with another chart version.
+func (a *arm1047) drop(otherVersion bool) {
+	a.t.Helper()
 	a.dropped.Store(true)
 	if otherVersion {
 		a.getter(func(g *getter636) {
 			g.version, g.definitionVersion = "0.2.0", "0.2.0"
 			g.url = serveChart636(a.t, "0.2.0", map[string]string{"extra.yaml": ""})
 		})
-	} else {
-		a.edit(a.fixSpec)
+		return
 	}
-	a.pass()
+	a.edit(a.fixSpec)
+}
+
+// release says whether the latest revision names "extra", and its status.
+func (a *arm1047) release() (named bool, status release.Status) {
+	a.t.Helper()
 	rel, err := a.storage().Last(a.relName())
 	if err != nil {
 		a.t.Fatal(err)
 	}
-	cm, err := a.e.kube.CoreV1().ConfigMaps(a.extraNS).Get(a.e.ctx, "extra", metav1.GetOptions{})
-	if err != nil || rel.Version != 2 || rel.Info.Status != "deployed" || strings.Contains(rel.Manifest, "name: extra") || cm.Annotations[helmReleaseNameAnnotation] != rel.Name {
-		a.t.Fatalf("premise: revision %d is %s, names extra: %v; extra: %v, %v", rel.Version, rel.Info.Status, strings.Contains(rel.Manifest, "name: extra"), cm, err)
-	}
+	return strings.Contains(rel.Manifest, "name: extra"), rel.Info.Status
 }
 
 // passes runs a few passes after the one that upgraded: the first of them already meets every condition of the prune.
@@ -157,17 +247,52 @@ func (a *arm1047) passes() {
 	}
 }
 
-// Helm fails to delete an object that an upgrade drops, and calls the upgrade a success. The right to delete the
-// object stays until it is gone or somebody else's (#1047).
+// Helm calls an upgrade a success although it could not delete an object that the upgrade drops. The object stays in
+// the release through every later upgrade, so the clean-up waits, and it is deleted once that is possible.
+func TestEnvtest_1047_AnUpgradeKeepsWhatItFailedToDelete(t *testing.T) {
+	t.Attr("okf-feature", "derived-rbac-prune")
+	e := start636(t)
+	e.refuseDeletion(t)
+	a := e.arm1047(t, "carried", rbac.PruneOn, "carried")
+	a.firstInstall(false)
+	a.pass()
+	stays := func(after string, revision int) {
+		t.Helper()
+		a.pass()
+		a.passes()
+		if named, status := a.release(); !named || status != release.StatusDeployed || !strings.HasSuffix(a.history(), fmt.Sprintf("%d:deployed", revision)) {
+			t.Fatalf("after %s: history %s, the release names extra: %v", after, a.history(), named)
+		}
+		a.mayDelete(a.ns, "extra", true)
+	}
+	a.drop(false)
+	stays("other values", 2)
+	a.edit(func(u *unstructured.Unstructured) { _ = unstructured.SetNestedField(u.Object, "v2", "spec", "k") })
+	stays("other values again", 3)
+	a.drop(true)
+	stays("another version", 4)
+
+	a.extra(`{"metadata":{"labels":{"free":"yes"}}}`)
+	a.pass()
+	a.passes()
+	if named, _ := a.release(); named || a.cm("extra") {
+		t.Errorf("the release names extra: %v, extra is there: %v", named, a.cm("extra"))
+	}
+	a.mayDelete(a.ns, "extra", false)
+	a.mayDelete(a.ns, "app", true)
+}
+
+// The release has forgotten an object that is still there. The right to delete it stays until it is gone or
+// somebody else's (#1047).
 func TestEnvtest_1047_TheRightToDeleteAnObjectTheReleaseForgot(t *testing.T) {
 	t.Attr("okf-feature", "derived-rbac-prune")
 	e := start636(t)
 	e.refuseDeletion(t)
 
-	for name, otherVersion := range map[string]bool{"other-values": false, "other-version": true} {
-		t.Run(name, func(t *testing.T) {
-			a := e.arm1047(t, "f-"+name, rbac.PruneOn, "f-"+name)
-			a.forgotten(otherVersion)
+	for ns, way := range map[string]string{"f-rollback": afterRollback, "f-version": thenOther, "f-unknown": afterUnknown, "f-lost": afterReinstall} {
+		t.Run(way, func(t *testing.T) {
+			a := e.arm1047(t, ns, rbac.PruneOn, ns)
+			a.forgotten(way)
 			a.passes()
 			a.mayDelete(a.ns, "extra", true)
 			a.mayDelete(a.ns, "app", true)
@@ -189,7 +314,7 @@ func TestEnvtest_1047_TheRightToDeleteAnObjectTheReleaseForgot(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			a := e.arm1047(t, name, rbac.PruneOn, name)
-			a.forgotten(false)
+			a.forgotten(afterRollback)
 			a.passes()
 			a.mayDelete(a.ns, "extra", true)
 			a.extra(change)
@@ -199,7 +324,7 @@ func TestEnvtest_1047_TheRightToDeleteAnObjectTheReleaseForgot(t *testing.T) {
 	}
 	t.Run("in a namespace of its own", func(t *testing.T) {
 		a := e.arm1047(t, "own", rbac.PruneOn, "own-2")
-		a.forgotten(false)
+		a.forgotten(afterRollback)
 		a.passes()
 		a.mayDelete("own-2", "extra", true)
 		a.extra(`{"metadata":{"labels":{"free":"yes"}}}`)
@@ -215,7 +340,7 @@ func TestEnvtest_1047_TheRightToDeleteAnObjectTheReleaseForgot(t *testing.T) {
 	})
 	t.Run("report changes nothing", func(t *testing.T) {
 		a := e.arm1047(t, "report", rbac.PruneReport, "report-2")
-		a.forgotten(false)
+		a.forgotten(afterRollback)
 		state := func() string {
 			out := ""
 			for _, ns := range []string{"report", "report-2"} {
@@ -301,9 +426,13 @@ func TestEnvtest_1047_RemainingObjects(t *testing.T) {
 	if err := apiextclient.NewForConfigOrDie(e.cfg).ApiextensionsV1().CustomResourceDefinitions().Delete(e.ctx, gvr636.Resource+"."+gvr636.Group, metav1.DeleteOptions{}); err != nil {
 		t.Fatal(err)
 	}
-	for end := time.Now().Add(30 * time.Second); time.Now().Before(end); time.Sleep(200 * time.Millisecond) {
+	// First the objects go, then the path, then discovery follows, so one good answer may be followed by an error.
+	good := 0
+	for end := time.Now().Add(30 * time.Second); good < 10 && time.Now().Before(end); time.Sleep(200 * time.Millisecond) {
 		if got, err := admin(e.ctx, gvr636.Group, gvr636.Resource, "r1", []string{"fw"}); err == nil && len(got) == 0 {
-			break
+			good++
+		} else {
+			good = 0
 		}
 	}
 	check("a kind that is gone", admin, gvr636.Group, gvr636.Resource, "r1", []string{"fw"}, "[]")

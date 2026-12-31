@@ -8,9 +8,10 @@ import (
 	rbacv1 "k8s.io/api/rbac/v1"
 )
 
-// #1047: Helm logs a deletion that fails and calls the upgrade a success, so the release forgets an object that is
-// still there. The rule that allows deleting it is then the last trace of it, and the prune keeps that rule until
-// the cluster says that the object is gone.
+// #1047: a release can forget an object that is still there. An upgrade keeps what it failed to delete, but Helm's
+// rollback does not, nor does an upgrade after a failed one that Helm ran by hand, nor a lost release that is installed
+// again. The rule that allows deleting the object is then the last trace of it, and the prune keeps that rule until the
+// cluster says that the object is gone.
 
 // Object names one object of a resource; Namespace is empty for a cluster-scoped one.
 type Object struct{ Namespace, Name string }

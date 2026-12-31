@@ -856,29 +856,11 @@ spec:
 			if _, err := cli.Patch(ctx, "s5", types.MergePatchType, []byte(`{"spec":{"which":"a","hold":0,"fail":false}}`), metav1.PatchOptions{}); err != nil {
 				t.Fatal(err)
 			}
-			waitFor(t, 300*time.Second, "s5: deployed on kind a again", func() bool {
+			waitFor(t, 300*time.Second, "s5: deployed on kind a again and the failed upgrade's rules pruned", func() bool {
 				_ = pass(hOn, "s5")
 				_, st := releaseStatus("s5")
-				return st == "deployed" && pr8HoldsA(roleRules("s5"))
-			})
-			// The failed upgrade created kind b, and Helm upgrades from the last deployed revision, which has no
-			// kind b: nothing deletes it. The right to delete it stays until it is gone (#1047).
-			sas := kube.CoreV1().ServiceAccounts(pr8NS)
-			if sa, err := sas.Get(ctx, "kind-b", metav1.GetOptions{}); err != nil || sa.Annotations[helmReleaseNameAnnotation] != "p814-s5" {
-				t.Fatalf("premise: the failed upgrade's object is still there and of this release: %v, %v", sa, err)
-			}
-			for i := 0; i < 3; i++ {
-				_ = pass(hOn, "s5")
-			}
-			if !pr8HoldsB(roleRules("s5")) {
-				t.Errorf("the right to delete an object that is still there was removed")
-			}
-			if err := sas.Delete(ctx, "kind-b", metav1.DeleteOptions{}); err != nil {
-				t.Fatal(err)
-			}
-			waitFor(t, 120*time.Second, "s5: the failed upgrade's rules pruned", func() bool {
-				_ = pass(hOn, "s5")
-				return !pr8HoldsB(roleRules("s5"))
+				r := roleRules("s5")
+				return st == "deployed" && pr8HoldsA(r) && !pr8HoldsB(r)
 			})
 			evs := w.snapshot()
 			if len(evs) == 0 {
