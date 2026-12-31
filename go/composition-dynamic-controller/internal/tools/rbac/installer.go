@@ -297,6 +297,17 @@ func (r *RBACInstaller) applyNamespace(ctx context.Context, namespace *corev1.Na
 // helmReleaseNameAnnotation is the marker Helm stamps on every object it owns.
 const helmReleaseNameAnnotation = "meta.helm.sh/release-name"
 
+// HelmResourcePolicyAnnotation says that Helm leaves an object when it would delete it.
+const HelmResourcePolicyAnnotation = "helm.sh/resource-policy"
+
+// HelmKeeps reports whether Helm's uninstall leaves an object with these annotations. It compares "keep" without
+// regard to case and surrounding space, and it leaves an object with any other value too (filterManifestsToKeep puts
+// it in neither list). So the annotation alone decides: what Helm would leave is never deleted here.
+func HelmKeeps(annotations map[string]string) bool {
+	_, ok := annotations[HelmResourcePolicyAnnotation]
+	return ok
+}
+
 // errIfHelmOwned refuses to modify RBAC that belongs to a Helm release.
 //
 // Generated RBAC used to be named after the release, which is exactly what a chart's conventional
@@ -696,65 +707,40 @@ func (i *RBACInstaller) UninstallRBAC(ctx context.Context, rbac *RBAC) error {
 }
 
 func (i *RBACInstaller) DeleteRole(ctx context.Context, namespace, name string) error {
-	cli := i.DynamicClient.Resource(
-		schema.GroupVersionResource{
-			Group:    "rbac.authorization.k8s.io",
-			Version:  "v1",
-			Resource: "roles",
-		},
-	).Namespace(namespace)
-
-	err := cli.Delete(ctx, name, metav1.DeleteOptions{})
-	if err != nil && !errors.IsNotFound(err) {
-		return fmt.Errorf("failed to Delete Role: %w", err)
-	}
-	return nil
+	return i.deleteUnlessForeign(ctx, pruneGVRRoles, "Role", namespace, name)
 }
 
 func (i *RBACInstaller) DeleteRoleBinding(ctx context.Context, namespace, name string) error {
-	cli := i.DynamicClient.Resource(
-		schema.GroupVersionResource{
-			Group:    "rbac.authorization.k8s.io",
-			Version:  "v1",
-			Resource: "rolebindings",
-		},
-	).Namespace(namespace)
-
-	err := cli.Delete(ctx, name, metav1.DeleteOptions{})
-	if err != nil && !errors.IsNotFound(err) {
-		return fmt.Errorf("failed to Delete RoleBinding: %w", err)
-	}
-	return nil
+	return i.deleteUnlessForeign(ctx, pruneGVRRoleBindings, "RoleBinding", namespace, name)
 }
 
 func (i *RBACInstaller) DeleteClusterRole(ctx context.Context, name string) error {
-	cli := i.DynamicClient.Resource(
-		schema.GroupVersionResource{
-			Group:    "rbac.authorization.k8s.io",
-			Version:  "v1",
-			Resource: "clusterroles",
-		},
-	)
-
-	err := cli.Delete(ctx, name, metav1.DeleteOptions{})
-	if err != nil && !errors.IsNotFound(err) {
-		return fmt.Errorf("failed to Delete ClusterRole: %w", err)
-	}
-	return nil
+	return i.deleteUnlessForeign(ctx, pruneGVRClusterRoles, "ClusterRole", "", name)
 }
 
 func (i *RBACInstaller) DeleteClusterRoleBinding(ctx context.Context, name string) error {
-	cli := i.DynamicClient.Resource(
-		schema.GroupVersionResource{
-			Group:    "rbac.authorization.k8s.io",
-			Version:  "v1",
-			Resource: "clusterrolebindings",
-		},
-	)
+	return i.deleteUnlessForeign(ctx, pruneGVRClusterRoleBindings, "ClusterRoleBinding", "", name)
+}
 
-	err := cli.Delete(ctx, name, metav1.DeleteOptions{})
+// deleteUnlessForeign deletes one object by its name, which is no proof that it is ours (#300). An object that a Helm
+// release owns, which the write side refuses too, and one marked to be kept stay, and that is not an error: it would
+// hold the deletion of the composition for good. What was read is what is deleted (UID and resourceVersion).
+func (i *RBACInstaller) deleteUnlessForeign(ctx context.Context, gvr schema.GroupVersionResource, kind, namespace, name string) error {
+	cli := i.client(gvr, namespace)
+	u, err := cli.Get(ctx, name, metav1.GetOptions{})
+	if errors.IsNotFound(err) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("failed to Get %s before deleting it: %w", kind, err)
+	}
+	if errIfHelmOwned(u, kind) != nil || HelmKeeps(u.GetAnnotations()) {
+		return nil
+	}
+	uid, rv := u.GetUID(), u.GetResourceVersion()
+	err = cli.Delete(ctx, name, metav1.DeleteOptions{Preconditions: &metav1.Preconditions{UID: &uid, ResourceVersion: &rv}})
 	if err != nil && !errors.IsNotFound(err) {
-		return fmt.Errorf("failed to Delete ClusterRoleBinding: %w", err)
+		return fmt.Errorf("failed to Delete %s: %w", kind, err)
 	}
 	return nil
 }

@@ -532,7 +532,13 @@ The cdc prunes in Observe, after the helm reconcile returned without error, only
 pass did no helm write; the release is `deployed` at the revision the set was computed for; chart-inspector
 answered this pass; the chart the release runs is the one chart-inspector rendered; the controller is not
 retiring; the management policy allows update; every object the render dropped is deleted, because deleting it takes
-the rule that names it. On a single-owner object the rules become exactly the owner's
+the rule that names it. An object whose deletion fails stays in the release, so the removal waits for it. A release can
+still forget one: the rollback of an interrupted upgrade that created it, an upgrade after a failed one that Helm ran by
+hand, or a lost release that is installed again. Then the rule is reduced to that object and stays until the cluster says that the object is gone, belongs to another release (or to
+none), or carries `helm.sh/resource-policy: keep` (`held` with `object_not_deleted`). A rule whose objects could not be
+read stays as it is (`object_unreadable`). Nothing deletes such an object by itself: delete it by hand. The granter
+cannot read the objects of a chart, so its own removal does not have this check.
+On a single-owner object the rules become exactly the owner's
 set. On a shared object only rules no owner claims go, and only when every owner is resolved (has a readable
 provenance, and is alive or proven dead by a live read of its composition). Any read error holds and removes
 nothing (`..._prune_total{result="held",reason}`). It writes `status.rbacDeployedDigest` (the grant digest of the

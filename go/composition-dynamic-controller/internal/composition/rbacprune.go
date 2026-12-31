@@ -63,6 +63,8 @@ func (h *handler) pruneConfig(ctx context.Context, mg *unstructured.Unstructured
 		Liveness: rbac.NewLiveness(dyn, func(group, resource string) (string, error) {
 			return servedVersion(h.kubeconfig, group, resource)
 		}),
+		Remaining:               remainingObjects(h.kubeconfig, releaseName, mg.GetNamespace()),
+		ServiceAccountNamespace: h.saNamespace, ServiceAccountName: h.saName,
 		Outcome: func(result, reason string, n int) {
 			m.AddRBACPrune(ctx, result, reason, n)
 			switch result {
@@ -118,7 +120,8 @@ type pruneInput struct {
 //     not prune against the definition's newer chart) and the controller is not retiring;
 //   - the management policy allows update;
 //   - every object the render dropped is deleted: until then the release holds it, and deleting it takes the
-//     rule that names it, which the computed set no longer has.
+//     rule that names it, which the computed set no longer has. One the release has forgotten (rbac.Remaining)
+//     does not hold the pass: only the rule for it stays.
 func (h *handler) pruneGate(in pruneInput) string {
 	switch {
 	case h.grant != nil:
