@@ -85,8 +85,8 @@ func TestChartRenderableFailureInputStates(t *testing.T) {
 			name:        "400 MARKED TemplateRefused: the chart's templates refused the values",
 			err:         fmt.Errorf("getting resources: %w", &chartinspector.StatusError{Code: 400, Body: templateRefusedBody(t, "install failed: the chart's templates failed on these values: execution error at (c/templates/x.yaml:1:3): kinds omits Repository"), Public: true}),
 			wantReason:  reasonTemplateRefused,
-			mustHave:    []string{"templates refused these values", "change the values or the chart", "kinds omits Repository", "HTTP 400"},
-			mustNotHave: []string{"values.schema.json", "install the missing CRD", `"kind":"Status"`},
+			mustHave:    []string{"templates refused these values", "change the values or the chart", "can also recover without a change", "kinds omits Repository", "HTTP 400"},
+			mustNotHave: []string{"by itself", "values.schema.json", "install the missing CRD", `"kind":"Status"`},
 		},
 		{
 			// THE CONTROL for the marker: chart-inspector's OTHER 400s (parameters) carry reason
