@@ -171,8 +171,7 @@ func ProjectChartInspector(ctx context.Context, mgmt client.Client, spoke client
 	stripServerMetadata(&dep.ObjectMeta)
 	dep.Status = appsv1.DeploymentStatus{}
 	if err := applyOwned(ctx, spokeDynamic, deploymentGVR, dep, hubID, func() error {
-		_, err := kubecli.Apply(ctx, spokeDynamic, deploymentGVR, dep, kubecli.ApplyOptions{})
-		return err
+		return applyDeployment(ctx, spokeDynamic, dep, kubecli.ApplyOptions{})
 	}); err != nil {
 		return fmt.Errorf("projecting chart-inspector Deployment: %w", err)
 	}

@@ -154,7 +154,7 @@ func ensurePoolLocked(ctx context.Context, opts PoolOptions, pool string) error 
 	if err := syncPoolIndex(ctx, opts.DynClient, opts.Namespace, pool); err != nil {
 		return err
 	}
-	if _, err := kubecli.Apply(ctx, opts.DynClient, deploymentGVR, &dep, applyOpts); err != nil {
+	if err := applyDeployment(ctx, opts.DynClient, &dep, applyOpts); err != nil {
 		return fmt.Errorf("pool %s: applying its Deployment: %w", pool, err)
 	}
 	return nil
@@ -300,7 +300,7 @@ func PoolDrift(ctx context.Context, opts PoolOptions, pool string, gvr schema.Gr
 	}
 	// The Deployment is compared through a server dry run, as a dedicated controller's is: the
 	// apiserver fills the defaults the template leaves out.
-	if _, err := kubecli.Apply(ctx, opts.DynClient, deploymentGVR, &dep, kubecli.ApplyOptions{DryRun: []string{"All"}}); err != nil {
+	if err := applyDeployment(ctx, opts.DynClient, &dep, kubecli.ApplyOptions{DryRun: []string{"All"}}); err != nil {
 		return "", fmt.Errorf("pool %s: dry-running its Deployment: %w", pool, err)
 	}
 	deployment.CleanFromRestartAnnotation(&dep)

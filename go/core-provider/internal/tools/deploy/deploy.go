@@ -704,7 +704,7 @@ func Deploy(ctx context.Context, kube client.Client, opts DeployOptions) (digest
 	if err != nil {
 		return "", err
 	}
-	_, err = kubecli.Apply(ctx, opts.DynClient, deploymentGVR, &dep, deploymentApplyOptions(applyOpts, opts))
+	err = applyDeployment(ctx, opts.DynClient, &dep, deploymentApplyOptions(applyOpts, opts))
 	if err != nil {
 		log.Error(err, "installing deployment")
 		return "", err
