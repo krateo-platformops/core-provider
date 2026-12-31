@@ -336,9 +336,12 @@ composition CRD that predates it prunes it), means: read the table at `HEAD` and
 
 ### A child whose chart refused its values (#1088)
 
-A child composition with `ChartRenderable=False` and the reason `TemplateRefused` or `ValuesSchemaViolation` never gets
-ready by itself: its values or its chart have to change. The parent's message says so, and names such children first, e.g.
-`managed children not healthy: webs/ns/shop (TemplateRefused: does not resolve by itself)`.
+The parent's message names a child composition with `ChartRenderable=False` and the reason `TemplateRefused` or
+`ValuesSchemaViolation` first, with that reason, e.g.
+`managed children not healthy: webs/ns/shop (TemplateRefused: its chart refused to render)` or
+`(ValuesSchemaViolation: does not resolve by itself)`. After `ValuesSchemaViolation` the values or the schema have to
+change. `TemplateRefused` usually needs a change too, but a chart that looks something up in the cluster (`lookup`)
+also recovers once that lookup succeeds.
 What exactly was refused is on the child: whoever may read the parent may not be allowed to read the child.
 
 ### `status.childProgress`: the no-progress clock of a converging workload (#498)

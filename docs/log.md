@@ -481,6 +481,12 @@ the upstream roadmap and set the direction for everything below.
 - **A new chart version was refused for good when the definition's own applications held an older version and three versions did not fit into one CRD.** An application carries the version it was last written through. A client that names no version, such as `kubectl annotate <plural>.composition.krateo.io`, writes through the oldest one while it is still served, so an application could fall back after its move. Only a finished add moved it again.
 - **Now the pass that finds no room moves those applications to the version served now.** The older version is then released, and the new one is added after the usual five minutes. A platform that is already stuck continues by itself after the update of core-provider. `upgradePolicy` still decides whether an application may move.
 
+## A refused chart that can recover is not said to need a change (2026-12-31)
+
+- **`ChartRenderable=False/TemplateRefused` no longer says that it does not resolve by itself** (#1005). A chart that looks something up in the cluster fails the same way while the lookup can't be answered, and recovers alone. Reason names and statuses are unchanged.
+- **A parent names such a child as `(TemplateRefused: its chart refused to render)`.** `ValuesSchemaViolation` keeps "does not resolve by itself".
+- **chart-inspector's readiness probe asks `/readyz`** (#415) instead of only opening the port. Liveness stays a TCP check. A `tcpSocket` or `exec` probe set in `chartInspector.readinessProbe` still replaces it.
+
 ## A write that changes nothing leaves a controller's Deployment alone (2026-12-31)
 
 - **core-provider keeps the annotations and labels that others set on the Deployments it writes** (#1108): of a controller pool, of a single controller, and of the chart-inspector copy on a remote target. It removed `deployment.kubernetes.io/revision` with every write, Kubernetes put it back, and one write that changed nothing became three with a new `generation`.
