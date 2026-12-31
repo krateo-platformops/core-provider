@@ -97,10 +97,13 @@ func chartRenderableFailure(err error) (reason conditionreason.Reason, message s
 					"(chart-inspector HTTP %d): %s", se.Code, detailOrNoBody(se))
 		case se.TemplateRefused():
 			// What the chart says comes first: a list view shows a message only up to its first full stop.
+			// Nothing here says whether the chart uses `lookup`, so the sentence holds with and without it
+			// (#1005): a lookup whose API is down fails the same way and recovers alone.
 			return conditionreason.ChartTemplateRefused, fmt.Sprintf(
 				"%s. The chart's own templates refused these values (a fail/required in the chart, or a "+
-					"template error), so it cannot render; this does not resolve by itself, change the "+
-					"values or the chart (chart-inspector HTTP %d)", detailOrNoBody(se), se.Code)
+					"template error), so it cannot render; change the values or the chart. A chart that "+
+					"looks something up in the cluster can also recover without a change, once the "+
+					"lookup succeeds (chart-inspector HTTP %d)", detailOrNoBody(se), se.Code)
 		case se.ClientSide():
 			return conditionreason.ChartInspectorRejected, fmt.Sprintf(
 				"chart-inspector refused the request (HTTP %d) without marking it a values-schema "+

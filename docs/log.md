@@ -481,6 +481,18 @@ the upstream roadmap and set the direction for everything below.
 - **A new chart version was refused for good when the definition's own applications held an older version and three versions did not fit into one CRD.** An application carries the version it was last written through. A client that names no version, such as `kubectl annotate <plural>.composition.krateo.io`, writes through the oldest one while it is still served, so an application could fall back after its move. Only a finished add moved it again.
 - **Now the pass that finds no room moves those applications to the version served now.** The older version is then released, and the new one is added after the usual five minutes. A platform that is already stuck continues by itself after the update of core-provider. `upgradePolicy` still decides whether an application may move.
 
+## A refused chart that can recover is not said to need a change (2026-12-31)
+
+- **`ChartRenderable=False/TemplateRefused` no longer says that it does not resolve by itself** (#1005). A chart that looks something up in the cluster fails the same way while the lookup can't be answered, and recovers alone. Reason names and statuses are unchanged.
+- **A parent names such a child as `(TemplateRefused: its chart refused to render)`.** `ValuesSchemaViolation` keeps "does not resolve by itself".
+- **chart-inspector's readiness probe asks `/readyz`** (#415) instead of only opening the port. Liveness stays a TCP check. A `tcpSocket` or `exec` probe set in `chartInspector.readinessProbe` still replaces it.
+
+## A write that changes nothing leaves a controller's Deployment alone (2026-12-31)
+
+- **core-provider keeps the annotations and labels that others set on the Deployments it writes** (#1108): of a controller pool, of a single controller, and of the chart-inspector copy on a remote target. It removed `deployment.kubernetes.io/revision` with every write, Kubernetes put it back, and one write that changed nothing became three with a new `generation`.
+- **What core-provider stops setting still goes.** Kubernetes records in `metadata.managedFields` who set an annotation or a label. One that only core-provider set, or that has no record, is removed as before.
+- **This holds for the pod template too.** The next write of core-provider no longer removes the annotation of `kubectl rollout restart`, which restarted the pods a second time.
+
 ## The clean-up of old role rules keeps the right to delete what is still there (2026-12-31)
 
 - **A release can forget an object that is still there.** After an ordinary upgrade it does not: an object that Helm failed to delete stays in the release, and the clean-up waits. It does after the rollback of an interrupted upgrade that had created the object, after an upgrade that follows a failed one run by hand with Helm, and after a lost release is installed again. The clean-up of old role rules (`COMPOSITION_CONTROLLER_RBAC_PRUNE` at `on`) then removed the right to delete it. Now it looks in the cluster first and keeps that right until the object is gone, belongs to somebody else, or is marked to be kept. What cannot be read counts as still there. The metric `composition_rbac_prune_total` counts it as `held`, with `object_not_deleted` or `object_unreadable`.
