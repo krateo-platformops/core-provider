@@ -506,3 +506,8 @@ the upstream roadmap and set the direction for everything below.
 - **Moving one composition by hand**: the command in `docs/api.md` (`upgradePolicy`) now sets the label too. The earlier one, with an empty patch, does nothing when core-provider had already moved the composition away from that version, for example after a definition went back to an older chart version.
 - **The five minutes before an old version is removed start again** when core-provider had to move a composition away from it once more. The version was removed right after that move.
 - A remote target gets the new policy with the next update of one of its definitions, or with the next upgrade of the target chart.
+
+## A refused sign-in token is replaced at once (2026-12-31)
+
+- **core-provider and composition-dynamic-controller sign in again when snowplow answers 401** (#425), and send the request once more. They kept using the refused token until shortly before it expired, so definitions and compositions with an `apiRef` stood still for up to a token's lifetime after authn stopped accepting it.
+- **Only once per request, and only for a token older than 30 seconds:** a refusal with another cause doesn't lead to a sign-in for every request. A 503 changes nothing.

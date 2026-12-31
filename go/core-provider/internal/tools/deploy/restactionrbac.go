@@ -106,7 +106,8 @@ func restActionReadSet(ctx context.Context, opts DeployOptions) ([]restactionrba
 func ApiRefInspector(snowplowURL, authnURL string) *restactionrbac.Client {
 	cli := restactionrbac.New(snowplowURL)
 	if authnURL != "" {
-		cli = cli.WithToken(authnClientFor(authnURL).Token)
+		signIn := authnClientFor(authnURL)
+		cli = cli.WithToken(signIn.Token).WithRejected(signIn.Rejected)
 	}
 	return cli
 }
