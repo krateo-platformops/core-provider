@@ -480,3 +480,8 @@ the upstream roadmap and set the direction for everything below.
 
 - **A new chart version was refused for good when the definition's own applications held an older version and three versions did not fit into one CRD.** An application carries the version it was last written through. A client that names no version, such as `kubectl annotate <plural>.composition.krateo.io`, writes through the oldest one while it is still served, so an application could fall back after its move. Only a finished add moved it again.
 - **Now the pass that finds no room moves those applications to the version served now.** The older version is then released, and the new one is added after the usual five minutes. A platform that is already stuck continues by itself after the update of core-provider. `upgradePolicy` still decides whether an application may move.
+
+## The clean-up of old role rules keeps the right to delete what is still there (2026-12-31)
+
+- **When Helm fails to delete an object that an upgrade drops, it reports the upgrade as successful and the release forgets the object.** The clean-up of old role rules (`COMPOSITION_CONTROLLER_RBAC_PRUNE` at `on`) then removed the right to delete it. Now it looks in the cluster first and keeps that right until the object is gone, belongs to somebody else, or is marked to be kept. What cannot be read counts as still there. The metric `composition_rbac_prune_total` counts it as `held`, with `object_not_deleted` or `object_unreadable`.
+- **`report` still changes nothing.** The clean-up of core-provider's granter (`rbacGranter.prune`) does not have this check yet.
