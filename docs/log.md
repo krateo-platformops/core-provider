@@ -485,3 +485,4 @@ the upstream roadmap and set the direction for everything below.
 
 - **`ChartRenderable=False/TemplateRefused` no longer says that it does not resolve by itself** (#1005). A chart that looks something up in the cluster fails the same way while the lookup can't be answered, and recovers alone. Reason names and statuses are unchanged.
 - **A parent names such a child as `(TemplateRefused: its chart refused to render)`.** `ValuesSchemaViolation` keeps "does not resolve by itself".
+- **chart-inspector's readiness probe asks `/readyz`** (#415) instead of only opening the port. Liveness stays a TCP check. A `tcpSocket` or `exec` probe set in `chartInspector.readinessProbe` still replaces it.

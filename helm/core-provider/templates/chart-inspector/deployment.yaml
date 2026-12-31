@@ -62,6 +62,8 @@ spec:
             {{- toYaml . | nindent 12 }}
           {{- end }}
           {{- with .Values.chartInspector.readinessProbe }}
+          {{- /* #415: helm merges a user's probe into the default one, and a probe takes one handler. */}}
+          {{- if or .tcpSocket .exec .grpc }}{{ $_ := unset . "httpGet" }}{{ end }}
           readinessProbe:
             {{- toYaml . | nindent 12 }}
           {{- end }}
