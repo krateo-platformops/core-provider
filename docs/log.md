@@ -485,3 +485,4 @@ the upstream roadmap and set the direction for everything below.
 
 - **When Helm fails to delete an object that an upgrade drops, it reports the upgrade as successful and the release forgets the object.** The clean-up of old role rules (`COMPOSITION_CONTROLLER_RBAC_PRUNE` at `on`) then removed the right to delete it. Now it looks in the cluster first and keeps that right until the object is gone, belongs to somebody else, or is marked to be kept. What cannot be read counts as still there. The metric `composition_rbac_prune_total` counts it as `held`, with `object_not_deleted` or `object_unreadable`.
 - **`report` still changes nothing.** The clean-up of core-provider's granter (`rbacGranter.prune`) does not have this check yet.
+- **Deleting an application whose roles carry no owner label checks each role and binding first** (#300): one that a Helm release owns, or that carries `helm.sh/resource-policy`, stays. The write side refused the former already.

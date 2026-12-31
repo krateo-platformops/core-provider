@@ -31,16 +31,11 @@ var definitionsGVR = schema.GroupVersionResource{Group: "core.krateo.io", Versio
 const (
 	helmReleaseNameAnnotation      = "meta.helm.sh/release-name"
 	helmReleaseNamespaceAnnotation = "meta.helm.sh/release-namespace"
-	helmResourcePolicyAnnotation   = "helm.sh/resource-policy"
+	helmResourcePolicyAnnotation   = rbac.HelmResourcePolicyAnnotation
 )
 
-// helmKeeps reports whether Helm's uninstall leaves an object with these annotations. It compares "keep" without
-// regard to case and surrounding space, and it leaves an object with any other value too (filterManifestsToKeep puts
-// it in neither list). So the annotation alone decides: what Helm would leave is never deleted here.
-func helmKeeps(annotations map[string]string) bool {
-	_, ok := annotations[helmResourcePolicyAnnotation]
-	return ok
-}
+// helmKeeps reports whether Helm's uninstall leaves an object with these annotations.
+func helmKeeps(annotations map[string]string) bool { return rbac.HelmKeeps(annotations) }
 
 // recordedChild is one entry of status.managed.
 type recordedChild struct {
