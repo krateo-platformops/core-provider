@@ -46,6 +46,7 @@ type Client struct {
 	mu     sync.Mutex
 	cached string
 	expiry time.Time
+	issued time.Time
 }
 
 // New returns an authn client for the given base URL (e.g.
@@ -81,7 +82,28 @@ func (c *Client) Token(ctx context.Context) (string, error) {
 	}
 	c.cached = jwt
 	c.expiry = exp
+	c.issued = c.now()
 	return jwt, nil
+}
+
+// minRejectAge keeps a token that was exchanged a moment ago: another one would be refused the same way,
+// and every caller would sign in again on every request.
+const minRejectAge = 30 * time.Second
+
+// Rejected says that a server answered 401 to token: it is dropped, so that the next Token signs in again
+// (#425). True when a new try can go differently: the token was dropped, or a concurrent caller already
+// holds another one.
+func (c *Client) Rejected(token string) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.cached != token {
+		return true
+	}
+	if c.now().Sub(c.issued) < minRejectAge {
+		return false
+	}
+	c.cached = ""
+	return true
 }
 
 // exchange reads the projected SA token and POSTs it to authn's /serviceaccount/login,

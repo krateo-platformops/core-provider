@@ -31,6 +31,7 @@ type Client struct {
 	server     string
 	httpClient *http.Client
 	token      TokenFunc
+	rejected   func(token string) bool
 }
 
 // New returns a snowplow client for the given base URL (e.g.
@@ -42,6 +43,10 @@ func New(server string, token TokenFunc) *Client {
 		token:      token,
 	}
 }
+
+// WithRejected sets who is told that snowplow refused a token with 401. When it answers true, the request is
+// sent once more, with a new token (#425).
+func (c *Client) WithRejected(fn func(token string) bool) *Client { c.rejected = fn; return c }
 
 func (c *Client) WithHTTPClient(h *http.Client) *Client { c.httpClient = h; return c }
 
@@ -80,22 +85,13 @@ func (c *Client) Resolve(ctx context.Context, ref ApiRef, extras map[string]any)
 		q.Set("extras", string(b))
 	}
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u+"?"+q.Encode(), nil)
-	if err != nil {
-		return Resolution{}, fmt.Errorf("creating request: %w", err)
+	resp, tok, err := c.get(ctx, u+"?"+q.Encode())
+	if err == nil && resp.StatusCode == http.StatusUnauthorized && tok != "" && c.rejected != nil && c.rejected(tok) {
+		_ = resp.Body.Close()
+		resp, _, err = c.get(ctx, u+"?"+q.Encode())
 	}
-	if c.token != nil {
-		tok, err := c.token(ctx)
-		if err != nil {
-			return Resolution{}, fmt.Errorf("acquiring snowplow token: %w", err)
-		}
-		req.Header.Set("Authorization", "Bearer "+tok)
-	}
-	req.Header.Set("Accept", "application/json")
-
-	resp, err := c.httpClient.Do(req)
 	if err != nil {
-		return Resolution{}, fmt.Errorf("calling snowplow: %w", err)
+		return Resolution{}, err
 	}
 	defer resp.Body.Close()
 	body, _ := io.ReadAll(resp.Body)
@@ -115,4 +111,25 @@ func (c *Client) Resolve(ctx context.Context, ref ApiRef, extras map[string]any)
 		return Resolution{API: map[string]any{}, Outcomes: outcomes}, nil
 	}
 	return Resolution{API: cr.Status, Outcomes: outcomes}, nil
+}
+
+// get sends one request and returns the token it carried.
+func (c *Client) get(ctx context.Context, target string) (*http.Response, string, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
+	if err != nil {
+		return nil, "", fmt.Errorf("creating request: %w", err)
+	}
+	var tok string
+	if c.token != nil {
+		if tok, err = c.token(ctx); err != nil {
+			return nil, "", fmt.Errorf("acquiring snowplow token: %w", err)
+		}
+		req.Header.Set("Authorization", "Bearer "+tok)
+	}
+	req.Header.Set("Accept", "application/json")
+	resp, err := c.httpClient.Do(req)
+	if err != nil {
+		return nil, "", fmt.Errorf("calling snowplow: %w", err)
+	}
+	return resp, tok, nil
 }

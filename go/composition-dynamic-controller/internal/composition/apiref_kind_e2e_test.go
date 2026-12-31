@@ -47,7 +47,7 @@ func TestE2E_ApiRefChain_AuthnJWT_Snowplow_Extras(t *testing.T) {
 
 	// Real CDC clients: authn token provider feeds the snowplow client's Bearer.
 	authnClient := authn.New(authnURL, tokenPath)
-	snowplowClient := snowplow.New(snowplowURL, authnClient.Token)
+	snowplowClient := snowplow.New(snowplowURL, authnClient.Token).WithRejected(authnClient.Rejected)
 	resolver := NewSnowplowAPIResolver(
 		snowplowClient,
 		snowplow.ApiRef{Name: refName, Namespace: refNamespace},

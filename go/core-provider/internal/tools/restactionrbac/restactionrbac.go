@@ -148,6 +148,7 @@ type Client struct {
 	server     string
 	httpClient *http.Client
 	token      TokenFunc
+	rejected   func(token string) bool
 }
 
 // New returns a Client for the snowplow base URL.
@@ -162,6 +163,13 @@ func New(server string) *Client {
 // unauthenticated and snowplow answers 401.
 func (c *Client) WithToken(fn TokenFunc) *Client {
 	c.token = fn
+	return c
+}
+
+// WithRejected sets who is told that snowplow refused a token with 401. When it answers true, the request is
+// sent once more, with a new token (#425).
+func (c *Client) WithRejected(fn func(token string) bool) *Client {
+	c.rejected = fn
 	return c
 }
 
@@ -204,21 +212,13 @@ func (c *Client) Inspect(ctx context.Context, params Params) ([]Resource, error)
 		q.Set("extras", string(extras))
 	}
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u+"?"+q.Encode(), nil)
-	if err != nil {
-		return nil, fmt.Errorf("restactionrbac: creating request: %w", err)
+	resp, tok, err := c.get(ctx, u+"?"+q.Encode())
+	if err == nil && resp.StatusCode == http.StatusUnauthorized && tok != "" && c.rejected != nil && c.rejected(tok) {
+		_ = resp.Body.Close()
+		resp, _, err = c.get(ctx, u+"?"+q.Encode())
 	}
-	if c.token != nil {
-		tok, err := c.token(ctx)
-		if err != nil {
-			return nil, failedBeforeResponse(CauseUnauthorized, "obtaining auth token", err)
-		}
-		req.Header.Set("Authorization", "Bearer "+tok)
-	}
-
-	resp, err := c.httpClient.Do(req)
 	if err != nil {
-		return nil, failedBeforeResponse(CauseSnowplowUnavailable, "calling snowplow /rbac", err)
+		return nil, err
 	}
 	defer resp.Body.Close()
 
@@ -244,4 +244,24 @@ func (c *Client) Inspect(ctx context.Context, params Params) ([]Resource, error)
 		detail, _ := io.ReadAll(io.LimitReader(resp.Body, maxErrorBody))
 		return nil, fromResponse(resp.StatusCode, detail)
 	}
+}
+
+// get sends one request and returns the token it carried.
+func (c *Client) get(ctx context.Context, target string) (*http.Response, string, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
+	if err != nil {
+		return nil, "", fmt.Errorf("restactionrbac: creating request: %w", err)
+	}
+	var tok string
+	if c.token != nil {
+		if tok, err = c.token(ctx); err != nil {
+			return nil, "", failedBeforeResponse(CauseUnauthorized, "obtaining auth token", err)
+		}
+		req.Header.Set("Authorization", "Bearer "+tok)
+	}
+	resp, err := c.httpClient.Do(req)
+	if err != nil {
+		return nil, "", failedBeforeResponse(CauseSnowplowUnavailable, "calling snowplow /rbac", err)
+	}
+	return resp, tok, nil
 }

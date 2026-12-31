@@ -320,7 +320,7 @@ func run() int {
 	// member's from its ConfigMap, and both are resolved through the process's authn and snowplow.
 	resolverFactory := func(name, ns string, extras map[string]any) composition.APIResolver {
 		authnClient := authn.New(*authnURL, *saTokenPath)
-		snowplowClient := snowplow.New(*snowplowURL, authnClient.Token)
+		snowplowClient := snowplow.New(*snowplowURL, authnClient.Token).WithRejected(authnClient.Rejected)
 		log.Info("apiRef status source enabled", "name", name, "namespace", ns, "snowplow", *snowplowURL)
 		return composition.NewSnowplowAPIResolver(snowplowClient, snowplow.ApiRef{Name: name, Namespace: ns}, extras)
 	}
