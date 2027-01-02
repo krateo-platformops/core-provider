@@ -19,7 +19,13 @@ rules:
   - remoteinstalls
   - remoteinstalls/status
   verbs:
-  - '*'
+  - get
+  - list
+  - watch
+  - create
+  - update
+  - patch
+  - delete
 # #901: ControllerProfiles are only read (cluster-scoped; a Get through the cache lists and watches them).
 - apiGroups:
   - core.krateo.io
@@ -33,18 +39,30 @@ rules:
   - apiextensions.k8s.io
   resources:
   - customresourcedefinitions
-  # The /status subresource is a SEPARATE RBAC grant ('*' on the parent does not cover it). Needed so
+  # The /status subresource is a SEPARATE RBAC grant (a verb on the parent does not cover it). Needed so
   # the served-version prune (#103) can trim status.storedVersions before removing a version from
   # spec.versions (the apiserver forbids dropping a still-stored version otherwise).
   - customresourcedefinitions/status
   verbs:
-  - '*'
+  - get
+  - list
+  - watch
+  - create
+  - update
+  - patch
+  - delete
 - apiGroups:
   - apps
   resources:
   - deployments
   verbs:
-  - '*'
+  - get
+  - list
+  - watch
+  - create
+  - update
+  - patch
+  - delete
 # core-provider#423 (AUDIT-4): an audit record's krateo.audit.preview is the target Namespace's
 # krateo.io/purpose label, read by the writer from apiserver state (audit schema). Read-only, get
 # only: no list, no watch, no write. Without it the record is still written, marked preview-unknown.
@@ -84,7 +102,27 @@ rules:
   - clusterroles
   - clusterrolebindings
   verbs:
-  - '*'
+  - get
+  - list
+  - watch
+  - create
+  - update
+  - patch
+  - delete
+  - escalate
+  - bind
+- apiGroups:
+  - ""
+  resources:
+  - serviceaccounts
+  verbs:
+  - get
+  - list
+  - watch
+  - create
+  - update
+  - patch
+  - delete
 - apiGroups:
   - ""
   resources:
@@ -99,9 +137,10 @@ rules:
   # Read-only, and deliberately not widened: the controller never creates, deletes or mutates a
   # pod. The apps/deployments rule above is what manages the retiring Deployment itself.
   - pods
-  - serviceaccounts
   verbs:
-  - '*'
+  - get
+  - list
+  - watch
 - apiGroups:
   - ""
   resources:
@@ -123,19 +162,37 @@ rules:
   resources:
   - "*"
   verbs:
-  - "*"
+  - get
+  - list
+  - watch
+  - create
+  - update
+  - patch
+  - delete
 - apiGroups:
   - ""
   resources:
   - configmaps
   verbs:
-  - "*"
+  - get
+  - list
+  - watch
+  - create
+  - update
+  - patch
+  - delete
 - apiGroups:
   - ""
   resources:
   - services
   verbs:
-  - "*"
+  - get
+  - list
+  - watch
+  - create
+  - update
+  - patch
+  - delete
 - apiGroups: ["events.k8s.io"]
   resources: ["events"]
   verbs: ["create", "patch", "update"]
