@@ -524,3 +524,7 @@ the upstream roadmap and set the direction for everything below.
 - **A corrected value is tried at once.** A change ends the pause after a failed pass: five times in a row for one composition, and after that once a minute.
 - **The messages of a create without an answer name one more way out** (`CreateOutcomeUnknown`, `CreateOutcomeUnresolved`, `DeletionWaitsOnCreateOutcome`). Reasons and statuses are unchanged.
 - **`docs/configuration.md` says that `COMPOSITION_CONTROLLER_RBAC_GRANT=wait` is not ready for use yet** and should stay unset.
+
+## core-provider's role lists its verbs (2027-01-02)
+
+- **core-provider's ClusterRole lists its verbs**, and a test keeps it that way.
