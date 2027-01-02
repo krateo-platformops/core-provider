@@ -15,6 +15,9 @@ page and the three RBACComplete rows. PR 4 added the controller's wait path, whi
 the heartbeat and emits the reasons, only with `COMPOSITION_CONTROLLER_RBAC_GRANT=wait` (default off, never
 rendered for a remote target). The granter (PR 2 and 3) writes them, and is written against the names below.
 
+> **`COMPOSITION_CONTROLLER_RBAC_GRANT=wait` is not ready for use yet. Leave the variable unset.**
+> `rbacGranter.mode` at `off` or `shadow` is fine.
+
 ## The marker
 
 core-provider's granter writes every RBAC object first, and then annotates the cluster-scoped

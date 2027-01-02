@@ -368,7 +368,7 @@ is watched, so the controller starts a pass at once instead of at the next resyn
 
 Protocol: write a new value `V`, wait until `status.lastReconcileRequest == V`, then read `Ready` and `Synced`
 for the outcome. The echo means **a pass ran with this request**, not that it succeeded. Nothing is rewritten
-while the token is unchanged. A request written while a pass is in flight is handled by the next pass, and
+while the token is unchanged. A request written while a pass is in flight is handled by one more pass right after it, and
 only the last value written before that pass is echoed.
 
 A **paused** composition (`krateo.io/paused`, or `krateo.io/gracefully-paused` in effect) and a **deleting**
@@ -391,6 +391,8 @@ Three things start an attempt without waiting:
 - a change to the composition's spec;
 - a change to its CompositionDefinition, such as another chart version;
 - a [requested reconciliation](#reconciling-now-krateoioreconcile-requested-at). Use it after you repaired the cause outside of Krateo.
+
+A composition that keeps failing and is changed again and again starts without waiting five times, and after that once a minute.
 
 A controller that restarts also makes one attempt, and then goes on with the longer pauses.
 
