@@ -517,3 +517,10 @@ the upstream roadmap and set the direction for everything below.
 - **The same failing Helm attempt no longer comes six times a minute for ever** (#1071). When Kubernetes refuses an object for what it says, such as a changed selector of a Deployment, the pauses grow from 30 seconds to 10 minutes. After any other failure they grow from 1 to 30 seconds, about the longest gap there was before. The same holds for a failed first install. `docs/usage.md`, "An upgrade or install that keeps failing", has the table.
 - **A change to the composition or its definition, and a requested reconciliation, are tried at once.** Drift is still repaired and a stuck release still recovered during a pause.
 - **`Ready` also says when the next attempt comes.** No reason is new; the message changes only with an attempt.
+
+## A change is handled before periodic looks at other applications (2027-01-02)
+
+- **The controllers of compositions handle a change before the periodic looks at other compositions**, also when a look at the changed composition already waits. A change made while a pass runs gets one more pass right after it, however many changes came. unstructured-runtime v1.52.0.
+- **A corrected value is tried at once.** A change ends the pause after a failed pass: five times in a row for one composition, and after that once a minute.
+- **The messages of a create without an answer name one more way out** (`CreateOutcomeUnknown`, `CreateOutcomeUnresolved`, `DeletionWaitsOnCreateOutcome`). Reasons and statuses are unchanged.
+- **`docs/configuration.md` says that `COMPOSITION_CONTROLLER_RBAC_GRANT=wait` is not ready for use yet** and should stay unset.

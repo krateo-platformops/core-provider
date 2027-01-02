@@ -194,9 +194,12 @@ nothing) or `write` (write each local composition's `<release>-krateo-rbac` role
 marker). The modes are described next to the value in `helm/core-provider/values.yaml`; the marker and the wait rule
 are in `docs/design/rbac-grant-contract.md`. Remote-target compositions are skipped in every mode: they have no marker.
 
+> **`COMPOSITION_CONTROLLER_RBAC_GRANT=wait` is not ready for use yet. Leave the variable unset.**
+> `rbacGranter.mode` at `off` or `shadow` is fine.
+
 ### Switching an existing platform over
 
-Do it in this order, one rollout each:
+This is the order for later, when `wait` is ready for use (see above), one rollout each:
 
 1. Set `rbacGranter.mode: write`. The composition controllers still create their own roles (their
    `COMPOSITION_CONTROLLER_RBAC_GRANT` is unset), so nothing waits for the granter yet.
