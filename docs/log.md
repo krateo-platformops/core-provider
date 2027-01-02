@@ -528,3 +528,9 @@ the upstream roadmap and set the direction for everything below.
 ## core-provider's role lists its verbs (2027-01-02)
 
 - **core-provider's ClusterRole lists its verbs**, and a test keeps it that way.
+
+## chart-inspector can read listed kinds only (2027-01-02)
+
+- **New setting `chartInspector.kinds.mode`** (`off`, `report`, `on`; `off` changes nothing). With `on`, chart-inspector reads the kinds of Kubernetes that the chart lists, and the kinds of the cluster's CRDs, which core-provider keeps in a second ClusterRole. `docs/configuration.md` has the details.
+- **chart-inspector has a new answer, HTTP 503 `KindNotReadableYet`:** it may not read a kind yet. A composition waits then, as for a chart-inspector that gives no answer. No `Ready` reason is new.
+- **While `Ready` is kept without an assessment, its message says "chart-inspector could not assess it"** instead of "gave no answer", in every mode.

@@ -23,6 +23,7 @@ import (
 	helmv3 "github.com/krateo-platformops/plumbing/helm/v3"
 	"github.com/krateo-platformops/plumbing/http/response"
 	"github.com/krateo-platformops/plumbing/kubeutil/errortext"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	v1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
@@ -162,6 +163,9 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		Resource(compositionGVR).
 		Namespace(compositionNamespace).
 		Get(ctx, compositionName, v1.GetOptions{})
+	if apierrors.IsForbidden(err) && h.answerUnreadable(ctx, w, log, reqCfg, []schema.GroupVersionResource{compositionGVR}, err) {
+		return
+	}
 	if err != nil {
 		err = errortext.With(errortext.Wrap(err, errortext.Object{Group: compositionGroup, Kind: compositionResource, Namespace: compositionNamespace, Name: compositionName}, ""), "reading the composition")
 		log.ErrorContext(ctx, "unable to get composition",
@@ -204,6 +208,9 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		Resource(compositionDefinitionGVR).
 		Namespace(compositionDefinitionNamespace).
 		Get(ctx, compositionDefinitionName, v1.GetOptions{})
+	if apierrors.IsForbidden(err) && h.answerUnreadable(ctx, w, log, reqCfg, []schema.GroupVersionResource{compositionDefinitionGVR}, err) {
+		return
+	}
 	if err != nil {
 		err = errortext.With(errortext.Wrap(err, errortext.Object{Group: compositionDefinitionGroup, Kind: compositionDefinitionResource, Namespace: compositionDefinitionNamespace, Name: compositionDefinitionName}, ""), "reading the definition")
 		log.ErrorContext(ctx, "unable to get composition definition",
@@ -305,6 +312,11 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	var rel *helmconfig.Release
 	if op != nil {
 		rel = op.Release // plumbing v1.50.0: Install returns an OperationResult
+	}
+	h.reportUnlisted(ctx, log, reqCfg, compositionDefinition.Spec.Chart, tracer.GetResources())
+	// Before the classes below: a lookup that was refused fails inside a template and would read as the chart's fault.
+	if err != nil && h.answerUnreadable(ctx, w, log, reqCfg, tracer.Refused(), err) {
+		return
 	}
 	if err != nil {
 		// Answered with the code that says WHOSE fault this is; see installFailureStatus for the
@@ -527,6 +539,8 @@ func tracedConfig(reqCfg *rest.Config, tr *tracer.Tracer) *rest.Config {
 //	RESTMapper — plumbing's own doc says so. What makes the classification sound HERE is the CRD
 //	informer: this client is built WithCRDInformer, which Resets the mapper on CRD arrival, so a
 //	miss that survives it is evidence of absence rather than of staleness.
+//
+// 503 — answered before this function, by unreadable: chart-inspector may not read a kind yet.
 //
 // 500 — everything else: fetching the chart, building the client, reaching the API server.
 //

@@ -45,6 +45,7 @@ func TestShippedChart_EveryObjectCarriesTheReleaseLabel(t *testing.T) {
 		mustRender map[string]int
 	}{
 		{"defaults", shippedChart, nil, nil},
+		{"listed kinds for chart-inspector", shippedChart, kindsValues("on"), nil},
 		{"every optional template on", shippedChart, everythingOn, map[string]int{"HorizontalPodAutoscaler": 2, "PodDisruptionBudget": 2}},
 		// core-provider-target ships the same composition-version policy into remote targets.
 		{"target-chart", targetChart, nil, map[string]int{"MutatingAdmissionPolicy": 1, "MutatingAdmissionPolicyBinding": 1}},

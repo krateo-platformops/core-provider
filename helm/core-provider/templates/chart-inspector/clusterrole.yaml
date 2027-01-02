@@ -4,7 +4,19 @@ metadata:
   name: {{ include "chart-inspector.fullname" . }}-{{ .Release.Namespace }}
   labels:
     {{- include "chart-inspector.labels" . | nindent 4 }}
+    {{- if eq (include "chart-inspector.kindsMode" .) "on" }}
+    # A remote target's copy of this role is written wide again: nobody keeps the kinds of its CRDs there.
+    core.krateo.io/chart-inspector-role: listed
+    {{- end }}
 rules:
+{{- if eq (include "chart-inspector.kindsMode" .) "on" }}
+{{- range include "chart-inspector.listedKinds" . | fromYamlArray }}
+- apiGroups: {{ .apiGroups | toJson }}
+  resources: {{ .resources | toJson }}
+  verbs: ["get", "list", "watch"]
+{{- end }}
+{{- else }}
 - apiGroups: ["*"]
   resources: ["*"]
   verbs: ["get", "list", "watch"]
+{{- end }}

@@ -3,6 +3,7 @@ package handlers
 import (
 	"log/slog"
 
+	"github.com/krateo-platformops/chart-inspector/internal/kindlist"
 	helmconfig "github.com/krateo-platformops/plumbing/helm"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/dynamic"
@@ -32,4 +33,6 @@ type HandlerOptions struct {
 	// User-Agent it was built with (the startup one). main sets it; a test that injects a fake
 	// DynamicClient leaves it nil.
 	DynamicFor func(*rest.Config) (dynamic.Interface, error)
+	// Kinds is the list of kinds chart-inspector's role names (chartInspector.kinds); nil with mode off.
+	Kinds *kindlist.List
 }

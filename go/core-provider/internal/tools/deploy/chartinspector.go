@@ -140,6 +140,12 @@ func ProjectChartInspector(ctx context.Context, mgmt client.Client, spoke client
 		}
 		cr.TypeMeta = metav1.TypeMeta{APIVersion: "rbac.authorization.k8s.io/v1", Kind: "ClusterRole"}
 		stripServerMetadata(&cr.ObjectMeta)
+		if cr.Labels[chartInspectorRoleLabel] == chartInspectorRoleListed {
+			// The hub's list lacks the kinds of CRDs, which core-provider keeps in a second role for the hub's CRDs
+			// only. Nobody keeps one for the target's, so the copy there reads every kind, as with mode off.
+			delete(cr.Labels, chartInspectorRoleLabel)
+			cr.Rules = []rbacv1.PolicyRule{{APIGroups: []string{"*"}, Resources: []string{"*"}, Verbs: []string{"get", "list", "watch"}}}
+		}
 		if err := applyOwned(ctx, spokeDynamic, clusterRoleGVR, cr, hubID, func() error {
 			_, err := applyRecorded(ctx, spokeDynamic, clusterRoleGVR, "ClusterRole", auditrec.ActionRBACApply, cr, kubecli.ApplyOptions{})
 			return err
@@ -420,14 +426,26 @@ func DeleteProjectedChartInspector(ctx context.Context, spoke client.Client, coo
 	return nil
 }
 
+// The label the chart puts on chart-inspector's role when it is a list (chartInspector.kinds.mode on), and on the
+// binding to the role core-provider keeps for the kinds of CRDs (inspectorkinds.RoleLabel).
+const (
+	chartInspectorRoleLabel  = "core.krateo.io/chart-inspector-role"
+	chartInspectorRoleListed = "listed"
+	chartInspectorRoleCRDs   = "crds"
+)
+
 // findChartInspectorCRB returns the ClusterRoleBinding whose subjects include the chart-inspector
-// ServiceAccount, or nil when the chart-inspector needs no cluster RBAC.
+// ServiceAccount, or nil when the chart-inspector needs no cluster RBAC. The binding for the kinds of CRDs is
+// another one and stays on its own cluster.
 func findChartInspectorCRB(ctx context.Context, mgmt client.Client, coords ChartInspectorCoords) (*rbacv1.ClusterRoleBinding, error) {
 	var list rbacv1.ClusterRoleBindingList
 	if err := mgmt.List(ctx, &list); err != nil {
 		return nil, fmt.Errorf("listing ClusterRoleBindings on hub: %w", err)
 	}
 	for i := range list.Items {
+		if list.Items[i].Labels[chartInspectorRoleLabel] == chartInspectorRoleCRDs {
+			continue
+		}
 		for _, s := range list.Items[i].Subjects {
 			if s.Kind == "ServiceAccount" && s.Name == coords.Name && s.Namespace == coords.Namespace {
 				return &list.Items[i], nil

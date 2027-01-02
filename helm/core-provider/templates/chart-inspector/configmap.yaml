@@ -9,6 +9,10 @@ data:
   {{- with include "core-provider.secretReferencesEnv" . }}
   {{- . | nindent 2 }}
   {{- end }}
+  {{- if ne (include "chart-inspector.kindsMode" .) "off" }}
+  CHART_INSPECTOR_KINDS_MODE: {{ include "chart-inspector.kindsMode" . | quote }}
+  CHART_INSPECTOR_KINDS_LISTED: {{ include "chart-inspector.listedKinds" . | fromYamlArray | toJson | quote }}
+  {{- end }}
   {{- range $key, $value := .Values.chartInspector.env }}
   {{ $key }}: {{ $value | quote }}
   {{- end }}

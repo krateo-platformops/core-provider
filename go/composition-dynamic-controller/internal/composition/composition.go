@@ -2494,7 +2494,7 @@ func (h *handler) generateDerivedRBAC(ctx context.Context, mg *unstructured.Unst
 		// grace that stands (the grants applied then are still in place); once it ends,
 		// failObserveOnDerivedRBAC records this same NotEvaluated, so after the grace nothing differs
 		// from before #577.
-		if !chartinspector.IsUnreachable(err) {
+		if !chartinspector.IsNoAssessment(err) {
 			setRBACCompleteCondition(ctx, mg, rbacCompleteCondition(false, rbac.ApplyReport{}, nil))
 		}
 		return nil, fmt.Errorf("generating RBAC using chart-inspector: %w", err)

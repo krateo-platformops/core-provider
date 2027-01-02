@@ -38,7 +38,7 @@ func noteChartRefused(ctx context.Context, mg *unstructured.Unstructured, reason
 		return
 	}
 	r.reason = reason.String()
-	if !chartinspector.IsUnreachable(cause) {
+	if !chartinspector.IsNoAssessment(cause) {
 		return
 	}
 	if c := unstructuredtools.GetCondition(mg, reason.Type(), reason.String()); c != nil {

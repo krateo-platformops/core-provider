@@ -354,6 +354,12 @@ func WithScope(ctx context.Context, r *Recorder, cause audit.CauseRef) context.C
 	return context.WithValue(ctx, scopeKey{}, scope{r: r, cause: cause})
 }
 
+// HasScope reports whether the writes of ctx already have a cause.
+func HasScope(ctx context.Context) bool {
+	_, ok := scopeFrom(ctx)
+	return ok
+}
+
 func scopeFrom(ctx context.Context) (scope, bool) {
 	s, ok := ctx.Value(scopeKey{}).(scope)
 	return s, ok && s.r != nil

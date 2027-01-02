@@ -465,6 +465,19 @@ chartInspector:
     # 8081, so this MUST be 8081 — at 80 the declared containerPort and the probes mismatched the
     # real listen port.
     port: 8081
+  # Which kinds chart-inspector may read while it renders a chart (docs/configuration.md, "`chartInspector.kinds`").
+  kinds:
+    # "off": every kind (get, list, watch on "*"), as before.
+    # "report": as off, and chart-inspector logs and counts each kind a chart looked up that "on" would not allow.
+    # "on": only the kinds of Kubernetes itself, by name and without their subresources, the kinds of the cluster's CRDs
+    #   (core-provider keeps a ClusterRole for those) and the ones in additional. Secrets are still among them.
+    # Go through "report" first: it also has core-provider write that ClusterRole, so "on" starts without a gap.
+    mode: "off"
+    # Kinds that neither Kubernetes nor a CRD defines, such as those of an aggregated API. Names only, no "*", no "/".
+    # additional:
+    # - apiGroup: metrics.k8s.io
+    #   resources: [nodes, pods]
+    additional: []
   env:
     HOME: /tmp # home should be set to /tmp or any other writable directory to avoid permission issues with helm https://github.com/helm/helm/issues/8038
   # chart-inspector renders the WHOLE umbrella to compute RBAC; core-provider calls it with a

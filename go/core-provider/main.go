@@ -17,6 +17,7 @@ import (
 
 	"github.com/krateo-platformops/core-provider/internal/controllers/compositiondefinitions"
 	"github.com/krateo-platformops/core-provider/internal/controllers/compositionmirror"
+	"github.com/krateo-platformops/core-provider/internal/controllers/inspectorkinds"
 	"github.com/krateo-platformops/core-provider/internal/controllers/kubernetestargets"
 	"github.com/krateo-platformops/core-provider/internal/tools/crdcheck"
 	"github.com/krateo-platformops/core-provider/internal/tools/deploy"
@@ -174,6 +175,10 @@ func run() int {
 		"Stale-rule removal of the RBAC granter (#814): off (default), report or on. Report computes, logs and counts what it would remove from a composition's derived roles and writes nothing; on writes per-owner provenance and removes a rule no owner claims, only once the cdc has recorded status.rbacDeployedDigest equal to the grant's digest. Anything else is refused at startup. Only write mode acts on it.")
 	rbacGranterExceptions := flag.String("rbac-granter-exceptions", env.String(fmt.Sprintf("%s_RBAC_GRANTER_EXCEPTIONS", envVarPrefix), ""),
 		"JSON array of the approved clamp exceptions: the chart value cdcRBACPolicy.exceptions, the same list the ValidatingAdmissionPolicy renders.")
+	inspectorKindsMode := flag.String("inspector-kinds-mode", env.String(fmt.Sprintf("%s_INSPECTOR_KINDS_MODE", envVarPrefix), "off"),
+		"The chart value chartInspector.kinds.mode: off (default), report or on. With report and on core-provider keeps the ClusterRole that lets chart-inspector read the kinds of the cluster's CRDs.")
+	inspectorKindsRole := flag.String("inspector-kinds-role", env.String(fmt.Sprintf("%s_INSPECTOR_KINDS_ROLE", envVarPrefix), ""),
+		"The name of that ClusterRole, and of the chart's ClusterRoleBinding to it.")
 	flag.Parse()
 
 	log.Default().SetOutput(os.Stderr)
@@ -392,7 +397,18 @@ func run() int {
 	if !hasActor {
 		log.Info("POD_NAMESPACE or POD_SERVICE_ACCOUNT is unset: audit records will name no actor and be marked incomplete")
 	}
+	kindsMode, err := inspectorkinds.ParseMode(*inspectorKindsMode)
+	if err != nil {
+		log.Error(err, "Invalid setting for the kinds chart-inspector may read")
+		return 1
+	}
+	inspectorKinds, err := inspectorkinds.Setup(mgr, inspectorkinds.Options{Mode: kindsMode, Role: *inspectorKindsRole, Audit: auditRecorder}, log)
+	if err != nil {
+		log.Error(err, "Cannot setup the keeper of the kinds chart-inspector may read")
+		return 1
+	}
 	if err := compositiondefinitions.Setup(mgr, compositiondefinitions.Options{
+		InspectorKinds:     inspectorKinds,
 		LeaseTimings:       leaseTimings,
 		Audit:              auditRecorder,
 		ControllerOptions:  o,

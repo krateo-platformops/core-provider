@@ -2,10 +2,12 @@ package tracer
 
 import (
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 
 	"github.com/krateo-platformops/chart-inspector/internal/handlers/resources"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 )
 
 // Tracer implements http.RoundTripper. It records the resources each write touched and logs nothing:
@@ -14,6 +16,7 @@ type Tracer struct {
 	http.RoundTripper
 	mu        sync.Mutex
 	resources []resources.Resource
+	refused   []schema.GroupVersionResource
 }
 
 func (t *Tracer) GetResources() []resources.Resource {
@@ -23,6 +26,13 @@ func (t *Tracer) GetResources() []resources.Resource {
 	resCopy := make([]resources.Resource, len(t.resources))
 	copy(resCopy, t.resources)
 	return resCopy
+}
+
+// Refused returns the kinds of the requests the API server answered 403 (Forbidden).
+func (t *Tracer) Refused() []schema.GroupVersionResource {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return slices.Clone(t.refused)
 }
 
 func (t *Tracer) WithRoundTripper(rt http.RoundTripper) *Tracer {
@@ -96,7 +106,8 @@ func parsePath(path string) (*resources.Resource, bool) {
 // logs nothing.
 func (t *Tracer) RoundTrip(req *http.Request) (*http.Response, error) {
 	// Capture resource metadata under mutex protection.
-	if resource, ok := parsePath(req.URL.Path); ok {
+	resource, ok := parsePath(req.URL.Path)
+	if ok {
 		t.mu.Lock()
 		t.resources = append(t.resources, *resource)
 		t.mu.Unlock()
@@ -106,6 +117,11 @@ func (t *Tracer) RoundTrip(req *http.Request) (*http.Response, error) {
 	resp, err := t.RoundTripper.RoundTrip(req)
 	if err != nil {
 		return resp, err
+	}
+	if ok && resp.StatusCode == http.StatusForbidden {
+		t.mu.Lock()
+		t.refused = append(t.refused, schema.GroupVersionResource{Group: resource.Group, Version: resource.Version, Resource: resource.Resource})
+		t.mu.Unlock()
 	}
 
 	return resp, err
