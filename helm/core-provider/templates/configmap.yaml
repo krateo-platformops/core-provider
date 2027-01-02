@@ -36,6 +36,11 @@ data:
   # #814: stale derived-RBAC rule removal by the granter (off, report, on). Only write mode acts on it.
   CORE_PROVIDER_RBAC_GRANTER_PRUNE: {{ (.Values.rbacGranter | default dict).prune | default "off" | quote }}
   CORE_PROVIDER_RBAC_GRANTER_EXCEPTIONS: {{ (.Values.cdcRBACPolicy | default dict).exceptions | default list | toJson | quote }}
+  {{- if ne (include "chart-inspector.kindsMode" .) "off" }}
+  # The kinds chart-inspector may read: core-provider keeps the ClusterRole for the kinds of CRDs.
+  CORE_PROVIDER_INSPECTOR_KINDS_MODE: {{ include "chart-inspector.kindsMode" . | quote }}
+  CORE_PROVIDER_INSPECTOR_KINDS_ROLE: {{ include "chart-inspector.crdKindsRoleName" . | quote }}
+  {{- end }}
   {{- if hasKey (.Values.env | default dict) "COMPOSITION_TYPE_POLICY_ACTIONS" }}
   {{- fail "env.COMPOSITION_TYPE_POLICY_ACTIONS is rendered from the typed value compositionTypePolicy.actions (Deny, Warn or Warn,Audit); remove it from env and set compositionTypePolicy.actions, or the ConfigMap would carry the key twice" }}
   {{- end }}

@@ -109,6 +109,9 @@ func chartRenderableFailure(err error) (reason conditionreason.Reason, message s
 				"chart-inspector refused the request (HTTP %d) without marking it a values-schema "+
 					"violation. Check that the cdc's chart-inspector URL reaches /resources and that the "+
 					"cdc and chart-inspector versions match: %s", se.Code, detailOrNoBody(se))
+		case se.KindNotReadableYet():
+			return conditionreason.ChartInspectorUnavailable, fmt.Sprintf(
+				"%s. This is not the chart's fault and it is asked again (chart-inspector HTTP %d)", detailOrNoBody(se), se.Code)
 		case se.ServerSide():
 			return conditionreason.ChartInspectorUnavailable, fmt.Sprintf(
 				"chart-inspector failed to render the chart (HTTP %d): %s", se.Code, detailOrNoBody(se))

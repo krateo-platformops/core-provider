@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/krateo-platformops/core-provider/internal/cdreason"
+	"github.com/krateo-platformops/core-provider/internal/controllers/inspectorkinds"
 	"github.com/krateo-platformops/core-provider/internal/tools/auditrec"
 	"github.com/krateo-platformops/core-provider/internal/tools/writtenby"
 	"io/fs"
@@ -148,6 +149,8 @@ type Options struct {
 	// measured by them: a pool member's freshness (#653) and a controller leaving a pool (#652).
 	// Required: an invalid set, zero included, is refused by Setup.
 	LeaseTimings deploy.OwnershipLeaseTimings
+	// InspectorKinds keeps the role with the kinds chart-inspector may read (chartInspector.kinds.mode); nil with off.
+	InspectorKinds *inspectorkinds.Keeper
 }
 
 // newEventRecorders builds the controller's two events.k8s.io recorders (the throttled one and the plain
@@ -228,6 +231,7 @@ func Setup(mgr ctrl.Manager, o Options) error {
 			writtenBy:          o.WrittenBy,
 			leaseTimings:       o.LeaseTimings,
 			notices:            secretreference.NewNotices(),
+			inspectorKinds:     o.InspectorKinds,
 		}),
 		reconciler.WithPollIntervalHook(memberPollHook(requeue)),
 		// The "definition refused" line (refusallog.go). l, not a logger carrying name and namespace: the
@@ -453,6 +457,8 @@ type connector struct {
 
 	removeDanglingRBAC bool
 	audit              *auditrec.Recorder
+	// inspectorKinds: see Options.InspectorKinds.
+	inspectorKinds *inspectorkinds.Keeper
 
 	// leases and requeue: a pool member's state, by its ownership Lease (#653, memberlease.go).
 	leases  *leaseClock
@@ -507,6 +513,7 @@ func (c *connector) Connect(ctx context.Context, mg resource.Managed) (reconcile
 		pluralizer:   c.pluralizer,
 
 		removeDanglingRBAC: c.removeDanglingRBAC,
+		inspectorKinds:     c.inspectorKinds,
 		leases:             c.leases,
 		requeue:            c.requeue,
 		leaseTimings:       c.leaseTimings,
@@ -599,6 +606,8 @@ type external struct {
 
 	// removeDanglingRBAC: see Options.RemoveDanglingRBAC.
 	removeDanglingRBAC bool
+	// inspectorKinds: see Options.InspectorKinds.
+	inspectorKinds *inspectorkinds.Keeper
 
 	// remoteHooks replaces the steps of the remote seed and teardown that need a registry, the chart
 	// getter or the cdc ConfigMap template, so a test can drive seedRemoteTargetIfNeeded and
@@ -2309,6 +2318,9 @@ func (e *external) Create(ctx context.Context, mg resource.Managed) error {
 	if err := e.ensureNumberOrStringPolicy(ctx, specSchemaBytes, gvr); err != nil {
 		return err
 	}
+	if err := e.ensureInspectorReads(ctx, cr, gvr); err != nil {
+		return err
+	}
 
 	// Seed a remote target BEFORE deploying the cdc: Deploy projects the cdc into cr.Namespace on
 	// the spoke, so that namespace must already exist there; and the cdc resolves its package from
@@ -3007,6 +3019,9 @@ func (e *external) deployController(ctx context.Context, cr *compositiondefiniti
 	if err := e.ensureNumberOrStringPolicy(ctx, specSchemaBytes, gvr); err != nil {
 		return gvr, err
 	}
+	if err := e.ensureInspectorReads(ctx, cr, gvr); err != nil {
+		return gvr, err
+	}
 
 	// Seed the remote target BEFORE deploying the cdc (namespace must exist for the cdc; shadow
 	// CompositionDefinition must exist for the cdc's package getter). No-op for local deployments.
@@ -3089,6 +3104,16 @@ func (e *external) deployController(ctx context.Context, cr *compositiondefiniti
 	)
 
 	return gvr, nil
+}
+
+// ensureInspectorReads has chart-inspector allowed to read the definition's Kind before its controller starts
+// (chartInspector.kinds.mode): the controller's first question is about a composition of that Kind. Local only: the
+// chart-inspector on a remote target reads every kind there.
+func (e *external) ensureInspectorReads(ctx context.Context, cr *compositiondefinitionsv1alpha1.CompositionDefinition, gvr schema.GroupVersionResource) error {
+	if clusterkube.IsRemote(cr.Spec.Deploy) {
+		return nil
+	}
+	return e.inspectorKinds.Ensure(ctx, gvr.GroupResource())
 }
 
 // deleteGVK resolves the GVK Delete tears down, from the chart when it is readable and from status

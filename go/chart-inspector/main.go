@@ -21,6 +21,7 @@ import (
 	"github.com/krateo-platformops/chart-inspector/internal/handlers"
 	"github.com/krateo-platformops/chart-inspector/internal/handlers/health"
 	getresources "github.com/krateo-platformops/chart-inspector/internal/handlers/resources/get"
+	"github.com/krateo-platformops/chart-inspector/internal/kindlist"
 	"github.com/krateo-platformops/chart-inspector/internal/telemetry"
 	"github.com/krateo-platformops/chart-inspector/internal/tools/secretstatus"
 	"github.com/krateo-platformops/chart-inspector/internal/useragent"
@@ -145,6 +146,16 @@ func main() {
 		os.Exit(1)
 	}
 
+	// Which kinds the chart's role names (chart value chartInspector.kinds).
+	kinds, err := kindlist.FromEnv(os.Getenv)
+	if err != nil {
+		log.Error("invalid setting for the kinds chart-inspector may read", slog.Any("error", err))
+		os.Exit(1)
+	}
+	if kinds != nil {
+		log.Info("kinds chart-inspector may read", slog.Bool("on", kinds.On()), slog.Int("listed", kinds.Len()))
+	}
+
 	// Kubernetes configuration
 	var cfg *rest.Config
 	if len(*kubeconfig) > 0 {
@@ -204,6 +215,7 @@ func main() {
 		HelmClient:        helmClient,
 		Version:           buildVersion,
 		CheckedChartsFile: checkedChartsFile,
+		Kinds:             kinds,
 		DynamicFor: func(c *rest.Config) (dynamic.Interface, error) {
 			return dynamic.NewForConfig(c)
 		},

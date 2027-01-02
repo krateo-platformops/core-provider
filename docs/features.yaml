@@ -143,6 +143,13 @@ features:
     group: The controller that runs a chart's compositions
     doc: api.md#http-surfaces
     levels: [unit, envtest]
+  - id: chart-inspector-kinds
+    name: Limit the kinds chart-inspector may read
+    description: With chartInspector.kinds.mode on, chart-inspector reads the kinds the chart lists and the kinds of the cluster's CRDs; report says what the list would lack.
+    group: The controller that runs a chart's compositions
+    doc: configuration.md#chartinspectorkinds--the-kinds-chart-inspector-may-read
+    levels: [unit, envtest]
+    notCovered: the copy of chart-inspector on a remote target, which reads every kind
   - id: controller-tuning
     name: Tune a Kind's controller
     description: spec.controller sets the workers and resync interval of one Kind's controller, overriding the chart-wide defaults.

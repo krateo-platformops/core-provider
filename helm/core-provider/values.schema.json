@@ -491,6 +491,52 @@
             }
           }
         },
+        "kinds": {
+          "type": "object",
+          "title": "Which kinds chart-inspector may read while it renders a chart",
+          "additionalProperties": false,
+          "properties": {
+            "mode": {
+              "type": "string",
+              "title": "off (default): every kind, as before. report: as off; each kind a chart looked up that on would not allow is logged and counted. on: only the kinds of Kubernetes itself by name, the kinds of the cluster's CRDs, and additional.",
+              "enum": [
+                "off",
+                "report",
+                "on"
+              ],
+              "default": "off"
+            },
+            "additional": {
+              "type": "array",
+              "title": "Kinds that neither Kubernetes nor a CRD defines, such as those of an aggregated API",
+              "default": [],
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "apiGroup",
+                  "resources"
+                ],
+                "properties": {
+                  "apiGroup": {
+                    "type": "string",
+                    "title": "API group, such as metrics.k8s.io",
+                    "pattern": "^([a-z0-9]([-a-z0-9.]*[a-z0-9])?)?$"
+                  },
+                  "resources": {
+                    "type": "array",
+                    "title": "The plural names of the kinds: no * and no /",
+                    "minItems": 1,
+                    "items": {
+                      "type": "string",
+                      "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
         "env": {
           "type": "object",
           "title": "Environment variables",

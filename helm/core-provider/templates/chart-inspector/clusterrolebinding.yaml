@@ -12,3 +12,23 @@ subjects:
 - kind: ServiceAccount
   name: {{ include "chart-inspector.serviceAccountName" . }}
   namespace: {{ .Release.Namespace }}
+{{- if ne (include "chart-inspector.kindsMode" .) "off" }}
+---
+# The role is not in this chart: core-provider writes it, with the kinds of the cluster's CRDs, and makes this binding its
+# owner. So it goes when this binding goes: with mode off, with an older chart and when the chart is uninstalled.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ include "chart-inspector.crdKindsRoleName" . }}
+  labels:
+    {{- include "chart-inspector.labels" . | nindent 4 }}
+    core.krateo.io/chart-inspector-role: crds
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: {{ include "chart-inspector.crdKindsRoleName" . }}
+subjects:
+- kind: ServiceAccount
+  name: {{ include "chart-inspector.serviceAccountName" . }}
+  namespace: {{ .Release.Namespace }}
+{{- end }}

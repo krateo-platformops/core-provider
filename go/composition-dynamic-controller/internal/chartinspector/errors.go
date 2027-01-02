@@ -96,6 +96,16 @@ func (e *StatusError) TemplateRefused() bool {
 	return e.Code == http.StatusBadRequest && e.Reason() == ReasonTemplateRefused
 }
 
+// ReasonKindNotReadableYet is the Status reason chart-inspector puts on the 503 for a render that needs a kind it may
+// not read yet (chart value chartInspector.kinds.mode on): core-provider gives it that right within seconds of the
+// kind's CRD. A CONTRACT like ReasonValuesSchemaViolation: each module pins the literal in a test.
+const ReasonKindNotReadableYet = "KindNotReadableYet"
+
+// KindNotReadableYet reports that 503.
+func (e *StatusError) KindNotReadableYet() bool {
+	return e.Code == http.StatusServiceUnavailable && e.Reason() == ReasonKindNotReadableYet
+}
+
 // ClientSide reports any 4xx, including the ones above.
 func (e *StatusError) ClientSide() bool { return e.Code >= 400 && e.Code < 500 }
 
@@ -186,6 +196,13 @@ func (e *UnreachableError) Unwrap() error { return e.Err }
 func IsUnreachable(err error) bool {
 	var ue *UnreachableError
 	return errors.As(err, &ue)
+}
+
+// IsNoAssessment reports whether chart-inspector said nothing about the chart or the composition: it gave no answer
+// (IsUnreachable), or it may not read a kind yet.
+func IsNoAssessment(err error) bool {
+	se, ok := AsStatusError(err)
+	return IsUnreachable(err) || ok && se.KindNotReadableYet()
 }
 
 // streamCut reports a read error that means the transport failed mid-response, not that the

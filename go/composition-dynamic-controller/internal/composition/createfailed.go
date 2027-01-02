@@ -87,7 +87,7 @@ func createFailedOnDerivedRBAC(ctx context.Context, mg *unstructured.Unstructure
 	if keep && stored[0].Status != metav1.ConditionTrue {
 		return append(derivedRBACConditions(mg), stored...), readyKeptUntil(cause, deadline)
 	}
-	if chartinspector.IsUnreachable(cause) {
+	if chartinspector.IsNoAssessment(cause) {
 		setRBACCompleteCondition(ctx, mg, rbacCompleteCondition(false, rbac.ApplyReport{}, nil))
 	}
 	conds := derivedRBACConditions(mg)

@@ -298,6 +298,50 @@ CPU (`requests: 1`, `limits: 2`) because it renders whole umbrellas inside
 core-provider's ~30s `/rbac` timeout. `env.HOME=/tmp` works around Helm's
 writable-home requirement.
 
+### `chartInspector.kinds` — the kinds chart-inspector may read
+
+A chart can look up anything in the cluster while it is rendered, so chart-inspector may by default read every kind.
+With a list it reads only kinds that are named.
+
+Use `report` for now. With `on`, a kind that an administrator still has to name is shown with a general reason; a later
+version gives it a reason of its own.
+
+| Key | Default | Notes |
+|---|---|---|
+| `chartInspector.kinds.mode` | `off` | `off`: every kind. `report`: still every kind, and it is logged and counted what `on` would not allow. `on`: the kinds of the list and the kinds of the cluster's CRDs. |
+| `chartInspector.kinds.additional` | `[]` | More kinds for the list, by API group and plural name. Needed for APIs of another API server, such as `metrics.k8s.io`: they have no CRD. |
+
+```yaml
+chartInspector:
+  kinds:
+    mode: "on"
+    additional:
+      - apiGroup: metrics.k8s.io
+        resources: [nodes, pods]
+```
+
+- **Kubernetes' own kinds** stand in the chart by name, without their subresources. **Secrets are among them:** a chart
+  that brings or looks up a Secret could not be rendered otherwise.
+- **The kinds of CRDs** stand in a second ClusterRole, `<release>-chart-inspector-<namespace>-crds`, which core-provider
+  writes: the plural names of all CRDs, for get, list and watch. It is updated about a second after a CRD comes or
+  goes, and CRDs that come together share one write. Before core-provider starts the controller of a new definition, the
+  definition's kind is in it. A change by hand is undone. 5,000 CRDs fit.
+- **Until a kind is in it** the composition waits: `ChartRenderable` is `False` with reason `InspectorUnavailable`, and
+  the message begins with "waiting until chart-inspector may read". An installed composition keeps its `Ready` for 5
+  minutes meanwhile, a new one stays `Creating`. While core-provider is down, the kinds of new CRDs wait.
+- **A kind of another API server** that nobody listed is refused, with the kind and this setting in the message.
+- **A kind the cluster doesn't have** is answered as before. Helm refuses the lookup, unless the chart asks
+  `.Capabilities.APIVersions.Has` first.
+- **Start with `report`.** It writes the second role already, so the change to `on` leaves no gap. Straight from `off` to
+  `on`, chart-inspector lacks the kinds of CRDs until the new core-provider has started (12 seconds in a test), and
+  compositions that are checked in that time can be `Unavailable` until their next check. chart-inspector logs
+  `the chart reads a kind that chartInspector.kinds.mode "on" would not allow`, once for each chart version and kind, and
+  counts each such render in `chartinspector.unlisted_kinds`. No names or contents of objects are in either.
+- **Back to `off`, or to an older chart:** Helm removes the binding, and Kubernetes then removes the second role.
+  An older chart does not know `chartInspector.kinds` and refuses it: take it out of your values first.
+- **Remote targets:** the copy of chart-inspector on a target reads every kind in every mode.
+- `on` needs `serviceAccount.create: true`. Otherwise chart-inspector runs under the same account as core-provider.
+
 ## `errorTexts.*` — what a composition says when its chart refuses the values
 
 When a chart refuses a composition's values, `ChartRenderable` is `False`, and its message says what happened

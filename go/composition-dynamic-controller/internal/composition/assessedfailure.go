@@ -64,8 +64,9 @@ const inspectorUnreachableGrace = 5 * time.Minute
 // keepReadyWhileInspectorUnreachable decides whether an Observe that failed on cause may leave Ready
 // as last assessed instead of recording Ready=False/Unavailable. All of:
 //
-//   - cause is chart-inspector giving NO answer (chartinspector.IsUnreachable). Any HTTP answer, a
-//     5xx included, is a verdict and keeps today's path;
+//   - cause is chart-inspector giving NO answer, or saying that it may not read a kind yet
+//     (chartinspector.IsNoAssessment). Any other HTTP answer, a 5xx included, is a verdict and keeps
+//     today's path;
 //   - a Ready is stored: there is a last assessment to keep. A composition never assessed is not
 //     given a silent Ready-less window;
 //   - ChartRenderable reads False/InspectorUnavailable (applyDerivedRBAC wrote it this pass), and its
@@ -77,7 +78,7 @@ const inspectorUnreachableGrace = 5 * time.Minute
 // that older transition and the grace is SHORTER, never longer. A condition list that does not parse
 // reads as no anchor (GetConditions is all-or-nothing), which also takes today's path.
 func keepReadyWhileInspectorUnreachable(mg *unstructured.Unstructured, cause error, now time.Time) (bool, time.Time) {
-	if !chartinspector.IsUnreachable(cause) {
+	if !chartinspector.IsNoAssessment(cause) {
 		return false, time.Time{}
 	}
 	cr := unstructuredtools.GetCondition(mg, conditionreason.ChartInspectorUnavailable.Type(), conditionreason.ChartInspectorUnavailable.String())
@@ -121,7 +122,7 @@ func failObserveKeepingReady(ctx context.Context, mg *unstructured.Unstructured,
 
 // readyKeptUntil is cause saying that Ready was left as last assessed, and until when.
 func readyKeptUntil(cause error, deadline time.Time) error {
-	return fmt.Errorf("%w (chart-inspector gave no answer; Ready is kept as last assessed until %s)",
+	return fmt.Errorf("%w (chart-inspector could not assess it; Ready is kept as last assessed until %s)",
 		cause, deadline.UTC().Format(time.RFC3339))
 }
 
@@ -133,7 +134,7 @@ func failObserveOnDerivedRBAC(ctx context.Context, mg *unstructured.Unstructured
 	if keep, deadline := keepReadyWhileInspectorUnreachable(mg, cause, now); keep {
 		return failObserveKeepingReady(ctx, mg, cause, deadline, opts)
 	}
-	if chartinspector.IsUnreachable(cause) {
+	if chartinspector.IsNoAssessment(cause) {
 		// The grace is over (or never applied): record what applyDerivedRBAC deferred for it.
 		setRBACCompleteCondition(ctx, mg, rbacCompleteCondition(false, rbac.ApplyReport{}, nil))
 	}
